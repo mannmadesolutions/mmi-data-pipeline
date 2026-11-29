@@ -94,6 +94,70 @@ function mmi_taxmap_record_label( array $item ): string {
 }
 
 
+/** Taxonomies whose terms keep a picture in thumbnail_id term meta. */
+const MMI_TAXMAP_PICTURE_TAXONOMIES = [ 'product_cat' => true, 'product_brand' => true ];
+
+/**
+ * Create & map's picture and vendor URL for the term, read and checked before the term is made, so a bad address
+ * can't leave a new term behind. Nothing sent: both empty.
+ *
+ * @return array{thumbnail_id:int, website:string}|WP_Error
+ */
+function mmi_taxmap_term_extras_from_request( string $taxonomy ) {
+    $extras = [
+        'thumbnail_id' => absint( $_POST['thumbnail_id'] ?? 0 ),
+        'website'      => trim( (string) wp_unslash( $_POST['website'] ?? '' ) ),
+    ];
+    if ( ! $extras['thumbnail_id'] && $extras['website'] === '' ) {
+        return $extras;
+    }
+    if ( ! current_user_can( 'manage_product_terms' ) ) {
+        return new WP_Error( 'mmi_taxmap_cap', 'You can’t change a term’s picture or website.' );
+    }
+    if ( $extras['thumbnail_id'] && ( ! isset( MMI_TAXMAP_PICTURE_TAXONOMIES[ $taxonomy ] ) || ! wp_attachment_is_image( $extras['thumbnail_id'] ) ) ) {
+        return new WP_Error( 'mmi_taxmap_bad', 'The picture must be an image from the media library, for a category or brand.' );
+    }
+    if ( $extras['website'] !== '' ) {
+        if ( $taxonomy !== 'product_brand' || ! class_exists( 'MMI_Brand_Website' ) ) {
+            return new WP_Error( 'mmi_taxmap_bad', 'Only a brand has a vendor URL.' );
+        }
+        $extras['website'] = MMI_Brand_Website::clean( $extras['website'] );
+        if ( $extras['website'] === '' ) {
+            return new WP_Error( 'mmi_taxmap_bad', 'The vendor URL isn’t a web address (https://…).' );
+        }
+    }
+    return $extras;
+}
+
+/**
+ * Give the term the picture and website it lacks. A term that already has one keeps its own (the brand screen or
+ * Brands & sites set it on purpose).
+ *
+ * @param array{thumbnail_id:int, website:string} $extras
+ * @return array{picture:string, website:string} each '' (none sent), 'set' or 'kept'
+ */
+function mmi_taxmap_fill_term_extras( int $term_id, array $extras ): array {
+    $did = [ 'picture' => '', 'website' => '' ];
+    if ( $extras['thumbnail_id'] ) {
+        $had            = (int) get_term_meta( $term_id, 'thumbnail_id', true );
+        $did['picture'] = $had > 0 && $had !== $extras['thumbnail_id'] ? 'kept' : 'set';
+        if ( $had <= 0 ) {
+            update_term_meta( $term_id, 'thumbnail_id', $extras['thumbnail_id'] );
+        }
+    }
+    if ( $extras['website'] !== '' ) {
+        $had            = MMI_Brand_Website::get( $term_id );
+        $did['website'] = $had !== '' && $had !== $extras['website'] ? 'kept' : 'set';
+        if ( $had === '' ) {
+            MMI_Brand_Website::set( $term_id, $extras['website'] );
+        }
+    }
+    if ( in_array( 'set', $did, true ) ) {
+        MMI_Logger::info( 'Term picture/website set from Category & brand mapping', [ 'term' => $term_id, 'picture' => $extras['thumbnail_id'], 'website' => $extras['website'], 'did' => $did, 'by' => get_current_user_id() ], 'general', 'TaxonomyMapping' );
+    }
+    return $did;
+}
+
 /* ── Save (upsert) a single mapping ──────────────────────────────────────── */
 add_action( 'wp_ajax_mmi_save_taxonomy_mapping', function () {
     check_ajax_referer( TAXMAP_NONCE, 'nonce' );
@@ -119,6 +183,11 @@ add_action( 'wp_ajax_mmi_save_taxonomy_mapping', function () {
     // applied while doing nothing.
     if ( MMI_Pipeline_Taxmap_Exclusions::is_excluded_any_taxonomy( $supplier, $source_field, $source_value ) ) {
         wp_send_json_error( [ 'message' => "\"{$source_value}\" is excluded from Taxonomy Mapping. Restore it before mapping it." ] );
+    }
+
+    $extras = mmi_taxmap_term_extras_from_request( $wc_taxonomy );
+    if ( is_wp_error( $extras ) ) {
+        wp_send_json_error( [ 'message' => $extras->get_error_message() ] );
     }
 
     // If wc_term_id === 0 and a term_name was passed, try to find or create the term
@@ -148,6 +217,8 @@ add_action( 'wp_ajax_mmi_save_taxonomy_mapping', function () {
             ] );
         }
     }
+
+    $extras_done = $wc_term_id > 0 ? mmi_taxmap_fill_term_extras( $wc_term_id, $extras ) : [ 'picture' => '', 'website' => '' ];
 
     $ok = MMI_DB::set_tax_mapping( $supplier, $source_field, $source_value, $wc_taxonomy, $wc_term_id, $auto_create, $profile_id );
 
@@ -227,6 +298,7 @@ add_action( 'wp_ajax_mmi_save_taxonomy_mapping', function () {
         'wc_term_id'    => $wc_term_id,
         'wc_term_name'  => $term_display,
         'applied'       => $applied,
+        'extras'        => $extras_done,
     ] );
 } );
 
@@ -823,7 +895,10 @@ function mmi_taxmap_field_candidates( string $supplier_id, array $items ): array
  * Product taxonomies a source field can feed: categories, brands, tags and
  * any custom product taxonomy — not WooCommerce's internal ones.
  *
- * @return array<int, array{slug:string, label:string}>
+ * picture: its terms carry a picture (thumbnail_id: WooCommerce's category image, WooCommerce Brands' logo).
+ * website: its terms carry the maker's website (the shared Brand website).
+ *
+ * @return array<int, array{slug:string, label:string, picture:bool, website:bool}>
  */
 function mmi_taxmap_assignable_taxonomies(): array {
     $internal = [ 'product_type', 'product_visibility', 'product_shipping_class' ];
@@ -833,7 +908,12 @@ function mmi_taxmap_assignable_taxonomies(): array {
         if ( in_array( $tax->name, $internal, true ) || strpos( $tax->name, 'pa_' ) === 0 ) {
             continue;
         }
-        $out[] = [ 'slug' => $tax->name, 'label' => $tax->label ];
+        $out[] = [
+            'slug'    => $tax->name,
+            'label'   => $tax->label,
+            'picture' => isset( MMI_TAXMAP_PICTURE_TAXONOMIES[ $tax->name ] ),
+            'website' => $tax->name === 'product_brand' && class_exists( 'MMI_Brand_Website' ),
+        ];
     }
     return $out;
 }

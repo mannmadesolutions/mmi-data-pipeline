@@ -18,13 +18,14 @@ import { ApiError } from "./api";
 import { page } from "./globals";
 import { landing } from "./landing";
 import { refreshCounts, useSectionVisible } from "./nav";
-import { taxmapApi, type Applied, type FlatVariation, type SetupData, type ValueRef } from "./taxmapApi";
+import { pickImages } from "./media";
+import { NO_EXTRAS, taxmapApi, type Applied, type ExtrasDone, type FlatVariation, type SetupData, type TermExtras, type ValueRef } from "./taxmapApi";
 import {
   applyCase, CASE_BUTTONS, chipCounts, CHIPS, EMPTY_RULE, inSource, nextSort, replaceRow, rowKey, RULE_OPERATORS, ruleMatches, sourceKey, statusLabel,
   statusOf, suggestTermName, visibleRows, type AliasRule, type CaseMode, type Chip, type Sort, type SortCol, type SourceDef, type ValueRow, type Variant,
 } from "./taxmapLogic";
 import { findTerms, forgetTermTree, TermField } from "./TermField";
-import type { TaxmapConfig } from "./types";
+import type { TaxmapConfig, TaxonomyDef } from "./types";
 import { BusyButton, Dashicon, Pager, Section, SortTh, useAddressParam, useColumnResize, useListKeys } from "./ui";
 
 interface Notice { text: string; kind: "ok" | "error" | "warning" }
@@ -44,6 +45,15 @@ function appliedText(a: Applied | null, value: string, term: string): string {
     : `${plural(a.too_many, "existing product")} have “${value}”: too many to update now. Use Apply all to existing products.`;
   if (a.updated > 0 || a.locked > 0) return `“${term}” applied to ${plural(a.updated, "existing product")}.${a.locked ? ` ${a.locked} skipped (field locked on the product).` : ""}`;
   return "";
+}
+
+/** What Create & map did with the picture and vendor URL, in one line ("" when neither was sent). */
+function extrasText(d: ExtrasDone | undefined, term: string): string {
+  if (!d) return "";
+  const named = (k: "set" | "kept") => [d.picture === k ? "picture" : "", d.website === k ? "vendor URL" : ""].filter(Boolean).join(" and ");
+  const set = named("set");
+  const kept = named("kept");
+  return [set ? `Its ${set} ${set.includes(" and ") ? "are" : "is"} saved.` : "", kept ? `“${term}” already had its own ${kept}, so ${kept.includes(" and ") ? "they were" : "it was"} kept.` : ""].filter(Boolean).join(" ");
 }
 
 /** A link's wb_source: "supplier|field", "setup:supplier", rules, variations, or a bare supplier (the Import tab's links). */
@@ -90,12 +100,13 @@ export function TaxonomyMapping({ cfg }: { cfg: TaxmapConfig }) {
     setNotice(null);
     try { const t = await work(); if (t) setNotice({ text: t, kind: "ok" }); } catch (e) { setNotice({ text: msg(e), kind: "error" }); }
   };
-  const save = (r: ValueRow, termId: number, termName: string) => act(async () => {
-    const d = await taxmapApi.save(refOf(r), termId, termName);
+  const save = (r: ValueRow, termId: number, termName: string, extras: TermExtras = NO_EXTRAS) => act(async () => {
+    const d = await taxmapApi.save(refOf(r), termId, termName, "", extras);
     if (termId === 0) forgetTermTree(r.wc_taxonomy);
     update(r, (x) => ({ ...x, mapping_id: d.mapping_id, wc_term_id: d.wc_term_id, wc_term_name: d.wc_term_id === -1 ? "" : d.wc_term_name, missing_term_id: 0, via_rule: false }));
     refreshCounts();
-    return termId === -1 ? `“${r.source_value}” is skipped: imports leave it unmapped.` : appliedText(d.applied, r.source_value, d.wc_term_name) || `“${r.source_value}” → ${d.wc_term_name}.`;
+    if (termId === -1) return `“${r.source_value}” is skipped: imports leave it unmapped.`;
+    return [appliedText(d.applied, r.source_value, d.wc_term_name) || `“${r.source_value}” → ${d.wc_term_name}.`, extrasText(d.extras, d.wc_term_name)].filter(Boolean).join(" ");
   });
   const clear = (r: ValueRow) => act(async () => {
     if (r.mapping_id) await taxmapApi.remove(r.mapping_id);
@@ -255,7 +266,7 @@ function SourceRow({ k, open, onOpen, name, meta, n, title }: { k: string; open:
 /* ── A source's values ────────────────────────────────────────────────────── */
 
 interface RowActions {
-  save: (r: ValueRow, termId: number, name: string) => Promise<void>;
+  save: (r: ValueRow, termId: number, name: string, extras?: TermExtras) => Promise<void>;
   clear: (r: ValueRow) => Promise<void>;
   retarget: (r: ValueRow, tax: string) => Promise<void>;
   setExcluded: (r: ValueRow, on: boolean) => Promise<void>;
@@ -265,7 +276,7 @@ interface RowActions {
 
 function ValuesPanel({ title, source, rows, showSource, taxLabel, taxonomies, profiles, defaultProfile, sources, on }: {
   title: string; source: SourceDef | null; rows: ValueRow[] | null; showSource: boolean; taxLabel: (s: string) => string;
-  taxonomies: { slug: string; label: string }[]; profiles: { id: string; name: string }[]; defaultProfile: string; sources: SourceDef[]; on: RowActions;
+  taxonomies: TaxonomyDef[]; profiles: { id: string; name: string }[]; defaultProfile: string; sources: SourceDef[]; on: RowActions;
 }) {
   const [chip, setChip] = useState<Chip>("unmapped");
   const [q, setQ] = useState("");
@@ -330,7 +341,7 @@ function ValuesPanel({ title, source, rows, showSource, taxLabel, taxonomies, pr
 
 /** One value's row, and under it (when open) its create-term editor or its profile variations. */
 function ValueLine({ r, sourceLabel, taxLabel, taxonomies, on, expanded, onExpand, profiles, defaultProfile }: {
-  r: ValueRow; sourceLabel: string; taxLabel: (s: string) => string; taxonomies: { slug: string; label: string }[]; on: RowActions;
+  r: ValueRow; sourceLabel: string; taxLabel: (s: string) => string; taxonomies: TaxonomyDef[]; on: RowActions;
   expanded: "variants" | "create" | null; onExpand: (w: "variants" | "create" | null) => void; profiles: { id: string; name: string }[]; defaultProfile: string;
 }) {
   const [busy, setBusy] = useState(false);
@@ -396,7 +407,8 @@ function ValueLine({ r, sourceLabel, taxLabel, taxonomies, on, expanded, onExpan
       </tr>
       {expanded === "create" && (
         <tr className="mmi-wb-tm-sub"><td colSpan={4}>
-          <CreateTerm r={r} taxLabel={taxLabel} onCancel={() => onExpand(null)} onCreate={(name) => { onExpand(null); run(on.save(r, 0, name)); }} />
+          <CreateTerm r={r} tax={taxonomies.find((t) => t.slug === r.wc_taxonomy) ?? { slug: r.wc_taxonomy, label: taxLabel(r.wc_taxonomy) }}
+            onCancel={() => onExpand(null)} onCreate={(name, extras) => { onExpand(null); run(on.save(r, 0, name, extras)); }} />
         </td></tr>
       )}
       {expanded === "variants" && (
@@ -412,11 +424,16 @@ function ValueLine({ r, sourceLabel, taxLabel, taxonomies, on, expanded, onExpan
 /**
  * The name for a new term, editable before it exists: supplier feeds often send names in capitals ("EXAMPLE
  * AUDIO WORKS"), and renaming a term later means editing it in WooCommerce. Says when the name already exists (names
- * match regardless of case, so it maps to that term unchanged).
+ * match regardless of case, so it maps to that term unchanged). A category or brand gets its picture here too, and a
+ * brand its vendor URL (the Brand website), so a new term isn't left to finish on the WooCommerce screen; a term that
+ * already exists keeps the picture and website it has.
  */
-function CreateTerm({ r, taxLabel, onCreate, onCancel }: { r: ValueRow; taxLabel: (s: string) => string; onCreate: (name: string) => void; onCancel: () => void }) {
+function CreateTerm({ r, tax, onCreate, onCancel }: { r: ValueRow; tax: TaxonomyDef; onCreate: (name: string, extras: TermExtras) => void; onCancel: () => void }) {
   const [name, setName] = useState(() => suggestTermName(r.source_value));
   const [existing, setExisting] = useState<string | null>(null);
+  const [picture, setPicture] = useState<{ id: number; url: string } | null>(null);
+  const [website, setWebsite] = useState("");
+  const [problem, setProblem] = useState("");
   const input = useRef<HTMLInputElement>(null);
   useEffect(() => { input.current?.focus(); input.current?.select(); }, []);
   useEffect(() => {
@@ -433,11 +450,25 @@ function CreateTerm({ r, taxLabel, onCreate, onCancel }: { r: ValueRow; taxLabel
     }, 250);
     return () => { live = false; window.clearTimeout(t); };
   }, [name, r.wc_taxonomy]);
-  const go = () => { if (name.trim()) onCreate(name.trim()); };
+  const isBrand = !!tax.website;
+  const pictureWord = isBrand ? "logo" : "picture";
+  const choosePicture = () => {
+    setProblem("");
+    pickImages(`${isBrand ? "Logo" : "Picture"} for ${name.trim() || r.source_value}`, `Use as the ${pictureWord}`, false)
+      .then((a) => { if (a[0]) setPicture(a[0]); }).catch((e) => setProblem(msg(e)));
+  };
+  const go = () => {
+    if (!name.trim()) return;
+    const site = website.trim();
+    // The server adds https:// and checks the address; this only catches what plainly isn't one, before the row closes.
+    if (site && !/^(https?:\/\/)?[^\s/.]+(\.[^\s/.]+)+(\/\S*)?$/i.test(site)) { setProblem("The vendor URL isn’t a web address (https://…)."); return; }
+    onCreate(name.trim(), { thumbnail_id: picture?.id ?? 0, website: site });
+  };
+  const hasExtras = !!(tax.picture || tax.website);
   return (
     <div className="mmi-wb-tm-create" onKeyDown={(e) => { if (e.key === "Escape") { e.preventDefault(); onCancel(); } }}>
       <label className="mmi-wb-tm-create-name">
-        <span className="mmi-wb-label">New term in {taxLabel(r.wc_taxonomy)}</span>
+        <span className="mmi-wb-label">New term in {tax.label}</span>
         <input ref={input} type="text" value={name} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); go(); } }} />
       </label>
       <div className="mmi-filter-pills" role="group" aria-label="Letter case">
@@ -446,9 +477,31 @@ function CreateTerm({ r, taxLabel, onCreate, onCancel }: { r: ValueRow; taxLabel
           return <button key={c.mode} type="button" className={`mmi-pill${on ? " active" : ""}`} aria-pressed={on} title={c.title} onClick={() => setName((n) => applyCase(c.mode, n, r.source_value))}>{c.label}</button>;
         })}
       </div>
-      {existing !== null && <p className="description" role="status">{existing === name.trim() ? `“${existing}” already exists. It will be mapped, not created again.` : `“${existing}” already exists. Names match regardless of case, so this maps to it unchanged. Rename it in WooCommerce to change its case.`}</p>}
+      {existing !== null && <p className="description" role="status">{existing === name.trim() ? `“${existing}” already exists. It will be mapped, not created again.` : `“${existing}” already exists. Names match regardless of case, so this maps to it unchanged. Rename it in WooCommerce to change its case.`}{hasExtras ? ` It keeps its own ${tax.website ? "logo and vendor URL" : "picture"}; what you add here fills only what it lacks.` : ""}</p>}
+      {hasExtras && (
+        <div className="mmi-wb-tm-create-extras">
+          {tax.picture && (
+            <div className="mmi-wb-tm-create-picture">
+              <span className="mmi-wb-label">{isBrand ? "Logo (thumbnail)" : "Thumbnail"}</span>
+              <span className="mmi-wb-brand-logo-row">
+                {picture ? <img src={picture.url} alt="" /> : <span className="mmi-wb-brand-logo-none" aria-hidden="true"><Dashicon name="format-image" /></span>}
+                <button type="button" className="button" data-act="picture" onClick={choosePicture}>{picture ? "Change…" : "Choose or upload…"}</button>
+                {picture && <button type="button" className="button-link" onClick={() => setPicture(null)}>Remove</button>}
+              </span>
+            </div>
+          )}
+          {tax.website && (
+            <label className="mmi-wb-tm-create-site">
+              <span className="mmi-wb-label">Vendor URL (the maker’s own site)</span>
+              <input type="url" placeholder="https://" value={website} onChange={(e) => { setWebsite(e.target.value); setProblem(""); }}
+                onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); go(); } }} />
+            </label>
+          )}
+        </div>
+      )}
+      {problem && <p className="mmi-wb-tm-create-problem" role="alert">{problem}</p>}
       <div className="mmi-wb-tm-create-actions">
-        <button type="button" className="button button-primary" disabled={!name.trim()} onClick={go}>{existing !== null ? "Map to existing" : "Create & map"}</button>
+        <button type="button" className="button mmi-wb-tm-create-go" disabled={!name.trim()} onClick={go}>{existing !== null ? "Map to existing" : "Create & map"}</button>
         <button type="button" className="button" onClick={onCancel}>Cancel</button>
       </div>
     </div>

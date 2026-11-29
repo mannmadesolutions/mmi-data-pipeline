@@ -15,6 +15,12 @@ function call<T>(action: string, data: Record<string, FormValue> = {}): Promise<
 /** What saving a mapping did to products already in the store (apply_saved_mapping()). */
 export interface Applied { updated: number; already: number; locked: number; too_many: number; queued?: boolean }
 
+/** A new term's picture (an attachment id, 0 none) and vendor URL ("" none), from Create & map. */
+export interface TermExtras { thumbnail_id: number; website: string }
+export const NO_EXTRAS: TermExtras = { thumbnail_id: 0, website: "" };
+/** What the save did with each: "" nothing sent, "set", or "kept" (the term already had its own). */
+export interface ExtrasDone { picture: "" | "set" | "kept"; website: "" | "set" | "kept" }
+
 /** Which value a call is about. */
 export interface ValueRef { supplier: string; source_field: string; source_value: string; wc_taxonomy: string }
 
@@ -39,10 +45,13 @@ export const taxmapApi = {
   /** Every source's values with their mappings (the feed read is cached 5 minutes; fresh re-reads). */
   scan: (fresh: boolean) => call<{ values: ValueRow[]; total: number; mapped: number; excluded: number }>("mmi_scan_all_sources", { force_refresh: fresh ? 1 : 0 }),
 
-  /** Map a value: termId > 0 a term, 0 find-or-create termName, -1 skip. profileId "" = every profile. */
-  save: (v: ValueRef, termId: number, termName: string, profileId = "") =>
-    call<{ mapping_id: number; wc_term_id: number; wc_term_name: string; applied: Applied | null }>("mmi_save_taxonomy_mapping", {
-      ...ref(v), wc_term_id: termId, term_name: termName, auto_create: 0, profile_id: profileId,
+  /**
+   * Map a value: termId > 0 a term, 0 find-or-create termName, -1 skip. profileId "" = every profile. extras give the
+   * term a picture and (a brand) its vendor URL, only where it has none.
+   */
+  save: (v: ValueRef, termId: number, termName: string, profileId = "", extras: TermExtras = NO_EXTRAS) =>
+    call<{ mapping_id: number; wc_term_id: number; wc_term_name: string; applied: Applied | null; extras?: ExtrasDone }>("mmi_save_taxonomy_mapping", {
+      ...ref(v), wc_term_id: termId, term_name: termName, auto_create: 0, profile_id: profileId, thumbnail_id: extras.thumbnail_id, website: extras.website,
     }),
   remove: (mappingId: number) => call<{ message: string }>("mmi_delete_taxonomy_mapping", { mapping_id: mappingId }),
   setExcluded: (v: ValueRef, excluded: boolean) =>

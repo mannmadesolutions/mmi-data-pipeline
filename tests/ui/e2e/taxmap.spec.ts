@@ -38,7 +38,8 @@ async function open(page: Page, query = "") {
       }
       case "mmi_save_taxonomy_mapping": {
         const id = Number(body.get("wc_term_id"));
-        return reply({ mapping_id: 50, wc_term_id: id === 0 ? 999 : id, wc_term_name: id === -1 ? "__skip__" : body.get("term_name"), applied: { updated: 12, already: 0, locked: 1, too_many: 0 } });
+        const extras = { picture: Number(body.get("thumbnail_id")) ? "set" : "", website: body.get("website") ? "set" : "" };
+        return reply({ mapping_id: 50, wc_term_id: id === 0 ? 999 : id, wc_term_name: id === -1 ? "__skip__" : body.get("term_name"), applied: { updated: 12, already: 0, locked: 1, too_many: 0 }, extras });
       }
       case "mmi_delete_taxonomy_mapping": return reply({ message: "Deleted" });
       case "mmi_set_taxonomy_value_excluded": return reply({ excluded: body.get("excluded") === "1", excluded_at: "2026-11-25 04:00:00", excluded_by: "Owner" });
@@ -97,6 +98,43 @@ test("Create term opens an editor with the name title-cased; Create & map finds 
   await page.locator(".mmi-wb-tm-create").getByRole("button", { name: "Create & map" }).click();
   const sent = calls.find((c) => c.action === "mmi_save_taxonomy_mapping")!.body;
   expect([sent.get("wc_term_id"), sent.get("term_name")]).toEqual(["0", "ACME AUDIO"]);
+});
+
+test("Create term gives a new brand its logo and vendor URL; a bad address keeps the row open; its buttons are one size, light", async ({ page }) => {
+  const { calls } = await open(page, "?wb_sec=mapping");
+  // WordPress's media library (the harness loads the real one): picking resolves at once with one image.
+  await page.evaluate(() => {
+    const w = window as unknown as { wp: { media: object } };
+    w.wp.media = Object.assign(() => {
+      let done: () => void = () => {};
+      return {
+        on: (_ev: string, fn: () => void) => { done = fn; },
+        open: () => setTimeout(done, 0),
+        state: () => ({ get: () => ({ toJSON: () => [{ id: 99, url: "/wp-includes/images/w-logo-blue.png" }] }) }),
+      };
+    }, w.wp.media);
+  });
+  await row(page, "ACME AUDIO").locator('[data-act="create"]').click();
+  const box = page.locator(".mmi-wb-tm-create");
+
+  const sizes = await box.locator(".mmi-filter-pills > .mmi-pill, .mmi-wb-tm-create-actions .button").evaluateAll((els) =>
+    els.map((e) => { const r = e.getBoundingClientRect(); return [Math.round(r.height), Math.round(r.width) >= 104]; }));
+  expect(new Set(sizes.map((x) => JSON.stringify(x))).size).toBe(1);
+  const go = box.getByRole("button", { name: "Create & map" });
+  expect(await go.evaluate((e) => getComputedStyle(e).backgroundColor)).not.toBe("rgb(69, 133, 44)");
+
+  await box.locator('[data-act="picture"]').click();
+  await expect(box.locator(".mmi-wb-brand-logo-row img")).toHaveAttribute("src", "/wp-includes/images/w-logo-blue.png");
+  const site = box.locator(".mmi-wb-tm-create-site input");
+  await site.fill("not a site");
+  await go.click();
+  await expect(box.locator(".mmi-wb-tm-create-problem")).toContainText("isn’t a web address");
+  expect(calls.filter((c) => c.action === "mmi_save_taxonomy_mapping")).toHaveLength(0);
+  await site.fill("acme-audio.example");
+  await go.click();
+  const sent = calls.find((c) => c.action === "mmi_save_taxonomy_mapping")!.body;
+  expect([sent.get("wc_term_id"), sent.get("term_name"), sent.get("thumbnail_id"), sent.get("website")]).toEqual(["0", "Acme Audio", "99", "acme-audio.example"]);
+  await expect(page.locator("#mmi-wb-tm-notice")).toContainText("Its picture and vendor URL are saved.");
 });
 
 test("Skip, Clear and Exclude change one row; Apply all asks for a second click", async ({ page }) => {

@@ -146,13 +146,23 @@ export interface WorkbenchConfig {
   taxmap?: TaxmapConfig;
 }
 
+/** A product taxonomy the mapper offers (mmi_taxmap_assignable_taxonomies()). */
+export interface TaxonomyDef {
+  slug: string;
+  label: string;
+  /** Its terms carry a picture: a category's image, a brand's logo. */
+  picture?: boolean;
+  /** Its terms carry the maker's website (a brand's Brand website). */
+  website?: boolean;
+}
+
 export interface TaxmapConfig {
   /** For mmi_pipeline_taxonomy_mapping (TaxonomyMappingController.php); kept fresh by MMINonces. */
   nonce: string;
   /** Every source the mapper lists (get_taxonomy_mapping_sources()). */
   sources: import("./taxmapLogic").SourceDef[];
   /** Product taxonomies a value can map into. */
-  taxonomies: { slug: string; label: string }[];
+  taxonomies: TaxonomyDef[];
   /** Import profiles, for a value's profile-only variation. */
   profiles: { id: string; name: string }[];
   aliasRules: import("./taxmapLogic").AliasRule[];

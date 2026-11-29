@@ -16,6 +16,7 @@ import {
   feedKey, fixContext, mapLine, mappable, runFix, slugify, sortIssues,
   type BrandContext, type CatsContext, type DescribeContext, type FixKind, type FixResult, type Issue, type NewBrand,
 } from "./issuesApi";
+import { pickImages } from "./media";
 import { BusyButton, Dashicon } from "./ui";
 
 const msg = (e: unknown) => (e instanceof ApiError ? e.message : String(e));
@@ -147,24 +148,6 @@ function FeedSays({ feed, noun }: { feed: BrandContext["feed"]; noun: string }) 
 }
 
 /* ── Brand ─────────────────────────────────────────────────────────────── */
-
-interface MediaFrame { on: (ev: string, fn: () => void) => void; open: () => void; state: () => { get: (k: string) => { first: () => { toJSON: () => { id: number; url: string; sizes?: Record<string, { url: string }> } } } } }
-type WpMedia = (o: Record<string, unknown>) => MediaFrame;
-const wpMedia = (): WpMedia | null => ((window as unknown as { wp?: { media?: WpMedia } }).wp?.media) ?? null;
-
-/** WordPress's media library, for one image (or several), resolving with what was chosen. */
-export function pickImages(title: string, button: string, multiple: boolean): Promise<{ id: number; url: string }[]> {
-  const media = wpMedia();
-  if (!media) return Promise.reject(new Error("The media library isn’t loaded on this page. Reload it and try again."));
-  return new Promise((resolve) => {
-    const frame = media({ title, button: { text: button }, library: { type: "image" }, multiple });
-    frame.on("select", () => {
-      const sel = frame.state().get("selection") as unknown as { toJSON: () => { id: number; url: string; sizes?: Record<string, { url: string }> }[] };
-      resolve(sel.toJSON().map((a) => ({ id: a.id, url: a.sizes?.thumbnail?.url ?? a.sizes?.medium?.url ?? a.url })));
-    });
-    frame.open();
-  });
-}
 
 export function BrandFix({ cfg, productId, startCreating = false, onDone }: { cfg: TitleRulesConfig; productId: number; startCreating?: boolean; onDone: (r: FixResult) => void }) {
   const [ctx, setCtx] = useState<BrandContext | null>(null);

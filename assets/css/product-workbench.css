@@ -11,6 +11,9 @@
     --mmi-wb-muted: var(--mmi-gray-600, #646970);
     --mmi-wb-accent: #45852c;
     --mmi-wb-accent-bg: #f0f6ed;
+    --mmi-wb-accent-soft: #e3efdc;
+    --mmi-wb-accent-soft-hover: #d4e7c9;
+    --mmi-wb-accent-ink: #2d5a1e;
     --mmi-wb-danger: #b32d2e;
     --mmi-wb-gap: 8px;
 }
@@ -3949,6 +3952,77 @@ a.mmi-wb-du-title:focus-visible {
     flex-wrap: wrap;
     align-items: center;
     gap: 6px;
+}
+/* Create term's buttons: the letter-case pills and the row's actions are one set, the same size, in pale green
+   rather than the solid primary (owner, 2026-11-28): the chosen case and Create & map are tinted, the rest white. */
+.mmi-wb-tm-create {
+    --mmi-wb-tm-btn-h: 30px;
+    --mmi-wb-tm-btn-w: 104px;
+}
+.mmi-wb-tm-create .mmi-filter-pills > .mmi-pill,
+.mmi-wb-tm-create :is(.mmi-wb-tm-create-actions, .mmi-wb-tm-create-picture) .button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    box-sizing: border-box;
+    min-width: var(--mmi-wb-tm-btn-w);
+    height: var(--mmi-wb-tm-btn-h);
+    min-height: var(--mmi-wb-tm-btn-h);
+    margin: 0;
+    padding: 0 14px;
+    border: 1px solid var(--mmi-wb-border);
+    border-radius: calc(var(--mmi-wb-tm-btn-h) / 2);
+    background: #fff;
+    color: #2c3338;
+    font-size: 13px;
+    font-weight: 400;
+    line-height: 1;
+    box-shadow: none;
+    text-shadow: none;
+}
+.mmi-wb-tm-create .mmi-filter-pills > .mmi-pill:hover,
+.mmi-wb-tm-create :is(.mmi-wb-tm-create-actions, .mmi-wb-tm-create-picture) .button:is(:hover, :focus-visible) {
+    border-color: var(--mmi-wb-accent);
+    background: var(--mmi-wb-accent-bg);
+    color: var(--mmi-wb-accent-ink);
+}
+.mmi-wb-tm-create .mmi-filter-pills > .mmi-pill.active,
+.mmi-wb-tm-create .mmi-wb-tm-create-actions .button.mmi-wb-tm-create-go {
+    border-color: var(--mmi-wb-accent);
+    background: var(--mmi-wb-accent-soft);
+    color: var(--mmi-wb-accent-ink);
+    font-weight: 600;
+}
+.mmi-wb-tm-create .mmi-filter-pills > .mmi-pill.active:hover,
+.mmi-wb-tm-create .mmi-wb-tm-create-actions .button.mmi-wb-tm-create-go:is(:hover, :focus-visible) {
+    background: var(--mmi-wb-accent-soft-hover);
+    color: var(--mmi-wb-accent-ink);
+}
+.mmi-wb-tm-create :is(.mmi-pill, .button):focus-visible {
+    outline: 2px solid var(--mmi-wb-accent);
+    outline-offset: 1px;
+}
+/* Its picture and vendor URL: side by side, wrapping under each other in the narrow panel. */
+.mmi-wb-tm-create-extras {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: 8px 16px;
+}
+.mmi-wb-tm-create-picture,
+.mmi-wb-tm-create-site {
+    display: grid;
+    gap: 2px;
+}
+.mmi-wb-tm-create-site {
+    flex: 1 1 260px;
+}
+.mmi-wb-tm-create-site input {
+    width: 100%;
+}
+.mmi-wb-tm-create-problem {
+    margin: 0;
+    color: var(--mmi-wb-danger);
 }
 .mmi-wb-tm-variant-add .mmi-wb-tm-term {
     flex: 1 1 220px;
