@@ -47,6 +47,12 @@
             "since": ""
         },
         {
+            "id": "duplicate-rulings",
+            "text": "Duplicates you decide stay decided: each decision is kept with who made it and when, and comes back only when a new listing of that product appears. Choose whether customers see the listing that costs you least, earns you most or costs them least",
+            "anchor": "file:includes/controllers/ajax/DuplicateRulings.php",
+            "since": "3.7.0"
+        },
+        {
             "id": "catalog-compare",
             "text": "Compare up to six supplier products side by side: prices, names and every feed field, with differences highlighted",
             "anchor": "function:compare",
@@ -303,18 +309,20 @@
             "slug": "data-pipeline-duplicates",
             "attachment": 214129,
             "title": "Duplicate finder",
-            "caption": "The same product from different suppliers, grouped together.",
+            "caption": "The same product from different suppliers, side by side, one decision each.",
             "features": [
                 "Groups found across your XChange, SkuPort and Plugivery feeds, by maker and name, plus older listings of the same product",
-                "Each group's members and the cost spread between suppliers",
-                "Choose the main listing. The others are marked out of stock, left out of search and point search engines at the main one",
-                "New groups to review are counted apart from groups already linked"
+                "Sorted by what customers can buy now: on sale twice (two prices first), an old listing, one on sale, nothing on sale",
+                "Each listing's price, cost and what a sale earns, side by side, with the rows that differ highlighted",
+                "Choose the listing customers see. The others are marked out of stock, left out of search and point search engines at the main one",
+                "Pairs on sale twice can be reviewed and settled together in a table"
             ],
             "screen": [
                 "src/workbench/Duplicates.tsx",
                 "src/workbench/dupesApi.ts",
                 "src/workbench/dupesLogic.ts",
                 "includes/controllers/ajax/CanonicalCandidatesController.php",
+                "includes/controllers/ajax/DuplicateRulings.php",
                 "assets/css/product-workbench.css"
             ],
             "taken": {
@@ -325,18 +333,19 @@
         {
             "slug": "data-pipeline-duplicates-linked",
             "attachment": 214130,
-            "title": "Linked listings",
-            "caption": "Groups already linked, and how each was matched.",
+            "title": "Settled duplicates",
+            "caption": "Every decision, with who made it and when.",
             "features": [
-                "Matches by shared part number are flagged for review",
-                "Remove a member, reassign the customer-facing listing, or unlink a group",
-                "Sort by brand, product, members or cost spread"
+                "One product, different products, or left as they are: each decision stays settled until a new listing turns up",
+                "Change the listing customers see, take a listing out, or reopen a decision",
+                "Groups whose customer-facing listing is out of stock are flagged for a second look"
             ],
             "screen": [
                 "src/workbench/Duplicates.tsx",
                 "src/workbench/dupesApi.ts",
                 "src/workbench/dupesLogic.ts",
                 "includes/controllers/ajax/CanonicalCandidatesController.php",
+                "includes/controllers/ajax/DuplicateRulings.php",
                 "assets/css/product-workbench.css"
             ],
             "taken": {

@@ -175,6 +175,8 @@ export interface DuplicatesConfig {
   enabled: boolean;
   /** The Distributors catalog (mmi-distributors) when it's active: its address and source names. */
   catalog: { url: string; sources: Record<string, string> } | null;
+  /** Which listing customers see when nobody has picked (mmi_dupes_keep_rule(): cost, earnings or price). */
+  keepRule?: string;
 }
 
 export interface PanelConfig { id: string; title: string; desc: string; icon: string }

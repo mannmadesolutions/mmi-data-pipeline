@@ -1111,6 +1111,8 @@ class MMI_Pipeline_Admin {
                 'nonce'   => wp_create_nonce( 'mmi_pipeline_canonical_candidates' ),
                 'enabled' => (bool) MMI_DB::get_setting( 'mmi_duplicate_products_enabled', true ),
                 'catalog' => self::distributors_catalog_link() ?: null,
+                // Which listing customers see when nobody has picked (DuplicateRulings.php).
+                'keepRule' => function_exists( 'mmi_dupes_keep_rule' ) ? mmi_dupes_keep_rule() : 'cost',
             ],
         ];
         // Title rules (Product Data): shown where the title rule routes (mmpt/v1) are registered; the plugin that

@@ -612,6 +612,11 @@ function mmi_canonical_candidates_scan( bool $force_refresh = false ): array {
         }
 
         $already_linked = mmi_canonical_candidates_one_product( $resolved_ids );
+        // Settled by a ruling (DuplicateRulings.php): left out; holding a listing the ruling doesn't name: reopened.
+        $ruled = mmi_dupes_ruling_check( array_column( $group['members'], 'wc_product_id' ) );
+        if ( $ruled['covered'] && ! $already_linked ) {
+            continue;
+        }
 
         $recommended           = mmi_canonical_candidates_recommend( $group['members'] );
         $recommended_product_id = $recommended['wc_product_id'] ?? null;
@@ -633,7 +638,7 @@ function mmi_canonical_candidates_scan( bool $force_refresh = false ): array {
             'recommended_product_id' => $recommended_product_id,
             'brand_thumbnail_url'    => mmi_canonical_candidates_brand_thumbnail_url( $group['brand'] ),
             'image_url'              => mmi_canonical_candidates_group_image_url( array_merge( [ (int) $recommended_product_id ], $resolved_ids ) ),
-        ];
+        ] + mmi_dupes_reopens_field( $ruled );
     }
 
     // Biggest selling-price discrepancy first.
@@ -681,8 +686,8 @@ function mmi_canonical_candidates_save_review_index( array $groups, string $sour
 
 /**
  * How many groups wait for a decision, as the Duplicates pill lists them: the review index's groups, less each one
- * whose listings all sit in a bigger group (Duplicates folds those into one row; dupesLogic.ts fold()). Older-listing
- * groups never fold. Read from the durable index the scans write, never from the feeds, so the Workbench's counts can
+ * whose listings all sit in a bigger group (Duplicates folds those into one row; dupesLogic.ts fold()). An older-listing
+ * group can hold its same-title twin but is never held. Read from the durable index the scans write, never from the feeds, so the Workbench's counts can
  * ask for it; 0 while scanning is switched off.
  *
  * @return array{count:int, scanned_at:int|null}
@@ -692,7 +697,7 @@ function mmi_canonical_candidates_waiting(): array {
     if ( ! (bool) MMI_DB::get_setting( 'mmi_duplicate_products_enabled', true ) ) {
         return [ 'count' => 0, 'scanned_at' => $index['scanned_at'] ];
     }
-    $rank = [ 'mpn' => 0, 'candidate' => 1, 'title' => 2 ];
+    $rank = [ 'mpn' => 0, 'candidate' => 1, 'older' => 2, 'title' => 3 ];
     // Groups that can hold or be held, and for each listing the groups holding it.
     $sets = [];
     $by_id = [];
@@ -701,7 +706,7 @@ function mmi_canonical_candidates_waiting(): array {
         if ( ! $ids || ! isset( $rank[ $g['source'] ?? '' ] ) || false === ( $g['complete'] ?? true ) ) {
             continue;
         }
-        $sets[ $key ] = [ 'ids' => $ids, 'set' => array_flip( $ids ), 'rank' => $rank[ $g['source'] ] ];
+        $sets[ $key ] = [ 'ids' => $ids, 'set' => array_flip( $ids ), 'rank' => $rank[ $g['source'] ], 'older' => 'older' === $g['source'] ];
         foreach ( $ids as $id ) {
             $by_id[ $id ][] = (string) $key;
         }
@@ -711,6 +716,9 @@ function mmi_canonical_candidates_waiting(): array {
         : ( $a['rank'] !== $b['rank'] ? $a['rank'] < $b['rank'] : strcmp( $ak, $bk ) < 0 );
     $held = 0;
     foreach ( $sets as $key => $e ) {
+        if ( $e['older'] ) {
+            continue; // an older-listing row is never held: its bulk link works on it as it is
+        }
         foreach ( $by_id[ $e['ids'][0] ] ?? [] as $other ) {
             $o = $sets[ $other ];
             if ( $other !== (string) $key && $outranks( $o, $other, $e, (string) $key ) && ! array_diff_key( $e['set'], $o['set'] ) ) {
@@ -789,43 +797,6 @@ add_action( 'wp_ajax_mmi_scan_duplicate_candidates', function () {
     }
 
     wp_send_json_success( mmi_canonical_candidates_scan( ! empty( $_POST['force_refresh'] ) ) );
-} );
-
-/* ── Dismiss a candidate group — not actually a duplicate ─────────────────── */
-// One queue row can hold several sources' groups of the same listings (group_keys[]); each is dismissed.
-add_action( 'wp_ajax_mmi_dismiss_duplicate_group', function () {
-    check_ajax_referer( CANONICAL_CANDIDATES_NONCE, 'nonce' );
-    if ( ! mmi_data_pipeline_user_can() ) {
-        wp_send_json_error( [ 'message' => 'Insufficient permissions' ] );
-    }
-
-    $group_keys = array_values( array_filter( array_map( 'sanitize_text_field', (array) wp_unslash( $_POST['group_keys'] ?? $_POST['group_key'] ?? [] ) ) ) );
-    if ( ! $group_keys ) {
-        wp_send_json_error( [ 'message' => 'Missing group_key' ] );
-    }
-
-    // An older-listing group is dismissed pair by pair, so a new old listing of the product still shows.
-    $older = array_values( preg_grep( '/^older-\d+$/', $group_keys ) );
-    $plain = array_values( array_diff( $group_keys, $older ) );
-    if ( $plain ) {
-        $dismissed = (array) MMI_DB::get_setting( 'mmi_canonical_candidates_dismissed', [] );
-        MMI_DB::set_setting( 'mmi_canonical_candidates_dismissed', array_values( array_unique( array_merge( $dismissed, $plain ) ) ) );
-        $dropped = array_flip( $plain );
-        mmi_canonical_candidates_drop_from_review_index( static fn( string $key ) => isset( $dropped[ $key ] ) );
-    }
-    foreach ( $older as $group_key ) {
-        $live_id = (int) substr( $group_key, strlen( 'older-' ) );
-        $group   = mmi_canonical_candidates_review_index()['groups'][ $group_key ] ?? null;
-        mmi_canonical_candidates_dismiss_older( $live_id, array_diff( array_map( 'intval', (array) ( $group['product_ids'] ?? [] ) ), [ $live_id ] ) );
-    }
-
-    delete_transient( 'mmi_canonical_candidates_scan_cache' );
-    delete_transient( 'mmi_canonical_existing_groups_scan_cache' );
-
-    /** Fires when a decision changes which listings count as one product. */
-    do_action( 'mmi_duplicate_groups_changed' );
-
-    wp_send_json_success( [ 'message' => 'Dismissed' ] );
 } );
 
 /**
@@ -984,54 +955,38 @@ add_filter( 'mmi_dashboard_alerts', function ( $alerts ) {
     return $alerts;
 } );
 
-/* ── Approve a candidate group — write canonical + associated_product_ids ─── */
-add_action( 'wp_ajax_mmi_approve_duplicate_group', function () {
-    check_ajax_referer( CANONICAL_CANDIDATES_NONCE, 'nonce' );
-    if ( ! mmi_data_pipeline_user_can() ) {
-        wp_send_json_error( [ 'message' => 'Insufficient permissions' ] );
-    }
+/* ── Link a group: write canonical + associated_product_ids ──────────────────── */
 
-    $canonical_id = (int) ( $_POST['canonical_product_id'] ?? 0 );
-    $associated   = array_map( 'intval', (array) ( $_POST['associated_product_ids'] ?? [] ) );
-    $associated   = array_values( array_unique( array_filter(
-        $associated,
-        fn( $id ) => $id > 0 && $id !== $canonical_id
-    ) ) );
-
-    if ( ! $canonical_id || get_post_type( $canonical_id ) !== 'product' ) {
-        wp_send_json_error( [ 'message' => 'Invalid canonical product' ] );
-    }
-    if ( empty( $associated ) ) {
-        wp_send_json_error( [ 'message' => 'Select at least one associated product' ] );
-    }
-
-    // Per-field winners — see mmi_canonical_candidates_asset_field_defs() and
-    // Product_CRUD_Manager::apply_field_winners(). Donor IDs are restricted
-    // to the canonical itself or a real member of $associated so a tampered
-    // request can't pull data from an unrelated product.
-    $allowed_donor_ids = array_merge( [ $canonical_id ], $associated );
-    $field_winners_raw = json_decode( wp_unslash( (string) ( $_POST['field_winners'] ?? '' ) ), true );
-    $fields_applied     = [];
-    if ( is_array( $field_winners_raw ) ) {
-        $winners = [];
-        foreach ( $field_winners_raw as $field => $donor_id ) {
-            $donor_id = (int) $donor_id;
-            // audit-ok: haystack is one duplicate group's member IDs, a handful of listings
-            if ( in_array( $donor_id, $allowed_donor_ids, true ) ) {
-                $winners[ (string) $field ] = $donor_id;
-            }
+/**
+ * Links listings as one product from the open group's ruling (mmi_dupes_settle, DuplicateRulings.php): the
+ * per-field winners first, then the link, which records the ruling.
+ *
+ * @param int   $canonical_id The listing customers see.
+ * @param int[] $associated   The listings hidden behind it.
+ * @param array $winners_raw  Field => listing whose value the canonical keeps.
+ * @param bool  $merge        Fold a second canonical (and its links) in: same part number or title groups.
+ * @param int[] $apart        Listings of the group that are a different product (kept on the ruling).
+ * @return array{message: string, associated: int[], ruling: array}
+ */
+function mmi_canonical_candidates_approve( int $canonical_id, array $associated, array $winners_raw, bool $merge, array $apart = [] ): array {
+    // Per-field winners: see mmi_canonical_candidates_asset_field_defs() and Product_CRUD_Manager::apply_field_winners().
+    // Donors are the canonical or a listing being linked, so a tampered request can't pull data from another product.
+    $allowed = array_flip( array_merge( [ $canonical_id ], $associated ) );
+    $winners = [];
+    foreach ( $winners_raw as $field => $donor_id ) {
+        if ( isset( $allowed[ (int) $donor_id ] ) ) {
+            $winners[ (string) $field ] = (int) $donor_id;
         }
     }
     // Winners go through the write gateway (locks kept, Recent changes with Undo); the
     // canonical's empty content fields are filled from the listings it is linked to.
-    $applied        = Product_CRUD_Manager::apply_field_winners( $canonical_id, $winners ?? [], $associated );
-    $fields_applied = $applied['fields_applied'];
+    $applied = Product_CRUD_Manager::apply_field_winners( $canonical_id, $winners, $associated );
 
     // Same-MPN groups can hold a second canonical (two half-linked groups of one product). Folding it in:
     // its own links join the chosen canonical's, and it stops being a canonical (the same reset
     // mmi_canonical_remove_group_member makes), so one product never has two canonical listings.
     $merged = [];
-    if ( ! empty( $_POST['merge_canonicals'] ) ) {
+    if ( $merge ) {
         foreach ( $associated as $aid ) {
             if ( get_post_meta( $aid, 'canonical', true ) !== 'TRUE' ) {
                 continue;
@@ -1048,24 +1003,22 @@ add_action( 'wp_ajax_mmi_approve_duplicate_group', function () {
         $associated = array_values( array_unique( $associated ) );
     }
 
-    $done       = mmi_canonical_candidates_link_group( $canonical_id, $associated, $merged );
+    $done       = mmi_canonical_candidates_link_group( $canonical_id, $associated, $merged, true, $apart, "Settled as one product: customers see #{$canonical_id}" );
     $associated = $done['associated'];
 
     mmi_data_pipeline_audit( 'canonical.approve', [
         'object_type' => 'product',
         'object_id'   => $canonical_id,
         'outcome'     => 'success',
-        'details'     => [ 'associated_product_ids' => array_values( $associated ), 'suppressed' => $done['suppressed'] ],
+        'details'     => [ 'associated_product_ids' => array_values( $associated ), 'apart' => array_values( $apart ), 'suppressed' => $done['suppressed'] ],
     ] );
-    wp_send_json_success( [
-        'message'                => 'Linked ' . count( $associated ) . ' product(s) to the canonical listing' . ( $merged ? ' (folded in ' . count( $merged ) . ' former canonical listing(s): #' . implode( ', #', $merged ) . ')' : '' ) . '.' . $done['on_sale'] . mmi_canonical_candidates_winners_note( $applied, false ),
-        'canonical_product_id'   => $canonical_id,
-        'associated_product_ids' => $associated,
-        'fields_applied'         => $fields_applied,
-        'fields_locked'          => $applied['fields_locked'],
-        'fields_filled'          => $applied['fields_filled'],
-    ] );
-} );
+    $n = count( $associated );
+    return [
+        'message'    => "Settled: customers see #{$canonical_id}; {$n} " . ( 1 === $n ? 'listing is' : 'listings are' ) . ' hidden behind it' . ( $merged ? ' (folded in former canonical #' . implode( ', #', $merged ) . ')' : '' ) . '.' . $done['on_sale'] . mmi_canonical_candidates_winners_note( $applied ),
+        'associated' => $associated,
+        'ruling'     => $done['ruling'],
+    ];
+}
 
 /**
  * What a winners apply did beyond its picks, for the row's notice: fields left
@@ -1100,9 +1053,11 @@ add_action( 'init', [ Product_CRUD_Manager::class, 'register_write_sources' ], 2
  * @param int[] $associated   The listings to link.
  * @param int[] $merged       Former canonical listings folded in (their review state is forgotten too).
  * @param bool  $put_on_sale  Off where the link must change nothing a customer can buy.
- * @return array{associated: int[], suppressed: int, on_sale: string}
+ * @param int[] $apart        Listings of the group that are a different product (kept on the ruling).
+ * @param string $what        The ruling's history line.
+ * @return array{associated: int[], suppressed: int, on_sale: string, ruling: array}
  */
-function mmi_canonical_candidates_link_group( int $canonical_id, array $associated, array $merged = [], bool $put_on_sale = true ): array {
+function mmi_canonical_candidates_link_group( int $canonical_id, array $associated, array $merged = [], bool $put_on_sale = true, array $apart = [], string $what = 'Linked as one product' ): array {
     $existing   = array_filter( mmi_canonical_candidates_parse_associated_ids( get_post_meta( $canonical_id, 'associated_product_ids', true ) ), static fn( $id ) => $id > 0 && $id !== $canonical_id && get_post_type( $id ) === 'product' );
     $associated = array_values( array_unique( array_merge( array_map( 'intval', $existing ), array_map( 'intval', $associated ) ) ) );
 
@@ -1111,15 +1066,15 @@ function mmi_canonical_candidates_link_group( int $canonical_id, array $associat
     $suppressed = mmi_canonical_candidates_suppress_now( array_merge( [ $canonical_id ], $associated ) );
     $on_sale    = $put_on_sale ? mmi_canonical_candidates_put_canonical_on_sale( $canonical_id ) : '';
     mmi_canonical_candidates_forget_nothing_on_sale( array_merge( [ $canonical_id ], $merged ) );
-    // A group is worked once every listing it found is in this link.
-    $linked = array_flip( array_merge( [ $canonical_id ], $associated ) );
-    mmi_canonical_candidates_drop_from_review_index( static fn( string $key, array $g ) => $g['product_ids'] && ! array_diff_key( array_flip( $g['product_ids'] ), $linked ) );
+    // The ruling: who settled it and when (DuplicateRulings.php). A group is worked once every listing it found is in it.
+    $ruling = mmi_dupes_record_link( $canonical_id, $what, $apart );
+    mmi_dupes_drop_settled_from_index( $ruling ? $ruling['ids'] : array_merge( [ $canonical_id ], $associated ) );
 
     delete_transient( 'mmi_canonical_candidates_scan_cache' );
     delete_transient( 'mmi_canonical_existing_groups_scan_cache' );
     do_action( 'mmi_duplicate_groups_changed' );
 
-    return [ 'associated' => $associated, 'suppressed' => $suppressed, 'on_sale' => $on_sale ];
+    return [ 'associated' => $associated, 'suppressed' => $suppressed, 'on_sale' => $on_sale, 'ruling' => $ruling ?? [] ];
 }
 
 /**
@@ -1551,7 +1506,8 @@ function mmi_canonical_candidates_mpn_groups( array $feed_index ): array {
     $groups = [];
     foreach ( $by as $key => $ids ) {
         $ids = array_values( array_unique( $ids ) );
-        if ( count( $ids ) < 2 || isset( $dismissed[ 'mpn-' . $key ] ) || mmi_canonical_candidates_one_product( $ids ) ) {
+        $ruled = mmi_dupes_ruling_check( $ids );
+        if ( count( $ids ) < 2 || isset( $dismissed[ 'mpn-' . $key ] ) || $ruled['covered'] || mmi_canonical_candidates_one_product( $ids ) ) {
             continue;
         }
         [ $brand, $mpn ] = explode( '|', $key, 2 );
@@ -1581,7 +1537,7 @@ function mmi_canonical_candidates_mpn_groups( array $feed_index ): array {
             'recommended_product_id' => $recommended_product_id,
             'brand_thumbnail_url'    => mmi_canonical_candidates_brand_thumbnail_url( $brand ),
             'image_url'              => mmi_canonical_candidates_group_image_url( array_merge( [ (int) ( $recommended_product_id ?: $name_id ) ], $ids ) ),
-        ];
+        ] + mmi_dupes_reopens_field( $ruled );
     }
     return $groups;
 }
@@ -1615,7 +1571,8 @@ function mmi_canonical_candidates_title_groups( array $feed_index ): array {
     $groups = [];
     foreach ( $by as $key => $ids ) {
         $ids = array_values( array_unique( $ids ) );
-        if ( count( $ids ) < 2 || isset( $dismissed[ 'title-' . $key ] ) || isset( $dismissed[ $key ] ) || mmi_canonical_candidates_one_product( $ids ) ) {
+        $ruled = mmi_dupes_ruling_check( $ids );
+        if ( count( $ids ) < 2 || isset( $dismissed[ 'title-' . $key ] ) || isset( $dismissed[ $key ] ) || $ruled['covered'] || mmi_canonical_candidates_one_product( $ids ) ) {
             continue;
         }
         $members = [];
@@ -1643,7 +1600,7 @@ function mmi_canonical_candidates_title_groups( array $feed_index ): array {
             'recommended_product_id' => $recommended_product_id,
             'brand_thumbnail_url'    => mmi_canonical_candidates_brand_thumbnail_url( $brand ),
             'image_url'              => mmi_canonical_candidates_group_image_url( array_merge( [ (int) ( $recommended_product_id ?: $ids[0] ) ], $ids ) ),
-        ];
+        ] + mmi_dupes_reopens_field( $ruled );
     }
     return $groups;
 }
@@ -1684,7 +1641,8 @@ function mmi_canonical_candidates_legacy_group( int $canonical_id, $assoc_raw, a
     }
     unset( $member );
 
-    $price = mmi_canonical_candidates_price_summary( $members );
+    $price  = mmi_canonical_candidates_price_summary( $members );
+    $ruling = mmi_dupes_ruling_of_link( $canonical_id );
 
     return [
         'group_key'              => 'legacy-' . $canonical_id,
@@ -1695,6 +1653,7 @@ function mmi_canonical_candidates_legacy_group( int $canonical_id, $assoc_raw, a
         'members'                => $members,
     ] + $price + [
         'already_linked'         => true,
+        'ruling'                 => $ruling ? mmi_dupes_ruling_public( $ruling ) : null, // null: linked before rulings were recorded
         'nothing_on_sale'        => isset( $no_sale[ $canonical_id ] ),
         'sale_candidate_id'      => (int) ( $no_sale[ $canonical_id ] ?? 0 ),
         'recommended_product_id' => $recommended_product_id,
@@ -1753,6 +1712,7 @@ add_action( 'wp_ajax_mmi_scan_existing_canonical_groups', function () {
     }
 
     @set_time_limit( 120 );
+    mmi_dupes_rulings_backfill();
 
     global $wpdb;
 
@@ -1799,6 +1759,9 @@ add_action( 'wp_ajax_mmi_scan_existing_canonical_groups', function () {
     $older_groups = mmi_canonical_candidates_older_groups( $feed_index ?? mmi_canonical_candidates_build_feed_index() );
     mmi_canonical_candidates_save_review_index( $older_groups, 'older' );
     $groups = array_merge( $groups, $older_groups );
+
+    // Different products and left as they are: the Settled tab (DuplicateRulings.php).
+    $groups = array_merge( $groups, mmi_dupes_ruled_groups( $feed_index ?? mmi_canonical_candidates_build_feed_index() ) );
 
     usort( $groups, fn( $a, $b ) => $b['price_spread'] <=> $a['price_spread'] );
 
@@ -1857,9 +1820,13 @@ add_action( 'wp_ajax_mmi_canonical_remove_group_member', function () {
         delete_post_meta( $canonical_id, 'canonical' );
         delete_post_meta( $canonical_id, 'associated_product_ids' );
         mmi_canonical_candidates_forget_nothing_on_sale( [ $canonical_id ] );
+        mmi_dupes_forget_link( $canonical_id );
     } else {
         update_post_meta( $canonical_id, 'associated_product_ids', implode( ',', $remaining ) );
+        mmi_dupes_forget_link( $canonical_id ); // the removed listing can be asked about again
+        mmi_dupes_record_link( $canonical_id, "#{$member_id} taken out of the group" );
     }
+    mmi_dupes_rulings_flush();
 
     do_action( 'mmi_duplicate_groups_changed' );
 
@@ -1921,6 +1888,8 @@ add_action( 'wp_ajax_mmi_canonical_reassign_canonical', function () {
     mmi_canonical_candidates_suppress_now( array_merge( [ $new_canonical_id ], $new_associated ) );
     $on_sale = mmi_canonical_candidates_put_canonical_on_sale( $new_canonical_id );
     mmi_canonical_candidates_forget_nothing_on_sale( [ $old_canonical_id ] );
+    mmi_dupes_record_link( $new_canonical_id, "Customers now see #{$new_canonical_id} instead of #{$old_canonical_id}" );
+    mmi_dupes_rulings_flush();
 
     do_action( 'mmi_duplicate_groups_changed' );
 
@@ -1964,6 +1933,8 @@ add_action( 'wp_ajax_mmi_canonical_unlink_group', function () {
     delete_post_meta( $canonical_id, 'canonical' );
     delete_post_meta( $canonical_id, 'associated_product_ids' );
     mmi_canonical_candidates_forget_nothing_on_sale( [ $canonical_id ] );
+    mmi_dupes_forget_link( $canonical_id ); // reopened: its listings come back to To decide
+    mmi_dupes_rulings_flush();
 
     mmi_canonical_candidates_refresh_legacy_group( 0 ); // drops the scan cache
 

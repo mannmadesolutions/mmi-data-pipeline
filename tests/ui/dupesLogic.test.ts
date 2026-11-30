@@ -1,8 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
-  chipCounts, chipOf, fieldOptions, fold, groupAvailability, memberAvailability, nextSort, olderLinkCount, preselectCanonical, priceCell, priceState,
-  referencePrice, verdict, visibleRows, winnerDefaults, type Group, type Member,
+  earnings, fieldOptions, fold, groupAvailability, isSettled, keepRuleOf, laneOf, memberAvailability, nextSort, olderLinkCount, preselectCanonical, priceCell,
+  reviewable, settledMatches, twoPrices, viewOf, viewParam, visibleRows, winnerDefaults, type Group, type Member, type Ruling,
 } from "../../src/workbench/dupesLogic";
+
+const any = () => true;
+const none = { brand: "", reason: "" as const, q: "" };
 
 const member = (id: number, o: Partial<Member> = {}): Member => ({ supplier: "xchange", sku: `S${id}`, dealer_price: 0, wc_product_id: id, stock_status: "instock", in_feed: true, ...o });
 
@@ -59,20 +62,58 @@ describe("dupesLogic", () => {
     expect(rows).toHaveLength(2);
   });
 
-  it("counts and filters by chip, brand and search", () => {
+  it("splits To decide from Settled, and filters by brand, match reason and search", () => {
+    const ruling: Ruling = { id: "7,8", verdict: "different", ids: [7, 8], kept: 0, hidden: [], apart: [7, 8], at: 1, by: "M", history: [] };
     const rows = fold([
       group("a", "candidate", [member(1), member(2)], { brand: "Moog", name: "Mother-32" }),
       group("b", "legacy", [member(3), member(4)], { brand: "Acme", name: "Pro Tools", already_linked: true, nothing_on_sale: true }),
       group("c", "older", [member(5), member(6, { stock_status: "outofstock", in_feed: false })], { brand: "Acme", name: "Sibelius" }),
+      group("ruled-7-8", "ruled", [member(7), member(8)], { brand: "Acme", name: "Two things", ruling }),
     ]);
-    expect(chipCounts(rows)).toEqual({ new: 2, linked: 1, no_sale: 1, not_sold: 0, older: 1, all: 3 });
-    expect(visibleRows(rows, "new", "", "", null).map((r) => r.group_key)).toEqual(["a", "c"]);
-    expect(visibleRows(rows, "all", "acme", "", null).map((r) => r.group_key)).toEqual(["b", "c"]);
-    expect(visibleRows(rows, "all", "", "s3", null).map((r) => r.group_key)).toEqual(["b"]);
-    expect(visibleRows(rows, "all", "", "5", null).map((r) => r.group_key)).toEqual(["c"]);
+    expect(rows.filter((r) => !isSettled(r)).map((r) => r.group_key)).toEqual(["a", "c"]);
+    expect(rows.filter(isSettled).map((r) => r.group_key)).toEqual(["b", "ruled-7-8"]);
+    expect(visibleRows(rows, any, { ...none, brand: "acme" }, null).map((r) => r.group_key)).toEqual(["b", "c", "ruled-7-8"]);
+    expect(visibleRows(rows, any, { ...none, q: "s3" }, null).map((r) => r.group_key)).toEqual(["b"]);
+    expect(visibleRows(rows, any, { ...none, q: "5" }, null).map((r) => r.group_key)).toEqual(["c"]);
+    expect(visibleRows(rows, any, { ...none, reason: "older" }, null).map((r) => r.group_key)).toEqual(["c"]);
     expect(olderLinkCount(rows)).toBe(1);
-    expect(chipOf("no_sale")).toBe("no_sale");
-    expect(chipOf("nope")).toBe("");
+    // The Settled filters overlap: a link with nothing on sale is also one product, and has no record.
+    const b = rows.find((r) => r.group_key === "b")!;
+    expect(["one", "no_sale", "unrecorded", "different"].map((f) => settledMatches(b, f as never))).toEqual([true, true, true, false]);
+    expect(settledMatches(rows.find((r) => r.source === "ruled")!, "different")).toBe(true);
+  });
+
+  it("maps old chip addresses to the tab that now holds their groups", () => {
+    expect(viewOf("new")).toEqual({ tab: "decide", settled: "all" });
+    expect(viewOf("linked").tab).toBe("settled");
+    expect(viewOf("no_sale")).toEqual({ tab: "settled", settled: "no_sale" });
+    expect(viewOf("collisions").tab).toBe("keys");
+    expect(viewParam(viewOf("no_sale"))).toBe("no_sale");
+    expect(viewParam({ tab: "settled", settled: "one" })).toBe("settled");
+  });
+
+  it("puts each group to decide in the lane of what a customer can buy now", () => {
+    const out = { stock_status: "outofstock" };
+    const gone = { stock_status: "outofstock", in_feed: false };
+    const [twice, older, oneoff, nosale, dead] = fold([
+      group("t", "candidate", [member(1, { list_price: 99 }), member(2, { list_price: 29 })], { price_count: 2, price_spread: 70 }),
+      group("o", "older", [member(3), member(4, gone)]),
+      group("1", "title", [member(5), member(6, out)]),
+      group("n", "title", [member(7, out), member(8, gone)]),
+      group("d", "title", [member(9, gone), member(10, gone)]),
+    ]);
+    expect([twice, older, oneoff, nosale, dead].map((r) => laneOf(r!))).toEqual(["twice", "older", "oneoff", "nosale", "dead"]);
+    expect(twoPrices(twice!)).toBe(true);
+    expect(reviewable(twice!)).toBe(true);
+    expect(reviewable(older!)).toBe(false);
+  });
+
+  it("lets an older-listing row hold its same-title twin, never be held", () => {
+    const rows = fold([group("older-5", "older", [member(5), member(6)]), group("title-x", "title", [member(5), member(6)])]);
+    expect(rows.map((r) => r.group_key)).toEqual(["older-5"]);
+    expect(rows[0]!.coveredKeys).toEqual(["title-x"]);
+    const bigger = fold([group("older-5", "older", [member(5), member(6)]), group("title-y", "title", [member(5), member(6), member(9)])]);
+    expect(bigger).toHaveLength(2);
   });
 
   it("sorts price by spread with unpriced groups last either way, and headings cycle back to none", () => {
@@ -81,8 +122,8 @@ describe("dupesLogic", () => {
       group("p5", "candidate", [member(3), member(4)], { price_count: 2, price_spread: 5 }),
       group("p9", "candidate", [member(5), member(6)], { price_count: 2, price_spread: 9 }),
     ]);
-    expect(visibleRows(rows, "all", "", "", { col: "price", desc: true }).map((r) => r.group_key)).toEqual(["p9", "p5", "p0"]);
-    expect(visibleRows(rows, "all", "", "", { col: "price", desc: false }).map((r) => r.group_key)).toEqual(["p5", "p9", "p0"]);
+    expect(visibleRows(rows, any, none, { col: "price", desc: true }).map((r) => r.group_key)).toEqual(["p9", "p5", "p0"]);
+    expect(visibleRows(rows, any, none, { col: "price", desc: false }).map((r) => r.group_key)).toEqual(["p5", "p9", "p0"]);
     const a = nextSort(null, "price");
     expect(a).toEqual({ col: "price", desc: true });
     const b = nextSort(a, "price");
@@ -91,30 +132,30 @@ describe("dupesLogic", () => {
     expect(nextSort(null, "name")).toEqual({ col: "name", desc: false });
   });
 
-  it("checks prices against the commonest one, never against a leftover price", () => {
-    const ms = [member(1, { list_price: 99 }), member(2, { list_price: 99 }), member(3, { list_price: 55, price_stale: true }), member(4, { list_price: 120 })];
-    expect(referencePrice(ms, 4)).toBe(99);
-    expect(priceState(ms[2]!, 99)).toBe("stale");
-    expect(priceState(ms[3]!, 99)).toBe("off");
-    expect(priceState(member(5), 99)).toBe("none");
-    // A tie goes to the canonical's price.
-    expect(referencePrice([member(1, { list_price: 10 }), member(2, { list_price: 20 })], 2)).toBe(20);
-  });
-
-  it("words the price check and the list's price cell", () => {
+  it("words the list's price cell", () => {
     const g = group("v", "candidate", [member(1, { list_price: 99 }), member(2, { list_price: 120 })], { price_count: 2, price_min: 99, price_max: 120, price_spread: 21 });
-    expect(verdict(g, 99)).toMatchObject({ tone: "off", headline: "Prices differ by $21.00", figure: "$99.00 – $120.00" });
     expect(priceCell(g).text).toBe("$99.00 – $120.00");
-    const same = { ...g, price_spread: 0, price_max: 99, price_match: true };
-    expect(verdict(same, 99)).toMatchObject({ tone: "match", headline: "Same price on all 2 listings" });
-    expect(priceCell(same)).toMatchObject({ text: "$99.00", same: true });
-    expect(verdict({ ...g, price_count: 0 }, 0)).toMatchObject({ tone: "none", figure: "—" });
+    expect(priceCell({ ...g, price_spread: 0, price_max: 99, price_match: true })).toMatchObject({ text: "$99.00", same: true });
+    expect(priceCell({ ...g, price_count: 0 }).text).toBe("—");
   });
 
-  it("preselects the lowest cost, else an existing canonical, else the server's pick", () => {
-    expect(preselectCanonical(group("x", "candidate", [member(1, { is_canonical: true }), member(2, { is_recommended: true, dealer_price: 40 })]))).toBe(2);
-    expect(preselectCanonical(group("x", "candidate", [member(1, { is_canonical: true }), member(2, { is_recommended: true })]))).toBe(1);
-    expect(preselectCanonical(group("x", "candidate", [member(1), member(2, { is_recommended: true })]))).toBe(2);
+  it("preselects by the keep rule: lowest cost, most earned per sale, or lowest price to customers", () => {
+    // AIR Delay Pro, 2026-11-29: XChange $99 at cost $69.30, Plugivery $29 at cost $21.75.
+    const air = group("air", "candidate", [member(214244, { list_price: 99, dealer_price: 69.3 }), member(19533, { list_price: 29, dealer_price: 21.75, is_recommended: true })]);
+    expect(preselectCanonical(air, "cost")).toBe(19533);
+    expect(preselectCanonical(air, "earnings")).toBe(214244);
+    expect(preselectCanonical(air, "price")).toBe(19533);
+    expect(earnings(air.members[0]!)).toBeCloseTo(29.7);
+    expect(earnings(member(1, { list_price: 55, dealer_price: 10, price_stale: true }))).toBeNull();
+    // A listing on sale wins over a cheaper one that isn't; an old listing's group keeps the one on sale.
+    const off = group("off", "title", [member(1, { dealer_price: 10, stock_status: "outofstock", in_feed: false }), member(2, { dealer_price: 50 })]);
+    expect(preselectCanonical(off, "cost")).toBe(2);
+    expect(preselectCanonical(group("older-3", "older", [member(3), member(4, { dealer_price: 1 })], { recommended_product_id: 3 }), "cost")).toBe(3);
+    // No cost anywhere: the server's pick, then an existing canonical.
+    expect(preselectCanonical(group("x", "candidate", [member(1, { is_canonical: true }), member(2, { is_recommended: true })]))).toBe(2);
+    expect(preselectCanonical(group("x", "candidate", [member(1, { is_canonical: true }), member(2)]))).toBe(1);
+    expect(keepRuleOf("earnings")).toBe("earnings");
+    expect(keepRuleOf("nope")).toBe("cost");
   });
 
   it("offers each field's cards, marks repeats, and defaults to the canonical's value", () => {

@@ -3241,18 +3241,31 @@ tr.mmi-wb-mp-gone .notice {
     vertical-align: middle;
 }
 
-/* ── Duplicates (Duplicates.tsx, a pill of Needs a decision; moved from the Import tab 2026-11-25) ──
-   The split view's list is wider here (product names are long). The open group is modeled on the Marketplace
-   Earnings element: a dark price-check card, a legend, one rounded row per listing with a price bar. The listing
-   rows' layout follows the open panel's own width (container query). */
+/* ── Duplicates (Duplicates.tsx, a pill of Needs a decision; redesigned 2026-11-30: To decide by lane / Settled) ──
+   The list is wider here (product names are long) and grouped into lanes. The open group shows its listings side by
+   side (a CSS grid, --mmi-wb-du-cols columns), rows where they differ tinted, and ends in one ruling. */
 .mmi-wb-split.mmi-wb-du-split {
-    grid-template-columns: minmax(260px, 340px) minmax(0, 1fr);
+    grid-template-columns: minmax(250px, 330px) minmax(0, 1fr);
 }
-.mmi-wb-du-switch {
+/* The review table takes the whole width; the list waits behind "Back to the list". */
+.mmi-wb-split.mmi-wb-du-split.is-reviewing {
+    grid-template-columns: minmax(0, 1fr);
+}
+.mmi-wb-split-list[hidden] {
+    display: none;
+}
+.mmi-wb-du-switch,
+.mmi-wb-du-rule {
     display: inline-flex;
     align-items: center;
-    gap: 4px;
+    gap: 6px;
     white-space: nowrap;
+}
+.mmi-wb-du-rule select {
+    max-width: 16rem;
+}
+.mmi-wb-du-filters {
+    margin: 0;
 }
 .mmi-wb-du-col-price {
     width: 30%;
@@ -3263,103 +3276,129 @@ tr.mmi-wb-mp-gone .notice {
     font-size: 11px;
     color: var(--mmi-wb-accent);
 }
-.mmi-wb-split-list tbody tr.is-not-sold > td {
+.mmi-wb-du-gap {
+    font-weight: 600;
+    color: var(--mmi-wb-du-warn-ink);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+/* A lane: its name, count and what it means, then its rows. */
+.mmi-wb-du-table tr.mmi-wb-du-lane > th {
+    padding: 10px 10px 8px;
+    border-top: 1px solid var(--mmi-wb-border);
+    background: #f6f7f7;
+    font-weight: 400;
+    text-align: left;
+}
+.mmi-wb-du-table tbody:first-of-type tr.mmi-wb-du-lane > th {
+    border-top: 0;
+}
+.mmi-wb-du-table tr.mmi-wb-du-lane.is-twice > th {
+    background: var(--mmi-wb-du-warn-bg);
+}
+.mmi-wb-du-lane-toggle {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    width: 100%;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: #1d2327;
+    font: inherit;
+    font-weight: 600;
+    text-align: left;
+    cursor: pointer;
+}
+.mmi-wb-du-lane-toggle .dashicons {
     color: var(--mmi-wb-muted);
 }
+.mmi-wb-du-lane-name {
+    flex: 1 1 auto;
+}
+.mmi-wb-du-lane-count {
+    font-variant-numeric: tabular-nums;
+}
+.mmi-wb-du-lane-desc {
+    display: block;
+    margin: 2px 0 0 24px;
+    font-size: 12px;
+    color: #50575e;
+}
+.mmi-wb-du-lane-actions {
+    display: block;
+    margin: 6px 0 0 24px;
+}
+.mmi-wb-split-list tbody tr.is-two-prices > td:first-child {
+    box-shadow: inset 3px 0 0 var(--mmi-wb-du-warn);
+}
+.mmi-wb-split-list tbody tr.is-two-prices.is-open > td:first-child {
+    box-shadow: inset 3px 0 0 var(--mmi-wb-accent);
+}
+/* The open group. */
 .mmi-wb-du-review {
     --mmi-wb-du-surface: #ffffff;
-    --mmi-wb-du-subtle: #f1f3ee;
-    --mmi-wb-du-border: #dfe3da;
-    --mmi-wb-du-off: #c26a12;
-    --mmi-wb-du-none: #c3c4c7;
-    --mmi-wb-du-dark: #0f172a;
-    --mmi-wb-du-dark-muted: #cbd5e1;
-    --mmi-wb-du-radius: 12px;
+    --mmi-wb-du-subtle: #f6f7f7;
+    --mmi-wb-du-border: #dcdcde;
+    --mmi-wb-du-none: #a7aaad;
+    --mmi-wb-du-radius: 8px;
     container-type: inline-size;
     display: flex;
     flex-direction: column;
     gap: 12px;
+}
+/* The lane and alert colours, for the list and the open group alike. */
+#mmi-wb-duplicates {
+    --mmi-wb-du-warn: #dba617;
+    --mmi-wb-du-warn-bg: #fcf9e8;
+    --mmi-wb-du-warn-ink: #6b4f00;
+    --mmi-wb-du-info: #72aee6;
+    --mmi-wb-du-info-bg: #f0f6fc;
 }
 .mmi-wb-du-review *,
 .mmi-wb-du-review *::before,
 .mmi-wb-du-review *::after {
     box-sizing: border-box;
 }
-/* Price check card. */
-.mmi-wb-du-verdict {
+.mmi-wb-du-nav {
     display: flex;
-    flex-wrap: wrap;
-    justify-content: space-between;
     align-items: center;
-    gap: 8px 24px;
-    padding: 14px 18px;
-    background: var(--mmi-wb-du-dark);
-    color: #ffffff;
-    border-radius: var(--mmi-wb-du-radius);
-}
-.mmi-wb-du-verdict-text,
-.mmi-wb-du-verdict-figure {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-    min-width: 0;
-}
-.mmi-wb-du-verdict-figure {
-    align-items: flex-end;
-    text-align: right;
-}
-.mmi-wb-du-verdict-label {
-    font-size: 11px;
-    font-weight: 600;
-    letter-spacing: 0.04em;
-    text-transform: uppercase;
-    color: var(--mmi-wb-du-dark-muted);
-}
-.mmi-wb-du-verdict-headline {
-    font-size: 17px;
-    font-weight: 600;
-}
-.mmi-wb-du-verdict-headline::before {
-    content: "";
-    display: inline-block;
-    width: 0.6em;
-    height: 0.6em;
-    margin-right: 0.5em;
-    border-radius: 50%;
-    background: var(--mmi-wb-du-none);
-    vertical-align: 0.1em;
-}
-.mmi-wb-du-verdict.is-match .mmi-wb-du-verdict-headline::before { background: #7bc05c; }
-.mmi-wb-du-verdict.is-off .mmi-wb-du-verdict-headline::before { background: #f0a24a; }
-.mmi-wb-du-verdict-amount {
-    font-size: 22px;
-    font-weight: 700;
-    line-height: 1.15;
+    gap: 6px;
+    font-size: 12px;
+    color: var(--mmi-wb-muted);
     white-space: nowrap;
 }
-.mmi-wb-du-verdict-note {
-    font-size: 12px;
-    color: var(--mmi-wb-du-dark-muted);
+.mmi-wb-du-nav .button .dashicons {
+    width: 16px;
+    height: 16px;
+    font-size: 16px;
+    line-height: 1.6;
 }
-/* Nothing on sale (a warning) / Not sold (information). */
+/* What the lane says, a reopened ruling, nothing on sale. */
 .mmi-wb-du-alert {
     display: flex;
     align-items: flex-start;
     gap: 6px;
     padding: 8px 12px;
-    border: 1px solid #f0c48a;
-    border-left: 4px solid var(--mmi-wb-du-off);
-    border-radius: 6px;
-    background: #fcf3e6;
-    color: #5c3305;
+    border-left: 4px solid var(--mmi-wb-du-warn);
+    border-radius: 4px;
+    background: var(--mmi-wb-du-warn-bg);
+    color: #3c2f00;
     line-height: 1.45;
 }
 .mmi-wb-du-alert .dashicons {
     flex: none;
-    color: var(--mmi-wb-du-off);
+    color: var(--mmi-wb-du-warn-ink);
+}
+.mmi-wb-du-alert.is-info {
+    border-left-color: var(--mmi-wb-du-info);
+    background: var(--mmi-wb-du-info-bg);
+    color: #1d2327;
+}
+.mmi-wb-du-alert.is-info .dashicons {
+    color: #2271b1;
 }
 .mmi-wb-du-alert.is-not-sold {
-    border-color: var(--mmi-wb-du-border);
     border-left-color: var(--mmi-wb-du-none);
     background: var(--mmi-wb-du-subtle);
     color: #3c434a;
@@ -3368,7 +3407,8 @@ tr.mmi-wb-mp-gone .notice {
     color: var(--mmi-wb-muted);
 }
 .mmi-wb-du-hint,
-.mmi-wb-du-said {
+.mmi-wb-du-said,
+.mmi-wb-du-compare {
     margin: 0;
     color: var(--mmi-wb-muted);
 }
@@ -3376,103 +3416,126 @@ tr.mmi-wb-mp-gone .notice {
     color: var(--mmi-wb-danger);
     font-weight: 600;
 }
-/* Legend. */
-.mmi-wb-du-legend {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 4px 16px;
-    font-size: 12px;
-    color: var(--mmi-wb-muted);
-}
-.mmi-wb-du-key {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-}
-.mmi-wb-du-key::before {
-    content: "";
-    width: 12px;
-    height: 12px;
-    border-radius: 3px;
-    background: var(--mmi-wb-accent);
-}
-.mmi-wb-du-key.is-off::before { background: var(--mmi-wb-du-off); }
-.mmi-wb-du-key.is-none::before { background: var(--mmi-wb-du-subtle); box-shadow: inset 0 0 0 1px var(--mmi-wb-du-border); }
-.mmi-wb-du-key.is-stale::before { background: transparent; box-shadow: inset 0 0 0 1px var(--mmi-wb-du-none); }
-.mmi-wb-du-legend-note {
-    margin-left: auto;
-    font-style: italic;
-}
 .mmi-wb-du-compare {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 4px 12px;
-    margin: 0;
+    gap: 4px 10px;
 }
 .mmi-wb-du-compare .button .dashicons {
     width: 16px;
     height: 16px;
     font-size: 16px;
-    vertical-align: -3px;
+    vertical-align: text-bottom;
 }
-/* Listing rows: one grid shared by every row (subgrid), so bars, prices and controls line up. Edge tracks are auto:
-   a row's padding is added to them. */
-.mmi-wb-du-listings,
-.mmi-wb-du-collision-list {
-    list-style: none;
-    margin: 0;
-    padding: 0;
-}
-.mmi-wb-du-listings {
-    display: grid;
-    grid-template-columns: auto minmax(0, 1fr) auto;
-    gap: 8px 14px;
-}
-.mmi-wb-du-listing {
-    grid-column: 1 / -1;
-    display: grid;
-    grid-template-columns: subgrid;
-    grid-template-areas:
-        "thumb name figure"
-        "thumb bar  bar"
-        "ctrl  ctrl ctrl";
-    row-gap: 8px;
-    align-items: center;
-    margin: 0;
-    padding: 12px 14px;
-    background: var(--mmi-wb-du-surface);
+/* The listings side by side: a label column, then a column per listing. */
+.mmi-wb-du-grid-wrap {
+    overflow-x: auto;
     border: 1px solid var(--mmi-wb-du-border);
     border-radius: var(--mmi-wb-du-radius);
 }
-@container (min-width: 58rem) {
-    .mmi-wb-du-listings {
-        grid-template-columns: auto minmax(0, 2.4fr) minmax(90px, 1fr) auto auto;
-    }
-    .mmi-wb-du-listing {
-        grid-template-areas: "thumb name bar figure ctrl";
-    }
+.mmi-wb-du-grid {
+    display: grid;
+    grid-template-columns: minmax(5rem, 7rem) repeat(var(--mmi-wb-du-cols, 2), minmax(9rem, 1fr));
+    min-width: min-content;
 }
-.mmi-wb-du-listing.is-canonical,
-.mmi-wb-du-collision.is-canonical {
-    border-color: var(--mmi-wb-accent);
-    box-shadow: inset 0 0 0 1px var(--mmi-wb-accent);
+.mmi-wb-du-grid-row {
+    display: contents;
 }
-.mmi-wb-du-listing.is-unresolved {
+.mmi-wb-du-grid-label,
+.mmi-wb-du-cell {
+    min-width: 0;
+    padding: 8px 12px;
+    border-top: 1px solid var(--mmi-wb-du-border);
+}
+.mmi-wb-du-grid-row.is-head > .mmi-wb-du-grid-label,
+.mmi-wb-du-grid-row.is-head > .mmi-wb-du-cell {
+    border-top: 0;
+}
+.mmi-wb-du-grid-label {
     background: var(--mmi-wb-du-subtle);
-    border-style: dashed;
+    color: #50575e;
+}
+.mmi-wb-du-cell {
+    border-left: 1px solid var(--mmi-wb-du-border);
+    font-variant-numeric: tabular-nums;
+}
+.mmi-wb-du-cell.is-span {
+    grid-column: 2 / -1;
+    color: #50575e;
+}
+.mmi-wb-du-grid-row.is-differs > .mmi-wb-du-grid-label {
+    font-weight: 600;
+    color: #1d2327;
+}
+.mmi-wb-du-grid-row.is-differs > .mmi-wb-du-grid-label,
+.mmi-wb-du-grid-row.is-differs > .mmi-wb-du-cell {
+    background: var(--mmi-wb-du-warn-bg);
+}
+/* A listing's column by its role: kept green, a different product blue, an unimported one faded. */
+.mmi-wb-du-grid-row.is-head > .mmi-wb-du-cell.is-keep,
+.mmi-wb-du-grid-row.is-role > .mmi-wb-du-cell.is-keep {
+    background: var(--mmi-wb-accent-bg);
+    box-shadow: inset 0 3px 0 var(--mmi-wb-accent);
+}
+.mmi-wb-du-grid-row.is-role > .mmi-wb-du-cell.is-keep {
+    box-shadow: none;
+}
+.mmi-wb-du-grid-row.is-head > .mmi-wb-du-cell.is-apart,
+.mmi-wb-du-grid-row.is-role > .mmi-wb-du-cell.is-apart {
+    background: var(--mmi-wb-du-info-bg);
+}
+.mmi-wb-du-cell.is-none {
+    color: var(--mmi-wb-muted);
+}
+.mmi-wb-du-amount {
+    display: block;
+    font-size: 15px;
+    font-weight: 600;
+    color: #1d2327;
+}
+.mmi-wb-du-sub {
+    font-size: 12px;
+    color: var(--mmi-wb-muted);
+}
+.mmi-wb-du-mark {
+    display: inline-block;
+    margin-left: 6px;
+    padding: 0 6px;
+    border-radius: 999px;
+    background: var(--mmi-wb-accent-soft);
+    color: var(--mmi-wb-accent-ink);
+    font-size: 11px;
+    font-weight: 600;
+}
+/* A listing's head: picture, title, number, supplier, stock. */
+.mmi-wb-du-head {
+    display: flex;
+    gap: 10px;
+    align-items: flex-start;
+    min-width: 0;
+}
+.mmi-wb-du-head-text {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 3px;
+    min-width: 0;
+}
+.mmi-wb-du-head.is-avail-gone .mmi-wb-du-thumb,
+.mmi-wb-du-head.is-avail-gone .mmi-wb-du-title {
+    opacity: 0.6;
 }
 .mmi-wb-du-thumb {
-    grid-area: thumb;
+    flex: none;
     display: flex;
     align-items: center;
     justify-content: center;
-    width: 44px;
-    height: 44px;
+    width: 40px;
+    height: 40px;
     overflow: hidden;
     border: 1px solid var(--mmi-wb-du-border);
-    border-radius: 8px;
+    border-radius: 6px;
     background: #ffffff;
     color: var(--mmi-wb-du-none);
 }
@@ -3482,40 +3545,28 @@ tr.mmi-wb-mp-gone .notice {
     height: 100%;
     object-fit: contain;
 }
-.mmi-wb-du-name {
-    grid-area: name;
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-    min-width: 0;
-}
 .mmi-wb-du-name-head {
     display: flex;
+    flex-wrap: wrap;
     align-items: baseline;
-    gap: 6px;
+    gap: 2px 6px;
     min-width: 0;
 }
-.mmi-wb-du-name-head .mmi-badge {
-    flex: none;
-    align-self: center;
+.mmi-wb-du-n {
+    padding: 0 5px;
+    font-size: 11px;
 }
 .mmi-wb-du-title {
     min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
     font-weight: 600;
     color: #1d2327;
     text-decoration: none;
+    overflow-wrap: anywhere;
 }
 a.mmi-wb-du-title:hover,
 a.mmi-wb-du-title:focus-visible {
     color: var(--mmi-wb-accent);
     text-decoration: underline;
-}
-.mmi-wb-du-listing.is-unresolved .mmi-wb-du-title {
-    color: var(--mmi-wb-muted);
-    font-style: italic;
 }
 .mmi-wb-du-id {
     flex: none;
@@ -3523,28 +3574,16 @@ a.mmi-wb-du-title:focus-visible {
     color: var(--mmi-wb-muted);
 }
 .mmi-wb-du-meta {
-    display: flex;
-    align-items: center;
-    min-width: 0;
-    overflow: hidden;
-    white-space: nowrap;
     font-size: 12px;
     color: var(--mmi-wb-muted);
-}
-/* Supplier, maker and visibility shorten; the SKU and its catalog icon stay whole. */
-.mmi-wb-du-meta-text {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    overflow-wrap: anywhere;
 }
 .mmi-wb-du-sku {
-    flex: none;
-    display: inline-flex;
-    align-items: center;
-    gap: 3px;
+    white-space: nowrap;
 }
 .mmi-wb-du-catalog {
     display: inline-flex;
+    vertical-align: middle;
     color: var(--mmi-wb-muted);
     text-decoration: none;
 }
@@ -3557,90 +3596,103 @@ a.mmi-wb-du-title:focus-visible {
     height: 15px;
     font-size: 15px;
 }
-/* A listing no supplier sells any more: faded, so the live ones stand out. */
-.mmi-wb-du-listing.is-avail-gone .mmi-wb-du-thumb,
-.mmi-wb-du-listing.is-avail-gone .mmi-wb-du-title,
-.mmi-wb-du-listing.is-avail-gone .mmi-wb-du-bar,
-.mmi-wb-du-listing.is-avail-gone .mmi-wb-du-figure {
-    opacity: 0.55;
-}
-/* Price bar, sized against the group's highest price (--mmi-wb-du-bar-w). */
-.mmi-wb-du-bar {
-    grid-area: bar;
-    display: flex;
-    height: 11px;
-    overflow: hidden;
-    border-radius: 999px;
-    background: var(--mmi-wb-du-subtle);
-}
-.mmi-wb-du-bar-fill {
-    width: var(--mmi-wb-du-bar-w, 0%);
-    border-radius: 999px;
-    background: var(--mmi-wb-accent);
-}
-.mmi-wb-du-listing.is-price-off .mmi-wb-du-bar-fill {
-    background: var(--mmi-wb-du-off);
-}
-.mmi-wb-du-figure {
-    grid-area: figure;
-    display: flex;
-    flex-direction: column;
-    align-items: flex-end;
-    text-align: right;
-}
-.mmi-wb-du-amount {
-    font-size: 15px;
-    font-weight: 700;
-    white-space: nowrap;
-}
-.mmi-wb-du-listing.is-price-off .mmi-wb-du-amount { color: var(--mmi-wb-du-off); }
-.mmi-wb-du-listing.is-price-none .mmi-wb-du-amount { color: var(--mmi-wb-du-none); }
-/* A leftover price: shown, struck through, never compared. */
-.mmi-wb-du-listing.is-price-stale .mmi-wb-du-amount { color: var(--mmi-wb-du-none); text-decoration: line-through; }
-.mmi-wb-du-sub {
-    font-size: 11px;
-    color: var(--mmi-wb-muted);
-    white-space: nowrap;
-}
-.mmi-wb-du-cost.is-lowest {
-    color: var(--mmi-wb-accent);
-    font-weight: 600;
-}
-.mmi-wb-du-controls {
-    grid-area: ctrl;
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: flex-end;
-    align-items: center;
-    gap: 6px;
-}
-/* Canonical / Include: chips, each wrapping its real input. .is-on is set by the component (WebKit doesn't restyle
-   :has(:checked) when a radio changes). */
-.mmi-wb-du-choice {
+/* Roles: a pair takes a radio; three or more listings take an answer each. */
+.mmi-wb-du-keep {
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    padding: 5px 12px;
-    border: 1px solid var(--mmi-wb-du-border);
-    border-radius: 999px;
-    background: var(--mmi-wb-du-surface);
-    font-size: 12px;
-    font-weight: 500;
-    cursor: pointer;
-    user-select: none;
+    font-weight: 600;
 }
-.mmi-wb-du-choice input {
+.mmi-wb-du-keep input {
     margin: 0;
     accent-color: var(--mmi-wb-accent);
 }
-.mmi-wb-du-choice.is-on {
-    border-color: var(--mmi-wb-accent);
-    background: var(--mmi-wb-accent-bg);
-    color: #2b5c1d;
+.mmi-wb-du-pickmark {
+    display: block;
+    margin-top: 4px;
+    font-size: 12px;
+    color: var(--mmi-wb-accent-ink);
 }
-.mmi-wb-du-choice:has(input:disabled) {
-    opacity: 0.5;
-    cursor: not-allowed;
+/* Three or more listings: a card each, bordered by its answer. */
+.mmi-wb-du-cards {
+    display: grid;
+    gap: 8px;
+    margin: 0;
+}
+.mmi-wb-du-card {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin: 0;
+    padding: 10px 12px;
+    border: 1px solid var(--mmi-wb-du-border);
+    border-radius: var(--mmi-wb-du-radius);
+    background: #ffffff;
+}
+.mmi-wb-du-card.is-keep {
+    border-color: var(--mmi-wb-accent);
+    box-shadow: inset 0 0 0 1px var(--mmi-wb-accent);
+    background: var(--mmi-wb-accent-bg);
+}
+.mmi-wb-du-card.is-apart {
+    border-color: #2271b1;
+    background: var(--mmi-wb-du-info-bg);
+}
+.mmi-wb-du-card-top {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 12px;
+}
+.mmi-wb-du-card-figure {
+    flex: none;
+    text-align: right;
+}
+.mmi-wb-du-card-facts {
+    font-size: 12px;
+    color: #50575e;
+}
+.mmi-wb-du-roles {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    overflow: hidden;
+    border: 1px solid #8c8f94;
+    border-radius: 4px;
+}
+.mmi-wb-du-role {
+    min-height: 32px;
+    padding: 4px 8px;
+    border: 0;
+    background: #ffffff;
+    color: #1d2327;
+    font: inherit;
+    text-align: center;
+    cursor: pointer;
+}
+.mmi-wb-du-role + .mmi-wb-du-role {
+    border-left: 1px solid var(--mmi-wb-du-border);
+}
+.mmi-wb-du-role:hover {
+    background: #f6f7f7;
+}
+.mmi-wb-du-role.is-on {
+    font-weight: 600;
+    color: #ffffff;
+    background: #37474f;
+}
+.mmi-wb-du-role.is-on[data-role="keep"] {
+    background: var(--mmi-wb-accent);
+}
+.mmi-wb-du-role.is-on[data-role="apart"] {
+    background: #2271b1;
+}
+/* Field by field, folded away until asked for. */
+.mmi-wb-du-more > summary {
+    cursor: pointer;
+    color: #2271b1;
+}
+.mmi-wb-du-more[open] > summary {
+    margin-bottom: 8px;
 }
 /* Product data: per field, a card per listing's value, side by side. */
 .mmi-wb-du-fields {
@@ -3651,11 +3703,6 @@ a.mmi-wb-du-title:focus-visible {
     background: var(--mmi-wb-du-surface);
     border: 1px solid var(--mmi-wb-du-border);
     border-radius: var(--mmi-wb-du-radius);
-}
-.mmi-wb-du-fields-head {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
 }
 .mmi-wb-du-field {
     display: grid;
@@ -3759,23 +3806,201 @@ a.mmi-wb-du-title:focus-visible {
     border-radius: 6px;
     background: #ffffff;
 }
-.mmi-wb-du-actions {
+/* The ruling: what happens, in words, then the buttons. */
+.mmi-wb-du-ruling {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 12px 14px;
+    border-top: 1px solid #c3c4c7;
+    background: var(--mmi-wb-du-subtle);
+    border-radius: 0 0 4px 4px;
+}
+.mmi-wb-du-ruling p {
+    margin: 0;
+}
+.mmi-wb-du-ruling .mmi-wb-keys {
+    margin: 0;
+}
+.mmi-wb-du-actions,
+.mmi-wb-du-controls {
     display: flex;
     flex-wrap: wrap;
-    justify-content: flex-end;
     gap: 8px;
+}
+.mmi-wb-du-actions {
+    justify-content: flex-end;
 }
 .mmi-wb-du-actions .dashicons,
 .mmi-wb-du-controls .dashicons {
     vertical-align: middle;
 }
-/* A decision that changes stock or unlinks waits for a second click on the same button. */
-.mmi-wb-du-review .button.is-armed {
+/* A decision that changes stock or reopens waits for a second click on the same button. */
+.mmi-wb-du-review .button.is-armed,
+.mmi-wb-du-table .button.is-armed {
     background: var(--mmi-wb-danger);
     border-color: var(--mmi-wb-danger);
     color: #fff;
 }
-/* Collisions: one card per product sharing the key. */
+/* Settled: the seal, each listing's role, what keeps and reopens the ruling, its history. */
+.mmi-wb-du-seal {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 12px 14px;
+    border: 1px solid #68de7c;
+    border-radius: var(--mmi-wb-du-radius);
+    background: #edfaef;
+    color: #0a4b1a;
+}
+.mmi-wb-du-seal > div {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+.mmi-wb-du-seal strong {
+    font-size: 15px;
+}
+.mmi-wb-du-seal .dashicons {
+    flex: none;
+    width: 28px;
+    height: 28px;
+    font-size: 28px;
+}
+.mmi-wb-du-seal.is-different {
+    border-color: var(--mmi-wb-du-info);
+    background: var(--mmi-wb-du-info-bg);
+    color: #0a3a66;
+}
+.mmi-wb-du-seal.is-leave {
+    border-color: var(--mmi-wb-du-border);
+    background: var(--mmi-wb-du-subtle);
+    color: #1d2327;
+}
+.mmi-wb-du-settled-list {
+    display: grid;
+    gap: 0;
+    margin: 0;
+    border: 1px solid var(--mmi-wb-du-border);
+    border-radius: var(--mmi-wb-du-radius);
+    overflow: hidden;
+}
+.mmi-wb-du-settled-item {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: 6px 12px;
+    margin: 0;
+    padding: 10px 14px;
+    background: var(--mmi-wb-du-subtle);
+}
+.mmi-wb-du-settled-item + .mmi-wb-du-settled-item {
+    border-top: 1px solid var(--mmi-wb-du-border);
+}
+.mmi-wb-du-settled-item.is-keep {
+    background: #ffffff;
+}
+.mmi-wb-du-settled-body {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    flex: 1 1 18rem;
+    min-width: 0;
+}
+.mmi-wb-du-role-badge {
+    flex: 0 0 100%;
+    align-self: flex-start;
+    font-size: 12px;
+    font-weight: 600;
+    color: #50575e;
+}
+.mmi-wb-du-role-badge.is-keep {
+    color: var(--mmi-wb-accent-ink);
+}
+.mmi-wb-du-role-badge.is-apart {
+    color: #135e96;
+}
+.mmi-wb-du-facts {
+    font-size: 12px;
+    color: var(--mmi-wb-muted);
+}
+.mmi-wb-du-facts strong {
+    font-size: 13px;
+    color: #1d2327;
+}
+.mmi-wb-du-explain {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+    gap: 10px;
+}
+.mmi-wb-du-explain > div {
+    padding: 10px 12px;
+    border: 1px solid var(--mmi-wb-du-border);
+    border-radius: var(--mmi-wb-du-radius);
+}
+.mmi-wb-du-explain p {
+    margin: 4px 0 0;
+    color: #50575e;
+}
+.mmi-wb-du-history ol {
+    margin: 6px 0 0;
+    padding-left: 12px;
+    border-left: 2px solid var(--mmi-wb-du-border);
+    list-style: none;
+    color: #50575e;
+}
+.mmi-wb-du-history li {
+    margin: 0 0 4px;
+}
+/* On sale twice as a table: at two prices / same price, what each default would do, the ticked pairs. */
+.mmi-wb-du-segment {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+.mmi-wb-du-segment .button.is-active,
+.mmi-wb-du-pickbtns .button.is-active,
+.mmi-wb-du-lane-actions .button.is-active {
+    background: var(--mmi-wb-accent);
+    border-color: var(--mmi-wb-accent);
+    color: #ffffff;
+}
+.mmi-wb-du-rules {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+    gap: 8px;
+}
+.mmi-wb-du-rules-head,
+.mmi-wb-du-rules > .description {
+    grid-column: 1 / -1;
+    margin: 0;
+}
+.mmi-wb-du-rule-card {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 10px 12px;
+    border: 1px solid var(--mmi-wb-du-border);
+    border-radius: var(--mmi-wb-du-radius);
+    font-variant-numeric: tabular-nums;
+}
+.mmi-wb-du-rule-card .mmi-badge {
+    align-self: flex-start;
+}
+.mmi-wb-du-rule-card.is-default {
+    border-color: var(--mmi-wb-accent);
+    box-shadow: inset 0 0 0 1px var(--mmi-wb-accent);
+}
+.mmi-wb-du-review-scroll {
+    max-height: 60vh;
+    overflow: auto;
+}
+.mmi-wb-du-pickbtns {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+}
+/* Shared keys: one card per product sharing the key. */
 .mmi-wb-du-collision-list {
     display: grid;
     gap: 8px;
@@ -3790,6 +4015,10 @@ a.mmi-wb-du-title:focus-visible {
     border: 1px solid var(--mmi-wb-du-border);
     border-radius: var(--mmi-wb-du-radius);
     background: var(--mmi-wb-du-surface);
+}
+.mmi-wb-du-collision.is-canonical {
+    border-color: var(--mmi-wb-accent);
+    background: var(--mmi-wb-accent-bg);
 }
 
 /* ── Category & brand mapping (TaxonomyMapping.tsx, TermField.tsx; moved from the Import tab 2026-11-25) ── */

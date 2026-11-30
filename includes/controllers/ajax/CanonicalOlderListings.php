@@ -254,7 +254,7 @@ function mmi_canonical_candidates_older_pairs( array $feed_index ): array {
                     }
                 }
             }
-            if ( isset( $dismissed[ "older-{$pick}-{$id}" ] ) || mmi_canonical_candidates_one_product( [ $pick, $id ] ) ) {
+            if ( isset( $dismissed[ "older-{$pick}-{$id}" ] ) || mmi_dupes_ruling_check( [ $pick, $id ] )['covered'] || mmi_canonical_candidates_one_product( [ $pick, $id ] ) ) {
                 continue;
             }
             $l = $live[ $key ][ $pick ];
@@ -367,7 +367,7 @@ function mmi_canonical_candidates_link_older( int $live_id, array $old_ids ): ar
     }
 
     $prior = array_map( static fn( $id ) => [ 'id' => $id, 'canonical' => (string) get_post_meta( $id, 'canonical', true ) ], $link );
-    $done  = mmi_canonical_candidates_link_group( $live_id, $link, [], false );
+    $done  = mmi_canonical_candidates_link_group( $live_id, $link, [], false, [], 'Old listing linked to the listing on sale' );
 
     $left = array_values( array_diff( array_map( 'intval', (array) $group['product_ids'] ), $link ) );
     $now  = mmi_canonical_candidates_review_index(); // the link just rewrote it

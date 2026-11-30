@@ -1,10 +1,10 @@
 /**
- * Duplicates' endpoints: admin-ajax actions in CanonicalCandidatesController.php and CanonicalOlderListings.php,
+ * Duplicates' endpoints: admin-ajax actions in CanonicalCandidatesController.php, CanonicalOlderListings.php and DuplicateRulings.php,
  * checked against their own nonce (mmi_pipeline_canonical_candidates), which the page prints in
  * mmiWorkbench.duplicates and MMINonces keeps fresh.
  */
 import { post, type FormValue } from "./api";
-import type { Collision, Group } from "./dupesLogic";
+import type { Collision, Group, KeepRule, Ruling } from "./dupesLogic";
 import { page } from "./globals";
 
 export const DUPES_NONCE_ACTION = "mmi_pipeline_canonical_candidates";
@@ -16,6 +16,24 @@ function call<T>(action: string, data: Record<string, FormValue> = {}): Promise<
 /** A linked group's action: what happened, and the group as it is now (null: it's gone). */
 export interface GroupChange { message: string; group: Group | null; old_group_key?: string }
 
+/**
+ * One group's ruling. one: kept is the listing customers see, hidden the duplicates behind it (any other listing
+ * is a different product); different / leave: every listing stays as it is. keys: the group keys the row holds.
+ * bulk: ticked in a list, not decided in the open group (refused if the kept listing went out of stock).
+ */
+export interface SettleItem {
+  verdict: Ruling["verdict"];
+  ids: number[];
+  kept?: number;
+  hidden?: number[];
+  keys: string[];
+  winners?: Record<string, number>;
+  merge?: boolean;
+  bulk?: boolean;
+}
+export interface Settled { verdict: Ruling["verdict"]; ids: number[]; kept: number; message: string; ruling: Ruling | null }
+export interface SettleResult { settled: Settled[]; skipped: { ids: number[]; why: string }[] }
+
 export const dupesApi = {
   /** Brand + name matches across the supplier feeds (cached 10 minutes; fresh rescans). */
   candidates: (fresh: boolean) => call<{ groups: Group[] }>("mmi_scan_duplicate_candidates", { force_refresh: fresh ? 1 : 0 }),
@@ -23,13 +41,12 @@ export const dupesApi = {
   existing: (fresh: boolean) => call<{ groups: Group[] }>("mmi_scan_existing_canonical_groups", { force_refresh: fresh ? 1 : 0 }),
   collisions: (fresh: boolean) => call<{ groups: Collision[] }>("mmi_scan_pk_collisions", { force_refresh: fresh ? 1 : 0 }),
 
-  /** Link: the canonical listing, the others, each field's winner; a same-MPN or same-title group folds a second canonical in. */
-  link: (canonicalId: number, associated: number[], winners: Record<string, number>, mergeCanonicals: boolean) =>
-    call<{ message: string; fields_applied?: string[] }>("mmi_approve_duplicate_group", {
-      canonical_product_id: canonicalId, associated_product_ids: associated, field_winners: JSON.stringify(winners), merge_canonicals: mergeCanonicals ? 1 : 0,
-    }),
-  /** Not a duplicate: every group the row holds. */
-  dismiss: (groupKeys: string[]) => call<{ message: string }>("mmi_dismiss_duplicate_group", { group_keys: groupKeys }),
+  /** Settle up to SETTLE_BATCH groups: link them as one product, or rule them different products or left as they are. */
+  settle: (items: SettleItem[]) => call<SettleResult>("mmi_dupes_settle", { items: JSON.stringify(items) }),
+  /** Reopen a different-products or left-as-is ruling (a link reopens with unlink). */
+  reopen: (rulingId: string) => call<{ message: string }>("mmi_dupes_reopen", { ruling: rulingId }),
+  /** Which listing customers see when nobody has picked one. */
+  keepRule: (rule: KeepRule) => call<{ rule: KeepRule }>("mmi_dupes_keep_rule", { rule }),
 
   applyWinners: (canonicalId: number, winners: Record<string, number>) =>
     call<GroupChange>("mmi_canonical_apply_field_winners", { canonical_product_id: canonicalId, field_winners: JSON.stringify(winners) }),
@@ -48,3 +65,5 @@ export const dupesApi = {
 
 /** Older listings go 25 groups to a request, so a whole catalog can't outrun one. */
 export const OLDER_BATCH = 25;
+/** Rulings go 25 to a request (MMI_DUPES_SETTLE_BATCH). */
+export const SETTLE_BATCH = 25;

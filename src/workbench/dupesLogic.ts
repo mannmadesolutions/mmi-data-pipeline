@@ -1,12 +1,31 @@
 /**
  * Duplicates (a pill of Needs a decision): the pure part. Groups of listings that look like one product, from the
- * scans in CanonicalCandidatesController.php, folded into one row per product, filtered, sorted and judged by price.
- * Duplicates.tsx draws them; dupesApi.ts asks the server.
+ * scans in CanonicalCandidatesController.php, folded into one row per product, sorted into To decide (by lane: what a
+ * customer can buy now) and Settled (a ruling, DuplicateRulings.php), filtered, and priced. Duplicates.tsx draws
+ * them; dupesApi.ts asks the server.
  */
 
 /* ── Shapes the scans return ─────────────────────────────────────────────── */
 
-export type Source = "candidate" | "mpn" | "legacy" | "title" | "older";
+/** ruled: listings a person ruled different products, or left as they are (the Settled tab only). */
+export type Source = "candidate" | "mpn" | "legacy" | "title" | "older" | "ruled";
+
+export interface RulingEvent { at: number; by: string; what: string }
+
+/** What a person decided about a set of listings (DuplicateRulings.php). */
+export interface Ruling {
+  id: string;
+  verdict: "one" | "different" | "leave";
+  ids: number[];
+  /** One product: the listing customers see, the duplicates hidden behind it, any listing that is another product. */
+  kept: number;
+  hidden: number[];
+  apart: number[];
+  /** Unix seconds; "" when the person is unknown. */
+  at: number;
+  by: string;
+  history: RulingEvent[];
+}
 
 /** A listing's stored values for the fields a canonical listing can take from another (asset_snapshot()). */
 export interface Assets {
@@ -72,6 +91,10 @@ export interface Group {
   /** Same MPN: the part number. */
   match?: string;
   multiple_canonicals?: boolean;
+  /** Settled: its ruling (null on a link made before rulings were recorded). */
+  ruling?: Ruling | null;
+  /** To decide: a ruling names some of its listings, and it holds one the ruling doesn't. */
+  reopens?: Ruling;
 }
 
 /** A queue row: a group plus what folding gave it (see fold()). */
@@ -110,24 +133,28 @@ export interface Collision {
   recommended_id: number;
 }
 
-/* ── Chips ───────────────────────────────────────────────────────────────── */
+/* ── Views ───────────────────────────────────────────────────────────────── */
 
-export type Chip = "new" | "linked" | "no_sale" | "not_sold" | "older" | "all" | "collisions";
+/** To decide (no ruling yet), Settled (a ruling holds), Shared tracking keys (two products, one supplier key). */
+export type Tab = "decide" | "settled" | "keys";
+export type SettledFilter = "all" | "one" | "different" | "leave" | "no_sale" | "unrecorded";
+export interface View { tab: Tab; settled: SettledFilter }
 
-export const CHIPS: { value: Chip; label: string; hint: string }[] = [
-  { value: "all", label: "All", hint: "Every group, new and linked" },
-  { value: "new", label: "New", hint: "Groups to decide: link them as one product, or mark them not a duplicate" },
-  { value: "linked", label: "Linked", hint: "Groups already linked: change which listing customers see, remove a listing or unlink" },
-  { value: "no_sale", label: "Nothing on sale", hint: "Linked groups whose canonical listing is out of stock while its duplicates are held out of stock" },
-  { value: "not_sold", label: "Not sold", hint: "No listing can be sold: each is out of stock and gone from its supplier's feed or held out by a stock rule. The canonical pick changes nothing customers can buy" },
-  { value: "older", label: "Older listings", hint: "An old listing no supplier carries any more, beside a listing of the same product on sale" },
-  { value: "collisions", label: "Collisions", hint: "Two products holding the same supplier tracking key: only one of them gets the feed's price and stock" },
-];
-
-/** A wb_dupes value (or an old dupes_status) → its chip; "" when it names none. */
-export function chipOf(raw: string): Chip | "" {
-  return (CHIPS.find((c) => c.value === raw)?.value) ?? "";
+/** A wb_dupes value → the view. The old chips (new, linked, no_sale, not_sold, older, all, collisions) land where their groups are now. */
+export function viewOf(raw: string): View {
+  switch (raw) {
+    case "settled": case "linked": return { tab: "settled", settled: "all" };
+    case "no_sale": return { tab: "settled", settled: "no_sale" };
+    case "keys": case "collisions": return { tab: "keys", settled: "all" };
+    default: return { tab: "decide", settled: "all" };
+  }
 }
+
+/** The view as wb_dupes keeps it. */
+export const viewParam = (v: View): string => (v.tab === "settled" && v.settled === "no_sale" ? "no_sale" : v.tab);
+
+/** A ruling holds on it: a link (with or without a record), or listings ruled different products or left as they are. */
+export const isSettled = (r: Row): boolean => r.already_linked || r.source === "ruled";
 
 /* ── Availability ────────────────────────────────────────────────────────── */
 
@@ -172,23 +199,59 @@ export const GROUP_AVAILABILITY: Record<GroupAvailability, { rank: number; badge
   notsold: { rank: 3, badge: "", label: "Not sold", title: "No listing can be sold: each is gone from its supplier’s feed or held out by a stock rule, so which one is canonical changes nothing customers can buy" },
 };
 
-export const inStockCount = (g: Pick<Group, "members">): number =>
-  g.members.filter((m) => { const a = memberAvailability(m); return a === "instock" || a === "backorder"; }).length;
+export const onSale = (m: Member): boolean => { const a = memberAvailability(m); return a === "instock" || a === "backorder"; };
+export const inStockCount = (g: Pick<Group, "members">): number => g.members.filter(onSale).length;
+
+/* ── Lanes: To decide, by what a customer can buy now ────────────────────── */
+
+export type Lane = "twice" | "older" | "oneoff" | "nosale" | "dead";
+
+export const LANES: { key: Lane; label: string; desc: string }[] = [
+  { key: "twice", label: "On sale twice", desc: "Customers can buy either listing right now. Two prices first, the biggest gap at the top." },
+  { key: "older", label: "Old listing of a product on sale", desc: "The old listing is out of stock and in no supplier feed. Settling changes nothing customers can buy." },
+  { key: "oneoff", label: "One on sale, the other off sale", desc: "Customers see one listing. The other could come back on sale at the next import." },
+  { key: "nosale", label: "Nothing on sale", desc: "A supplier still sells one of these, but no listing is in stock." },
+  { key: "dead", label: "Nothing can be sold", desc: "Every listing is gone from its supplier's feed or held out by a stock rule. Nothing to gain by choosing." },
+];
+
+export function laneOf(r: Row): Lane {
+  const on = inStockCount(r);
+  if (on >= 2) return "twice";
+  if (r.source === "older" || r.alsoSources.includes("older")) return "older";
+  if (on === 1) return "oneoff";
+  return r.availability === "notsold" ? "dead" : "nosale";
+}
+
+/** On sale at two different prices right now: the customer's price depends on which listing they find. */
+export const twoPrices = (r: Group): boolean => inStockCount(r) >= 2 && Number(r.price_count) >= 2 && Number(r.price_spread) > 0;
+
+/** Pairs the review table can settle: on sale twice, two listings, both imported. */
+export const reviewable = (r: Row): boolean => laneOf(r) === "twice" && r.members.length === 2 && r.members.every((m) => m.wc_product_id);
 
 /* ── Sources ─────────────────────────────────────────────────────────────── */
 
 export const SOURCE_BADGES: Record<Source, { cls: string; label: string; title: (g: Group) => string }> = {
-  legacy: { cls: "info", label: "Legacy link", title: () => "A real, pre-existing canonical/associated_product_ids link found directly in the database" },
-  mpn: { cls: "success", label: "Same MPN", title: (g) => `Same brand and manufacturer part number (${g.match ?? ""}): the strongest evidence of one product listed more than once` },
-  older: { cls: "info", label: "Older listing", title: () => "An old listing no supplier carries any more, beside a listing of the same product on sale" },
-  title: { cls: "warning", label: "Same title", title: () => "Listed under the same brand and title in this store; nothing else groups them, so check they are one product before linking" },
-  candidate: { cls: "warning", label: "Fresh match", title: () => "Detected by matching brand + product name across live supplier feeds" },
+  legacy: { cls: "success", label: "Linked", title: () => "Linked as one product: customers see one listing, the others are hidden duplicates" },
+  mpn: { cls: "success", label: "Same part number", title: (g) => `Same brand and manufacturer part number (${g.match ?? ""}): the strongest evidence of one product listed more than once` },
+  older: { cls: "info", label: "Old listing", title: () => "An old listing no supplier carries any more, beside a listing of the same product on sale" },
+  title: { cls: "warning", label: "Same title", title: () => "Listed under the same brand and title in this store; nothing else groups them, so check they are one product" },
+  candidate: { cls: "warning", label: "Same name in the feeds", title: () => "Two supplier feeds list the same brand and product name" },
+  ruled: { cls: "", label: "Ruled", title: () => "A person ruled on these listings" },
 };
+
+/** Why a group was matched, for the reason filter (the sources a person can tell apart). */
+export const MATCH_REASONS: { value: Source; label: string }[] = [
+  { value: "candidate", label: "Same name in the feeds" },
+  { value: "title", label: "Same title in this store" },
+  { value: "mpn", label: "Same part number" },
+  { value: "older", label: "Old listing" },
+];
 
 /** Why these listings were grouped, under the verdict's headline. */
 export function matchBasis(g: Group): string {
   if (g.source === "mpn") return `Same ${g.brand} part number, ${g.match ?? ""}`;
-  if (g.source === "legacy") return `Already linked to canonical #${g.canonical_product_id ?? 0}`;
+  if (g.source === "legacy") return `Linked: customers see #${g.canonical_product_id ?? 0}`;
+  if (g.source === "ruled") return g.ruling?.verdict === "leave" ? "Left as they are: nothing could be sold" : "Ruled different products";
   if (g.source === "older") return "Same product: the other listings are out of stock and in no supplier feed";
   if (g.source === "title") return "Same brand and product title in this store (no feed match or part number groups them)";
   return "Same brand and product name in the supplier feeds";
@@ -197,7 +260,7 @@ export function matchBasis(g: Group): string {
 /* ── Folding: one row per product ────────────────────────────────────────── */
 
 /** Which row holds a product when several sources group the same listings: the strongest evidence first. */
-const SOURCE_RANK: Partial<Record<Source, number>> = { mpn: 0, legacy: 1, candidate: 2, title: 3 };
+const SOURCE_RANK: Partial<Record<Source, number>> = { mpn: 0, legacy: 1, candidate: 2, older: 3, title: 4 };
 
 const COVER_LABELS: Record<Source, (g: Group) => string> = {
   mpn: (g) => `the same part number match (${g.match ?? ""})`,
@@ -205,6 +268,7 @@ const COVER_LABELS: Record<Source, (g: Group) => string> = {
   candidate: () => "the brand + name match",
   title: () => "the same-title match",
   older: () => "the older-listing match",
+  ruled: () => "a ruling",
 };
 
 const idsOf = (g: Group): number[] => g.members.map((m) => m.wc_product_id).filter(Boolean);
@@ -213,8 +277,8 @@ const idsOf = (g: Group): number[] => g.members.map((m) => m.wc_product_id).filt
  * The scans' groups as queue rows. A row whose listings all sit in another row folds into it, so one product is one
  * row (a feed match, a same-title and a same-MPN row all holding #7403 and #18553 was the 2026-09-30 report). The
  * holder is the row with the most listings, the stronger source on a tie; a linked group holds only rows already
- * linked (a row still to decide stays its own). Older-listing rows never fold: their bulk Link works on them as they
- * are. The holder keeps what it replaced: covers (review hint), alsoSources (Source badges), coveredKeys (Dismiss).
+ * linked (a row still to decide stays its own). An older-listing row can hold its same-title twin but is never held:
+ * its bulk link works on it as it is. The holder keeps what it replaced: covers (review hint), alsoSources (Source badges), coveredKeys (Dismiss).
  * The pill's count folds the review index by the same rule server side: mmi_canonical_candidates_waiting()
  * (CanonicalCandidatesController.php). Change one, change the other.
  */
@@ -235,6 +299,7 @@ export function fold(groups: Group[]): Row[] {
   const canHold = (o: Entry, e: Entry) => o.row.source !== "legacy" || e.row.already_linked;
   const holderOf = new Map<Row, Row>();
   for (const e of entries) {
+    if (e.row.source === "older") continue;
     let best: Entry | null = null;
     for (const o of byId.get(e.ids[0]!) ?? []) {
       if (o !== e && canHold(o, e) && outranks(o, e) && e.ids.every((id) => o.set.has(id)) && (!best || outranks(o, best))) best = o;
@@ -263,23 +328,6 @@ export function asRow(g: Group): Row {
 
 /* ── Filters and sort ────────────────────────────────────────────────────── */
 
-export function chipMatches(r: Row, chip: Chip): boolean {
-  switch (chip) {
-    case "new": return !r.already_linked;
-    case "linked": return r.already_linked;
-    case "no_sale": return !!r.nothing_on_sale;
-    case "not_sold": return r.availability === "notsold";
-    case "older": return r.source === "older";
-    default: return true;
-  }
-}
-
-export function chipCounts(rows: Row[]): Record<Exclude<Chip, "collisions">, number> {
-  const out = { new: 0, linked: 0, no_sale: 0, not_sold: 0, older: 0, all: rows.length };
-  for (const r of rows) for (const c of ["new", "linked", "no_sale", "not_sold", "older"] as const) if (chipMatches(r, c)) out[c]++;
-  return out;
-}
-
 /** Brands present (lowercased key → name, by name); groups with no brand aren't bucketed. */
 export function brandsOf(rows: Row[]): [string, string][] {
   const m = new Map<string, string>();
@@ -290,11 +338,35 @@ export function brandsOf(rows: Row[]): [string, string][] {
 export type SortCol = "name" | "brand" | "members" | "price" | "stock" | "source";
 export interface Sort { col: SortCol; desc: boolean }
 
-/** The rows a chip and a brand leave, in the chosen order (name A–Z when none). */
-export function visibleRows(rows: Row[], chip: Chip, brand: string, q: string, sort: Sort | null): Row[] {
-  const needle = q.trim().toLowerCase();
-  const list = rows.filter((r) => chipMatches(r, chip)
+export interface Filters { brand: string; reason: Source | ""; q: string }
+
+/** Which settled rows a Settled filter shows (they overlap: a link with nothing on sale is also one product). */
+export function settledMatches(r: Row, f: SettledFilter): boolean {
+  const verdict = r.source === "ruled" ? r.ruling?.verdict : "one";
+  switch (f) {
+    case "one": case "different": case "leave": return verdict === f;
+    case "no_sale": return !!r.nothing_on_sale;
+    case "unrecorded": return r.source !== "ruled" && !r.ruling;
+    default: return true;
+  }
+}
+
+export const SETTLED_FILTERS: { value: SettledFilter; label: string; hint: string }[] = [
+  { value: "all", label: "Every ruling", hint: "Every settled group" },
+  { value: "one", label: "One product", hint: "Linked: customers see one listing, the others are hidden duplicates" },
+  { value: "different", label: "Different products", hint: "Ruled different products: never grouped again" },
+  { value: "leave", label: "Left as they are", hint: "Nothing could be sold, so nothing was chosen" },
+  { value: "no_sale", label: "Nothing on sale", hint: "Linked, but the listing customers see is out of stock while its duplicates are held off sale: a second look, not a new ruling" },
+  { value: "unrecorded", label: "Before rulings were recorded", hint: "Linked before this screen kept who settled a group and when" },
+];
+
+/** The rows a filter and the brand, reason and search leave, in the chosen order (name A–Z when none). */
+export function visibleRows(rows: Row[], keep: (r: Row) => boolean, f: Filters, sort: Sort | null): Row[] {
+  const { brand, reason } = f;
+  const needle = f.q.trim().toLowerCase();
+  const list = rows.filter((r) => keep(r)
     && (!brand || (r.brand || "").toLowerCase() === brand)
+    && (!reason || r.source === reason || r.alsoSources.includes(reason))
     && (!needle || r.name.toLowerCase().includes(needle) || (r.brand || "").toLowerCase().includes(needle)
       || r.members.some((m) => String(m.wc_product_id) === needle || (m.sku || "").toLowerCase() === needle)));
   const s = sort ?? { col: "name", desc: false };
@@ -334,50 +406,6 @@ export function nextSort(s: Sort | null, col: SortCol): Sort | null {
 export const formatPrice = (v: number | undefined): string =>
   `$${(Number(v) || 0).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
-/** The price listings are checked against: the commonest list price, ties going to the canonical's. 0 when none. */
-export function referencePrice(members: Member[], canonicalId: number): number {
-  const counts = new Map<string, number>();
-  for (const m of members) {
-    const p = m.price_stale ? 0 : Number(m.list_price) || 0;
-    if (p > 0) counts.set(p.toFixed(2), (counts.get(p.toFixed(2)) ?? 0) + 1);
-  }
-  const canon = members.find((m) => m.wc_product_id && m.wc_product_id === canonicalId);
-  const canonKey = canon && !canon.price_stale && Number(canon.list_price) > 0 ? Number(canon.list_price).toFixed(2) : "";
-  let best = "";
-  let bestN = 0;
-  counts.forEach((n, k) => { if (n > bestN || (n === bestN && k === canonKey)) { best = k; bestN = n; } });
-  return Number(best) || 0;
-}
-
-export type PriceState = "match" | "off" | "none" | "stale";
-
-/** How one listing's price compares; "stale" (out of stock, gone from its feed) is shown but never compared. */
-export function priceState(m: Member, ref: number): PriceState {
-  const p = Number(m.list_price) || 0;
-  if (!p) return "none";
-  if (m.price_stale) return "stale";
-  return p.toFixed(2) === ref.toFixed(2) ? "match" : "off";
-}
-
-export interface Verdict { tone: "match" | "off" | "none"; headline: string; figure: string; note: string }
-
-/** What the prices say about a group, for the dark card atop the open group. */
-export function verdict(g: Group, ref: number): Verdict {
-  const stale = Number(g.price_stale) || 0;
-  const n = g.members.length - stale;
-  const count = Number(g.price_count) || 0;
-  const off = g.members.filter((m) => priceState(m, ref) === "off").length;
-  const tone = !count ? "none" : g.price_spread > 0 ? "off" : "match";
-  if (g.source === "older") return { tone, headline: "Older listing of a product on sale", figure: formatPrice(g.price_min), note: "The price on sale. An old listing’s price isn’t compared: nobody can pay it" };
-  if (!count) return { tone, headline: "No prices to compare", figure: "—", note: stale ? "The only prices are old ones nobody can pay" : "No listing has a MAP or store price" };
-  if (g.price_match) return { tone, headline: stale ? `Same price on the ${n} current listings` : `Same price on all ${n} listings`, figure: formatPrice(g.price_min), note: "Matching prices back up the match" };
-  if (g.price_spread > 0) {
-    return { tone, headline: `Prices differ by ${formatPrice(g.price_spread)}`, figure: `${formatPrice(g.price_min)} – ${formatPrice(g.price_max)}`,
-      note: `${off} of ${count} priced listing${count === 1 ? "" : "s"} differ from ${formatPrice(ref)}` };
-  }
-  return { tone, headline: `Same price on the ${count} priced listing${count === 1 ? "" : "s"}`, figure: formatPrice(g.price_min), note: `${n - count} of ${n} listings have no price` };
-}
-
 /** The list's Price cell: one price ("Same price" when every listing matches), the range when they differ, a dash. */
 export function priceCell(g: Group): { text: string; same: boolean; title: string } {
   const count = Number(g.price_count) || 0;
@@ -394,10 +422,53 @@ export function lowestCostId(members: Member[]): number {
   return members.find((m) => m.is_recommended && m.wc_product_id && Number(m.dealer_price) > 0)?.wc_product_id ?? 0;
 }
 
-/** The canonical a new group opens with: the lowest cost (owner rule 2026-09-30), else one already canonical, else the server's pick. */
-export function preselectCanonical(g: Group): number {
-  return lowestCostId(g.members)
-    || (g.members.find((m) => m.is_canonical === true && m.wc_product_id) ?? g.members.find((m) => m.is_recommended === true))?.wc_product_id
+/* ── Which listing customers see ─────────────────────────────────────────── */
+
+/** What a sale leaves after the listing's cost: its price (MAP, else the store's) less its cost. Null when either is unknown or the price is a leftover. */
+export function earnings(m: Member): number | null {
+  const price = Number(m.list_price) || 0;
+  const cost = Number(m.dealer_price) || 0;
+  return !m.price_stale && price > 0 && cost > 0 ? price - cost : null;
+}
+
+/** The default pick when nobody has chosen (DuplicateRulings.php MMI_DUPES_KEEP_RULES). Owner's call; lowest cost since 2026-09-30. */
+export type KeepRule = "cost" | "earnings" | "price";
+export const KEEP_RULES: { value: KeepRule; label: string; reason: string }[] = [
+  { value: "cost", label: "Costs us least", reason: "lowest cost" },
+  { value: "earnings", label: "Earns most per sale", reason: "earns most per sale" },
+  { value: "price", label: "Customers pay least", reason: "lowest price" },
+];
+export const keepRuleOf = (raw: unknown): KeepRule => (KEEP_RULES.some((k) => k.value === raw) ? raw as KeepRule : "cost");
+
+/** How a listing scores under a rule: higher wins; null when the rule can't judge it (no cost, no price). */
+function keepScore(m: Member, rule: KeepRule): number | null {
+  const cost = Number(m.dealer_price) || 0;
+  const price = m.price_stale ? 0 : Number(m.list_price) || 0;
+  if (rule === "earnings") return earnings(m);
+  if (rule === "price") return price > 0 ? -price : null;
+  return cost > 0 ? -cost : null;
+}
+
+/**
+ * The listing a group's ruling opens with. An older-listing group: the listing on sale. Otherwise, of the listings
+ * that can be sold (on sale, else still in a feed, else any imported one), the one the rule picks; a tie or a
+ * listing the rule can't judge goes to the server's pick (lowest cost), then an existing canonical.
+ */
+export function preselectCanonical(g: Group, rule: KeepRule = "cost"): number {
+  const imported = g.members.filter((m) => m.wc_product_id);
+  if (g.source === "older") return g.recommended_product_id || imported[0]?.wc_product_id || 0;
+  const pool = [imported.filter(onSale), imported.filter((m) => memberAvailability(m) === "held"), imported].find((l) => l.length) ?? [];
+  let best: Member | null = null;
+  let bestScore = -Infinity;
+  for (const m of pool) {
+    const s = keepScore(m, rule);
+    if (s === null) continue;
+    if (s > bestScore + 0.005 || (Math.abs(s - bestScore) <= 0.005 && m.is_recommended)) { best = m; bestScore = s; }
+  }
+  return best?.wc_product_id
+    || pool.find((m) => m.is_recommended)?.wc_product_id
+    || pool.find((m) => m.is_canonical)?.wc_product_id
+    || pool[0]?.wc_product_id
     || 0;
 }
 
