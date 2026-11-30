@@ -31,7 +31,8 @@ export interface SettleItem {
   merge?: boolean;
   bulk?: boolean;
 }
-export interface Settled { verdict: Ruling["verdict"]; ids: number[]; kept: number; message: string; ruling: Ruling | null }
+/** key: the first group key the item sent (its row's own key), so a batch's results find their rows. */
+export interface Settled { key: string; verdict: Ruling["verdict"]; ids: number[]; kept: number; message: string; ruling: Ruling | null }
 export interface SettleResult { settled: Settled[]; skipped: { ids: number[]; why: string }[] }
 
 export const dupesApi = {

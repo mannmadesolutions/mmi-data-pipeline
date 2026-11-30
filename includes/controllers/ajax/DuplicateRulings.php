@@ -194,8 +194,10 @@ function mmi_dupes_user_name( int $user_id ): string {
 /* ── Writing ───────────────────────────────────────────────────────────────── */
 
 /**
- * Records a ruling. It replaces any ruling it supersedes: one with the same listings, one whose listings it wholly
- * includes, or (for a link) the one-product ruling of the same kept listing. Their history carries over.
+ * Records a ruling. It replaces any ruling it supersedes: one with the same listings, one of the same verdict (or any,
+ * when the new ruling is a link) whose listings it wholly includes, or (for a link) the one-product ruling of the same
+ * kept listing. Their history carries over. A different-products ruling over a link's listings and more never erases
+ * the link's ruling: the link still stands.
  *
  * @param string $verdict one, different or leave.
  * @param int[]  $ids     Every listing the ruling names.
@@ -211,7 +213,8 @@ function mmi_dupes_record_ruling( string $verdict, array $ids, array $o = [] ): 
     foreach ( $rulings as $key => $r ) {
         $old        = array_map( 'intval', (array) $r['ids'] );
         $same_link  = 'one' === $verdict && 'one' === $r['verdict'] && $kept && (int) $r['kept'] === $kept;
-        $superseded = (string) $key === $rid || $same_link || ! array_diff( $old, $ids );
+        $within     = ! array_diff( $old, $ids ) && ( 'one' === $verdict || $r['verdict'] === $verdict );
+        $superseded = (string) $key === $rid || $same_link || $within;
         if ( $superseded ) {
             $history = array_merge( $history, (array) ( $r['history'] ?? [] ) );
             unset( $rulings[ $key ] );
@@ -337,7 +340,7 @@ function mmi_dupes_settle_one( array $item ) {
         }
         $apart = array_values( array_diff( $ids, $hidden, [ $kept ] ) );
         $done  = mmi_canonical_candidates_approve( $kept, $hidden, is_array( $item['winners'] ?? null ) ? $item['winners'] : [], ! empty( $item['merge'] ), $apart );
-        return [ 'verdict' => 'one', 'ids' => $ids, 'kept' => $kept, 'message' => $done['message'], 'ruling' => $done['ruling'] ? mmi_dupes_ruling_public( $done['ruling'] ) : null ];
+        return [ 'key' => (string) ( $keys[0] ?? '' ), 'verdict' => 'one', 'ids' => $ids, 'kept' => $kept, 'message' => $done['message'], 'ruling' => $done['ruling'] ? mmi_dupes_ruling_public( $done['ruling'] ) : null ];
     }
 
     if ( 'leave' === $verdict ) {
@@ -360,7 +363,7 @@ function mmi_dupes_settle_one( array $item ) {
     }
     mmi_dupes_drop_settled_from_index( $ids );
     do_action( 'mmi_duplicate_groups_changed' );
-    return [ 'verdict' => $verdict, 'ids' => $ids, 'kept' => 0, 'message' => '', 'ruling' => mmi_dupes_ruling_public( $ruling ) ];
+    return [ 'key' => (string) ( $keys[0] ?? '' ), 'verdict' => $verdict, 'ids' => $ids, 'kept' => 0, 'message' => '', 'ruling' => mmi_dupes_ruling_public( $ruling ) ];
 }
 
 /** Takes the groups a ruling over these listings settles out of the review index (the pill's count). */
@@ -485,13 +488,13 @@ function mmi_dupes_rulings_backfill(): void {
         return;
     }
     $rows = $wpdb->get_results( $wpdb->prepare(
-        "SELECT created_at, user_id, action, object_id FROM {$table} WHERE plugin = %s AND action IN ('canonical.approve', 'canonical.link_older', 'canonical.reassign') ORDER BY id ASC LIMIT %d",
+        "SELECT created_at, user_id, action, object_id FROM {$table} WHERE plugin = %s AND action IN ('canonical.approve', 'canonical.link_older', 'canonical.reassign') ORDER BY id DESC LIMIT %d",
         'mmi-data-pipeline',
         5000
     ), ARRAY_A );
     $last = [];
     foreach ( (array) $rows as $row ) {
-        $last[ (int) $row['object_id'] ] = $row; // the latest change to each canonical
+        $last[ (int) $row['object_id'] ] ??= $row; // newest first: the latest change to each canonical
     }
     $labels = [ 'canonical.approve' => 'Settled as one product', 'canonical.link_older' => 'Old listing linked to the listing on sale', 'canonical.reassign' => 'Changed which listing customers see' ];
     foreach ( MMI_Pipeline_Catalog_Updater::duplicate_groups() as $canonical => $ids ) {

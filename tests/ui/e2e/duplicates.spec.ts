@@ -59,8 +59,8 @@ async function open(page: Page, query = "", drawer: TitleRulesMock["duplicatesOf
       case "mmi_scan_pk_collisions": return reply({ groups: [{ supplier: "xchange", value: "123-45", canonical_id: 0, resolved: false, recommended_id: 301,
         members: [301, 302].map((id) => ({ product_id: id, product_name: `Collider ${id}`, product_url: "#", sku: `C${id}`, regular_price: "10", stock_status: "instock", post_status: "publish", is_recommended: id === 301, reverb_listing_id: "", reverb_sync: id === 302 })) }] });
       case "mmi_dupes_settle": {
-        const items = JSON.parse(body.get("items") ?? "[]") as { verdict: string; ids: number[]; kept?: number; hidden?: number[] }[];
-        return reply({ skipped: [], settled: items.map((it) => ({ verdict: it.verdict, ids: it.ids, kept: it.kept ?? 0, message: it.verdict === "one" ? `Settled: customers see #${it.kept}.` : "",
+        const items = JSON.parse(body.get("items") ?? "[]") as { verdict: string; ids: number[]; kept?: number; hidden?: number[]; keys: string[] }[];
+        return reply({ skipped: [], settled: items.map((it) => ({ key: it.keys[0] ?? "", verdict: it.verdict, ids: it.ids, kept: it.kept ?? 0, message: it.verdict === "one" ? `Settled: customers see #${it.kept}.` : "",
           ruling: { id: [...it.ids].sort((a, b) => a - b).join(","), verdict: it.verdict, ids: it.ids, kept: it.kept ?? 0, hidden: it.hidden ?? [], apart: it.verdict === "one" ? [] : it.ids, at: 1795994000, by: "Michael Mann", history: [] } })) });
       }
       case "mmi_dupes_keep_rule": return reply({ rule: body.get("rule") });
