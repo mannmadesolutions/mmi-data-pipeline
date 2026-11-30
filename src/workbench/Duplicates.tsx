@@ -216,12 +216,12 @@ export function Duplicates() {
           members: src.members.map((m) => ({ ...m, is_canonical: m.wc_product_id === s.kept })) }
         : { ...src, group_key: `ruled-${ruling.id.replace(/,/g, "-")}`, source: "ruled", already_linked: false, ruling, reopens: undefined });
     }
-    // Each listing → the ruling naming it: a group is settled when one ruling names every listing it holds.
-    const rulingOf = new Map<number, number>();
-    done.forEach((s, i) => s.ruling?.ids.forEach((id) => rulingOf.set(id, i)));
+    // Each listing → every ruling naming it (two can, in one batch): a group is settled when one ruling names every listing it holds.
+    const rulingsOf = new Map<number, Set<number>>();
+    done.forEach((s, i) => s.ruling?.ids.forEach((id) => rulingsOf.set(id, (rulingsOf.get(id) ?? new Set<number>()).add(i))));
     const settled = (g: Group) => {
-      const first = rulingOf.get(g.members[0]?.wc_product_id ?? 0);
-      return first !== undefined && g.members.every((m) => m.wc_product_id && rulingOf.get(m.wc_product_id) === first);
+      const first = rulingsOf.get(g.members[0]?.wc_product_id ?? 0);
+      return !!first && [...first].some((i) => g.members.every((m) => m.wc_product_id && rulingsOf.get(m.wc_product_id)?.has(i)));
     };
     const keep = (l: Group[] | null) => (l ? l.filter((g) => !settled(g) && !made.some((m) => m.group_key === g.group_key)) : l);
     setExisting((l) => [...(keep(l) ?? []), ...made]);

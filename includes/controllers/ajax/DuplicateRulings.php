@@ -487,14 +487,18 @@ function mmi_dupes_rulings_backfill(): void {
     if ( $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $table ) ) !== $table ) {
         return;
     }
+    // Each canonical's latest link event, picked by SQL (one row per object), so no cap decides which events are seen.
+    // The LIMIT bounds the answer at more canonicals than the catalog has links.
     $rows = $wpdb->get_results( $wpdb->prepare(
-        "SELECT created_at, user_id, action, object_id FROM {$table} WHERE plugin = %s AND action IN ('canonical.approve', 'canonical.link_older', 'canonical.reassign') ORDER BY id DESC LIMIT %d",
+        "SELECT a.created_at, a.user_id, a.action, a.object_id FROM {$table} a
+         JOIN ( SELECT MAX(id) id FROM {$table} WHERE plugin = %s AND action IN ('canonical.approve', 'canonical.link_older', 'canonical.reassign') GROUP BY object_id ) m ON m.id = a.id
+         LIMIT %d",
         'mmi-data-pipeline',
-        5000
+        20000
     ), ARRAY_A );
     $last = [];
     foreach ( (array) $rows as $row ) {
-        $last[ (int) $row['object_id'] ] ??= $row; // newest first: the latest change to each canonical
+        $last[ (int) $row['object_id'] ] = $row;
     }
     $labels = [ 'canonical.approve' => 'Settled as one product', 'canonical.link_older' => 'Old listing linked to the listing on sale', 'canonical.reassign' => 'Changed which listing customers see' ];
     foreach ( MMI_Pipeline_Catalog_Updater::duplicate_groups() as $canonical => $ids ) {
