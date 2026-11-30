@@ -1,3 +1,10 @@
 lint pass ship 3 files
 audit pass ship 3 files
 site-rules pass ship 3 files
+shared-lib pass 8 scenarios dirty:9
+ui-check pass 180 dirty:9
+ui-e2e pass 322 dirty:9
+customer-site pass 27 ok on d3974d7 as installed dirty:9
+page pass 12 features, 15 screenshots; 4 warnings dirty:9
+release-audit pass 0 dead, 0 high, 0 new dirty:9
+review fail 3 open, 2 fixed, 2 not real dirty:9
