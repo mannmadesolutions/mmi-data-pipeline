@@ -218,22 +218,27 @@ function widthsAsShares(table: HTMLTableElement, heads: HTMLElement[], widths = 
   if (total <= 0) return null;
   const rows = Array.from(table.tBodies).flatMap((b) => Array.from(b.rows)).filter((row) => row.cells.length === heads.length).slice(0, 100); // not a lane heading or notice spanning the table
   const need = heads.map(() => 0);
+  const fixed = heads.map(() => false);
   const range = document.createRange(); // one for every cell: overflowNeed only reads through it
   let px = widths;
   let sum = sumOf;
-  // A column that fit before the others made room can overflow once it is scaled down; the second pass keeps it too.
-  // It starts from the widths the shares gave: saved widths wider than the box widen the table (WebKit) until they are shares.
-  for (let pass = 0; pass < 2; pass++) {
+  // A column that fit before the others made room can overflow once it is scaled down; the next pass keeps it too,
+  // and so on until no cell overflows (each pass keeps at least one more column, so it ends). Titles' row buttons
+  // fit the first two passes and were squeezed past the table's edge by the second's scaling.
+  // Later passes start from the widths the shares gave: saved widths wider than the box widen the table (WebKit) until they are shares.
+  for (let pass = 0; pass <= heads.length; pass++) {
+    let over = false;
     for (const cells of [heads, ...rows.map((row) => Array.from(row.cells))]) {
-      cells.forEach((c, i) => { need[i] = Math.max(need[i]!, overflowNeed(c, range)); });
+      cells.forEach((c, i) => { const n = overflowNeed(c, range); if (n > 0) over = true; need[i] = Math.max(need[i]!, n); });
     }
+    if (pass > 1 && !over) break;
     if (pass) {
       const shown = table.getBoundingClientRect().width;
       widths = px.map((x) => (x / sum) * shown);
       total = shown;
     }
     heads.forEach((h, i) => { if (h === keep) need[i] = Math.max(need[i]!, widths[i]!); });
-    const fixed = widths.map((w, i) => need[i]! > w || heads[i] === keep);
+    widths.forEach((w, i) => { fixed[i] = fixed[i] || need[i]! > w || heads[i] === keep; });
     const kept = widths.reduce((s, _w, i) => s + (fixed[i] ? need[i]! : 0), 0);
     const rest = widths.reduce((s, w, i) => s + (fixed[i] ? 0 : w), 0);
     const scale = kept < total && rest > 0 ? (total - kept) / rest : 1;
@@ -246,6 +251,7 @@ function widthsAsShares(table: HTMLTableElement, heads: HTMLElement[], widths = 
       h.style.boxSizing = "border-box";
       h.style.width = `${((px[i]! / sum) * 100).toFixed(3)}%`;
     });
+    if (pass && kept >= total) break; // the kept columns fill the box: another pass changes nothing
   }
   return px.map((x, i) => (widths[i]! > 0 ? x / sum : 0));
 }
