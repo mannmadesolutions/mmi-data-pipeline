@@ -177,6 +177,8 @@ export interface DuplicatesConfig {
   catalog: { url: string; sources: Record<string, string> } | null;
   /** Which listing customers see when nobody has picked (mmi_dupes_keep_rule(): cost, earnings or price). */
   keepRule?: string;
+  /** Brands whose groups open with one supplier's listing (mmi_dupes_brand_suppliers()): lowercased brand → supplier. */
+  brandSuppliers?: Record<string, string>;
 }
 
 export interface PanelConfig { id: string; title: string; desc: string; icon: string }

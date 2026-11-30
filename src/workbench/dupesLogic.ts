@@ -440,6 +440,20 @@ export const KEEP_RULES: { value: KeepRule; label: string; reason: string }[] = 
 ];
 export const keepRuleOf = (raw: unknown): KeepRule => (KEEP_RULES.some((k) => k.value === raw) ? raw as KeepRule : "cost");
 
+/**
+ * Brands whose groups open with one supplier's listing, whatever the rule (DuplicateRulings.php mmi_dupes_brand_suppliers()):
+ * lowercased brand → supplier. AIR Music Tech → Plugivery (owner 2026-11-30: its promotional pricing is what the market prices by).
+ */
+export type BrandSuppliers = Record<string, string>;
+export const brandKey = (brand: string): string => brand.replace(/&amp;|&#0?38;/g, "&").trim().toLowerCase();
+export const preferredSupplier = (g: Pick<Group, "brand">, prefs: BrandSuppliers): string => prefs[brandKey(g.brand || "")] ?? "";
+
+/** Why a group opens with the listing it does: the brand's supplier, else the rule. */
+export function pickReason(g: Group, first: number, rule: KeepRule, prefer: string): string {
+  const m = g.members.find((x) => x.wc_product_id === first);
+  return prefer && m?.supplier === prefer ? `the ${SUPPLIER_LABELS[prefer] ?? prefer} listing, your choice for this brand` : KEEP_RULES.find((k) => k.value === rule)!.reason;
+}
+
 /** How a listing scores under a rule: higher wins; null when the rule can't judge it (no cost, no price). */
 function keepScore(m: Member, rule: KeepRule): number | null {
   const cost = Number(m.dealer_price) || 0;
@@ -451,13 +465,16 @@ function keepScore(m: Member, rule: KeepRule): number | null {
 
 /**
  * The listing a group's ruling opens with. An older-listing group: the listing on sale. Otherwise, of the listings
- * that can be sold (on sale, else still in a feed, else any imported one), the one the rule picks; a tie or a
- * listing the rule can't judge goes to the server's pick (lowest cost), then an existing canonical.
+ * that can be sold (on sale, else still in a feed, else any imported one), the brand's supplier's (prefer), else the
+ * one the rule picks; a tie or a listing the rule can't judge goes to the server's pick (lowest cost), then an
+ * existing canonical.
  */
-export function preselectCanonical(g: Group, rule: KeepRule = "cost"): number {
+export function preselectCanonical(g: Group, rule: KeepRule = "cost", prefer = ""): number {
   const imported = g.members.filter((m) => m.wc_product_id);
   if (g.source === "older") return g.recommended_product_id || imported[0]?.wc_product_id || 0;
   const pool = [imported.filter(onSale), imported.filter((m) => memberAvailability(m) === "held"), imported].find((l) => l.length) ?? [];
+  const preferred = prefer ? pool.find((m) => m.supplier === prefer) : undefined;
+  if (preferred) return preferred.wc_product_id;
   let best: Member | null = null;
   let bestScore = -Infinity;
   for (const m of pool) {

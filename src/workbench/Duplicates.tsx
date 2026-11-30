@@ -13,7 +13,8 @@
  * - Shared keys: two products holding one supplier tracking key; Keep this one settles it.
  *
  * Which listing a ruling opens with follows the keep rule (lowest cost, most earned per sale, or lowest price to
- * customers), the owner's call, set in the section's header. The two scans read the supplier feeds (cached 10
+ * customers), the owner's call, set in the section's header; a brand can name its own supplier instead (AIR Music
+ * Tech → Plugivery), set while the list is filtered to that brand. The two scans read the supplier feeds (cached 10
  * minutes server side) and run when the pill is first opened, never with the page: two requests at once, the
  * auto-fired limit. Decisions that change stock or reopen ask for a second click on the same button (no dialogs).
  */
@@ -21,10 +22,10 @@ import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, 
 import { ApiError } from "./api";
 import { dupesApi, OLDER_BATCH, SETTLE_BATCH, type GroupChange, type Settled, type SettleItem } from "./dupesApi";
 import {
-  asRow, assetMeta, brandsOf, catalogKey, catalogUrl, compareKeys, earnings, fieldOptions, fold, formatPrice, isSettled, KEEP_RULES, keepRuleOf,
-  laneOf, LANES, lowestCostId, MATCH_REASONS, matchBasis, MEMBER_AVAILABILITY, memberAvailability, nextSort, olderLinkCount, preselectCanonical,
-  priceCell, reviewable, SETTLED_FILTERS, settledMatches, supplierName, twoPrices, viewOf, viewParam, visibleAssetFields, visibleRows, winnerDefaults,
-  type AssetField, type Catalog, type Collision, type Group, type KeepRule, type Lane, type Member, type Row, type Ruling, type SettledFilter, type Sort,
+  asRow, assetMeta, brandKey, brandsOf, catalogKey, catalogUrl, compareKeys, earnings, fieldOptions, fold, formatPrice, isSettled, KEEP_RULES, keepRuleOf,
+  laneOf, LANES, lowestCostId, MATCH_REASONS, matchBasis, MEMBER_AVAILABILITY, memberAvailability, nextSort, olderLinkCount, pickReason, preferredSupplier,
+  preselectCanonical, priceCell, reviewable, SETTLED_FILTERS, settledMatches, SUPPLIER_LABELS, supplierName, twoPrices, viewOf, viewParam, visibleAssetFields, visibleRows, winnerDefaults,
+  type AssetField, type BrandSuppliers, type Catalog, type Collision, type Group, type KeepRule, type Lane, type Member, type Row, type Ruling, type SettledFilter, type Sort,
   type SortCol, type Source, type Tab, type View,
 } from "./dupesLogic";
 import { page } from "./globals";
@@ -73,6 +74,7 @@ export function Duplicates() {
   const visible = useSectionVisible();
   const [enabled, setEnabled] = useState(!!cfg?.enabled);
   const [keepRule, setKeepRule] = useState<KeepRule>(() => keepRuleOf(cfg?.keepRule));
+  const [brandSuppliers, setBrandSuppliers] = useState<BrandSuppliers>(() => cfg?.brandSuppliers ?? {});
   const [candidates, setCandidates] = useState<Group[] | null>(null);
   const [existing, setExisting] = useState<Group[] | null>(null);
   const [collisions, setCollisions] = useState<Collision[] | null>(null);
@@ -301,6 +303,16 @@ export function Duplicates() {
     setNotice({ text: `New groups now open with the listing that ${KEEP_RULES.find((k) => k.value === d.rule)!.label.toLowerCase()} preselected. Nothing already settled changes.`, kind: "ok" });
   });
 
+  const brandName = brand ? decode(brands.find(([k]) => k === brand)?.[1] ?? "") : "";
+  const brandPref = brandName ? brandSuppliers[brandKey(brandName)] ?? "" : "";
+  const chooseBrandSupplier = (supplier: string) => run(async () => {
+    const d = await dupesApi.brandSupplier(brandName, supplier);
+    setBrandSuppliers(d.brands);
+    setNotice({ text: supplier
+      ? `${brandName} groups now open with the ${SUPPLIER_LABELS[supplier]} listing when it's on sale; otherwise your default picks. Nothing already settled changes.`
+      : `${brandName} groups open with the listing your default picks again. Nothing already settled changes.`, kind: "ok" });
+  });
+
   /* ── Drawing ──────────────────────────────────────────────────────────── */
 
   const loading = scanning > 0;
@@ -366,6 +378,17 @@ export function Duplicates() {
                   </select>
                 )}
                 <input type="search" id="mmi-wb-du-q" aria-label="Find groups" placeholder="Name, SKU or ID" value={q} onChange={(e) => setQ(e.target.value)} />
+              </div>
+            )}
+            {view.tab === "decide" && brandName && (
+              <div className="mmi-wb-split-filters mmi-wb-du-brandpick" id="mmi-wb-du-brandpick">
+                <label title="Which listing this brand's groups open with, before you pick. Settled groups don't change">
+                  <span>{brandName}: customers see</span>
+                  <select id="mmi-wb-du-brand-supplier" value={brandPref} disabled={busy} onChange={(e) => void chooseBrandSupplier(e.target.value)}>
+                    <option value="">the listing your default picks</option>
+                    {Object.entries(SUPPLIER_LABELS).map(([k, label]) => <option key={k} value={k}>the {label} listing, when on sale</option>)}
+                  </select>
+                </label>
               </div>
             )}
             <div className="mmi-table-scroll-wrapper mmi-wb-split-scroll" id="mmi-wb-du-tabpanel" role="tabpanel" aria-labelledby={`mmi-wb-du-tab-${view.tab}`}>
@@ -445,7 +468,7 @@ export function Duplicates() {
 
           <div className="mmi-wb-split-work" id="mmi-wb-du-work">
             {reviewing ? (
-              <ReviewTable rows={reviewRows} rule={keepRule} busy={busy} onOpenRow={setOpen} onBack={() => setOpen(null)}
+              <ReviewTable rows={reviewRows} rule={keepRule} prefs={brandSuppliers} busy={busy} onOpenRow={setOpen} onBack={() => setOpen(null)}
                 onSettle={(items, from) => void settle(items, from, "Settled from the table")} />
             ) : openRow ? (isSettled(openRow)
               ? <SettledPanel key={openRow.group_key} r={openRow} catalog={catalog} busy={busy}
@@ -459,7 +482,8 @@ export function Duplicates() {
                     refreshCounts();
                     scan(true);
                   })} />
-              : <RulingPanel key={`${openRow.group_key}:${keepRule}`} r={openRow} rule={keepRule} catalog={catalog} busy={busy}
+              : <RulingPanel key={`${openRow.group_key}:${keepRule}:${preferredSupplier(openRow, brandSuppliers)}`} r={openRow} rule={keepRule}
+                  prefer={preferredSupplier(openRow, brandSuppliers)} catalog={catalog} busy={busy}
                   place={at >= 0 ? { at: at + 1, of: listKeys.length } : null} onStep={step}
                   onSettle={(item) => void settle([item], [openRow], "Settled", after(openRow.group_key))} />)
               : openCollision ? <CollisionPanel key={collisionKey(openCollision)} c={openCollision} busy={busy} onKeep={(id) => void keepCollision(openCollision, id)} />
@@ -591,12 +615,13 @@ function LaneAlert({ r }: { r: Row }) {
 }
 
 /** A group with no ruling yet: its listings side by side, each one's role, and the ruling. */
-function RulingPanel({ r, rule, catalog, busy, place, onStep, onSettle }: {
-  r: Row; rule: KeepRule; catalog: Catalog | null; busy: boolean; place: { at: number; of: number } | null; onStep: (d: 1 | -1) => void; onSettle: (item: SettleItem) => void;
+function RulingPanel({ r, rule, prefer, catalog, busy, place, onStep, onSettle }: {
+  r: Row; rule: KeepRule; prefer: string; catalog: Catalog | null; busy: boolean; place: { at: number; of: number } | null; onStep: (d: 1 | -1) => void; onSettle: (item: SettleItem) => void;
 }) {
   const imported = r.members.filter((m) => m.wc_product_id);
   const many = imported.length > 2;
-  const first = preselectCanonical(r, rule);
+  const first = preselectCanonical(r, rule, prefer);
+  const reason = pickReason(r, first, rule, prefer);
   const [roles, setRoles] = useState<Record<number, Role>>(() => Object.fromEntries(imported.map((m) => [m.wc_product_id, m.wc_product_id === first ? "keep" : "hide"])));
   const [winners, setWinners] = useState(() => winnerDefaults(r.members, first));
   const [picked, setPicked] = useState(false);
@@ -670,8 +695,8 @@ function RulingPanel({ r, rule, catalog, busy, place, onStep, onSettle }: {
       )}
       {hints.map((h) => <p key={h} className="mmi-wb-du-hint">{h}</p>)}
       {many
-        ? <ListingCards r={r} roles={roles} first={first} rule={rule} catalog={catalog} onRole={setRole} />
-        : <CompareGrid r={r} roles={roles} first={first} rule={rule} catalog={catalog} onRole={setRole} />}
+        ? <ListingCards r={r} roles={roles} first={first} reason={reason} catalog={catalog} onRole={setRole} />
+        : <CompareGrid r={r} roles={roles} first={first} reason={reason} catalog={catalog} onRole={setRole} />}
       {catalog && compareKeys(catalog, r).length >= 2 && (
         <p className="mmi-wb-du-compare">
           <a className="button button-small" target="_blank" rel="noopener noreferrer" href={catalogUrl(catalog, [["fc_compare", compareKeys(catalog, r).join(",")]])}><Dashicon name="columns" /> Every feed field side by side</a>
@@ -731,8 +756,8 @@ function assetSummary(m: Member): string {
 const differs = (xs: (number | null)[]) => new Set(xs.filter((x): x is number => x !== null && x > 0).map((x) => x.toFixed(2))).size > 1;
 
 /** The listings side by side, a column each; rows where they differ are tinted. */
-function CompareGrid({ r, roles, first, rule, catalog, onRole }: {
-  r: Row; roles: Record<number, Role>; first: number; rule: KeepRule; catalog: Catalog | null; onRole: (id: number, role: Role) => void;
+function CompareGrid({ r, roles, first, reason, catalog, onRole }: {
+  r: Row; roles: Record<number, Role>; first: number; reason: string; catalog: Catalog | null; onRole: (id: number, role: Role) => void;
 }) {
   const cols = r.members;
   const order = new Map(cols.filter((m) => m.wc_product_id).map((m, i) => [m.wc_product_id, i + 1]));
@@ -743,7 +768,6 @@ function CompareGrid({ r, roles, first, rule, catalog, onRole }: {
   const costs = cols.map((m) => Number(m.dealer_price) || 0);
   const fields = visibleAssetFields(cols);
   const allSame = fields.every((f) => fieldOptions(cols, f.key).allSame);
-  const reason = KEEP_RULES.find((k) => k.value === rule)!.reason;
   const roleOf = (m: Member) => (m.wc_product_id ? roles[m.wc_product_id] ?? "hide" : "none");
   const cell = (m: Member, i: number, body: ReactNode) => (
     <div key={m.wc_product_id || `feed-${i}`} role="cell" className={`mmi-wb-du-cell is-${roleOf(m)}`}>{body}</div>
@@ -805,12 +829,11 @@ function CompareGrid({ r, roles, first, rule, catalog, onRole }: {
 }
 
 /** Three or more listings: a card each, with its facts and its own answer (mockup A3). */
-function ListingCards({ r, roles, first, rule, catalog, onRole }: {
-  r: Row; roles: Record<number, Role>; first: number; rule: KeepRule; catalog: Catalog | null; onRole: (id: number, role: Role) => void;
+function ListingCards({ r, roles, first, reason, catalog, onRole }: {
+  r: Row; roles: Record<number, Role>; first: number; reason: string; catalog: Catalog | null; onRole: (id: number, role: Role) => void;
 }) {
   const order = new Map(r.members.filter((m) => m.wc_product_id).map((m, i) => [m.wc_product_id, i + 1]));
   const lowest = lowestCostId(r.members);
-  const reason = KEEP_RULES.find((k) => k.value === rule)!.reason;
   return (
     <ul className="mmi-wb-du-cards">
       {r.members.map((m, i) => {
@@ -1025,15 +1048,15 @@ function totalsOf(rows: Row[], pick: (r: Row) => number) {
   return { pay, earn, unknown };
 }
 
-function ReviewTable({ rows, rule, busy, onOpenRow, onBack, onSettle }: {
-  rows: Row[]; rule: KeepRule; busy: boolean; onOpenRow: (key: string) => void; onBack: () => void; onSettle: (items: SettleItem[], from: Row[]) => void;
+function ReviewTable({ rows, rule, prefs, busy, onOpenRow, onBack, onSettle }: {
+  rows: Row[]; rule: KeepRule; prefs: BrandSuppliers; busy: boolean; onOpenRow: (key: string) => void; onBack: () => void; onSettle: (items: SettleItem[], from: Row[]) => void;
 }) {
   const two = rows.filter(twoPrices);
   const same = rows.filter((r) => !twoPrices(r));
   const [which, setWhich] = useState<"two" | "same">(two.length ? "two" : "same");
   const shown = which === "two" ? two : same;
   const [picks, setPicks] = useState<Record<string, number>>({});
-  const pickOf = (r: Row) => picks[r.group_key] ?? preselectCanonical(r, rule);
+  const pickOf = (r: Row) => picks[r.group_key] ?? preselectCanonical(r, rule, preferredSupplier(r, prefs));
   const [ticked, setTicked] = useState<Set<string>>(() => new Set());
   const [armed, setArmed] = useState(false);
   const [sort, setSort] = useState<{ col: ReviewCol; desc: boolean } | null>(null);
@@ -1046,7 +1069,7 @@ function ReviewTable({ rows, rule, busy, onOpenRow, onBack, onSettle }: {
       : sort.col === "gap" ? r.price_spread : earnings(r.members.find((m) => m.wc_product_id === pickOf(r))!) ?? -Infinity;
     return [...shown].sort((x, y) => { const a = key(x); const b = key(y); return a < b ? -dir : a > b ? dir : 0; });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [shown, sort, picks, rule]);
+  }, [shown, sort, picks, rule, prefs]);
   const tableRef = useRef<HTMLTableElement>(null);
   useColumnResize(tableRef, sorted.length > 0);
   const live = shown.filter((r) => ticked.has(r.group_key));
@@ -1088,7 +1111,7 @@ function ReviewTable({ rows, rule, busy, onOpenRow, onBack, onSettle }: {
         <div className="mmi-wb-du-rules" aria-label="What each default would do">
           <p className="mmi-wb-du-rules-head">One sale of each of these {plural(shown.length, "product")}, if customers see the listing that…</p>
           {KEEP_RULES.map((k) => {
-            const t = totalsOf(shown, (r) => preselectCanonical(r, k.value));
+            const t = totalsOf(shown, (r) => preselectCanonical(r, k.value, preferredSupplier(r, prefs)));
             return (
               <div key={k.value} className={`mmi-wb-du-rule-card${k.value === rule ? " is-default" : ""}`} data-rule={k.value}>
                 <strong>{k.label}</strong>{k.value === rule && <span className="mmi-badge success inline">Your default</span>}
@@ -1097,7 +1120,7 @@ function ReviewTable({ rows, rule, busy, onOpenRow, onBack, onSettle }: {
               </div>
             );
           })}
-          <p className="description">Your picks below: customers pay {formatPrice(mine.pay)}, we keep {formatPrice(mine.earn)}. The default is set in the section's header; changing it changes the picks of groups not yet settled, nothing settled.</p>
+          <p className="description">Your picks below: customers pay {formatPrice(mine.pay)}, we keep {formatPrice(mine.earn)}. The default is set in the section's header; changing it changes the picks of groups not yet settled, nothing settled. A brand with its own supplier keeps it under every default.</p>
         </div>
       )}
       {which === "same" && shown.length > 0 && <p className="description">Same price on both: customers pay the same either way, and the listing that costs least earns the most.</p>}

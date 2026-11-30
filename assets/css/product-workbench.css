@@ -4403,3 +4403,16 @@ a.mmi-wb-du-title:focus-visible {
     padding: 0;
     background: #fcf3e6;
 }
+/* Duplicates: the filtered brand's own supplier (Duplicates.tsx #mmi-wb-du-brandpick). */
+.mmi-wb-du-brandpick label {
+    display: flex;
+    flex: 1 1 100%;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+}
+.mmi-wb-du-brandpick label span {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}

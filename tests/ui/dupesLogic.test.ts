@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  earnings, fieldOptions, fold, groupAvailability, isSettled, keepRuleOf, laneOf, memberAvailability, nextSort, olderLinkCount, preselectCanonical, priceCell,
+  brandKey, earnings, fieldOptions, fold, groupAvailability, isSettled, keepRuleOf, laneOf, memberAvailability, nextSort, olderLinkCount, pickReason, preferredSupplier, preselectCanonical, priceCell,
   reviewable, settledMatches, twoPrices, viewOf, viewParam, visibleRows, winnerDefaults, type Group, type Member, type Ruling,
 } from "../../src/workbench/dupesLogic";
 
@@ -156,6 +156,27 @@ describe("dupesLogic", () => {
     expect(preselectCanonical(group("x", "candidate", [member(1, { is_canonical: true }), member(2)]))).toBe(1);
     expect(keepRuleOf("earnings")).toBe("earnings");
     expect(keepRuleOf("nope")).toBe("cost");
+  });
+
+  it("opens a brand's groups with its own supplier's listing while that one is on sale", () => {
+    const prefs = { "air music tech": "plugivery", "a&b": "skuport" };
+    const air = group("air", "candidate", [
+      member(214273, { supplier: "xchange", dealer_price: 139.3, list_price: 199 }),
+      member(19604, { supplier: "plugivery", dealer_price: 149.25, list_price: 199 }),
+    ], { brand: "AIR Music Tech" });
+    // Plugivery's regular cost is higher, so the rule alone picks XChange; the brand's choice wins under every rule.
+    expect(preselectCanonical(air, "cost")).toBe(214273);
+    expect(preferredSupplier(air, prefs)).toBe("plugivery");
+    for (const rule of ["cost", "earnings", "price"] as const) expect(preselectCanonical(air, rule, "plugivery")).toBe(19604);
+    expect(pickReason(air, 19604, "cost", "plugivery")).toBe("the Plugivery listing, your choice for this brand");
+    expect(pickReason(air, 214273, "cost", "plugivery")).toBe("lowest cost");
+    // Out of stock: the rule decides among the listings on sale.
+    const gone = { ...air, members: [air.members[0]!, { ...air.members[1]!, stock_status: "outofstock" }] };
+    expect(preselectCanonical(gone, "cost", "plugivery")).toBe(214273);
+    // Brand names stored with an escaped ampersand still find their choice.
+    expect(preferredSupplier({ brand: "A&amp;B " }, prefs)).toBe("skuport");
+    expect(brandKey("A&#038;B")).toBe("a&b");
+    expect(preferredSupplier({ brand: "Moog" }, prefs)).toBe("");
   });
 
   it("offers each field's cards, marks repeats, and defaults to the canonical's value", () => {

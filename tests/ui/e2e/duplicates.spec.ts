@@ -64,6 +64,7 @@ async function open(page: Page, query = "", drawer: TitleRulesMock["duplicatesOf
           ruling: { id: [...it.ids].sort((a, b) => a - b).join(","), verdict: it.verdict, ids: it.ids, kept: it.kept ?? 0, hidden: it.hidden ?? [], apart: it.verdict === "one" ? [] : it.ids, at: 1795994000, by: "Michael Mann", history: [] } })) });
       }
       case "mmi_dupes_keep_rule": return reply({ rule: body.get("rule") });
+      case "mmi_dupes_brand_supplier": return reply({ brands: body.get("supplier") ? { [(body.get("brand") ?? "").toLowerCase()]: body.get("supplier") } : {} });
       case "mmi_canonical_reassign_canonical": {
         const g = structuredClone(existing[1]!) as Record<string, unknown> & { members: Record<string, unknown>[] };
         g.group_key = "legacy-202"; g.canonical_product_id = 202; g.nothing_on_sale = false;
@@ -156,6 +157,19 @@ test("the keep rule is the owner's call: switching it changes which listing an o
   expect(calls.find((c) => c.action === "mmi_dupes_keep_rule")!.body.get("rule")).toBe("earnings");
   await expect(work(page).locator('input[data-product="103"]')).toBeChecked();
   await expect(work(page).locator(".mmi-wb-du-pickmark")).toHaveText("Default pick: earns most per sale");
+});
+
+test("a brand can name its own supplier: its groups open with that supplier's listing, whatever the default", async ({ page }) => {
+  const { calls } = await open(page, "?wb_sec=duplicates&wb_dupes_group=moog-dfam");
+  await expect(work(page).locator('input[data-product="104"]')).toBeChecked(); // the default: costs least
+  await expect(page.locator("#mmi-wb-du-brandpick")).toHaveCount(0);
+  await page.locator("#mmi-wb-du-brand").selectOption("moog");
+  await page.locator("#mmi-wb-du-brand-supplier").selectOption("plugivery");
+  await expect(page.locator("#mmi-wb-du-notice")).toContainText("Moog groups now open with the Plugivery listing when it's on sale");
+  const call = calls.find((c) => c.action === "mmi_dupes_brand_supplier")!;
+  expect([call.body.get("brand"), call.body.get("supplier")]).toEqual(["Moog", "plugivery"]);
+  await expect(work(page).locator('input[data-product="103"]')).toBeChecked();
+  await expect(work(page).locator(".mmi-wb-du-pickmark")).toHaveText("Default pick: the Plugivery listing, your choice for this brand");
 });
 
 test("On sale twice opens as a table: each default's totals, then ticked pairs settle together", async ({ page }) => {

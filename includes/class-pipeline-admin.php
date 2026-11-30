@@ -1113,6 +1113,8 @@ class MMI_Pipeline_Admin {
                 'catalog' => self::distributors_catalog_link() ?: null,
                 // Which listing customers see when nobody has picked (DuplicateRulings.php).
                 'keepRule' => function_exists( 'mmi_dupes_keep_rule' ) ? mmi_dupes_keep_rule() : 'cost',
+                // Brands whose groups open with one supplier's listing, whatever the rule.
+                'brandSuppliers' => function_exists( 'mmi_dupes_brand_suppliers' ) ? (object) mmi_dupes_brand_suppliers() : (object) [],
             ],
         ];
         // Title rules (Product Data): shown where the title rule routes (mmpt/v1) are registered; the plugin that
