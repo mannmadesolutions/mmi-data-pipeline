@@ -176,6 +176,33 @@ export function SortTh<K extends string>({ col, label, title, active, desc, onSo
 }
 
 /**
+ * The width a cell needs when its content runs past it, else 0. Measures the
+ * content itself, not scrollWidth: a right-aligned number spills to the left,
+ * which scrollWidth never counts, and Chromium can report a fixed-layout cell's
+ * scrollWidth as its own width. Duplicates' "#" was squeezed to 16px that way
+ * under a saved Product width, its count spilling under the price. A heading's
+ * resize handle sits out of flow at its edge, so out-of-flow children are skipped.
+ */
+function overflowNeed(cell: HTMLElement): number {
+  const range = document.createRange();
+  let left = Infinity;
+  let right = -Infinity;
+  for (const node of Array.from(cell.childNodes)) {
+    if (node instanceof Element ? ["absolute", "fixed"].includes(getComputedStyle(node).position) : !node.textContent?.trim()) continue;
+    range.selectNode(node);
+    const r = range.getBoundingClientRect();
+    if (r.width <= 0) continue;
+    left = Math.min(left, r.left);
+    right = Math.max(right, r.right);
+  }
+  if (right <= left) return 0;
+  const content = right - left;
+  const s = getComputedStyle(cell);
+  const pad = parseFloat(s.paddingLeft) + parseFloat(s.paddingRight);
+  return content > cell.clientWidth - pad + 0.5 ? Math.ceil(content + pad) + 1 : 0;
+}
+
+/**
  * Writes each visible heading's width as its share of the table, so a fixed
  * layout keeps the widths and they still scale when the box narrows (Needs a
  * decision's drawer). Hidden headings keep what they have.
@@ -188,27 +215,38 @@ export function SortTh<K extends string>({ col, label, title, active, desc, onSo
  */
 function widthsAsShares(table: HTMLTableElement, heads: HTMLElement[], widths = heads.map((h) => h.getBoundingClientRect().width), keep?: HTMLElement): number[] | null {
   const sumOf = widths.reduce((a, b) => a + b, 0);
-  const total = keep ? (table.parentElement?.clientWidth || sumOf) : sumOf;
+  let total = keep ? (table.parentElement?.clientWidth || sumOf) : sumOf;
   if (total <= 0) return null;
+  const rows = Array.from(table.tBodies).flatMap((b) => Array.from(b.rows)).filter((row) => row.cells.length === heads.length).slice(0, 100); // not a lane heading or notice spanning the table
   const need = heads.map(() => 0);
-  for (const row of Array.from(table.tBodies[0]?.rows ?? []).slice(0, 100)) {
-    if (row.cells.length !== heads.length) continue; // a notice or empty row spanning the table
-    Array.from(row.cells).forEach((c, i) => { if (c.scrollWidth > c.clientWidth) need[i] = Math.max(need[i]!, c.scrollWidth + 1); });
+  let px = widths;
+  let sum = sumOf;
+  // A column that fit before the others made room can overflow once it is scaled down; the second pass keeps it too.
+  // It starts from the widths the shares gave: saved widths wider than the box widen the table (WebKit) until they are shares.
+  for (let pass = 0; pass < 2; pass++) {
+    for (const cells of [heads, ...rows.map((row) => Array.from(row.cells))]) {
+      cells.forEach((c, i) => { need[i] = Math.max(need[i]!, overflowNeed(c)); });
+    }
+    if (pass) {
+      const shown = table.getBoundingClientRect().width;
+      widths = px.map((x) => (x / sum) * shown);
+      total = shown;
+    }
+    heads.forEach((h, i) => { if (h === keep) need[i] = Math.max(need[i]!, widths[i]!); });
+    const fixed = widths.map((w, i) => need[i]! > w || heads[i] === keep);
+    const kept = widths.reduce((s, _w, i) => s + (fixed[i] ? need[i]! : 0), 0);
+    const rest = widths.reduce((s, w, i) => s + (fixed[i] ? 0 : w), 0);
+    const scale = kept < total && rest > 0 ? (total - kept) / rest : 1;
+    px = widths.map((w, i) => (fixed[i] && kept < total ? need[i]! : w * scale));
+    sum = px.reduce((a, b) => a + b, 0);
+    // Border-box widths: Chromium adds a content-box cell's padding on top of a percentage and WebKit
+    // doesn't, so only border-box reads the same in both. It is also what the resizer measures and saves (outerWidth).
+    heads.forEach((h, i) => {
+      if (widths[i]! <= 0) return;
+      h.style.boxSizing = "border-box";
+      h.style.width = `${((px[i]! / sum) * 100).toFixed(3)}%`;
+    });
   }
-  heads.forEach((h, i) => { if (h === keep) need[i] = Math.max(need[i]!, widths[i]!); });
-  const fixed = widths.map((w, i) => need[i]! > w || heads[i] === keep);
-  const kept = widths.reduce((sum, _w, i) => sum + (fixed[i] ? need[i]! : 0), 0);
-  const rest = widths.reduce((sum, w, i) => sum + (fixed[i] ? 0 : w), 0);
-  const scale = kept < total && rest > 0 ? (total - kept) / rest : 1;
-  const px = widths.map((w, i) => (fixed[i] && kept < total ? need[i]! : w * scale));
-  const sum = px.reduce((a, b) => a + b, 0);
-  // Border-box widths: Chromium adds a content-box cell's padding on top of a percentage and WebKit
-  // doesn't, so only border-box reads the same in both. It is also what the resizer measures and saves (outerWidth).
-  heads.forEach((h, i) => {
-    if (widths[i]! <= 0) return;
-    h.style.boxSizing = "border-box";
-    h.style.width = `${((px[i]! / sum) * 100).toFixed(3)}%`;
-  });
   return px.map((x, i) => (widths[i]! > 0 ? x / sum : 0));
 }
 
