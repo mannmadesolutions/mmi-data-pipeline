@@ -488,10 +488,11 @@ function mmi_dupes_rulings_backfill(): void {
         return;
     }
     // Each canonical's latest link event, picked by SQL (one row per object), so no cap decides which events are seen.
-    // The LIMIT bounds the answer at more canonicals than the catalog has links.
+    // The LIMIT bounds the answer at more canonicals than the catalog has links; were it ever reached, the newest stay.
     $rows = $wpdb->get_results( $wpdb->prepare(
         "SELECT a.created_at, a.user_id, a.action, a.object_id FROM {$table} a
          JOIN ( SELECT MAX(id) id FROM {$table} WHERE plugin = %s AND action IN ('canonical.approve', 'canonical.link_older', 'canonical.reassign') GROUP BY object_id ) m ON m.id = a.id
+         ORDER BY a.id DESC
          LIMIT %d",
         'mmi-data-pipeline',
         20000
