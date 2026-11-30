@@ -238,7 +238,9 @@ function widthsAsShares(table: HTMLTableElement, heads: HTMLElement[], widths = 
       total = shown;
     }
     heads.forEach((h, i) => { if (h === keep) need[i] = Math.max(need[i]!, widths[i]!); });
+    const before = fixed.filter(Boolean).length;
     widths.forEach((w, i) => { fixed[i] = fixed[i] || need[i]! > w || heads[i] === keep; });
+    if (pass > 1 && fixed.filter(Boolean).length === before) break; // only a cell of a kept column overflowed (rounding): the shares wouldn't change
     const kept = widths.reduce((s, _w, i) => s + (fixed[i] ? need[i]! : 0), 0);
     const rest = widths.reduce((s, w, i) => s + (fixed[i] ? 0 : w), 0);
     const scale = kept < total && rest > 0 ? (total - kept) / rest : 1;
