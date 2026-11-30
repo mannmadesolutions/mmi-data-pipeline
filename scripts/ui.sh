@@ -44,7 +44,9 @@ cmd="${1:-check}"
 if [ "$cmd" = e2e ]; then
   SITE="$(cd "$PLUGIN/../../.." && pwd)"
   (cd "$SITE" && wp eval-file "$PLUGIN/tests/ui/harness/render-harness.php" 2>/dev/null) | grep '^{' > "$WORK/harness.json"
-  HARNESS_JSON="$WORK/harness.json" SITE_ROOT="$SITE" npx playwright test "${@:2}"
+  # A free port each run: a fixed one failed as "already used" when another run, or a server a killed run left behind, held it.
+  PORT="${PORT:-$(node -e 'const s=require("net").createServer().listen(0,"127.0.0.1",()=>{console.log(s.address().port);s.close();})')}"
+  PORT="$PORT" HARNESS_JSON="$WORK/harness.json" SITE_ROOT="$SITE" npx playwright test "${@:2}"
   exit $?
 fi
 npm run "$cmd"

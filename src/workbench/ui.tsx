@@ -183,8 +183,7 @@ export function SortTh<K extends string>({ col, label, title, active, desc, onSo
  * under a saved Product width, its count spilling under the price. A heading's
  * resize handle sits out of flow at its edge, so out-of-flow children are skipped.
  */
-function overflowNeed(cell: HTMLElement): number {
-  const range = document.createRange();
+function overflowNeed(cell: HTMLElement, range: Range): number {
   let left = Infinity;
   let right = -Infinity;
   for (const node of Array.from(cell.childNodes)) {
@@ -219,13 +218,14 @@ function widthsAsShares(table: HTMLTableElement, heads: HTMLElement[], widths = 
   if (total <= 0) return null;
   const rows = Array.from(table.tBodies).flatMap((b) => Array.from(b.rows)).filter((row) => row.cells.length === heads.length).slice(0, 100); // not a lane heading or notice spanning the table
   const need = heads.map(() => 0);
+  const range = document.createRange(); // one for every cell: overflowNeed only reads through it
   let px = widths;
   let sum = sumOf;
   // A column that fit before the others made room can overflow once it is scaled down; the second pass keeps it too.
   // It starts from the widths the shares gave: saved widths wider than the box widen the table (WebKit) until they are shares.
   for (let pass = 0; pass < 2; pass++) {
     for (const cells of [heads, ...rows.map((row) => Array.from(row.cells))]) {
-      cells.forEach((c, i) => { need[i] = Math.max(need[i]!, overflowNeed(c)); });
+      cells.forEach((c, i) => { need[i] = Math.max(need[i]!, overflowNeed(c, range)); });
     }
     if (pass) {
       const shown = table.getBoundingClientRect().width;
