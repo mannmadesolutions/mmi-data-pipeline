@@ -1,3 +1,10 @@
 lint pass ship 1 files
 audit pass ship 1 files
 site-rules pass ship 1 files
+shared-lib pass 8 scenarios
+ui-check pass 180
+ui-e2e pass 322
+customer-site pass 27 ok on 1ff9244 as installed
+page pass 12 features, 15 screenshots; 4 warnings
+release-audit pass 0 dead, 0 high, 0 new
+review pass 0 open, 3 fixed, 4 not real
