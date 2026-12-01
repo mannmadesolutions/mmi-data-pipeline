@@ -332,15 +332,18 @@ add_action( 'wp_ajax_mmi_dupes_brand_supplier', function () {
     check_ajax_referer( CANONICAL_CANDIDATES_NONCE, 'nonce' );
     if ( ! mmi_data_pipeline_user_can() ) {
         wp_send_json_error( [ 'message' => 'Insufficient permissions' ] );
+        return;
     }
     $brand    = sanitize_text_field( wp_unslash( (string) ( $_POST['brand'] ?? '' ) ) );
     $supplier = sanitize_key( wp_unslash( (string) ( $_POST['supplier'] ?? '' ) ) );
     if ( '' !== $supplier && ! isset( mmi_canonical_candidates_feed_configs()[ $supplier ] ) ) {
         wp_send_json_error( [ 'message' => 'Unknown supplier' ] );
+        return;
     }
     $term = '' !== $brand ? get_term_by( 'name', $brand, 'product_brand' ) : false;
     if ( ! $term ) {
         wp_send_json_error( [ 'message' => "{$brand} isn't a brand on the site yet, so it can't have a supplier." ] );
+        return;
     }
     $by_term = (array) MMI_DB::get_setting( MMI_DUPES_BRAND_SUPPLIER_KEY, [] );
     $before  = (string) ( $by_term[ $term->term_id ] ?? '' );
