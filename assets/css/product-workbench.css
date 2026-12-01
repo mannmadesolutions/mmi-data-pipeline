@@ -3092,6 +3092,28 @@ tr.mmi-wb-mp-gone .notice {
     padding-left: 92px;
 }
 
+/* The Maker page part: the page and its state on one line, then its actions. */
+.mmi-wb-dr-maker {
+    display: grid;
+    gap: 8px;
+}
+
+.mmi-wb-dr-maker-now {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    align-items: baseline;
+    min-width: 0;
+}
+
+.mmi-wb-dr-maker-now a {
+    overflow-wrap: anywhere;
+}
+
+.mmi-wb-dr-maker .description {
+    margin: 0;
+}
+
 /* Narrower: the drawer opens under the table. */
 @media (max-width: 1200px) {
     .mmi-wb-dc.has-drawer {

@@ -11,6 +11,8 @@
  */
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { ApiError } from "./api";
+import { DrawerMakerPage } from "./DrawerMakerPage";
+import { openPick } from "./extension";
 import { BrandFix, CategoryFix, IssueChips, IssuePanel } from "./IssueFixes";
 import type { FixResult } from "./issuesApi";
 import { openDupesGroup, refreshCounts } from "./nav";
@@ -20,6 +22,9 @@ import { BusyButton, Dashicon, ProductThumb } from "./ui";
 import { announceChanged, OPEN_TITLE, POST_STATUS_LABEL, STOCK_LABEL, type DrawerProduct } from "./waitingApi";
 
 interface Note { text: string; kind: "ok" | "error" }
+
+/** The issue whose fixes include the way to the maker page (class-mmpt-issues.php). */
+const NO_PICTURE = "no_picture";
 
 const msg = (e: unknown) => (e instanceof ApiError ? e.message : e instanceof Error ? e.message : String(e));
 
@@ -61,6 +66,7 @@ export function ProductDrawer({ cfg, id, prev, next, onStep, onClose, onChanged 
   const [editing, setEditing] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const box = useRef<HTMLElement>(null);
+  const makerInput = useRef<HTMLInputElement>(null);
   const seq = useRef(0);
 
   const load = useCallback(async (after?: Note) => {
@@ -131,8 +137,13 @@ export function ProductDrawer({ cfg, id, prev, next, onStep, onClose, onChanged 
   }, [next, prev, onClose, onStep]);
 
   const prop = p?.proposal ?? null;
-  const open = !!prop && OPEN_TITLE.includes(prop.status);
   const openIssue = p?.issues.find((i) => i.key === issue) ?? null;
+  const maker = p?.maker_page ?? null;
+  /** No picture's way to the maker page: open it in the extension, or set it in the Maker page part below. */
+  const makerFix = openIssue?.key === NO_PICTURE && maker ? (maker.url
+    ? <button type="button" className="button" onClick={() => openPick(maker.url, "")}>Open the maker page ↗</button>
+    : <button type="button" className="button" onClick={() => { makerInput.current?.scrollIntoView({ block: "nearest" }); makerInput.current?.focus({ preventScroll: true }); }}>Set its maker page</button>) : undefined;
+  const open = !!prop && OPEN_TITLE.includes(prop.status);
   const diff = prop ? wordDiff(prop.current, target(prop)) : null;
   const [st, sk] = prop ? STATUS_LABEL[prop.status] ?? [prop.status, ""] : ["", ""];
 
@@ -173,8 +184,14 @@ export function ProductDrawer({ cfg, id, prev, next, onStep, onClose, onChanged 
               {openIssue && (
                 <IssuePanel cfg={cfg} productId={id} issue={openIssue} cats={p.cats.map((c) => c.id)}
                   onTitle={prop ? () => { setIssue(null); setEditing(target(prop)); } : undefined}
-                  onDone={fixed} onClose={() => setIssue(null)} />
+                  onDone={fixed} onClose={() => setIssue(null)} extra={makerFix} />
               )}
+            </Part>
+          )}
+
+          {maker && (
+            <Part name="maker-page" title="Maker page">
+              <DrawerMakerPage cfg={cfg} productId={id} page={maker} ref={makerInput} onSaved={(text) => void changed({ text, kind: "ok" })} />
             </Part>
           )}
 

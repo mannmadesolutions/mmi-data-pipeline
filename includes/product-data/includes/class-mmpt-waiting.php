@@ -430,7 +430,26 @@ final class Waiting {
 				'feed'     => [ 'brands' => Issues::feed_values( $id, 'product_brand' ), 'cats' => Issues::feed_values( $id, 'product_cat' ) ],
 				// Groups in Duplicates that list it, and the listings its link names (CanonicalCandidatesController.php).
 				'duplicates' => function_exists( 'mmi_canonical_candidates_for_product' ) ? mmi_canonical_candidates_for_product( $id ) : null,
+				'maker_page' => self::maker_page( $id, $terms['brands'][ $id ][0] ?? null ),
 			]
 		);
+	}
+
+	/**
+	 * The product's maker page for the drawer (owner 2026-11-30: a product with no picture opens its maker page in the
+	 * MannMade extension from there, to pick pictures or map the layout for every page like it): the page ('' when it has
+	 * none), whether a person or the extension confirmed it, its brand's maker site to look on, and whether it is marked
+	 * as having no page.
+	 *
+	 * @param array{id:int,name:string}|null $brand The product's first brand.
+	 */
+	private static function maker_page( int $id, ?array $brand ): array {
+		$url = (string) get_post_meta( $id, 'vendor_product_url', true );
+		return [
+			'url'      => str_starts_with( $url, 'http' ) ? $url : '',
+			'verified' => UrlFinder::is_verified( get_post_meta( $id, 'vendor_product_url_verified', true ) ),
+			'site'     => $brand ? (string) ( UrlFinder::brand_sites( [ (int) $brand['id'] => (string) $brand['name'] ] )[ (int) $brand['id'] ]['host'] ?? '' ) : '',
+			'none'     => UrlFinder::is_no_page( $id ),
+		];
 	}
 }

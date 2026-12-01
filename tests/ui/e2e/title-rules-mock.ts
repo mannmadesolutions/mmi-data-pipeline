@@ -147,6 +147,8 @@ export class TitleRulesMock {
   }
 
   /** A product's groups in Duplicates, for its drawer (Waiting::product() `duplicates`). */
+  /** The drawer's Maker page per product (Waiting::maker_page()): none set, its brand's site known, unless a test says otherwise. */
+  makerPageOf: Record<number, { url: string; verified: boolean; site: string; none: boolean }> = {};
   duplicatesOf: Record<number, { groups: { key: string; source: string; others: number[] }[]; linked: number[] }> = {};
   /** Duplicate groups waiting at the last scan (the Duplicates pill's count). */
   duplicatesWaiting = 3;
@@ -297,6 +299,13 @@ export class TitleRulesMock {
       if (e[3] === "apply") { if (row.kind === "image" && !row.chosen.length) return this.json(route, { result: "error", message: "Pick the pictures for this product first." }); row.status = "applied"; return this.json(route, { result: "applied", message: "" }); }
       row.status = "reverted"; return this.json(route, { result: "reverted", message: "" });
     }
+    // A drawer product's maker page set (urls/{id}/set); Maker pages' own products go to its mock below.
+    const us = path.match(/^urls\/(\d+)\/set$/);
+    if (us && this.proposals.some((r) => r.id === Number(us[1]))) {
+      if (!/^https?:\/\//.test(String(body.url))) return this.json(route, { message: "That address can't be read." }, 400);
+      this.makerPageOf[Number(us[1])] = { url: String(body.url), verified: true, site: "maker.example", none: false };
+      return this.json(route, { rows: [], queue: null });
+    }
     const pw = path.match(/^products\/(\d+)\/workbench$/);
     if (pw) {
       const row = this.proposals.find((r) => r.id === Number(pw[1]));
@@ -308,6 +317,7 @@ export class TitleRulesMock {
         locks: { cats: row.cat_locked, brands: row.brand_locked },
         feed: { brands: row.brands.length ? [] : [{ supplier: "xchange", label: "Xchange", field: "brand", value: "Freqport", mapped: null, others: 2 }], cats: [] },
         duplicates: this.duplicatesOf[row.id] ?? { groups: [], linked: [] },
+        maker_page: this.makerPageOf[row.id] ?? { url: "", verified: false, site: "maker.example", none: false },
       });
     }
     const fx = path.match(/^products\/(\d+)\/(fix-context|fix)$/);

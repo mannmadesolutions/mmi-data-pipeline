@@ -113,7 +113,11 @@ export interface DrawerProduct {
   feed: { brands: FeedValue[]; cats: FeedValue[] };
   /** Groups in Duplicates that list it (last scan), and the listings its own link names; null where Duplicates isn't loaded. */
   duplicates?: { groups: { key: string; source: string; others: number[] }[]; linked: number[] } | null;
+  maker_page?: MakerPageInfo;
 }
+
+/** The product's maker page, as the drawer's Maker page part shows it ('' url: none; site: its brand's maker site to look on). */
+export interface MakerPageInfo { url: string; verified: boolean; site: string; none: boolean }
 
 export const OPEN_TITLE = ["proposed", "stale", "error"];
 

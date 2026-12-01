@@ -198,6 +198,50 @@ test("an alert's pill lists its products and opens its fixes for all of them: Fi
   expect(errors).toEqual([]);
 });
 
+test("No picture leads to the maker page: set it from the drawer, then open it in the MannMade extension", async ({ page }) => {
+  const { api, errors } = await open(page);
+  // The extension's bridge (bridge.js) answers the Workbench's ping: connected, and it can open a page with its panel.
+  await page.evaluate(() => {
+    const w = window as unknown as { __asked: unknown[] };
+    w.__asked = [];
+    window.addEventListener("message", (e) => {
+      const d = e.data as Record<string, unknown>;
+      if (d?.mmiExt !== true || d.from !== "page") return;
+      if (d.op === "ping") window.postMessage({ mmiExt: true, from: "extension", op: "here", paired: true, can: ["overview", "pick"] }, window.location.origin);
+      else w.__asked.push(d);
+    });
+  });
+  await row(page, 2009).click();
+  const part = drawer(page).locator('[data-part="maker-page"]');
+  // No page yet: the issue offers to set one, which takes you to the Maker page part's address box.
+  await drawer(page).locator(".mmi-wb-issue", { hasText: "No picture" }).click();
+  await drawer(page).locator('.mmi-wb-issue-panel[data-issue="no_picture"]').getByRole("button", { name: "Set its maker page" }).click();
+  await expect(part.locator("#mmi-wb-dr-maker-url")).toBeFocused();
+  // Its brand's maker site opens in the extension's site overview.
+  await part.getByRole("button", { name: "Look on maker.example ↗" }).click();
+  await expect.poll(() => page.evaluate(() => (window as unknown as { __asked: unknown[] }).__asked)).toContainEqual(expect.objectContaining({ op: "overview", host: "maker.example" }));
+  // A bad address is refused in place; a real one is saved and the drawer reads the product again.
+  await part.locator("#mmi-wb-dr-maker-url").fill("not a page");
+  await part.getByRole("button", { name: "Save" }).click();
+  await expect(part.locator(".notice-error")).toContainText("can't be read");
+  await part.locator("#mmi-wb-dr-maker-url").fill("https://maker.example/products/model-9");
+  await part.locator("#mmi-wb-dr-maker-url").press("Enter");
+  await expect(drawer(page).locator(".mmi-wb-dr-note")).toContainText("Maker page saved");
+  expect(api.callsTo("urls/2009/set").at(-1)!.body).toEqual({ url: "https://maker.example/products/model-9" });
+  await expect(part.getByRole("link", { name: "maker.example/products/model-9" })).toBeVisible();
+  await expect(part.locator(".mmi-badge")).toHaveText("Confirmed");
+  // Now both the part and the issue open the page with the extension's panel (pick, no part: the page's own panel).
+  await part.getByRole("button", { name: "Open in the MannMade extension ↗" }).click();
+  await drawer(page).locator(".mmi-wb-issue", { hasText: "No picture" }).click();
+  await drawer(page).locator('.mmi-wb-issue-panel[data-issue="no_picture"]').getByRole("button", { name: "Open the maker page ↗" }).click();
+  const picks = () => page.evaluate(() => (window as unknown as { __asked: Record<string, unknown>[] }).__asked.filter((d) => d.op === "pick"));
+  await expect.poll(picks).toEqual([
+    expect.objectContaining({ url: "https://maker.example/products/model-9", part: "", scope: "site" }),
+    expect.objectContaining({ url: "https://maker.example/products/model-9", part: "", scope: "site" }),
+  ]);
+  expect(errors).toEqual([]);
+});
+
 test("the review queues are pills: Title proposals' own tools open under its pill; old links land there", async ({ page }) => {
   const { errors } = await open(page);
   await expect(page.locator("#mmi-wb-menu")).not.toContainText("Title proposals");
