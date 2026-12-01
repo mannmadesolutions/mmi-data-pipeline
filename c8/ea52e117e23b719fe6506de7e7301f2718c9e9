@@ -4,3 +4,7 @@ site-rules pass ship 1 files
 shared-lib pass carried from d63d4b0, only browser-extension changed since
 ui-check pass carried from d63d4b0, only browser-extension changed since
 ui-e2e pass carried from d63d4b0, only browser-extension changed since
+customer-site pass 27 ok on c8ea52e as installed
+page pass 12 features, 15 screenshots; 6 warnings
+release-audit pass 0 dead, 0 high, 0 new
+review pass 0 open, 3 fixed, 6 not real
