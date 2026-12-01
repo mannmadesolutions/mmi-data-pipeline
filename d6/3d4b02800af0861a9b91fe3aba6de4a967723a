@@ -1,3 +1,10 @@
 lint pass ship 2 files
 audit pass ship 2 files; warned complex-function×1, long-file×1
 site-rules pass ship 2 files
+shared-lib pass 8 scenarios
+ui-check pass 180
+ui-e2e pass 322
+customer-site fail exit 1 on d63d4b0 as installed
+page pass 12 features, 15 screenshots; 4 warnings
+release-audit pass 0 dead, 0 high, 0 new
+review fail 2 open, 3 fixed, 4 not real
