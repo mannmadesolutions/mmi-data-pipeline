@@ -631,10 +631,15 @@
 			}
 			report();
 		},
-		/** The live mapper saved a part: what it gives the product now. */
+		/**
+		 * The live mapper saved a part: what it gives the product now. Until it comes, the panel from before the save
+		 * offers nothing to click: a review opened from it would commit without the part just saved (customer-site
+		 * 2026-12-01: Videos saved, the stale footer's review committed pictures only).
+		 */
 		refresh() {
 			forgetReviews();
-			load( true );
+			foot.replaceChildren();
+			load();
 		},
 		/**
 		 * A commit or a stored copy in another tab changed product `id` (owner 2026-11-16: our product page follows a
