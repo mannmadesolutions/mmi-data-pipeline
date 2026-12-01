@@ -91,6 +91,22 @@ function mmi_canonical_candidates_maker_key( string $maker, string $name ): stri
 }
 
 /**
+ * Whether a group holds a pair of listings that could be one product. A distributor doesn't sell one product twice
+ * under one brand, so two of its listings from the same brand are different products, however alike their names (Hal
+ * Leonard's three "Craig Anderton" books at XChange, SKUs 1143-717/718/719, owner 2026-12-01). A pair counts when the
+ * distributors differ or the distributor names two brands. A listing with no distributor brand to read (out of every
+ * feed, or added by hand) is compared with everything.
+ */
+function mmi_canonical_candidates_has_contender_pair( array $members ): bool {
+    $sources = [];
+    foreach ( $members as $i => $m ) {
+        $maker = (string) ( $m['maker'] ?? '' );
+        $sources[ '' === $maker ? 'unknown-' . $i : $m['supplier'] . '|' . mmi_canonical_candidates_maker_key( $maker, '' ) ] = true;
+    }
+    return count( $sources ) > 1;
+}
+
+/**
  * Our listing for each supplier SKU (`_mmi_supplier_sku_{supplier}`, one query per supplier), and the brand
  * each listing carries (one query).
  *
@@ -565,6 +581,7 @@ function mmi_canonical_candidates_scan( bool $force_refresh = false ): array {
                 'supplier'     => $supplier,
                 'sku'          => $sku,
                 'vendor'       => $vendor,
+                'maker'        => (string) ( $item[ $cfg['maker_field'] ] ?? '' ),
                 'dealer_price' => (float) ( $item[ $cfg['dealer_field'] ] ?? 0 ),
                 'map_price'    => (float) ( $item[ $cfg['map_field']    ] ?? 0 ),
                 'msrp_price'   => (float) ( $item[ $cfg['msrp_field']   ] ?? 0 ),
@@ -577,8 +594,8 @@ function mmi_canonical_candidates_scan( bool $force_refresh = false ): array {
 
     $result = [];
     foreach ( $groups as $key => $group ) {
-        if ( count( $group['members'] ) < 2 ) {
-            continue; // Single listing — nothing to deduplicate.
+        if ( count( $group['members'] ) < 2 || ! mmi_canonical_candidates_has_contender_pair( $group['members'] ) ) {
+            continue; // One listing, or one distributor's listings under one brand: nothing to deduplicate.
         }
 
         $resolved_ids = [];
@@ -1426,6 +1443,7 @@ function mmi_canonical_candidates_build_existing_member( int $product_id, bool $
     $map_price    = 0.0;
     $msrp_price   = 0.0;
     $vendor       = '';
+    $maker        = '';
 
     $in_feed = $supplier !== '' && isset( $feed_index[ $supplier ][ $supplier_sku ] );
     $cfg     = $in_feed ? ( $configs[ $supplier ] ?? null ) : null;
@@ -1435,6 +1453,7 @@ function mmi_canonical_candidates_build_existing_member( int $product_id, bool $
         $map_price    = (float) ( $item[ $cfg['map_field']    ] ?? 0 );
         $msrp_price   = (float) ( $item[ $cfg['msrp_field']   ] ?? 0 );
         $vendor       = $cfg['vendor_field'] ? (string) ( $item[ $cfg['vendor_field'] ] ?? '' ) : '';
+        $maker        = (string) ( $item[ $cfg['maker_field'] ] ?? '' );
     } elseif ( function_exists( 'mmi_get_cog_meta_key' ) ) {
         $dealer_price = (float) get_post_meta( $product_id, mmi_get_cog_meta_key(), true );
     }
@@ -1443,6 +1462,7 @@ function mmi_canonical_candidates_build_existing_member( int $product_id, bool $
         'supplier'      => $supplier !== '' ? $supplier : 'native',
         'sku'           => (string) get_post_meta( $product_id, '_sku', true ),
         'vendor'        => $vendor,
+        'maker'         => $maker,
         'dealer_price'  => $dealer_price,
         'map_price'     => $map_price,
         'msrp_price'    => $msrp_price,
@@ -1578,6 +1598,9 @@ function mmi_canonical_candidates_title_groups( array $feed_index ): array {
         $members = [];
         foreach ( $ids as $id ) {
             $members[] = mmi_canonical_candidates_build_existing_member( $id, get_post_meta( $id, 'canonical', true ) === 'TRUE', $feed_index );
+        }
+        if ( ! mmi_canonical_candidates_has_contender_pair( $members ) ) {
+            continue;
         }
         $canonicals = array_values( array_filter( $members, static fn( $m ) => ! empty( $m['is_canonical'] ) ) );
         $recommended           = mmi_canonical_candidates_recommend( $members );
