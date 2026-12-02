@@ -874,6 +874,32 @@ function mmi_canonical_candidates_nothing_on_sale( ?array $feed_index = null ): 
         return [];
     }
 
+    // A duplicate that names the canonical belongs to it too, though the canonical's own list leaves it out
+    // (XChange's #18561 named #7417, which never named it back, so no listing was offered to switch to, 2026-12-02).
+    // Only a direct claim counts: a set joined through a listing two canonicals claim can hold another product.
+    $named = [];
+    foreach ( $wpdb->get_results( "SELECT post_id, meta_value FROM {$wpdb->postmeta} WHERE meta_key = 'associated_product_ids' AND meta_value NOT IN ('', 'a:0:{}')" ) as $r ) {
+        foreach ( mmi_canonical_candidates_parse_associated_ids( $r->meta_value ) as $id ) {
+            if ( isset( $dead[ $id ] ) && (int) $r->post_id !== $id && ! isset( $groups[ (int) $r->post_id ] ) ) { // a canonical of its own group is not its duplicate
+                $named[ $id ][] = (int) $r->post_id;
+            }
+        }
+    }
+    if ( $named ) {
+        $extra = array_diff( array_merge( ...array_values( $named ) ), array_keys( $rows ) );
+        if ( $extra ) {
+            $rows += $wpdb->get_results( "
+                SELECT p.ID AS id, p.post_status AS status, s.meta_value AS stock
+                FROM {$wpdb->posts} p
+                LEFT JOIN {$wpdb->postmeta} s ON s.post_id = p.ID AND s.meta_key = '_stock_status'
+                WHERE p.ID IN (" . implode( ',', array_map( 'intval', $extra ) ) . ')
+            ', OBJECT_K );
+        }
+        foreach ( $named as $canonical_id => $ids ) {
+            $dead[ $canonical_id ] = array_values( array_unique( array_merge( $dead[ $canonical_id ], $ids ) ) );
+        }
+    }
+
     // Supplier SKUs of the dead groups' duplicates, in one read.
     $member_ids = array_merge( ...array_values( $dead ) );
     $skus       = [];
