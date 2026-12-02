@@ -744,12 +744,15 @@ class VendorMaps {
 					$found += self::audio_in( $x, $doc, $el, $url );
 				}
 				// A pick that names no sound (a track's button, the waveform): the player around it (map-select.js audioOf()).
+				// Picks side by side share their boxes: each box is read once.
+				$tried = [];
 				for ( $i = 0; ! $found && $i < count( $list ); $i++ ) {
 					$node = $list[ $i ]->parentNode;
-					for ( $up = 1; $node instanceof \DOMElement && ! in_array( strtolower( $node->nodeName ), self::PLAYER_STOP, true ) && $up <= self::PLAYER_UP; $node = $node->parentNode, $up++ ) {
-						$found = self::audio_in( $x, $doc, $node, $url );
-						if ( $found ) {
-							break;
+					for ( $up = 1; ! $found && $node instanceof \DOMElement && ! in_array( strtolower( $node->nodeName ), self::PLAYER_STOP, true ) && $up <= self::PLAYER_UP; $node = $node->parentNode, $up++ ) {
+						$path = (string) $node->getNodePath();
+						if ( ! isset( $tried[ $path ] ) ) {
+							$tried[ $path ] = true;
+							$found          = self::audio_in( $x, $doc, $node, $url );
 						}
 					}
 				}

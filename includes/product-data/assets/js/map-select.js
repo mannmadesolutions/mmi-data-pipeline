@@ -791,16 +791,18 @@
 	 * player whose sounds are set when one is pressed (owner 2026-12-02, epicaaudio.com's Hear it) shows until it plays.
 	 */
 	function audioOf( els ) {
+		const read = new Map(); // picks side by side share their boxes: each box is read once
+		const audioAt = ( n ) => read.get( n ) || read.set( n, audioIn( n ) ).get( n );
 		const merge = ( list ) => {
 			const all = new Map();
-			list.forEach( ( e ) => audioIn( e ).forEach( ( kind, u ) => all.has( u ) || all.set( u, kind ) ) );
+			list.forEach( ( e ) => audioAt( e ).forEach( ( kind, u ) => all.has( u ) || all.set( u, kind ) ) );
 			return [ ...all.keys() ];
 		};
 		const own = merge( els );
 		if ( own.length ) {
 			return { urls: own, from: 'pick', silent: false };
 		}
-		const players = [ ...new Set( els.map( ( e ) => playerOf( e, ( n ) => audioIn( n ).size > 0 ) ).filter( Boolean ) ) ];
+		const players = [ ...new Set( els.map( ( e ) => playerOf( e, ( n ) => audioAt( n ).size > 0 ) ).filter( Boolean ) ) ];
 		const urls = merge( players );
 		return { urls, from: urls.length ? 'player' : 'pick', silent: ! urls.length && els.some( ( e ) => playerOf( e, ( n ) => !! n.querySelector( 'audio' ) || n.nodeName === 'AUDIO' ) ) };
 	}
