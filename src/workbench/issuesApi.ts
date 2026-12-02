@@ -12,11 +12,14 @@ export interface Fix { kind: FixKind; label: string; action?: string; primary?: 
 
 export interface Issue { key: string; label: string; help: string; tone: "error" | "warning" | "info"; fixes: Fix[] }
 
-/** What a supplier sends for a brand or category, and where it maps now; `vendor`, who the supplier buys it from (XChange's VENDOR). */
-export interface FeedValue { supplier: string; label: string; field: string; value: string; mapped: { id: number; name: string } | null; others: number; vendor?: string }
+/**
+ * What a supplier sends for a brand or category, and where it maps now. `vendor`: who the supplier buys it from
+ * (XChange's VENDOR); `maker`: that vendor's own name when it makes what it sells, "" when it resells others.
+ */
+export interface FeedValue { supplier: string; label: string; field: string; value: string; mapped: { id: number; name: string } | null; others: number; vendor?: string; maker?: string }
 
 /** Several products grouped by the brand their supplier sends (products/brand-groups); `key` "" holds those whose suppliers send none. */
-export interface BrandGroup { key: string; supplier: string; label: string; field: string; value: string; vendor: string; mapped: { id: number; name: string } | null; ids: number[] }
+export interface BrandGroup { key: string; supplier: string; label: string; field: string; value: string; vendor: string; maker: string; mapped: { id: number; name: string } | null; ids: number[] }
 
 export const brandGroups = (cfg: TitleRulesConfig, products: number[]) =>
   rest<{ groups: BrandGroup[]; can_create: boolean }>(cfg, "POST", "products/brand-groups", { products });

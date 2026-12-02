@@ -327,7 +327,7 @@ export class TitleRulesMock {
       if (fx[2] === "fix-context") {
         const kind = new URL(req.url()).searchParams.get("kind");
         const base = { id, title: row?.current ?? "", can_create: true };
-        if (kind === "brand") return this.json(route, { ...base, feed: [{ supplier: "xchange", label: "Xchange", field: "brand", value: "Freqport", mapped: null, others: 2, vendor: "FREQPORT AUDIO LTD" }], similar: [], suggested: "Freqport" });
+        if (kind === "brand") return this.json(route, { ...base, feed: [{ supplier: "xchange", label: "Xchange", field: "brand", value: "Freqport", mapped: null, others: 2, vendor: "FREQPORT AUDIO LTD", maker: "Freqport Audio" }], similar: [], suggested: "Freqport" });
         if (kind === "cats") return this.json(route, { ...base, feed: [{ supplier: "xchange", label: "Xchange", field: "master_category+sub_category", value: "Software / Effects", mapped: null, others: 4 }] });
         return this.json(route, { ...base, blocks: [{ index: 0, type: "xchange_descript", label: "The XChange description", url: "", text: "True analog tube saturation plugin with optional hardware" }] });
       }
@@ -465,8 +465,8 @@ export class TitleRulesMock {
         const freq = ids.filter((id) => !this.proposals.find((r) => r.id === id)!.brands.length);
         const rest = ids.filter((id) => !freq.includes(id));
         const groups = [
-          ...(freq.length ? [{ key: "xchange|brand|Freqport", supplier: "xchange", label: "Xchange", field: "brand", value: "Freqport", vendor: "FREQPORT AUDIO LTD", mapped: null, ids: freq }] : []),
-          ...(rest.length ? [{ key: "", supplier: "", label: "", field: "", value: "", vendor: "", mapped: null, ids: rest }] : []),
+          ...(freq.length ? [{ key: "xchange|brand|Freqport", supplier: "xchange", label: "Xchange", field: "brand", value: "Freqport", vendor: "FREQPORT AUDIO LTD", maker: "Freqport Audio", mapped: null, ids: freq }] : []),
+          ...(rest.length ? [{ key: "", supplier: "", label: "", field: "", value: "", vendor: "", maker: "", mapped: null, ids: rest }] : []),
         ];
         return this.json(route, { groups, can_create: true });
       }

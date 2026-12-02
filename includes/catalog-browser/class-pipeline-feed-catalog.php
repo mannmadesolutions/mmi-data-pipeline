@@ -136,6 +136,14 @@ abstract class MMI_Pipeline_Feed_Catalog {
         return 'brand';
     }
 
+    /**
+     * The vendor's own name as a maker, when the feed names a vendor apart from the brand and that vendor makes
+     * what it sells; '' when it resells others' products (the brand is the maker then) or names no vendor.
+     */
+    public function vendor_maker( string $vendor ): string {
+        return '';
+    }
+
     /** The filter that picks a brand, for a link that opens this catalog filtered (?fc[brand][]=…). */
     public function brand_facet(): string {
         return $this->brand_key();

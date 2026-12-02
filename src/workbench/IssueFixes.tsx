@@ -144,7 +144,9 @@ function FeedSays({ feed, noun, many = false }: { feed: BrandContext["feed"]; no
     <p className="mmi-wb-issue-feed">
       {feed.map((f) => (
         <span key={feedKey(f)}>{f.label} says <strong>“{f.value}”</strong>{f.mapped ? <> (mapped to {f.mapped.name})</> : <> (not mapped to any {noun})</>}.{" "}
-          {f.vendor && f.vendor.toLowerCase() !== f.value.toLowerCase() && <span className="mmi-wb-issue-vendor">{f.label} buys it from {f.vendor}. </span>}
+          {f.vendor && f.vendor.toLowerCase() !== f.value.toLowerCase() && (
+            <span className="mmi-wb-issue-vendor">{f.label} buys it from {f.vendor}{f.maker ? ", the maker" : ", which resells it"}. </span>
+          )}
         </span>
       ))}
     </p>
@@ -185,6 +187,16 @@ export function BrandFix({ cfg, productId, also = [], startCreating = false, onD
   }, [cfg, productId]);
 
   const list = useMemo(() => (all ? filterTerms(all, q, chosen ? [chosen] : [], 60) : []), [all, q, chosen]);
+  // The names a new brand can take: what the supplier sends, and the vendor's own name when it makes what it sells.
+  const names = useMemo(() => {
+    const out: { name: string; from: string }[] = [];
+    for (const f of ctx?.feed ?? []) {
+      if (f.maker) out.push({ name: f.maker, from: `${f.label}'s vendor, ${f.vendor ?? ""}` });
+      out.push({ name: f.value, from: `${f.label}'s brand` });
+    }
+    if (ctx?.suggested && !out.some((n) => n.name === ctx.suggested)) out.unshift({ name: ctx.suggested, from: "Suggested" });
+    return out.filter((n, i) => n.name && out.findIndex((m) => m.name.toLowerCase() === n.name.toLowerCase()) === i);
+  }, [ctx]);
   const chosenName = chosen ? all?.find((t) => t.id === chosen)?.name ?? ctx?.similar.find((s) => s.id === chosen)?.name ?? "" : "";
   const target = creating ? draft.name.trim() : chosenName;
 
@@ -242,6 +254,14 @@ export function BrandFix({ cfg, productId, also = [], startCreating = false, onD
 
       {creating && (
         <div className="mmi-wb-issue-create">
+          {names.length > 1 && (
+            <p className="mmi-wb-issue-names">Name it after:{" "}
+              {names.map((n) => (
+                <button key={n.name} type="button" className={`mmi-wb-pr-chip${draft.name === n.name ? " is-active" : ""}`} title={n.from}
+                  onClick={() => setDraft({ ...draft, name: n.name })}>{n.name}</button>
+              ))}
+            </p>
+          )}
           <div className="mmi-wb-tr-fields">
             <label className="mmi-wb-tr-field mmi-wb-tr-grow">
               <span className="mmi-wb-label">Name, as the maker writes it</span>

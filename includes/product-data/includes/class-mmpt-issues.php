@@ -235,9 +235,8 @@ final class Issues {
 		$base = [ 'id' => $id, 'title' => html_entity_decode( get_the_title( $id ), ENT_QUOTES | ENT_HTML5, 'UTF-8' ), 'can_create' => current_user_can( 'manage_product_terms' ) ];
 		switch ( $kind ) {
 			case 'brand':
-				$feed = array_map( static fn( $f ) => $f + [ 'vendor' => self::feed_vendor( $f['supplier'], (string) get_post_meta( $id, '_mmi_supplier_sku_' . $f['supplier'], true ) ) ], self::feed_values( $id, 'product_brand' ) );
-				$seed = $feed ? $feed[0]['value'] : '';
-				return rest_ensure_response( $base + [ 'feed' => $feed, 'similar' => self::similar_brands( array_column( $feed, 'value' ) ), 'suggested' => self::brand_name( $seed ) ] );
+				$feed = array_map( static fn( $f ) => $f + self::feed_seller( $f['supplier'], (string) get_post_meta( $id, '_mmi_supplier_sku_' . $f['supplier'], true ) ), self::feed_values( $id, 'product_brand' ) );
+				return rest_ensure_response( $base + [ 'feed' => $feed, 'similar' => self::similar_brands( array_merge( array_column( $feed, 'value' ), array_filter( array_column( $feed, 'maker' ) ) ) ), 'suggested' => self::suggested_brand( $feed ) ] );
 			case 'cats':
 				return rest_ensure_response( $base + [ 'feed' => self::feed_values( $id, 'product_cat' ) ] );
 			case 'describe':
@@ -370,7 +369,7 @@ final class Issues {
 			$mapped      = (int) \MMI_DB::resolve_tax_mapping( $g['supplier'], $g['field'], $g['value'], 'product_brand' );
 			$term        = $mapped > 0 ? get_term( $mapped, 'product_brand' ) : null;
 			$g['mapped'] = $term instanceof \WP_Term ? [ 'id' => (int) $term->term_id, 'name' => html_entity_decode( $term->name, ENT_QUOTES, 'UTF-8' ) ] : null;
-			$g['vendor'] = self::feed_vendor( $g['supplier'], $g['sku'] );
+			$g          += self::feed_seller( $g['supplier'], $g['sku'] );
 			unset( $g['sku'] );
 		}
 		unset( $g );
@@ -384,23 +383,32 @@ final class Issues {
 		unset( $g );
 		$rest = array_values( array_filter( $ids, static fn( $id ) => ! isset( $placed[ $id ] ) ) );
 		if ( $rest ) {
-			$groups[] = [ 'key' => '', 'supplier' => '', 'label' => '', 'field' => '', 'value' => '', 'mapped' => null, 'vendor' => '', 'ids' => $rest ];
+			$groups[] = [ 'key' => '', 'supplier' => '', 'label' => '', 'field' => '', 'value' => '', 'mapped' => null, 'vendor' => '', 'maker' => '', 'ids' => $rest ];
 		}
 		return rest_ensure_response( [ 'groups' => $groups, 'can_create' => current_user_can( 'manage_product_terms' ) ] );
 	}
 
 	/**
 	 * Who a supplier buys the product from, when its feed names a vendor apart from the brand (XChange's
-	 * VENDOR column: a reseller for another maker's brand, or the maker's own firm for its product line), from
-	 * the supplier's saved feed catalog. '' when the supplier has no catalog here or names none.
+	 * VENDOR column), and that vendor's own name as a maker when it makes what it sells ('' for a reseller:
+	 * the brand is the maker then), from the supplier's saved feed catalog.
+	 *
+	 * @return array{vendor:string,maker:string}
 	 */
-	private static function feed_vendor( string $supplier, string $sku ): string {
-		if ( $sku === '' || ! class_exists( '\MMI_Pipeline_Feed_Catalog' ) ) {
+	private static function feed_seller( string $supplier, string $sku ): array {
+		$catalog = $sku !== '' && class_exists( '\MMI_Pipeline_Feed_Catalog' ) ? \MMI_Pipeline_Feed_Catalog::get( $supplier ) : null;
+		$detail  = $catalog ? $catalog->detail( $sku ) : null;
+		$vendor  = trim( (string) ( $detail['fields']['vendor'] ?? '' ) );
+		return [ 'vendor' => $vendor, 'maker' => $vendor !== '' ? $catalog->vendor_maker( $vendor ) : '' ];
+	}
+
+	/** The name a new brand starts from: the vendor's own name when it makes what it sells, else the supplier's brand. */
+	private static function suggested_brand( array $feed ): string {
+		$first = $feed[0] ?? null;
+		if ( ! $first ) {
 			return '';
 		}
-		$catalog = \MMI_Pipeline_Feed_Catalog::get( $supplier );
-		$detail  = $catalog ? $catalog->detail( $sku ) : null;
-		return trim( (string) ( $detail['fields']['vendor'] ?? '' ) );
+		return (string) ( $first['maker'] ?? '' ) !== '' ? (string) $first['maker'] : self::brand_name( (string) $first['value'] );
 	}
 
 	/** Brands whose names are close to what the supplier sent (case, spacing, punctuation, a typo). */

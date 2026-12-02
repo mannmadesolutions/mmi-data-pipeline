@@ -49,9 +49,13 @@ test("one chip per issue: a stored No brand flag never doubles the live one", as
 test("a missing brand is created in the row: name, logo, website, and mapped for the supplier's other products", async ({ page }) => {
   const { api, errors } = await open(page);
   await row(page, 2012).locator(".mmi-wb-issue", { hasText: "No brand" }).click();
-  await expect(panel(page)).toContainText("Xchange says “Freqport” (not mapped to any brand). Xchange buys it from FREQPORT AUDIO LTD.");
-  // Nothing close exists, so the panel opens on creating it, named as the supplier sends it.
+  await expect(panel(page)).toContainText("Xchange says “Freqport” (not mapped to any brand). Xchange buys it from FREQPORT AUDIO LTD, the maker.");
+  // Nothing close exists, so the panel opens on creating it, named as suggested; the vendor's own name is one click away.
   await expect(panel(page).getByRole("tab", { name: "Create a new brand" })).toHaveAttribute("aria-selected", "true");
+  await expect(page.locator(".mmi-wb-new-brand-name")).toHaveValue("Freqport");
+  await panel(page).locator(".mmi-wb-issue-names").getByRole("button", { name: "Freqport Audio" }).click();
+  await expect(page.locator(".mmi-wb-new-brand-name")).toHaveValue("Freqport Audio");
+  await panel(page).locator(".mmi-wb-issue-names").getByRole("button", { name: "Freqport", exact: true }).click();
   await expect(page.locator(".mmi-wb-new-brand-name")).toHaveValue("Freqport");
   await panel(page).getByRole("button", { name: "Choose or upload…" }).click();
   await expect(panel(page).locator(".mmi-wb-brand-logo-row img")).toHaveAttribute("src", "/wp-includes/images/w-logo-blue.png");
