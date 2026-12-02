@@ -130,6 +130,13 @@ class VendorMaps {
 	const CHROME_SIG  = '/(^|[\s.#_-])(footer|menu|nav|navbar|breadcrumbs?|cookie|newsletter|social|site-header|megamenu)([\s._-]|$)/i'; // a draft never sits in site chrome
 	const VIDEO_RE    = '~(?:youtube(?:-nocookie)?\.com/(?:embed/|watch\?(?:[^"\'\s]*&(?:amp;)?)?v=|shorts/|v/)|youtu\.be/)([A-Za-z0-9_-]{11})(?![A-Za-z0-9_-])|player\.vimeo\.com/video/(\d{5,})|//vimeo\.com/(\d{5,})~i';
 	const VIDEO_ATTR  = '/youtube|video.?id|videoid|yt.?id|embed.?id/i';  // attributes that hold a bare YouTube id (lite-youtube, data-video-id)
+	// Audio demos beyond VendorPage::fields()' rules (map-select.js AUDIO, keep the two alike): an audio file named in any
+	// attribute, alone ("Arp take 1.mp3", spaces and all) or inside a longer value (a data-tracks JSON, an onclick).
+	const AUDIO_WHOLE    = '~^[^"\'<>{}\[\]]+\.(?:mp3|m4a|wav|ogg|oga|aac|flac|opus)(?:[?#][^"\'<>]*)?$~i';
+	const AUDIO_IN_VALUE = '~[^\s"\'<>\\\\()\[\]{},|]+?\.(?:mp3|m4a|wav|ogg|oga|aac|flac|opus)(?:\?[^\s"\'<>\\\\()\[\]{},|]*)?(?!\w)~i';
+	const AUDIO_PATH     = '~\.(?:mp3|m4a|wav|ogg|oga|aac|flac|opus)$~i';
+	const PLAYER_UP      = 4; // a pick inside a player (a track's button) reads the player around it, this many boxes up at most
+	const PLAYER_STOP    = [ 'body', 'html', 'main' ];
 	// A header, footer or sidebar is the site's only outside the page's content: a product's own <aside> of details or an
 	// article's <header> is the product's (owner 2026-11-15; the live mapper's inChrome() draws the same line).
 	const CONTENT_AXIS = 'ancestor::main or ancestor::article or ancestor::*[@role="main"] or ancestor::*[contains(concat(" ", normalize-space(@class), " "), " type-product ")]';
@@ -732,12 +739,58 @@ class VendorMaps {
 				}
 				return array_slice( array_values( $items ), 0, self::CONTENTS_MAX );
 			case 'audio':
-				// The generic reader's audio rules (SoundCloud players and tracks, audio files) inside the picked part.
-				$frag = implode( '', array_map( static fn( $el ) => (string) $doc->saveHTML( $el ), $list ) );
-				$fv   = $frag !== '' ? VendorPage::fields( $frag, $url, [ 'blocks' => [] ] ) : [ 'audio' => [] ];
-				return array_slice( array_map( static fn( $l ) => [ 'label' => (string) $l['label'], 'url' => (string) $l['value'] ], $fv['audio'] ), 0, 10 );
+				$found = [];
+				foreach ( $list as $el ) {
+					$found += self::audio_in( $x, $doc, $el, $url );
+				}
+				// A pick that names no sound (a track's button, the waveform): the player around it (map-select.js audioOf()).
+				for ( $i = 0; ! $found && $i < count( $list ); $i++ ) {
+					$node = $list[ $i ]->parentNode;
+					for ( $up = 1; $node instanceof \DOMElement && ! in_array( strtolower( $node->nodeName ), self::PLAYER_STOP, true ) && $up <= self::PLAYER_UP; $node = $node->parentNode, $up++ ) {
+						$found = self::audio_in( $x, $doc, $node, $url );
+						if ( $found ) {
+							break;
+						}
+					}
+				}
+				return array_slice( array_values( $found ), 0, 10 );
 		}
 		return [];
+	}
+
+	/**
+	 * The audio demos in one element and everything under it, address → {label, url}: the generic reader's rules
+	 * (VendorPage::fields(): SoundCloud players, tracks and sets, audio files in src and href), then audio files named
+	 * in any other attribute, and SoundCloud tracks too when the element has no player (a player's credits aren't demos).
+	 * The <source>s the extension writes into a copy (page-copy.js: what a player played) are read by the first.
+	 * @return array<string,array{label:string,url:string}>
+	 */
+	private static function audio_in( \DOMXPath $x, \DOMDocument $doc, \DOMElement $el, string $url ): array {
+		$out = [];
+		foreach ( VendorPage::fields( (string) $doc->saveHTML( $el ), $url, [ 'blocks' => [] ] )['audio'] as $a ) {
+			$out[ (string) $a['value'] ] = [ 'label' => (string) $a['label'], 'url' => (string) $a['value'] ];
+		}
+		$player = $x->query( 'descendant-or-self::iframe[contains(@src,"w.soundcloud.com/player") or contains(@data-src,"w.soundcloud.com/player")]', $el )->length > 0;
+		foreach ( $x->query( './/@*|@*', $el ) as $attr ) {
+			$v = str_replace( '\\/', '/', trim( (string) $attr->nodeValue ) ); // JSON in an attribute escapes its slashes
+			if ( $v === '' || preg_match( '~w\.soundcloud\.com/player~i', $v ) ) {
+				continue; // a player: the generic reader's
+			}
+			if ( preg_match( '~^https?://(?:www\.)?soundcloud\.com/[^/?#]+/[^?#]+~i', $v, $m ) ) {
+				if ( ! $player && ! preg_match( '~/(?:followers|following|likes|reposts|tracks|albums|popular-tracks|sets)/?$~', $m[0] ) ) {
+					$out[ $m[0] ] ??= [ 'label' => 'SoundCloud', 'url' => $m[0] ];
+				}
+				continue;
+			}
+			$files = preg_match( self::AUDIO_WHOLE, $v ) ? [ $v ] : ( preg_match_all( self::AUDIO_IN_VALUE, $v, $fm ) ? $fm[0] : [] );
+			foreach ( $files as $f ) {
+				$u = VendorPage::absolute_url( $f, $url );
+				if ( preg_match( '#^https?://#i', $u ) && preg_match( self::AUDIO_PATH, (string) wp_parse_url( $u, PHP_URL_PATH ) ) ) {
+					$out[ $u ] ??= [ 'label' => 'Audio demo', 'url' => esc_url_raw( $u ) ];
+				}
+			}
+		}
+		return $out;
 	}
 
 	/**

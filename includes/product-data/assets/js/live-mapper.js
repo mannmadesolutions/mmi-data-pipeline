@@ -1664,6 +1664,7 @@ details.pages a { color: var(--mmi-accent); text-decoration: underline; overflow
 
 	function pickItem( el, i ) {
 		const d = SEL.describe( state.part, el );
+		const urls = d.videos || d.audio || []; // the addresses a video or audio pick gives
 		const li = h( 'li', {},
 			h( 'div', { class: 'top' }, h( 'code', { text: d.tag } ), h( 'button', { type: 'button', class: 'icon', 'aria-label': 'Remove', text: '×', onclick: () => {
 				state.picks.splice( i, 1 );
@@ -1674,8 +1675,8 @@ details.pages a { color: var(--mmi-accent); text-decoration: underline; overflow
 			d.pictures && d.pictures.length ? h( 'div', { class: 'thumbs' }, d.pictures.slice( 0, LIMITS.thumbs ).map( ( p ) => h( 'img', { src: p.src, alt: '', title: `${ p.w } × ${ p.h }` } ) ) ) : null,
 			d.items && d.items.length ? h( 'span', { class: 'muted', text: d.items.join( ' · ' ).slice( 0, LIMITS.previewChars ) } ) : null,
 			d.links && d.links.length ? h( 'span', { class: 'muted', text: d.links.map( ( a ) => `${ a.text || MESSAGES.iconLink } ${ fill( MESSAGES.linkTo, { where: a.info ? SEL.linkSaid( a.info ) : a.href } ) }` ).join( ' · ' ) } ) : null,
-			d.videos && d.videos.length ? h( 'span', { class: 'muted', text: d.videos.join( ' · ' ).slice( 0, LIMITS.previewChars ) } ) : null,
-			! d.pictures && ! d.items && ! d.links && ! ( d.videos && d.videos.length ) ? h( 'span', { class: 'muted', text: d.text.slice( 0, LIMITS.previewChars ) } ) : null );
+			urls.length ? h( 'span', { class: 'muted', text: urls.join( ' · ' ).slice( 0, LIMITS.previewChars ) } ) : null,
+			! d.pictures && ! d.items && ! d.links && ! urls.length ? h( 'span', { class: 'muted', text: d.text.slice( 0, LIMITS.previewChars ) } ) : null );
 		return peekOn( li, [ el ] );
 	}
 

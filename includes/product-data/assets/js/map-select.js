@@ -26,7 +26,23 @@
 	const VERSION_RE = /\b(?:version|ver\.?|v)\s*:?\s*(\d{1,3}(?:\.\d{1,4}){1,3})/i;
 	const VIDEO_SRC = /youtube(?:-nocookie)?\.com\/(?:embed|watch)|youtu\.be\/|player\.vimeo\.com\/video|vimeo\.com\/\d/i;
 	const VIDEO_ATTR = /youtube|video.?id|videoid|yt.?id|embed.?id/i;
-	const AUDIO_SRC = /soundcloud\.com\/(?!$)|\.(?:mp3|m4a|wav|ogg|aac|flac)(?:[?#]|$)/i;
+	/*
+	 * Audio demos, as VendorMaps::audio_in() reads them (keep the two alike): a SoundCloud player's track or set, a
+	 * SoundCloud track or set address, and audio files named in any attribute: src, href, data-*, JSON kept in one.
+	 */
+	const AUDIO = {
+		file: /\.(?:mp3|m4a|wav|ogg|oga|aac|flac|opus)(?:[?#]|$)/i,
+		// An audio file's address inside a longer value (a data-tracks JSON, an onclick): ends at a quote, space or bracket.
+		inValue: /[^\s"'<>\\()[\]{},|]+?\.(?:mp3|m4a|wav|ogg|oga|aac|flac|opus)(?:\?[^\s"'<>\\()[\]{},|]*)?(?![\w])/gi,
+		whole: /^[^"'<>{}[\]]+\.(?:mp3|m4a|wav|ogg|oga|aac|flac|opus)(?:[?#][^"'<>]*)?$/i, // a src may name "Arp take 1.mp3", spaces and all
+		player: /w\.soundcloud\.com\/player/i,
+		playerTrack: /^https?:\/\/(?:api\.soundcloud\.com\/(?:tracks|playlists)\/(?:soundcloud:(?:tracks|playlists):)?\d+|(?:www\.)?soundcloud\.com\/[^/?#]+\/[^?#]+)/i,
+		page: /^https?:\/\/(?:www\.)?soundcloud\.com\/[^/?#]+\/[^?#]+/i,
+		lists: /\/(?:followers|following|likes|reposts|tracks|albums|popular-tracks|sets)\/?$/, // a profile's tabs: the vendor's channel, not a demo
+		up: 4, // a pick inside a player (a track button) reads the player around it, this many boxes up at most (VendorMaps::PLAYER_UP)
+		stopAt: [ 'BODY', 'HTML', 'MAIN' ],
+		scan: 2000, // elements read in one pick
+	};
 	const MESSAGES = {
 		gives: {
 			pictures: [ '%n% picture', '%n% pictures', 'nothing' ],
@@ -49,7 +65,9 @@
 			later: 'nothing: only the first list is read',
 			listfirst: 'nothing: a bulleted list on this page is read first',
 			smaller: 'nothing: a bigger group of cards is read',
+			silent: 'nothing yet: this player loads a sound only when it plays. Press B, play each sound, then pick again',
 		},
+		fromPlayer: '%what% (from the player around it)',
 		needs: '%what% (needs %need%)',
 		need: { description: '200', features: '3', requirements: 'a link or 40', contents: '2' },
 	};
@@ -700,6 +718,93 @@
 	/** An element's text with its pictures' words. */
 	const withIcons = ( el ) => `${ el.textContent } ${ ( el.nodeName === 'IMG' ? [ el ] : Array.from( el.querySelectorAll( 'img' ) ) ).map( iconText ).join( ' ' ) }`;
 
+	/* ── Audio demos ───────────────────────────────────────────────────── */
+
+	/** What a page's players played (page-copy.js records it; absent outside the extension). */
+	const playedBy = ( el ) => ( typeof window.__mmiExtPlayed === 'function' ? window.__mmiExtPlayed( el ) : [] );
+
+	/** An address as the page means it, http(s) only ('' for anything else). */
+	function absolute( u ) {
+		try {
+			const a = new URL( u, document.baseURI );
+			return /^https?:$/.test( a.protocol ) ? a.href : '';
+		} catch ( e ) {
+			return '';
+		}
+	}
+
+	/**
+	 * The audio demos in an element and everything under it, address → kind ('player', 'link' or 'file'). A page with a
+	 * SoundCloud player gives what it plays: SoundCloud links beside one are credits (VendorPage::fields()).
+	 */
+	function audioIn( el ) {
+		const found = new Map();
+		const take = ( v ) => {
+			const value = String( v || '' ).replace( /\\\//g, '/' ).trim(); // JSON in an attribute escapes its slashes
+			if ( value === '' ) {
+				return;
+			}
+			if ( AUDIO.player.test( value ) ) {
+				const track = absolute( value ) && new URL( absolute( value ) ).searchParams.get( 'url' );
+				if ( track && AUDIO.playerTrack.test( track ) ) {
+					found.set( track, 'player' );
+				}
+				return;
+			}
+			const page = AUDIO.page.exec( value );
+			if ( page && page[ 0 ] === value.split( /[?#]/ )[ 0 ] && ! AUDIO.lists.test( page[ 0 ] ) ) {
+				found.has( page[ 0 ] ) || found.set( page[ 0 ], 'link' );
+				return;
+			}
+			const files = AUDIO.whole.test( value ) ? [ value ] : value.match( AUDIO.inValue ) || [];
+			files.forEach( ( f ) => {
+				const u = absolute( f );
+				u && AUDIO.file.test( new URL( u ).pathname ) && ! found.has( u ) && found.set( u, 'file' );
+			} );
+		};
+		const els = [ el, ...Array.from( el.querySelectorAll( '*' ) ).slice( 0, AUDIO.scan ) ];
+		els.forEach( ( e ) => {
+			Array.from( e.attributes ).forEach( ( a ) => take( a.value ) );
+			if ( e.nodeName === 'AUDIO' || e.nodeName === 'VIDEO' ) {
+				[ e.currentSrc, ...playedBy( e ) ].forEach( ( u ) => u && ( e.nodeName === 'AUDIO' || AUDIO.file.test( u ) ) && ! /^(?:blob|data):/.test( u ) && take( u ) );
+			}
+		} );
+		if ( [ ...found.values() ].includes( 'player' ) ) {
+			found.forEach( ( kind, u ) => kind === 'link' && found.delete( u ) );
+		}
+		return found;
+	}
+
+	/** The box around a pick that holds its player: the pick itself, or up to AUDIO.up boxes around it. null when none. */
+	function playerOf( el, has ) {
+		for ( let node = el, i = 0; node && ! AUDIO.stopAt.includes( node.nodeName ) && i <= AUDIO.up; node = node.parentElement, i++ ) {
+			if ( has( node ) ) {
+				return node;
+			}
+		}
+		return null;
+	}
+
+	/**
+	 * The audio demos some picks give, { urls, from: 'pick'|'player', silent }. A pick that names none (a track's button,
+	 * the waveform) reads the player around it; silent: that player has an <audio> with nothing loaded yet, which a
+	 * player whose sounds are set when one is pressed (owner 2026-12-02, epicaaudio.com's Hear it) shows until it plays.
+	 */
+	function audioOf( els ) {
+		const merge = ( list ) => {
+			const all = new Map();
+			list.forEach( ( e ) => audioIn( e ).forEach( ( kind, u ) => all.has( u ) || all.set( u, kind ) ) );
+			return [ ...all.keys() ];
+		};
+		const own = merge( els );
+		if ( own.length ) {
+			return { urls: own, from: 'pick', silent: false };
+		}
+		const players = [ ...new Set( els.map( ( e ) => playerOf( e, ( n ) => audioIn( n ).size > 0 ) ).filter( Boolean ) ) ];
+		const urls = merge( players );
+		return { urls, from: urls.length ? 'player' : 'pick', silent: ! urls.length && els.some( ( e ) => playerOf( e, ( n ) => !! n.querySelector( 'audio' ) || n.nodeName === 'AUDIO' ) ) };
+	}
+
 	/**
 	 * What some elements give one part, read the way the server reads it (nested ones once):
 	 * { n, ok, v?, link? }. ok = enough for that part to count as found.
@@ -755,10 +860,8 @@
 				return { n, ok: n >= NEEDS.names };
 			}
 			case 'audio': {
-				// SoundCloud players and tracks, <audio> and audio files: what VendorPage::fields() reads as audio demos.
-				const isAudio = ( e ) => e.nodeName === 'AUDIO' || AUDIO_SRC.test( `${ e.getAttribute( 'src' ) || '' } ${ e.getAttribute( 'href' ) || '' }` );
-				const n = top.flatMap( ( el ) => [ el, ...el.querySelectorAll( 'iframe, a[href], audio, source' ) ] ).filter( isAudio ).length;
-				return { n, ok: n > 0 };
+				const a = audioOf( top );
+				return { n: a.urls.length, ok: a.urls.length > 0, player: a.from === 'player', why: a.silent ? 'silent' : '' };
 			}
 			default:
 				return { n: 0, ok: false };
@@ -785,6 +888,8 @@
 			d.links = as.slice( 0, 4 ).map( ( a ) => ( { text: clean( a.textContent ).slice( 0, 80 ), href: a.href, info: linkInfo( a ) } ) );
 		} else if ( k === 'videos' ) {
 			d.videos = [ el, ...el.querySelectorAll( 'iframe, a[href], source' ) ].map( ( e ) => e.getAttribute( 'src' ) || e.getAttribute( 'href' ) || '' ).filter( ( u ) => VIDEO_SRC.test( u ) ).slice( 0, 4 );
+		} else if ( k === 'audio' ) {
+			d.audio = audioOf( [ el ] ).urls.slice( 0, 4 ).map( ( u ) => decodeURIComponent( u.replace( /^https?:\/\/(www\.)?/, '' ) ) );
 		}
 		return d;
 	}
@@ -799,6 +904,9 @@
 			return g.why && MESSAGES.why[ g.why ] ? MESSAGES.why[ g.why ] : none;
 		}
 		const what = fill( g.n === 1 ? one : many, { n: g.n.toLocaleString(), v: g.v || '' } );
+		if ( g.player ) {
+			return fill( MESSAGES.fromPlayer, { what } );
+		}
 		return ! g.ok && MESSAGES.need[ k ] ? fill( MESSAGES.needs, { what, need: MESSAGES.need[ k ] } ) : what;
 	}
 
