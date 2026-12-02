@@ -12,8 +12,14 @@ export interface Fix { kind: FixKind; label: string; action?: string; primary?: 
 
 export interface Issue { key: string; label: string; help: string; tone: "error" | "warning" | "info"; fixes: Fix[] }
 
-/** What a supplier sends for a brand or category, and where it maps now. */
-export interface FeedValue { supplier: string; label: string; field: string; value: string; mapped: { id: number; name: string } | null; others: number }
+/** What a supplier sends for a brand or category, and where it maps now; `vendor`, who the supplier buys it from (XChange's VENDOR). */
+export interface FeedValue { supplier: string; label: string; field: string; value: string; mapped: { id: number; name: string } | null; others: number; vendor?: string }
+
+/** Several products grouped by the brand their supplier sends (products/brand-groups); `key` "" holds those whose suppliers send none. */
+export interface BrandGroup { key: string; supplier: string; label: string; field: string; value: string; vendor: string; mapped: { id: number; name: string } | null; ids: number[] }
+
+export const brandGroups = (cfg: TitleRulesConfig, products: number[]) =>
+  rest<{ groups: BrandGroup[]; can_create: boolean }>(cfg, "POST", "products/brand-groups", { products });
 
 export interface BrandContext { id: number; title: string; can_create: boolean; feed: FeedValue[]; similar: { id: number; name: string; score: number; count: number }[]; suggested: string }
 export interface CatsContext { id: number; title: string; can_create: boolean; feed: FeedValue[] }
@@ -88,9 +94,10 @@ export function groupIssues(rows: { id: number; issues?: Issue[] }[]): IssueGrou
   return [...by.values()].sort((a, b) => rank[a.tone] - rank[b.tone] || b.ids.length - a.ids.length || a.label.localeCompare(b.label));
 }
 
-/** What a fix does for every product in a group: run it for each, open the bulk picker on them, or show them to do one by one. */
-export function groupMode(f: Fix): "each" | "terms" | "one-by-one" {
+/** What a fix does for every product in a group: run it for each, open the brand panel or the bulk picker on them, or show them to do one by one. */
+export function groupMode(f: Fix): "each" | "brand" | "terms" | "one-by-one" {
   if (f.kind === "action" && f.action) return "each";
-  if (f.kind === "cats" || f.kind === "brand") return "terms";
+  if (f.kind === "brand") return "brand";
+  if (f.kind === "cats") return "terms";
   return "one-by-one";
 }

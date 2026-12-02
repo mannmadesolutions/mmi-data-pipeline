@@ -24,6 +24,10 @@
  *
  * Routes (mmpt/v1, manage_woocommerce): GET /products/{id}/fix-context?kind=brand|cats|describe
  * and POST /products/{id}/fix. An `action` is only run when the product's own issues offer it.
+ * POST /products/brand-groups takes several products (an alert's group, the ticked rows) and returns
+ * them grouped by the brand value their supplier sends: the brand panel fixes one group at a time,
+ * through /products/{first id}/fix with the rest of the group in `also` (owner 2026-12-02: one brand
+ * process, choose or create, for one product or all of them).
  *
  * @package MannMade\DataPipeline\ProductData
  */
@@ -63,6 +67,7 @@ final class Issues {
 		$id    = [ 'id' => [ 'validate_callback' => static fn( $v ) => is_numeric( $v ) && (int) $v > 0 ] ];
 		register_rest_route( Rest::NS, '/products/(?P<id>\d+)/fix-context', [ 'methods' => 'GET', 'permission_callback' => $admin, 'args' => $id, 'callback' => [ __CLASS__, 'context' ] ] );
 		register_rest_route( Rest::NS, '/products/(?P<id>\d+)/fix', [ 'methods' => 'POST', 'permission_callback' => $admin, 'args' => $id, 'callback' => [ __CLASS__, 'fix' ] ] );
+		register_rest_route( Rest::NS, '/products/brand-groups', [ 'methods' => 'POST', 'permission_callback' => $admin, 'callback' => [ __CLASS__, 'brand_groups' ] ] );
 	}
 
 	/* ── The list ─────────────────────────────────────────────────────────── */
@@ -230,7 +235,7 @@ final class Issues {
 		$base = [ 'id' => $id, 'title' => html_entity_decode( get_the_title( $id ), ENT_QUOTES | ENT_HTML5, 'UTF-8' ), 'can_create' => current_user_can( 'manage_product_terms' ) ];
 		switch ( $kind ) {
 			case 'brand':
-				$feed = self::feed_values( $id, 'product_brand' );
+				$feed = array_map( static fn( $f ) => $f + [ 'vendor' => self::feed_vendor( $f['supplier'], (string) get_post_meta( $id, '_mmi_supplier_sku_' . $f['supplier'], true ) ) ], self::feed_values( $id, 'product_brand' ) );
 				$seed = $feed ? $feed[0]['value'] : '';
 				return rest_ensure_response( $base + [ 'feed' => $feed, 'similar' => self::similar_brands( array_column( $feed, 'value' ) ), 'suggested' => self::brand_name( $seed ) ] );
 			case 'cats':
@@ -299,6 +304,103 @@ final class Issues {
 			];
 		}
 		return $out;
+	}
+
+	/** Most products the brand panel takes at once, as the Review table's bulk term change. */
+	const MAX_GROUP = 200;
+
+	/**
+	 * Several products grouped by the brand value their supplier sends: one group per supplier, field and
+	 * value (exactly, as the importer maps them), each with the value's mapping and the vendor the supplier
+	 * buys it from; products whose suppliers send no brand come last in a group with no value. A product
+	 * sending values from two suppliers is in the group of the first.
+	 *
+	 * @return \WP_REST_Response|\WP_Error { groups: [{key, supplier, label, field, value, vendor, mapped, ids}], can_create }
+	 */
+	public static function brand_groups( \WP_REST_Request $r ) {
+		global $wpdb;
+		$ids = array_slice( array_values( array_unique( array_filter( array_map( 'absint', (array) $r->get_param( 'products' ) ) ) ) ), 0, self::MAX_GROUP );
+		if ( ! $ids ) {
+			return new \WP_Error( 'mmpt_bad', __( 'Choose at least one product.', 'mmi-data-pipeline' ), [ 'status' => 400 ] );
+		}
+		$in     = implode( ',', $ids );
+		$groups = [];
+		$placed = [];
+		$fields = class_exists( '\MMI_Pipeline_Field_Mapping_Defaults' ) && class_exists( '\MMI_DB' ) ? \MMI_Pipeline_Field_Mapping_Defaults::get_taxonomy_source_fields() : [];
+		foreach ( $fields as $src ) {
+			if ( $src['wc_taxonomy'] !== 'product_brand' ) {
+				continue;
+			}
+			$key = '_mmi_src_' . str_replace( '+', '_', $src['source_field'] );
+			// audit-ok: one query per brand source field (a supplier each, three today), not per product; $in is absint'd ids
+			$found = $wpdb->get_results(
+				$wpdb->prepare(
+					"SELECT m.post_id, m.meta_value, s.meta_value AS sku FROM {$wpdb->postmeta} m
+					 JOIN {$wpdb->postmeta} s ON s.post_id = m.post_id AND s.meta_key = %s AND s.meta_value <> ''
+					 WHERE m.meta_key = %s AND m.post_id IN ({$in})", // phpcs:ignore WordPress.DB.PreparedSQL -- $in is absint'd ids
+					'_mmi_supplier_sku_' . $src['supplier'],
+					$key
+				),
+				ARRAY_A
+			);
+			foreach ( $found as $f ) {
+				$pid   = (int) $f['post_id'];
+				$value = trim( (string) $f['meta_value'] );
+				if ( $value === '' || isset( $placed[ $pid ] ) ) {
+					continue;
+				}
+				$placed[ $pid ] = true;
+				$gk             = $src['supplier'] . '|' . $src['source_field'] . '|' . $value;
+				if ( ! isset( $groups[ $gk ] ) ) {
+					$groups[ $gk ] = [
+						'key'      => $gk,
+						'supplier' => (string) $src['supplier'],
+						'label'    => (string) preg_replace( '/\s+—.*$/u', '', (string) $src['label'] ),
+						'field'    => (string) $src['source_field'],
+						'value'    => $value,
+						'sku'      => (string) $f['sku'],
+						'ids'      => [],
+					];
+				}
+				$groups[ $gk ]['ids'][] = $pid;
+			}
+		}
+		foreach ( $groups as &$g ) {
+			// audit-ok: one lookup per distinct value among the chosen products (a handful), not per product
+			$mapped      = (int) \MMI_DB::resolve_tax_mapping( $g['supplier'], $g['field'], $g['value'], 'product_brand' );
+			$term        = $mapped > 0 ? get_term( $mapped, 'product_brand' ) : null;
+			$g['mapped'] = $term instanceof \WP_Term ? [ 'id' => (int) $term->term_id, 'name' => html_entity_decode( $term->name, ENT_QUOTES, 'UTF-8' ) ] : null;
+			$g['vendor'] = self::feed_vendor( $g['supplier'], $g['sku'] );
+			unset( $g['sku'] );
+		}
+		unset( $g );
+		$groups = array_values( $groups );
+		usort( $groups, static fn( $a, $b ) => count( $b['ids'] ) <=> count( $a['ids'] ) ?: strnatcasecmp( $a['value'], $b['value'] ) );
+		// Asked-for order, so the group's first product is the first of them on the page.
+		$order = array_flip( $ids );
+		foreach ( $groups as &$g ) {
+			usort( $g['ids'], static fn( $a, $b ) => $order[ $a ] <=> $order[ $b ] );
+		}
+		unset( $g );
+		$rest = array_values( array_filter( $ids, static fn( $id ) => ! isset( $placed[ $id ] ) ) );
+		if ( $rest ) {
+			$groups[] = [ 'key' => '', 'supplier' => '', 'label' => '', 'field' => '', 'value' => '', 'mapped' => null, 'vendor' => '', 'ids' => $rest ];
+		}
+		return rest_ensure_response( [ 'groups' => $groups, 'can_create' => current_user_can( 'manage_product_terms' ) ] );
+	}
+
+	/**
+	 * Who a supplier buys the product from, when its feed names a vendor apart from the brand (XChange's
+	 * VENDOR column: a reseller for another maker's brand, or the maker's own firm for its product line), from
+	 * the supplier's saved feed catalog. '' when the supplier has no catalog here or names none.
+	 */
+	private static function feed_vendor( string $supplier, string $sku ): string {
+		if ( $sku === '' || ! class_exists( '\MMI_Pipeline_Feed_Catalog' ) ) {
+			return '';
+		}
+		$catalog = \MMI_Pipeline_Feed_Catalog::get( $supplier );
+		$detail  = $catalog ? $catalog->detail( $sku ) : null;
+		return trim( (string) ( $detail['fields']['vendor'] ?? '' ) );
 	}
 
 	/** Brands whose names are close to what the supplier sent (case, spacing, punctuation, a typo). */
@@ -410,7 +512,8 @@ final class Issues {
 	 * Brand or categories: an existing term or a new one, written to the product (locked against
 	 * imports, as every person's term change from the Review table is), and, when asked, the
 	 * supplier's value mapped to it so the supplier's other products with that value get it now and
-	 * every import after does too (the Taxonomy Mapper's own save + apply).
+	 * every import after does too (the Taxonomy Mapper's own save + apply). A brand also goes on the
+	 * products in `also` (the rest of a group from brand_groups()), whatever their suppliers send.
 	 */
 	private static function fix_terms( int $id, string $taxonomy, \WP_REST_Request $r ) {
 		$ids    = array_values( array_unique( array_filter( array_map( 'absint', (array) $r->get_param( 'ids' ) ) ) ) );
@@ -470,12 +573,18 @@ final class Issues {
 			}
 		}
 
-		// Reverb refused the listing for want of a brand: try it again now rather than at the next sweep.
-		$reverb = false;
-		if ( $taxonomy === 'product_brand' && get_post_meta( $id, 'reverb_last_sync_error_code', true ) === 'missing_make' && function_exists( 'mmi_reverb_schedule_async_sync' ) ) {
-			mmi_reverb_schedule_async_sync( $id, 'brand_set_in_workbench' );
-			$reverb = true;
+		// The rest of the group: after the mapping, so its own count isn't read as products locked against it.
+		$also  = [];
+		$extra = 0;
+		if ( $taxonomy === 'product_brand' ) {
+			$also = array_slice( array_values( array_diff( array_unique( array_filter( array_map( 'absint', (array) $r->get_param( 'also' ) ) ) ), [ $id ] ) ), 0, self::MAX_GROUP );
+			$set  = self::brand_also( $also, $ids, $others );
+			if ( is_wp_error( $set ) ) {
+				return $set;
+			}
+			$extra = $set;
 		}
+		$reverb = $taxonomy === 'product_brand' ? self::retry_reverb( array_merge( [ $id ], $also ) ) : 0;
 
 		$names = array_map( static fn( $t ) => html_entity_decode( (string) get_term( $t, $taxonomy )->name, ENT_QUOTES, 'UTF-8' ), $ids );
 		$msg   = sprintf( $taxonomy === 'product_brand' ? '%1$s brand %2$s.' : '%1$s %2$s.', $made ? 'Created and set' : 'Set', implode( ', ', $names ) );
@@ -486,10 +595,55 @@ final class Issues {
 			$msg .= $others['queued'] ? '; the rest are updated in the background' : '';
 			$msg .= '.';
 		}
+		if ( $extra ) {
+			$msg .= ' ' . sprintf( _n( 'Set on %d more product from the list.', 'Set on %d more products from the list.', $extra, 'mmi-data-pipeline' ), $extra );
+		}
 		if ( $reverb ) {
-			$msg .= ' Reverb will try listing it again.';
+			$msg .= $reverb === 1 ? ' Reverb will try listing it again.' : sprintf( ' Reverb will try listing %d of them again.', $reverb );
 		}
 		return [ 'message' => $msg, 'term_ids' => $ids, 'created' => $made, 'others' => $others ];
+	}
+
+	/**
+	 * The chosen brand on the rest of a group too (locked, as the product's own), each added to the products whose
+	 * titles are recomposed.
+	 *
+	 * @param int[] $also   Products, the fixed one left out.
+	 * @param int[] $terms  The brand.
+	 * @param array $others fix_terms()'s others: `ids` gains each product written.
+	 * @return int|\WP_Error How many the mapping hadn't reached already.
+	 */
+	private static function brand_also( array $also, array $terms, array &$others ) {
+		$by_map = array_flip( $others['ids'] );
+		$extra  = 0;
+		foreach ( $also as $o ) {
+			if ( get_post_type( $o ) !== 'product' ) {
+				continue;
+			}
+			$set = Rest::write_terms( $o, 'product_brand', $terms, false );
+			if ( is_wp_error( $set ) ) {
+				/* translators: 1: product id, 2: error */
+				return new \WP_Error( 'mmpt_terms', sprintf( __( 'The brand was set, but not on #%1$d: %2$s', 'mmi-data-pipeline' ), $o, $set->get_error_message() ), [ 'status' => 500 ] );
+			}
+			$others['ids'][] = $o;
+			$extra          += isset( $by_map[ $o ] ) ? 0 : 1;
+		}
+		return $extra;
+	}
+
+	/** Reverb refused these listings for want of a brand: try them again now rather than at the next sweep. How many. */
+	private static function retry_reverb( array $products ): int {
+		if ( ! function_exists( 'mmi_reverb_schedule_async_sync' ) ) {
+			return 0;
+		}
+		$n = 0;
+		foreach ( $products as $p ) {
+			if ( get_post_meta( $p, 'reverb_last_sync_error_code', true ) === 'missing_make' ) {
+				mmi_reverb_schedule_async_sync( $p, 'brand_set_in_workbench' );
+				++$n;
+			}
+		}
+		return $n;
 	}
 
 	/** A new brand: name, optional slug, description, logo (an image from the media library) and website. */

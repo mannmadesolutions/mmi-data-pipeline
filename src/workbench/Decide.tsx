@@ -28,8 +28,9 @@ import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "re
 import { ApiError } from "./api";
 import { Duplicates } from "./Duplicates";
 import { EnrichProposals } from "./EnrichProposals";
+import { BrandGroupsFix } from "./IssueFixes";
 import { IssueGroups } from "./IssueGroups";
-import { groupIssues, groupMode, runFix, type Fix, type IssueGroup } from "./issuesApi";
+import { groupIssues, groupMode, runFix, type Fix, type FixResult, type IssueGroup } from "./issuesApi";
 import { landing } from "./landing";
 import { MakerPages } from "./MakerPages";
 import { MapParts } from "./MapParts";
@@ -70,6 +71,8 @@ export function Decide({ cfg }: { cfg: TitleRulesConfig }) {
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState("");
   const [bulk, setBulk] = useState<BulkTerms | null>(null);
+  /** The products the brand panel is open on (a No brand alert's group). */
+  const [brandFor, setBrandFor] = useState<number[] | null>(null);
   const [termLists, setTermLists] = useState<Record<TermKind, TermOption[] | null>>({ cats: null, brands: null });
   const queue = isQueue(filter.kind) ? filter.kind : null;
   // A queue's tools are mounted the first time its pill is chosen, then kept (hidden) like the Workbench's sections.
@@ -106,6 +109,7 @@ export function Decide({ cfg }: { cfg: TitleRulesConfig }) {
     setFilter((f) => (f.kind === kind ? f : { ...f, kind, page: 1 }));
     setOnly(null);
     setBulk(null);
+    setBrandFor(null);
     setNotice(null);
     if (isQueue(kind)) {
       setMounted((s) => (s.has(kind) ? s : new Set(s).add(kind)));
@@ -187,9 +191,16 @@ export function Decide({ cfg }: { cfg: TitleRulesConfig }) {
   /** An alert's fix for every product on the page that carries it. */
   const fixGroup = async (g: IssueGroup, f: Fix) => {
     const mode = groupMode(f);
-    if (mode === "terms") {
-      const kind: TermKind = f.kind === "cats" ? "cats" : "brands";
+    if (mode === "brand") {
       setGroupOpen(null);
+      setBulk(null);
+      setBrandFor(g.ids);
+      return;
+    }
+    if (mode === "terms") {
+      const kind: TermKind = "cats";
+      setGroupOpen(null);
+      setBrandFor(null);
       setBulk({ kind, ids: g.ids, mode: "replace" });
       if (!termLists[kind]) {
         const path = kind === "cats" ? "categories" : "brands";
@@ -214,6 +225,14 @@ export function Decide({ cfg }: { cfg: TitleRulesConfig }) {
       kind: failed.length ? "error" : "ok",
     });
     if (done.length) announceChanged(done);
+    void load(filter);
+    refreshCounts();
+  };
+
+  /** One group of the brand panel was fixed: say so, redraw its products; the panel goes on with the next group. */
+  const brandsFixed = (r: FixResult) => {
+    setNotice({ text: r.message, kind: "ok" });
+    announceChanged([r.id, ...(r.others?.ids ?? [])]);
     void load(filter);
     refreshCounts();
   };
@@ -290,9 +309,10 @@ export function Decide({ cfg }: { cfg: TitleRulesConfig }) {
       <div className="mmi-wb-dc-all" hidden={queue !== null}>
         {notice && <div className={`notice notice-${notice.kind === "error" ? "error" : "success"} inline`} role="status" id="mmi-wb-dc-notice"><p>{notice.text}</p></div>}
         {/* The alert pills lead here: once one is chosen, its fixes (and the other alerts on its products) show. */}
-        {filter.kind.startsWith("key:") && <IssueGroups groups={groups} open={groupOpen} onOpen={(k) => { setGroupOpen(k); if (k) setBulk(null); }}
+        {filter.kind.startsWith("key:") && <IssueGroups groups={groups} open={groupOpen} onOpen={(k) => { setGroupOpen(k); if (k) { setBulk(null); setBrandFor(null); } }}
           only={onlyKey} onOnly={(k) => { setOnly(k); if (k) setGroupOpen(null); }} busy={busy} progress={progress} onFix={(g, f) => void fixGroup(g, f)}
           oneByOneHint="click each product to fix it in the drawer beside the list" />}
+        {brandFor && <BrandGroupsFix cfg={cfg} ids={brandFor} onDone={brandsFixed} onClose={() => setBrandFor(null)} />}
         {bulk && (
           <TermPicker key={`bulk-${bulk.kind}`} terms={termLists[bulk.kind]} chosen={[]} kind={bulk.kind} bulk={bulk.ids.length} mode={bulk.mode} busy={busy}
             onMode={(m) => setBulk({ ...bulk, mode: m })} onSave={(ids) => void saveBulk(ids)} onCancel={() => setBulk(null)} />

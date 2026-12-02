@@ -130,19 +130,21 @@ test("a row's categories change in place: search, tick, save; the lock shows", a
   await expect(row(page, 2001).locator(".mmi-wb-pr-termcell").nth(1)).toContainText("Software");
 });
 
-test("ticked rows change brand together, replacing or adding", async ({ page }) => {
+test("ticked rows get one brand together in the brand panel", async ({ page }) => {
   const { api } = await open(page);
   await row(page, 2001).getByRole("checkbox").check();
   await row(page, 2003).getByRole("checkbox").check();
   await page.locator("#mmi-wb-pr-brands-ticked").click();
-  await expect(page.locator("#mmi-wb-pr-terms")).toContainText("Brands for 2 ticked products");
-  await expect(page.locator("#mmi-wb-pr-terms-save")).toBeEnabled(); // replacing with none clears the brand
-  await page.locator("#mmi-wb-pr-terms-mode").selectOption("add");
-  await expect(page.locator("#mmi-wb-pr-terms-save")).toBeDisabled(); // adding needs one
-  await page.locator("#mmi-wb-pr-terms").getByRole("checkbox", { name: "Example Sound" }).check();
-  await page.locator("#mmi-wb-pr-terms-save").click();
-  await expect(page.locator("#mmi-wb-pr-notice")).toHaveText("Brands saved on 2 products; their titles were recomposed.");
-  expect(api.callsTo("proposals/bulk-terms")[0]!.body).toEqual({ kind: "brands", mode: "add", products: [2001, 2003], ids: [21] });
+  const brands = page.locator("#mmi-wb-brand-groups");
+  await expect(brands).toContainText("Brand for 2 products");
+  await brands.getByRole("tab", { name: "Choose a brand" }).click();
+  await brands.locator(".mmi-wb-issue-search").fill("example");
+  await brands.getByRole("radio", { name: "Example Sound" }).check();
+  await brands.locator(".mmi-wb-issue-remember input").uncheck();
+  await brands.getByRole("button", { name: "Set Example Sound on all 2" }).click();
+  await expect(page.locator("#mmi-wb-pr-notice")).toHaveText("Set brand Example Sound.");
+  expect(api.callsTo("products/2001/fix")[0]!.body).toEqual({ kind: "brand", ids: [21], remember: [], also: [2003] });
+  await expect(brands).toHaveCount(0);
 });
 
 test("a product missing an input says so, what it costs, and is fixed in the row", async ({ page }) => {

@@ -13,7 +13,7 @@ describe("alerts fixed alike", () => {
   });
   it("runs one-click fixes for each product, opens the bulk picker for terms, and shows the rest one by one", () => {
     expect(bundle.fixes.map(groupMode)).toEqual(["each", "terms", "one-by-one"]);
-    expect(groupMode({ kind: "brand", label: "" })).toBe("terms");
+    expect(groupMode({ kind: "brand", label: "" })).toBe("brand"); // the brand panel, grouped by supplier value
     expect(groupMode({ kind: "action", label: "" })).toBe("one-by-one"); // an action without its code can't run
   });
   it("has nothing to group when no row has an alert", () => {

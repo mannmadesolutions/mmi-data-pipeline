@@ -12,7 +12,7 @@ import {
   actionsFor, applyLine, confKind, EMPTY_FILTER, filterQuery, filterTerms, STATUS_LABEL, STATUS_VIEWS, target, viewCount, wordDiff,
   type ApplyStatus, type DiffPart, type ProposalPage, type ProposalRow, type QueueFilter, type QueueSort, type QueueSummary, type RowAction, type Suggestion, type TermKind,
 } from "./proposalsApi";
-import { IssueChips, IssuePanel } from "./IssueFixes";
+import { BrandGroupsFix, IssueChips, IssuePanel } from "./IssueFixes";
 import { IssueGroups } from "./IssueGroups";
 import { groupIssues, groupMode, runFix, type Fix, type FixResult, type Issue, type IssueGroup } from "./issuesApi";
 import { rest, type TermOption, type TitleRulesConfig } from "./titleRulesApi";
@@ -45,12 +45,10 @@ interface TermEdit { target: number | "bulk"; kind: TermKind; mode: "replace" | 
 /** The brand panel opened from the Brand cell's picker, for a product whose brand is set but wrong or not made yet. */
 const NEW_BRAND: Issue = { key: "brand", label: "Brand", help: "Choose another brand, or create the maker as a new brand.", tone: "info", fixes: [{ kind: "brand", label: "Choose or create a brand", primary: true }] };
 
-/** A searchable checkbox list of categories or brands, with the chosen ones as chips. */
-export function TermPicker({ terms, chosen, kind, bulk, mode, busy, onMode, onSave, onCancel, onCreate }: {
+/** A searchable checkbox list of categories, with the chosen ones as chips. Brands have their own panel (BrandFix, BrandGroupsFix). */
+export function TermPicker({ terms, chosen, kind, bulk, mode, busy, onMode, onSave, onCancel }: {
   terms: TermOption[] | null; chosen: number[]; kind: TermKind; bulk: number; mode: "replace" | "add"; busy: boolean;
   onMode: (m: "replace" | "add") => void; onSave: (ids: number[]) => void; onCancel: () => void;
-  /** One product's brand: open the brand panel, where a new brand is created. */
-  onCreate?: () => void;
 }) {
   const [q, setQ] = useState("");
   const [picked, setPicked] = useState<number[]>(chosen);
@@ -90,7 +88,6 @@ export function TermPicker({ terms, chosen, kind, bulk, mode, busy, onMode, onSa
         <BusyButton id="mmi-wb-pr-terms-save" className="button button-primary" busy={busy} icon="saved" label={`Save ${noun}`} busyLabel="Saving…"
           disabled={kind === "cats" && !picked.length || mode === "add" && !picked.length} onClick={() => onSave(picked)} />
         <button type="button" className="button" id="mmi-wb-pr-terms-cancel" onClick={onCancel}>Cancel</button>
-        {onCreate && <button type="button" className="button-link mmi-wb-pr-terms-create" onClick={onCreate}><Dashicon name="plus-alt2" /> Not listed? Create a new brand…</button>}
       </div>
     </div>
   );
@@ -116,6 +113,8 @@ export function TitleProposals({ cfg }: { cfg: TitleRulesConfig }) {
   const skew = useRef(0);
   const lastApply = useRef<ApplyStatus | null>(null);
   const [terms, setTerms] = useState<TermEdit | null>(null);
+  /** The products the brand panel is open on (an alert's group or the ticked rows). */
+  const [brandFor, setBrandFor] = useState<number[] | null>(null);
   const [termLists, setTermLists] = useState<Record<TermKind, TermOption[] | null>>({ cats: null, brands: null });
   /** The issue whose fixes are open under its row. */
   const [issueOpen, setIssueOpen] = useState<{ id: number; key: string } | null>(null);
@@ -251,6 +250,18 @@ export function TitleProposals({ cfg }: { cfg: TitleRulesConfig }) {
     } catch (e) { setNotice({ text: msg(e), kind: "error" }); } finally { setApplyBusy(false); }
   };
 
+  const openBrands = (ids: number[]) => {
+    setEditing(null);
+    setIssueOpen(null);
+    setTerms(null);
+    setBrandFor(ids);
+  };
+  /** One group of the brand panel was fixed: say so above the list and reload; the panel goes on with the next group. */
+  const brandsFixed = (r: FixResult) => {
+    setNotice({ text: r.message, kind: "ok" });
+    refresh();
+  };
+
   /** A fix was made in a row: say so beside it (or above, when the row left this view) and reload. */
   const fixed = (r: FixResult) => {
     setIssueOpen(null);
@@ -261,6 +272,7 @@ export function TitleProposals({ cfg }: { cfg: TitleRulesConfig }) {
   const openIssue = (id: number, key: string | null) => {
     setEditing(null);
     setTerms(null);
+    setBrandFor(null);
     setIssueOpen(key ? { id, key } : null);
   };
   const editTitle = (row: ProposalRow) => {
@@ -272,6 +284,7 @@ export function TitleProposals({ cfg }: { cfg: TitleRulesConfig }) {
   const openTerms = (t: TermEdit) => {
     setEditing(null);
     setIssueOpen(null);
+    setBrandFor(null);
     setTerms(t);
     if (!termLists[t.kind]) {
       const path = t.kind === "cats" ? "categories" : "brands";
@@ -308,8 +321,8 @@ export function TitleProposals({ cfg }: { cfg: TitleRulesConfig }) {
       <td className="mmi-wb-pr-termcell">
         {list.map((x) => x.name).join(", ") || <span className="description">None</span>}
         {locked && <span title="Locked against supplier imports"> <Dashicon name="lock" /></span>}
-        {" "}<button type="button" className="button-link mmi-wb-pr-term-edit" aria-label={`Change ${kind === "cats" ? "categories" : "brands"} of #${row.id}`}
-          disabled={busy !== null} onClick={() => openTerms({ target: row.id, kind, mode: "replace" })}><Dashicon name="edit" /></button>
+        {" "}<button type="button" className="button-link mmi-wb-pr-term-edit" aria-label={`Change ${kind === "cats" ? "categories" : "brand"} of #${row.id}`}
+          disabled={busy !== null} onClick={() => (kind === "cats" ? openTerms({ target: row.id, kind, mode: "replace" }) : openIssue(row.id, "brand"))}><Dashicon name="edit" /></button>
       </td>
     );
   };
@@ -324,10 +337,15 @@ export function TitleProposals({ cfg }: { cfg: TitleRulesConfig }) {
   /** An alert's fix for every product on the page that carries it. */
   const fixGroup = async (g: IssueGroup, f: Fix) => {
     const mode = groupMode(f);
+    if (mode === "brand") {
+      setGroupOpen(null);
+      openBrands(g.ids);
+      return;
+    }
     if (mode === "terms") {
       setGroupOpen(null);
       setSelected(g.ids);
-      openTerms({ target: "bulk", kind: f.kind === "cats" ? "cats" : "brands", mode: "replace" });
+      openTerms({ target: "bulk", kind: "cats", mode: "replace" });
       return;
     }
     if (mode !== "each" || !f.action) return;
@@ -408,13 +426,14 @@ export function TitleProposals({ cfg }: { cfg: TitleRulesConfig }) {
             <button type="button" className="button button-small button-primary" id="mmi-wb-pr-accept-ticked" disabled={busy !== null || !openTicked.length} onClick={() => decide("accept", openTicked)}>Accept {openTicked.length}</button>
             <button type="button" className="button button-small" id="mmi-wb-pr-reject-ticked" disabled={busy !== null || !openTicked.length} onClick={() => decide("reject", openTicked)}>Reject {openTicked.length}</button>
             <button type="button" className="button button-small" id="mmi-wb-pr-cats-ticked" disabled={busy !== null} onClick={() => openTerms({ target: "bulk", kind: "cats", mode: "replace" })}>Change category</button>
-            <button type="button" className="button button-small" id="mmi-wb-pr-brands-ticked" disabled={busy !== null} onClick={() => openTerms({ target: "bulk", kind: "brands", mode: "replace" })}>Change brand</button>
+            <button type="button" className="button button-small" id="mmi-wb-pr-brands-ticked" disabled={busy !== null} onClick={() => openBrands(selected)}>Change brand</button>
           </span>
         )}
       </div>
 
-      <IssueGroups groups={groups} open={groupOpen} onOpen={(k) => { setGroupOpen(k); if (k) { setIssueOpen(null); setEditing(null); } }}
+      <IssueGroups groups={groups} open={groupOpen} onOpen={(k) => { setGroupOpen(k); if (k) { setIssueOpen(null); setEditing(null); setBrandFor(null); } }}
         only={onlyKey} onOnly={(k) => { setOnly(k); if (k) setGroupOpen(null); }} busy={busy !== null} progress={groupProgress} onFix={(g, f) => void fixGroup(g, f)} />
+      {brandFor && <BrandGroupsFix cfg={cfg} ids={brandFor} onDone={brandsFixed} onClose={() => setBrandFor(null)} />}
       {terms && terms.target === "bulk" && (
         <TermPicker key={`bulk-${terms.kind}`} terms={termLists[terms.kind]} chosen={[]} kind={terms.kind} bulk={selected.length} mode={terms.mode} busy={busy === "bulk"}
           onMode={(m) => setTerms({ ...terms, mode: m })} onSave={saveTerms} onCancel={() => setTerms(null)} />
@@ -503,8 +522,7 @@ export function TitleProposals({ cfg }: { cfg: TitleRulesConfig }) {
                   <tr key={`${row.id}-terms`} className="mmi-wb-pr-edit-row">
                     <td colSpan={10}>
                       <TermPicker key={`${row.id}-${terms.kind}`} terms={termLists[terms.kind]} chosen={(terms.kind === "cats" ? row.cats : row.brands).map((x) => x.id)}
-                        kind={terms.kind} bulk={0} mode="replace" busy={busy === row.id} onMode={() => {}} onSave={saveTerms} onCancel={() => setTerms(null)}
-                        onCreate={terms.kind === "brands" ? () => openIssue(row.id, "brand") : undefined} />
+                        kind={terms.kind} bulk={0} mode="replace" busy={busy === row.id} onMode={() => {}} onSave={saveTerms} onCancel={() => setTerms(null)} />
                     </td>
                   </tr>
                 ) : null,

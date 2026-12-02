@@ -147,13 +147,14 @@ abstract class MMI_Pipeline_Feed_Catalog {
     }
 
     /**
-     * Promotions view columns: the catalog's SKU, product and brand columns,
+     * Promotions view columns: the catalog's SKU, product, brand and vendor
+     * (who a distributor buys it from, where it names one) columns,
      * then the promotion against our price.
      */
     protected function promotion_columns(): array {
         $keep = [];
         foreach ( $this->columns() as $col ) {
-            if ( in_array( $col[2], [ 'sku', 'product' ], true ) || $col[0] === $this->brand_key() || $col[0] === 'source' ) {
+            if ( in_array( $col[2], [ 'sku', 'product' ], true ) || in_array( $col[0], [ $this->brand_key(), 'vendor', 'source' ], true ) ) {
                 $keep[] = $col;
             }
         }

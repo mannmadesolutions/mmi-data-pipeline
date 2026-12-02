@@ -3,7 +3,9 @@
  * away). IssueChips are a row's issues as buttons; one opens an IssuePanel under the row: what it means, and
  * its fixes. A fix either runs at once (a one-click action) or opens its panel in the same place:
  *   BrandFix     choose a brand (close names first) or create one: name, slug, logo from the media library,
- *                website, description; and map the supplier's value to it for its other products and imports
+ *                website, description; and map the supplier's value to it for its other products and imports.
+ *                The one brand panel everywhere (owner 2026-12-02): a row's alert, the Brand cell, and, through
+ *                BrandGroupsFix, an alert's whole group or the ticked rows, one supplier value at a time
  *   CategoryFix  choose categories or create one under a parent; the same mapping
  *   SkuFix, DescribeFix (a phrase from the maker's or supplier's text), PictureFix, PropsFix
  * Nothing opens on top of anything else, except WordPress's own media library for a picture.
@@ -13,8 +15,8 @@ import { ApiError } from "./api";
 import { filterTerms } from "./proposalsApi";
 import { rest, type TermOption, type TitleRulesConfig } from "./titleRulesApi";
 import {
-  feedKey, fixContext, mapLine, mappable, runFix, slugify, sortIssues,
-  type BrandContext, type CatsContext, type DescribeContext, type FixKind, type FixResult, type Issue, type NewBrand,
+  brandGroups, feedKey, fixContext, mapLine, mappable, runFix, slugify, sortIssues,
+  type BrandContext, type BrandGroup, type CatsContext, type DescribeContext, type FixKind, type FixResult, type Issue, type NewBrand,
 } from "./issuesApi";
 import { pickImages } from "./media";
 import { BusyButton, Dashicon } from "./ui";
@@ -135,13 +137,15 @@ function RememberBoxes({ feed, target, targetId, ticked, onTick }: {
 const rememberDefaults = (feed: BrandContext["feed"]): Record<string, boolean> =>
   Object.fromEntries(feed.filter((f) => !f.mapped).map((f) => [feedKey(f), true]));
 
-/** What the supplier says, for the panel's first line. */
-function FeedSays({ feed, noun }: { feed: BrandContext["feed"]; noun: string }) {
-  if (!feed.length) return <p className="description">No supplier sends a {noun} for this product.</p>;
+/** What the supplier says, for the panel's first line, with the vendor it buys from when the feed names one. */
+function FeedSays({ feed, noun, many = false }: { feed: BrandContext["feed"]; noun: string; many?: boolean }) {
+  if (!feed.length) return <p className="description">No supplier sends a {noun} for {many ? "these products" : "this product"}.</p>;
   return (
     <p className="mmi-wb-issue-feed">
       {feed.map((f) => (
-        <span key={feedKey(f)}>{f.label} says <strong>“{f.value}”</strong>{f.mapped ? <> (mapped to {f.mapped.name})</> : <> (not mapped to any {noun})</>}. </span>
+        <span key={feedKey(f)}>{f.label} says <strong>“{f.value}”</strong>{f.mapped ? <> (mapped to {f.mapped.name})</> : <> (not mapped to any {noun})</>}.{" "}
+          {f.vendor && f.vendor.toLowerCase() !== f.value.toLowerCase() && <span className="mmi-wb-issue-vendor">{f.label} buys it from {f.vendor}. </span>}
+        </span>
       ))}
     </p>
   );
@@ -149,7 +153,14 @@ function FeedSays({ feed, noun }: { feed: BrandContext["feed"]; noun: string }) 
 
 /* ── Brand ─────────────────────────────────────────────────────────────── */
 
-export function BrandFix({ cfg, productId, startCreating = false, onDone }: { cfg: TitleRulesConfig; productId: number; startCreating?: boolean; onDone: (r: FixResult) => void }) {
+export function BrandFix({ cfg, productId, also = [], startCreating = false, onDone }: {
+  cfg: TitleRulesConfig;
+  productId: number;
+  /** More products to set the same brand on (the rest of a BrandGroupsFix group). */
+  also?: number[];
+  startCreating?: boolean;
+  onDone: (r: FixResult) => void;
+}) {
   const [ctx, setCtx] = useState<BrandContext | null>(null);
   const [all, setAll] = useState<TermOption[] | null>(null);
   const [q, setQ] = useState("");
@@ -186,7 +197,7 @@ export function BrandFix({ cfg, productId, startCreating = false, onDone }: { cf
     setError("");
     try {
       const remember = Object.entries(ticked).filter(([, on]) => on).map(([k]) => k);
-      const body = creating ? { kind: "brand", create: draft, remember } : { kind: "brand", ids: chosen ? [chosen] : [], remember };
+      const body = { kind: "brand", ...(creating ? { create: draft } : { ids: chosen ? [chosen] : [] }), remember, ...(also.length ? { also } : {}) };
       const r = await runFix(cfg, productId, body);
       if (creating) forgetTerms("brands");
       onDone(r);
@@ -197,7 +208,7 @@ export function BrandFix({ cfg, productId, startCreating = false, onDone }: { cf
 
   return (
     <div className="mmi-wb-issue-form mmi-wb-brand-fix">
-      <FeedSays feed={ctx.feed} noun="brand" />
+      <FeedSays feed={ctx.feed} noun="brand" many={also.length > 0} />
       <div className="mmi-wb-issue-modes" role="tablist">
         <button type="button" role="tab" aria-selected={!creating} className={`mmi-wb-pr-chip${!creating ? " is-active" : ""}`} onClick={() => setCreating(false)}>Choose a brand</button>
         {ctx.can_create && <button type="button" role="tab" aria-selected={creating} className={`mmi-wb-pr-chip${creating ? " is-active" : ""}`} onClick={() => setCreating(true)}>Create a new brand</button>}
@@ -266,10 +277,67 @@ export function BrandFix({ cfg, productId, startCreating = false, onDone }: { cf
       {error && <div className="notice notice-error inline"><p>{error}</p></div>}
       <div className="mmi-wb-tr-buttons">
         <BusyButton className="button button-primary mmi-wb-issue-save" busy={busy} icon="saved" busyLabel="Saving…"
-          label={creating ? `Create ${draft.name.trim() || "the brand"} and set it` : chosenName ? `Set ${chosenName}` : "Set the brand"}
+          label={`${creating ? `Create ${draft.name.trim() || "the brand"} and set it` : chosenName ? `Set ${chosenName}` : "Set the brand"}${also.length ? ` on all ${also.length + 1}` : ""}`}
           disabled={creating ? !draft.name.trim() : !chosen} onClick={() => void save()} />
-        <span className="description">The brand is locked against supplier imports; the title is recomposed now.</span>
+        <span className="description">The brand is locked against supplier imports; {also.length ? "the titles are" : "the title is"} recomposed now.</span>
       </div>
+    </div>
+  );
+}
+
+/* ── Brand for several products ────────────────────────────────────────── */
+
+/** A group's tab: the supplier's value and how many products send it. */
+const groupLabel = (g: BrandGroup) => (g.key ? `${g.value} · ${g.ids.length}` : `No supplier brand · ${g.ids.length}`);
+
+/**
+ * The brand panel for several products (an alert's group, the ticked rows): they are grouped by the brand their
+ * supplier sends, largest group first, and each group is fixed in BrandFix like one product, choosing or creating
+ * the brand and mapping the value, with the brand set on every product in it. A fixed group leaves; the panel
+ * closes after the last.
+ */
+export function BrandGroupsFix({ cfg, ids, onDone, onClose }: { cfg: TitleRulesConfig; ids: number[]; onDone: (r: FixResult) => void; onClose: () => void }) {
+  const [groups, setGroups] = useState<BrandGroup[] | null>(null);
+  const [at, setAt] = useState("");
+  const [error, setError] = useState("");
+  const box = useRef<HTMLDivElement>(null);
+  // The products, not the array: a parent's redraw passes the same ones anew.
+  const idKey = ids.join(",");
+  useEffect(() => {
+    brandGroups(cfg, idKey.split(",").map(Number)).then((d) => { setGroups(d.groups); setAt(d.groups[0]?.key ?? ""); }).catch((e) => setError(msg(e)));
+    box.current?.scrollIntoView({ block: "nearest" });
+  }, [cfg, idKey]);
+
+  const g = groups?.find((x) => x.key === at) ?? null;
+  const done = (r: FixResult) => {
+    onDone(r);
+    const left = (groups ?? []).filter((x) => x.key !== at);
+    if (!left.length) { onClose(); return; }
+    setGroups(left);
+    setAt(left[0]!.key);
+  };
+
+  return (
+    <div className="mmi-wb-issue-panel is-info mmi-wb-brand-groups" ref={box} id="mmi-wb-brand-groups" onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); onClose(); } }}>
+      <div className="mmi-wb-issue-head">
+        <strong>Brand for {ids.length} product{ids.length === 1 ? "" : "s"}</strong>
+        <span className="description"> Grouped by what their supplier sends: set each group’s brand, choosing one or creating it.</span>
+        <button type="button" className="button-link mmi-wb-issue-close" aria-label="Close" onClick={onClose}><Dashicon name="no-alt" /></button>
+      </div>
+      {error && <div className="notice notice-error inline"><p>{error}</p></div>}
+      {!groups && !error && <p className="description"><span className="mmi-loading" aria-hidden="true" /> Loading what the suppliers say…</p>}
+      {groups && groups.length > 1 && (
+        <div className="mmi-wb-issue-modes" role="tablist" aria-label="Supplier brands">
+          {groups.map((x) => (
+            <button key={x.key} type="button" role="tab" aria-selected={x.key === at} data-group-value={x.key}
+              className={`mmi-wb-pr-chip${x.key === at ? " is-active" : ""}`} onClick={() => setAt(x.key)}
+              title={x.key ? `${x.label} sends “${x.value}” for ${x.ids.length} of them${x.mapped ? `, mapped to ${x.mapped.name}` : ""}` : "Their suppliers send no brand"}>
+              {groupLabel(x)}
+            </button>
+          ))}
+        </div>
+      )}
+      {g && <BrandFix key={g.key} cfg={cfg} productId={g.ids[0]!} also={g.ids.slice(1)} onDone={done} />}
     </div>
   );
 }

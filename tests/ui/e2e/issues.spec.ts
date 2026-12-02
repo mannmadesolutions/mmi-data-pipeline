@@ -49,7 +49,7 @@ test("one chip per issue: a stored No brand flag never doubles the live one", as
 test("a missing brand is created in the row: name, logo, website, and mapped for the supplier's other products", async ({ page }) => {
   const { api, errors } = await open(page);
   await row(page, 2012).locator(".mmi-wb-issue", { hasText: "No brand" }).click();
-  await expect(panel(page)).toContainText("Xchange says “Freqport” (not mapped to any brand).");
+  await expect(panel(page)).toContainText("Xchange says “Freqport” (not mapped to any brand). Xchange buys it from FREQPORT AUDIO LTD.");
   // Nothing close exists, so the panel opens on creating it, named as the supplier sends it.
   await expect(panel(page).getByRole("tab", { name: "Create a new brand" })).toHaveAttribute("aria-selected", "true");
   await expect(page.locator(".mmi-wb-new-brand-name")).toHaveValue("Freqport");
@@ -112,11 +112,14 @@ test("alerts alike are fixed all at once from the strip above the list", async (
   await expect(strip.locator(".mmi-wb-alert-only")).toContainText("Showing only the 2 products with “Too long”");
   await page.locator("#mmi-wb-alert-show-all").click();
   await expect(page.locator("#mmi-wb-pr-rows tr[data-id]")).toHaveCount(22);
-  // A brand or category fix opens the list's bulk picker with those products ticked.
+  // The brand fix opens the brand panel on those products, grouped by what their supplier sends.
   await strip.locator('[data-group="brand"]').click();
   await strip.locator('[data-group-panel="brand"] [data-fix="brand"]').click();
-  await expect(page.locator(".mmi-wb-pr-bulk .mmi-wb-selected")).toHaveText("1 ticked");
-  await expect(page.locator('#mmi-wb-pr-rows tr[data-id="2012"] input[type="checkbox"]').first()).toBeChecked();
+  const brands = page.locator("#mmi-wb-brand-groups");
+  await expect(brands).toContainText("Brand for 1 product");
+  await expect(brands).toContainText("Xchange says “Freqport” (not mapped to any brand).");
+  await expect(brands.getByRole("tab", { name: "Create a new brand" })).toHaveAttribute("aria-selected", "true");
+  expect(api.callsTo("products/brand-groups")[0]!.body).toEqual({ products: [2012] });
   expect(errors).toEqual([]);
 });
 
@@ -135,12 +138,13 @@ test("a brand that exists already says so; choosing one instead sets it", async 
   expect(api.callsTo("products/2012/fix").at(-1)!.body).toEqual({ kind: "brand", ids: [20], remember: [] });
 });
 
-test("the Brand cell's picker offers creating a brand that isn't listed", async ({ page }) => {
+test("the Brand cell opens the brand panel: choose a brand or create one", async ({ page }) => {
   await open(page);
-  await row(page, 2001).locator(".mmi-wb-pr-term-edit").first().click();
-  await page.locator(".mmi-wb-pr-terms-create").click();
+  await row(page, 2001).getByRole("button", { name: "Change brand of #2001" }).click();
   await expect(panel(page)).toContainText("Choose another brand, or create the maker as a new brand.");
+  await expect(panel(page).getByRole("tab", { name: "Choose a brand" })).toBeVisible();
   await expect(panel(page).getByRole("tab", { name: "Create a new brand" })).toBeVisible();
+  await expect(page.locator("#mmi-wb-pr-terms")).toHaveCount(0);
 });
 
 test("a bundle not in the bundles category is filed with one click", async ({ page }) => {
