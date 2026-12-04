@@ -127,8 +127,10 @@ export function SitePanel({ cfg, site, proposals, tab, onTab, onChanged, focus }
     const body = a === "use" || a === "keep" ? { id, choice: a } : { id, field, undo: a === "unnone" };
     void post(`cell:${id}:${field}:${a}`, path, body, (x) => String(x.note || "Done."));
   };
+  const lastDecision = useRef(0); // the proposal decided last: an earlier decision's saved line never covers a later one's
   const decideProposal = async (pr: Proposal, approve: boolean) => {
     const name = PART_LABEL[pr.field] ?? pr.field;
+    lastDecision.current = pr.id;
     setDeciding((ids) => [...ids, pr.id]);
     setNotice(null);
     try {
@@ -138,6 +140,7 @@ export function SitePanel({ cfg, site, proposals, tab, onTab, onChanged, focus }
     // The saved line comes once the site list, the proposals and the parts are back: nothing re-renders the panel after
     // it, so the next decision's click never lands while those reloads still come in (WebKit, 2026-12-04).
     await Promise.all([onChanged(), load()]);
+    if (lastDecision.current !== pr.id) return;
     setNotice((n) => (n?.kind === "error" ? n : { text: approve ? `${name}: approved as this site's part.` : `${name}: rejected.`, kind: "ok" }));
   };
   const loadText = useCallback(async () => { try { setText(await rest<TextSkips>(cfg, "GET", `maps/${enc(host)}/text`)); } catch (e) { setNotice({ text: msg(e), kind: "error" }); } }, [cfg, host]);
