@@ -134,9 +134,11 @@ export function SitePanel({ cfg, site, proposals, tab, onTab, onChanged, focus }
     try {
       await rest(cfg, "POST", `map-proposals/${pr.id}`, { decision: approve ? "approve" : "reject" });
       setDecided((ids) => [...ids, pr.id]);
-      setNotice({ text: approve ? `${name}: approved as this site's part.` : `${name}: rejected.`, kind: "ok" });
     } catch (e) { setNotice({ text: msg(e), kind: "error" }); return; } finally { setDeciding((ids) => ids.filter((id) => id !== pr.id)); }
+    // The saved line comes once the site list, the proposals and the parts are back: nothing re-renders the panel after
+    // it, so the next decision's click never lands while those reloads still come in (WebKit, 2026-12-04).
     await Promise.all([onChanged(), load()]);
+    setNotice((n) => (n?.kind === "error" ? n : { text: approve ? `${name}: approved as this site's part.` : `${name}: rejected.`, kind: "ok" }));
   };
   const loadText = useCallback(async () => { try { setText(await rest<TextSkips>(cfg, "GET", `maps/${enc(host)}/text`)); } catch (e) { setNotice({ text: msg(e), kind: "error" }); } }, [cfg, host]);
   useEffect(() => { if (shown === "text" && !text) void loadText(); }, [shown, text, loadText]);
