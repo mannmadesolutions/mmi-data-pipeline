@@ -100,7 +100,7 @@ if ( ! defined( 'ABSPATH' ) ) {
         <div class="mmi-fc-pager mmi-fc-pager--top"></div>
         <div class="mmi-fc-table-wrap">
             <?php // "-pct" in the id: saved widths from the old pixel layout are dropped. ?>
-            <table class="mmi-fc-table" id="mmi-fc-<?php echo esc_attr( $catalog->id() . ( $config['view'] === 'promotions' ? '-promotions' : '' ) ); ?>-table-pct" data-mmi-resizable>
+            <table class="mmi-fc-table mmi-uniform-table" id="mmi-fc-<?php echo esc_attr( $catalog->id() . ( $config['view'] === 'promotions' ? '-promotions' : '' ) ); ?>-table-pct" data-mmi-resizable>
                 <thead>
                     <tr>
                         <th class="check-column mmi-fc-col-pick" title="<?php esc_attr_e( 'Tick products to compare side by side (up to 6, from any search or page)', 'mmi-data-pipeline' ); ?>"><span class="dashicons dashicons-columns" aria-hidden="true"></span><span class="screen-reader-text"><?php esc_html_e( 'Compare', 'mmi-data-pipeline' ); ?></span></th>

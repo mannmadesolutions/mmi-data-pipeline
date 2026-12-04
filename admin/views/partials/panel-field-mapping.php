@@ -284,7 +284,7 @@ $mmi_taxonomy_mapping_only_fields = ['product_brand', 'product_cat'];
         }
         ?>
         <div class="mmi-fm-table-wrap">
-        <table class="mmi-field-mapping-table">
+        <table class="mmi-field-mapping-table mmi-uniform-table">
             <thead class="mmi-table-head">
                 <?php /* Single header row — the Enabled/Show in Preview columns and
                      their master toggles were removed at the user's direction: a

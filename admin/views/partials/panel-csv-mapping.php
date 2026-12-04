@@ -109,7 +109,7 @@ if ( $wpdb->get_var( "SHOW TABLES LIKE '{$_ds_table}'" ) === $_ds_table ) {
                         <h4>Column Mappings</h4>
                         <p class="mmi-field-note">Map CSV columns to WooCommerce fields. Column names should match your CSV headers exactly (case-sensitive).</p>
 
-                        <table class="mmi-csv-mapping-table">
+                        <table class="mmi-csv-mapping-table mmi-uniform-table">
                             <thead>
                                 <tr>
                                     <th>WooCommerce Field</th>

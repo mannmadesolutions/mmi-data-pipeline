@@ -653,7 +653,7 @@ class Library {
 				</form>
 				<div id="mmpt-lib-said" class="notice inline" role="status" hidden><p></p></div>
 				<div class="mmi-table-scroll-wrapper">
-					<table class="widefat striped mmpt-lib-sites">
+					<table class="widefat mmpt-lib-sites mmi-uniform-table">
 						<thead><tr><th><?php esc_html_e( 'Site', 'mmi-data-pipeline' ); ?></th><th><?php esc_html_e( 'Pages kept', 'mmi-data-pipeline' ); ?></th><th><?php esc_html_e( 'Last kept', 'mmi-data-pipeline' ); ?></th><th><?php esc_html_e( 'This browser', 'mmi-data-pipeline' ); ?></th><th><span class="screen-reader-text"><?php esc_html_e( 'Actions', 'mmi-data-pipeline' ); ?></span></th></tr></thead>
 						<tbody id="mmpt-lib-sites"><tr><td colspan="5"><span class="spinner is-active"></span> <?php esc_html_e( 'Loading…', 'mmi-data-pipeline' ); ?></td></tr></tbody>
 					</table>
@@ -666,7 +666,7 @@ class Library {
 					<span id="mmpt-lib-total" class="description"></span>
 				</div>
 				<div class="mmi-table-scroll-wrapper">
-					<table class="widefat striped mmpt-lib-pages">
+					<table class="widefat mmpt-lib-pages mmi-uniform-table">
 						<thead><tr><th><?php esc_html_e( 'Page', 'mmi-data-pipeline' ); ?></th><th><?php esc_html_e( 'Site', 'mmi-data-pipeline' ); ?></th><th><?php esc_html_e( 'Page updated', 'mmi-data-pipeline' ); ?></th><th><?php esc_html_e( 'Kept', 'mmi-data-pipeline' ); ?></th><th><?php esc_html_e( 'Versions', 'mmi-data-pipeline' ); ?></th><th><span class="screen-reader-text"><?php esc_html_e( 'Actions', 'mmi-data-pipeline' ); ?></span></th></tr></thead>
 						<tbody id="mmpt-lib-pages"><tr><td colspan="6"><span class="spinner is-active"></span> <?php esc_html_e( 'Loading…', 'mmi-data-pipeline' ); ?></td></tr></tbody>
 					</table>

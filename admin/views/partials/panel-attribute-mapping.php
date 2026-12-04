@@ -299,7 +299,7 @@ function mmi_render_wc_attr_select( string $row_id, string $current_slug, array 
 
                 <!-- Attribute definitions table -->
                 <div class="mmi-attr-table-wrap">
-                    <table class="mmi-attr-defs-table">
+                    <table class="mmi-attr-defs-table mmi-uniform-table">
                         <thead class="mmi-table-head">
                             <tr class="mmi-table-header-row">
                                 <th class="col-label">
