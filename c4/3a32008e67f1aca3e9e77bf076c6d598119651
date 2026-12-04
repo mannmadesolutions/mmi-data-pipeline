@@ -1,3 +1,10 @@
 lint pass ship 4 files
 audit pass ship 4 files
 site-rules pass ship 4 files
+shared-lib pass 8 scenarios dirty:1
+ui-check pass 180 dirty:1
+ui-e2e pass 324 dirty:1
+customer-site pass 27 ok on c43a320 as installed dirty:1
+page pass 12 features, 15 screenshots; 3 warnings dirty:1
+release-audit pass 0 dead, 0 high, 0 new dirty:1
+review skip no shipped code changed since e831d471 dirty:1
