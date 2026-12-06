@@ -90,6 +90,7 @@ class UrlQueue {
 		register_rest_route( Module::NS, '/urls/decide', [ 'methods' => 'POST', 'permission_callback' => $admin, 'callback' => [ __CLASS__, 'decide' ] ] );
 		register_rest_route( Module::NS, '/urls/set-many', [ 'methods' => 'POST', 'permission_callback' => $admin, 'callback' => [ __CLASS__, 'set_many' ] ] );
 		register_rest_route( Module::NS, '/urls/none-many', [ 'methods' => 'POST', 'permission_callback' => $admin, 'callback' => [ __CLASS__, 'none_many' ] ] );
+		register_rest_route( Module::NS, '/urls/keep-current', [ 'methods' => 'POST', 'permission_callback' => $admin, 'callback' => [ __CLASS__, 'keep_current' ] ] );
 		register_rest_route( Module::NS, '/urls/look-many', [ 'methods' => 'POST', 'permission_callback' => $admin, 'callback' => [ __CLASS__, 'look_many' ] ] );
 		register_rest_route(
 			Module::NS,
@@ -561,6 +562,94 @@ class UrlQueue {
 			\MMI_Audit_Log::record( 'mmi-admin', 'vendor_url.' . $action, [ 'object_type' => 'product', 'details' => [ 'count' => $done, 'skipped' => count( $skipped ), 'ids' => array_values( array_diff( array_slice( $ids, 0, 500 ), $skipped ) ), 'replaced' => $replaced ] ] ); // every id, so a bulk decision can be undone
 		}
 		return rest_ensure_response( [ 'done' => $done, 'skipped' => $skipped, 'offsite' => (object) $offsite, 'status' => $to, 'rows' => self::rows_for( array_slice( $ids, 0, 500 ) ), 'queue' => $adopted ? self::scrape_now( $adopted ) : null ] );
+	}
+
+	/** Reasons a proposal can't be kept off in bulk: the current page itself redirects, so each needs its own look. */
+	const KEEP_ALIKE_NOT = [ 'moved', 'moved_offsite' ];
+
+	/**
+	 * POST /urls/keep-current {ids: [], alike?: bool}: "Keep current URL", the product's current URL is its page after
+	 * all. The waiting proposal is turned down (rejected, so it isn't proposed again) and the current URL marked verified.
+	 * One product: alike=true answers the brand's other products in the same state (keep_alike()), offered the same
+	 * decision. Several (that offer taken): only a verified current URL is kept, so a bulk click never vouches for a
+	 * page nobody looked at, and a proposal whose current page moved is left for a look of its own. Every ID is logged
+	 * with the proposal it turned down and whether its URL was verified before, so it can be undone.
+	 */
+	public static function keep_current( \WP_REST_Request $r ): \WP_REST_Response {
+		global $wpdb;
+		$ids = array_slice( array_values( array_unique( array_filter( array_map( 'intval', (array) $r->get_param( 'ids' ) ) ) ) ), 0, 500 );
+		if ( ! $ids ) {
+			return new \WP_REST_Response( [ 'message' => 'Nothing to do.' ], 400 );
+		}
+		$many  = count( $ids ) > 1;
+		$t     = UrlFinder::table();
+		$cands = (array) $wpdb->get_results( "SELECT product_id, url, reason FROM {$t} WHERE status = 'candidate' AND product_id IN (" . implode( ',', $ids ) . ')', OBJECT_K ); // phpcs:ignore WordPress.DB.PreparedSQL -- ints only (intval above)
+		$done  = [];
+		$prior = [];
+		foreach ( $ids as $id ) {
+			$c      = $cands[ $id ] ?? null;
+			$stored = (string) get_post_meta( $id, 'vendor_product_url', true );
+			if ( ! $c || ! str_starts_with( $stored, 'http' ) ) {
+				continue;
+			}
+			$verified = UrlFinder::is_verified( get_post_meta( $id, 'vendor_product_url_verified', true ) );
+			if ( $many && ( ! $verified || in_array( (string) $c->reason, self::KEEP_ALIKE_NOT, true ) ) ) {
+				continue;
+			}
+			$wpdb->update( $t, [ 'status' => 'rejected' ], [ 'product_id' => $id ] );
+			if ( ! $verified ) {
+				Write::field( $id, 'vendor_product_url_verified', 'TRUE', 'product-vendor-links', 'force' );
+			}
+			$done[]       = $id;
+			$prior[ $id ] = [ 'proposed' => (string) $c->url, 'reason' => (string) $c->reason, 'current' => $stored, 'was_verified' => $verified ];
+		}
+		if ( $done && class_exists( 'MMI_Audit_Log' ) ) {
+			\MMI_Audit_Log::record( 'mmi-admin', 'vendor_url.keep_current', [ 'object_type' => 'product', 'object_id' => $many ? 0 : $done[0], 'details' => [ 'count' => count( $done ), 'ids' => $done, 'prior' => $prior ] ] );
+		}
+		$alike = ! $many && $done && $r->get_param( 'alike' ) ? self::keep_alike( $done[0] ) : null;
+		return rest_ensure_response( [ 'done' => $done, 'skipped' => array_values( array_diff( $ids, $done ) ), 'alike' => $alike ] );
+	}
+
+	/**
+	 * The products in the same state as $id, whose current URL a person just kept: the same brand, a proposal waiting
+	 * over a verified current URL on the same site as $id's, and not because that page moved (KEEP_ALIKE_NOT). Null when
+	 * the product has no brand or none is alike. @return array{brand: string, host: string, ids: int[], rows: array}|null
+	 */
+	public static function keep_alike( int $id ): ?array {
+		global $wpdb;
+		$brand = wp_get_post_terms( $id, 'product_brand' );
+		$own   = (string) get_post_meta( $id, 'vendor_product_url', true );
+		if ( is_wp_error( $brand ) || ! $brand || ! str_starts_with( $own, 'http' ) ) {
+			return null;
+		}
+		$scope = array_values( array_diff( PageList::scope( (int) $brand[0]->term_id, '', '' ), [ $id ] ) );
+		if ( ! $scope ) {
+			return null;
+		}
+		$t    = UrlFinder::table();
+		$not  = "'" . implode( "','", self::KEEP_ALIKE_NOT ) . "'";
+		// phpcs:disable WordPress.DB.PreparedSQL -- constants and ints only
+		$rows = (array) $wpdb->get_results(
+			"SELECT c.product_id id, c.url proposed, u.meta_value current, p.post_title title
+			 FROM {$t} c
+			 JOIN {$wpdb->posts} p ON p.ID = c.product_id
+			 JOIN {$wpdb->postmeta} u ON u.post_id = c.product_id AND u.meta_key = 'vendor_product_url' AND LEFT( u.meta_value, 4 ) = 'http'
+			 JOIN {$wpdb->postmeta} v ON v.post_id = c.product_id AND v.meta_key = 'vendor_product_url_verified' AND UPPER( v.meta_value ) IN ('TRUE','1')
+			 WHERE c.status = 'candidate' AND c.reason NOT IN ({$not}) AND c.product_id IN (" . implode( ',', $scope ) . ')
+			 ORDER BY c.product_id',
+			ARRAY_A
+		);
+		// phpcs:enable
+		$rows = array_values( array_filter( $rows, static fn( $x ) => PageStore::same_site( (string) $x['current'], $own ) ) );
+		if ( ! $rows ) {
+			return null;
+		}
+		return [
+			'brand' => html_entity_decode( (string) $brand[0]->name, ENT_QUOTES ),
+			'host'  => BrandSites::host( $own ),
+			'ids'   => array_map( 'intval', array_column( array_slice( $rows, 0, 500 ), 'id' ) ),
+			'rows'  => array_map( static fn( $x ) => [ 'id' => (int) $x['id'], 'title' => html_entity_decode( (string) $x['title'], ENT_QUOTES ), 'proposed' => (string) $x['proposed'] ], array_slice( $rows, 0, 50 ) ),
+		];
 	}
 
 	/**

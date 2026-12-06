@@ -126,7 +126,7 @@ test("a product row in the brand: one line with Use and Not this, More opens it 
   await expect(r.locator(".mmi-wb-bt-move")).toHaveAttribute("title", "No page → https://maker.example/synth-1");
   await expect(r.locator(".mmi-wb-bt-what .mmi-badge")).toHaveText("92");
   await r.locator(".mmi-wb-bt-more").click();
-  await expect(r.locator(".mmi-wb-bt-detail [data-action]")).toHaveText(["Use proposed URL", "Not this page", "Set the page", "Maker doesn't publish it"]);
+  await expect(r.locator(".mmi-wb-bt-detail [data-action]")).toHaveText(["Set the page", "Use proposed URL", "Reject proposed URL", "Maker doesn't publish it"]);
   const moved = drawer(page).locator('[data-batch="broken"] li[data-id="4003"]');
   await moved.locator(".mmi-wb-bt-more").click();
   await expect(moved.locator(".mmi-wb-bt-detail [data-action]").first()).toHaveText("Use its new address");

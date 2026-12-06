@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  bulkUseText, confBand, EMPTY_PAGES, groupCount, markedNone, movedTo, pageActions, pageFills, pagesQuery, rowQuery, urlError,
+  actionPlace, bulkUseText, confBand, EMPTY_PAGES, groupCount, markedNone, movedTo, pageActions, pageFills, pagesQuery, rowQuery, urlError,
   type PageListReply, type PageRow,
 } from "../../src/workbench/pagesApi";
 
@@ -15,6 +15,15 @@ const row = (o: Partial<PageRow>): PageRow => ({ ...base, ...o });
 describe("product pages: what a row offers", () => {
   it("a proposed page: use it or turn it down first", () => {
     expect(pageActions(row({ op_group: "open", status: "candidate", proposed: "https://maker.example/synth" }))).toEqual(["use", "reject", "set", "none"]);
+  });
+  it("a proposed page over a current one: the current URL can be kept instead", () => {
+    const r = row({ op_group: "open", status: "candidate", proposed: "https://maker.example/synth", current: "https://maker.example/shop/synth", verified: true });
+    expect(pageActions(r)).toEqual(["use", "reject", "keepCurrent", "set", "none"]);
+  });
+  it("each action sits beside the URL it acts on", () => {
+    expect((["use", "reject"] as const).map(actionPlace)).toEqual(["proposed", "proposed"]);
+    expect((["keepCurrent", "set", "useMoved", "keep", "read", "scrape", "clear"] as const).map(actionPlace)).toEqual(Array(7).fill("current"));
+    expect((["none", "look", "reset"] as const).map(actionPlace)).toEqual(["row", "row", "row"]);
   });
   it("no page: set one, or say the maker doesn't publish it", () => {
     expect(pageActions(row({}))).toEqual(["set", "none"]);

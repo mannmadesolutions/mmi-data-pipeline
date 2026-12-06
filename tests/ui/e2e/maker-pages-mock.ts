@@ -162,6 +162,21 @@ export class MakerPagesMock {
         }
         return { data: { done, skipped, offsite: {}, status: body.action, rows: [], queue: null } };
       }
+      case "urls/keep-current": {
+        const ids = body.ids as number[];
+        const many = ids.length > 1;
+        const done: number[] = [];
+        for (const id of ids) {
+          const p = find(id);
+          if (p.status !== "candidate" || !p.current || (many && !p.verified)) continue;
+          Object.assign(p, { status: "rejected", verified: true });
+          done.push(id);
+        }
+        const alike = !many && done.length && body.alike
+          ? this.pages.filter((p) => p.id !== done[0] && p.status === "candidate" && p.current && p.verified) : [];
+        return { data: { done, skipped: ids.filter((id) => !done.includes(id)),
+          alike: alike.length ? { brand: "Acme Audio", host: "maker.example", ids: alike.map((p) => p.id), rows: alike.map((p) => ({ id: p.id, title: p.title, proposed: p.proposed })) } : null } };
+      }
       case "urls/none-many": {
         const done: number[] = [];
         const kept: number[] = [];

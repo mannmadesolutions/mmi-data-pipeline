@@ -32,9 +32,12 @@ test("waiting products with their page now and the page proposed; counts per gro
   const r = row(page, 4001);
   await expect(r.locator(".mmi-wb-mp-proposed")).toContainText("https://maker.example/synth-1");
   await expect(r.locator(".mmi-wb-mp-proposed")).toContainText("Confidence 92");
-  await expect(r.locator(".mmi-wb-mp-proposed")).toContainText("Would add: Images.");
+  await expect(r.locator(".mmi-wb-mp-proposed")).not.toContainText("Would add");
+  await expect(r.locator(".mmi-wb-mp-now")).toContainText("Current");
   await expect(r.locator(".mmi-wb-mp-now")).toContainText("No maker page yet.");
-  await expect(r.locator('[data-action]')).toHaveText(["Use proposed URL", "Not this page", "Set the page", "Maker doesn't publish it"]);
+  // Each URL's buttons sit beside it: the current URL's, the proposed URL's, then the product's own.
+  await expect(r.locator('[data-action]')).toHaveText(["Set the page", "Use proposed URL", "Reject proposed URL", "Maker doesn't publish it"]);
+  await expect(r.locator('.mmi-wb-mp-proposed [data-action]')).toHaveText(["Use proposed URL", "Reject proposed URL"]);
   await expect(row(page, 4005).locator(".mmi-wb-mp-warn")).toHaveText(/home page/);
   await sec.locator('[data-conf="high"]').click();
   await expect(sec.locator("#mmi-wb-mp-rows tr[data-id]")).toHaveCount(1);
@@ -53,6 +56,27 @@ test("use a proposed page: decided in place, the row leaves the list, counts fol
   expect(api.callsTo("urls/decide")[0]!.body).toEqual({ action: "approve", ids: [4001] });
   await expect(sec.locator('[data-group="open"]')).toContainText("1");
   await expect(sec.locator('[data-group="approved"]')).toContainText("2");
+});
+
+test("Keep current URL turns the proposal down and offers the same for the brand's products alike", async ({ page }) => {
+  const { api } = await open(page);
+  // #4001 gets a verified page too, so it is in the same state as #4002.
+  Object.assign(api.makerPages.pages.find((p) => p.id === 4001)!, { current: "https://maker.example/synth-one", verified: true });
+  const r = row(page, 4002);
+  await expect(r.locator(".mmi-wb-mp-now [data-action]")).toHaveText(["Keep current URL", "Change current URL"]);
+  await expect(r.locator(".mmi-wb-mp-actions [data-action]")).toHaveText(["Maker doesn't publish it"]);
+  await r.getByRole("button", { name: "Keep current URL" }).click();
+  await expect(r.locator(".notice-success")).toHaveText("Kept: the current URL is its page, and the proposed URL is turned down. It leaves this list.");
+  expect(api.callsTo("urls/keep-current")[0]!.body).toEqual({ ids: [4002], alike: true });
+  const offer = r.locator(".mmi-wb-mp-offer");
+  await expect(offer).toContainText("1 other Acme Audio product has a proposed URL waiting over a verified current URL on maker.example.");
+  await offer.getByText("See it").click();
+  await expect(offer.locator("li")).toHaveText(["#4001 Acme Synth 1 (Download) (proposed: https://maker.example/synth-1)"]);
+  await offer.getByRole("button", { name: "Keep current URL for it" }).click();
+  expect(api.callsTo("urls/keep-current")[1]!.body).toEqual({ ids: [4001] });
+  await expect(offer).toHaveCount(0);
+  await expect(r.locator(".notice-success")).toContainText("1 more Acme Audio product kept its current URL.");
+  await expect(row(page, 4001)).toHaveClass(/mmi-wb-mp-gone/);
 });
 
 test("a moved page, a home page, a product with none: new address, keep, set with checks", async ({ page }) => {

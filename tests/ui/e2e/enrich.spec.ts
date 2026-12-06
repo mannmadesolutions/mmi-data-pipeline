@@ -117,7 +117,7 @@ test("the maker page the pictures come from is checked and changed in place; a c
   await expect(panel.locator(".mmi-wb-en-site")).toContainText("maker.example has no confirmed site map");
   await expect(panel.locator(".mmi-wb-en-site a")).toHaveAttribute("href", /wb_sec=maps.*wb_site=maker\.example|wb_site=maker\.example.*wb_sec=maps/);
   // A new address is saved and read; the product's pictures are read again from it, here without reloading.
-  await panel.getByRole("button", { name: "Change the page" }).click();
+  await panel.getByRole("button", { name: "Change current URL" }).click();
   await panel.locator("#mmi-wb-mp-url-4002").fill("https://maker.example/synth-2-deluxe");
   await panel.getByRole("button", { name: "Save" }).click();
   expect(api.makerPages.pages.find((p) => p.id === 4002)!.current).toBe("https://maker.example/synth-2-deluxe");

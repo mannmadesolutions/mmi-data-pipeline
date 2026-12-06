@@ -1306,17 +1306,83 @@ button.mmi-health-chip.is-open {
 .mmi-wb-mp-pages {
     min-width: 420px;
 }
+/* Each URL with its own buttons beside it (2026-12-06): the URL's line grows, its buttons
+   keep one width, so the Current and Proposed buttons line up down the cell. */
 .mmi-wb-mp-now,
 .mmi-wb-mp-proposed {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 13em;
+    align-items: start;
+    gap: 4px 12px;
+}
+.mmi-wb-mp-line {
+    grid-column: 1;
+    min-width: 0;
     display: flex;
     flex-wrap: wrap;
     align-items: baseline;
     gap: 4px 6px;
 }
-.mmi-wb-mp-now > p,
-.mmi-wb-mp-proposed > p,
-.mmi-wb-mp-proposed > .mmi-wb-mp-evidence {
+.mmi-wb-mp-line > p {
     flex-basis: 100%;
+    margin: 2px 0 0;
+}
+.mmi-wb-mp-line .mmi-badge {
+    max-width: 100%;
+    white-space: normal;
+}
+.mmi-wb-mp-proposed > .mmi-wb-mp-evidence {
+    grid-column: 1 / -1;
+}
+.mmi-wb-mp-do {
+    grid-column: 2;
+    grid-row: 1;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+/* A narrow place (the Brands & sites drawer, a small window): the buttons go under their URL. */
+@media (max-width: 1100px) {
+    .mmi-wb-mp-now,
+    .mmi-wb-mp-proposed {
+        grid-template-columns: minmax(0, 1fr);
+    }
+    .mmi-wb-mp-do {
+        grid-column: 1;
+        grid-row: auto;
+        flex-flow: row wrap;
+    }
+    .mmi-workbench .mmi-wb-mp-do .button {
+        width: auto;
+    }
+}
+#mmi-wb-bs-products .mmi-wb-mp-now,
+#mmi-wb-bs-products .mmi-wb-mp-proposed {
+    grid-template-columns: minmax(0, 1fr);
+}
+#mmi-wb-bs-products .mmi-wb-mp-do {
+    grid-column: 1;
+    grid-row: auto;
+    flex-flow: row wrap;
+}
+.mmi-workbench #mmi-wb-bs-products .mmi-wb-mp-do .button {
+    width: auto;
+}
+.mmi-workbench .mmi-wb-mp-do .button {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    box-sizing: border-box;
+    width: 100%;
+    margin: 0;
+}
+.mmi-wb-mp-offer details {
+    margin: 0 0 6px;
+}
+.mmi-wb-mp-offer ul {
+    margin: 4px 0 0 1.2em;
+    list-style: disc;
 }
 .mmi-wb-mp-proposed {
     margin-top: 6px;
@@ -1401,11 +1467,9 @@ button.mmi-health-chip.is-open {
     border-color: var(--mmi-wb-danger);
     color: var(--mmi-wb-danger);
 }
-tr.mmi-wb-mp-gone > * {
+/* A decided row dims, but not its outcome or the offer it makes (an opacity on the cell can't be undone inside it). */
+tr.mmi-wb-mp-gone > * > *:not(.notice) {
     opacity: 0.6;
-}
-tr.mmi-wb-mp-gone .notice {
-    opacity: 1;
 }
 
 /* ── Brands & sites (src/workbench/BrandSites.tsx; the split view's rules are below) ── */
@@ -3192,8 +3256,8 @@ tr.mmi-wb-mp-gone .notice {
     margin-left: 4px;
 }
 
-/* Maker pages' four decisions stack, one width, none offset (Change the page
-   has an icon, which made it inline-flex beside the others' block). */
+/* Maker pages' own actions stack, one width, none offset (a button with an icon
+   is inline-flex beside the others' block). The URLs' buttons sit by each URL (.mmi-wb-mp-do). */
 .mmi-workbench .widefat td.mmi-wb-mp-actions {
     white-space: normal;
 }

@@ -113,7 +113,7 @@ export function pagesQuery(f: PageFilter, extra: Record<string, string> = {}): s
 /** One product's row again, with the filters shown: it comes back only while it still belongs in the list. */
 export const rowQuery = (f: PageFilter, id: number): string => `${pagesQuery({ ...f, page: 1 })}&ids[]=${id}`;
 
-export type PageAction = "use" | "reject" | "useMoved" | "keep" | "read" | "scrape" | "set" | "clear" | "none" | "look" | "reset";
+export type PageAction = "use" | "reject" | "keepCurrent" | "useMoved" | "keep" | "read" | "scrape" | "set" | "clear" | "none" | "look" | "reset";
 
 /** The product is marked as having no maker page ("Maker doesn't publish it"). */
 export const markedNone = (r: PageRow): boolean => r.fetch_status === "no_page" || r.result === "no_page";
@@ -136,6 +136,7 @@ export function pageActions(r: PageRow): PageAction[] {
   const out: PageAction[] = [];
   const waits = r.status === "candidate" && !!r.proposed;
   if (waits) out.push("use", "reject");
+  if (waits && r.current) out.push("keepCurrent");
   if (r.op_group === "broken") {
     if (movedTo(r)) out.push("useMoved");
     out.push("read");
@@ -147,6 +148,25 @@ export function pageActions(r: PageRow): PageAction[] {
   if (r.current && (r.op_group === "broken" || r.op_group === "wrong")) out.push("clear");
   out.push("none");
   return out;
+}
+
+/**
+ * Where a row's action sits: beside the URL it acts on. The proposed URL's decisions in the Proposed block, the current
+ * URL's (keep, change, read, clear) in the Current block, and the product's own (no page, look again, back to review)
+ * in the actions column.
+ */
+export function actionPlace(a: PageAction): "proposed" | "current" | "row" {
+  if (a === "use" || a === "reject") return "proposed";
+  if (a === "none" || a === "look" || a === "reset") return "row";
+  return "current";
+}
+
+/** POST /urls/keep-current's offer after one product's current URL was kept: the brand's other products alike. */
+export interface KeepAlike {
+  brand: string;
+  host: string;
+  ids: number[];
+  rows: { id: number; title: string; proposed: string }[];
 }
 
 /** Actions that take something away: their button asks for a second click. */
@@ -177,6 +197,7 @@ export const pageFills = (r: PageRow): string[] => (r.coverage?.attrs ?? []).fil
 export const DONE: Record<PageAction, string> = {
   use: "Approved: now its maker page; reading it.",
   reject: "Rejected: this page isn't proposed again.",
+  keepCurrent: "Kept: the current URL is its page, and the proposed URL is turned down.",
   useMoved: "Saved its new address; reading it.",
   keep: "Kept: this is its page.",
   read: "Queued to read again.",

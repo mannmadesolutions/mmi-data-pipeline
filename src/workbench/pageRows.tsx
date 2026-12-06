@@ -4,9 +4,9 @@
  * row decides the same way wherever it is. The list around it owns its rows and filters; after an action it reads
  * the row again through `refetch` (true: still listed, false: no longer belongs, null: unknown).
  */
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { ApiError } from "./api";
-import { CONF_BANDS, CONFIRM, confBand, DONE, movedTo, NOTE_ICON, pageActions, pageFills, urlError, type Evidence, type PageAction, type PageRow } from "./pagesApi";
+import { actionPlace, CONF_BANDS, CONFIRM, confBand, DONE, movedTo, NOTE_ICON, pageActions, urlError, type Evidence, type KeepAlike, type PageAction, type PageRow } from "./pagesApi";
 import type { Match, SitePages } from "./brandsApi";
 import { rest, storedPageUrl, type TitleRulesConfig } from "./titleRulesApi";
 import { Dashicon } from "./ui";
@@ -17,12 +17,13 @@ export interface RowState { notice?: Notice; gone?: boolean }
 export const msg = (e: unknown): string => (e instanceof ApiError ? e.message : String(e));
 
 export const LABEL: Record<PageAction, string> = {
-  use: "Use proposed URL", reject: "Not this page", useMoved: "Use its new address", keep: "Keep this page", read: "Read again",
+  use: "Use proposed URL", reject: "Reject proposed URL", keepCurrent: "Keep current URL", useMoved: "Use its new address", keep: "Keep this page", read: "Read again",
   scrape: "Scrape again", set: "Set the page", clear: "Clear URL", none: "Maker doesn't publish it", look: "Look for its page again", reset: "Back to review",
 };
 const HINT: Partial<Record<PageAction, string>> = {
   use: "Make the proposed page the product's maker page and read it now",
-  reject: "Keep the product as it is; this page is never proposed again",
+  reject: "The proposed URL isn't the product's page: it is never proposed again, and the current URL stays as it is",
+  keepCurrent: "The current URL is the product's page: the proposed URL is turned down and the current URL marked verified",
   useMoved: "The page now redirects to a newer address on the same site: make that its maker page and read it",
   keep: "This address is the product's page after all (a one-product maker's home page)",
   read: "Read the maker page again (the page only)",
@@ -42,7 +43,11 @@ export function usePageRows(cfg: TitleRulesConfig, refetch: (id: number) => Prom
   const [evidence, setEvidence] = useState<Record<number, Evidence | "loading" | string>>({});
   /** The maker site's own product pages for the address editor (GET /brand-sites/{brand}/pages), per product. */
   const [sitePages, setSitePages] = useState<Record<number, { state: "loading" | "pending" | "ready" | "none" | "error"; host?: string; page?: number; items?: { url: string; name: string }[]; best?: Match | null; text?: string }>>({});
-  const reset = () => { setState({}); setEditing(null); setArmed(null); setEvidence({}); setSitePages({}); };
+  /** After "Keep current URL": the brand's other products in the same state, offered the same decision (per product kept). */
+  const [offers, setOffers] = useState<Record<number, KeepAlike>>({});
+  /** The products whose rows were drawn, so a brand-wide keep reads again only the rows on screen. */
+  const drawn = useRef(new Set<number>());
+  const reset = () => { setState({}); setEditing(null); setArmed(null); setEvidence({}); setSitePages({}); setOffers({}); drawn.current.clear(); };
 
   /** A large store's list is read in steps: ask again every 3 s, up to a minute, while the editor is open. */
   const loadPages = async (row: PageRow, tries = 0) => {
@@ -61,6 +66,12 @@ export function usePageRows(cfg: TitleRulesConfig, refetch: (id: number) => Prom
 
   const call = async (row: PageRow, a: PageAction, url = ""): Promise<string> => {
     switch (a) {
+      case "keepCurrent": {
+        const d = await rest<{ done: number[]; alike: KeepAlike | null }>(cfg, "POST", "urls/keep-current", { ids: [row.id], alike: true });
+        if (!d.done.length) throw new ApiError("Not kept: nothing is proposed for it now, or it has no current URL.", "server");
+        if (d.alike?.ids.length) setOffers((m) => ({ ...m, [row.id]: d.alike! }));
+        return DONE[a];
+      }
       case "use": case "reject": case "reset": {
         const d = await rest<{ done: number; skipped: number[] }>(cfg, "POST", "urls/decide", { action: a === "use" ? "approve" : a, ids: [row.id] });
         if (a === "use" && d.skipped.length) throw new ApiError("Not approved: the product has a different verified page. Set its page instead.", "server");
@@ -91,6 +102,55 @@ export function usePageRows(cfg: TitleRulesConfig, refetch: (id: number) => Prom
     } finally { setBusy(null); }
   };
 
+  /** The offer taken: the same decision for the brand's other products alike; the rows on screen are read again. */
+  const keepAlike = async (row: PageRow) => {
+    const o = offers[row.id];
+    if (!o) return;
+    setBusy(row.id);
+    try {
+      const d = await rest<{ done: number[]; skipped: number[] }>(cfg, "POST", "urls/keep-current", { ids: o.ids });
+      setOffers((m) => { const c = { ...m }; delete c[row.id]; return c; });
+      const kept = `${d.done.length} more ${o.brand} product${d.done.length === 1 ? "" : "s"} kept ${d.done.length === 1 ? "its" : "their"} current URL.`;
+      const left = d.skipped.length ? ` ${d.skipped.length} left as they are: their proposal was decided meanwhile, or their current URL isn't verified, so decide those one at a time.` : "";
+      setState((s) => ({ ...s, [row.id]: { ...s[row.id], notice: { text: `${DONE.keepCurrent} ${kept}${left}`, kind: "ok" } } }));
+      const shown = d.done.filter((id) => drawn.current.has(id));
+      const back = await Promise.all(shown.map((id) => refetch(id)));
+      setState((s) => {
+        const c = { ...s };
+        shown.forEach((id, i) => { c[id] = { notice: { text: DONE.keepCurrent, kind: "ok" }, gone: back[i] === false }; });
+        return c;
+      });
+      onChanged?.(row.id, "keepCurrent");
+    } catch (e) {
+      setState((s) => ({ ...s, [row.id]: { ...s[row.id], notice: { text: msg(e), kind: "error" } } }));
+    } finally { setBusy(null); }
+  };
+
+  const offerBox = (row: PageRow) => {
+    const o = offers[row.id];
+    if (!o) return null;
+    const n = o.ids.length;
+    return (
+      <div className="notice notice-info inline mmi-wb-mp-offer" data-offer={row.id}>
+        <p><strong>{n} other {o.brand} product{n === 1 ? "" : "s"}</strong> {n === 1 ? "has" : "have"} a proposed URL waiting over a verified current URL on {o.host}. Keep {n === 1 ? "its" : "their"} current URL too?</p>
+        <details>
+          <summary>See {n === 1 ? "it" : `the ${n}`}</summary>
+          <ul>
+            {o.rows.map((x) => <li key={x.id}>#{x.id} {x.title} <span className="description">(proposed: {x.proposed})</span></li>)}
+            {o.rows.length < n && <li className="description">and {n - o.rows.length} more</li>}
+          </ul>
+        </details>
+        <p>
+          <button type="button" className="button button-small button-primary" data-offer-action="all" disabled={busy !== null} onClick={() => void keepAlike(row)}>
+            Keep current URL for {n === 1 ? "it" : `all ${n}`}
+          </button>{" "}
+          <button type="button" className="button button-small" data-offer-action="one" disabled={busy !== null}
+            onClick={() => setOffers((m) => { const c = { ...m }; delete c[row.id]; return c; })}>Just this one</button>
+        </p>
+      </div>
+    );
+  };
+
   const why = async (row: PageRow, again = false) => {
     if (evidence[row.id] && !again) { setEvidence((m) => { const c = { ...m }; delete c[row.id]; return c; }); return; }
     setEvidence((m) => ({ ...m, [row.id]: "loading" }));
@@ -117,7 +177,7 @@ export function usePageRows(cfg: TitleRulesConfig, refetch: (id: number) => Prom
             setEditing({ id: row.id, text: row.current || row.proposed || "", error: "" });
             if (!sitePages[row.id] || sitePages[row.id]!.state === "error") void loadPages(row);
           }}>
-          <Dashicon name="edit" /> {row.current ? "Change the page" : LABEL.set}
+          <Dashicon name="edit" /> {row.current ? "Change current URL" : LABEL.set}
         </button>
       );
     }
@@ -204,35 +264,44 @@ export function usePageRows(cfg: TitleRulesConfig, refetch: (id: number) => Prom
     </form>
   );
 
-  const pageCell = (row: PageRow) => {
-    const fills = pageFills(row);
+  /** A block's buttons, beside the URL they act on. */
+  const doBox = (row: PageRow, acts: PageAction[]) => (acts.length ? <div className="mmi-wb-mp-do">{acts.map((a) => button(row, a))}</div> : null);
+
+  const pageCell = (row: PageRow, acts: PageAction[]) => {
     const moved = movedTo(row);
+    const here = (place: ReturnType<typeof actionPlace>) => acts.filter((a) => actionPlace(a) === place);
     return (
       <>
         <div className="mmi-wb-mp-now">
-          <span className="mmi-wb-mp-label">Now</span>
-          {row.current ? (
-            <>
-              <a href={row.current} target="_blank" rel="noreferrer" className="mmi-wb-mp-url">{row.current}</a>
-              {row.verified && <span className="mmi-badge success inline">verified</span>}
-              <span className={`mmi-badge ${row.result_badge} inline`}>{row.result_label}</span>
-              {row.page_title && row.op_group !== "open" && <span className="description"> {row.page_title}</span>}
-              {(row.result === "read" || row.result === "no_copy") && <button type="button" className="button-link" onClick={() => look(row, "current")}>Stored copy</button>}
-              {row.op_wrong_note && <p className="mmi-wb-mp-warn"><Dashicon name="warning" /> {row.op_wrong_note}</p>}
-              {moved && <p className="description">Now redirects to <a href={moved} target="_blank" rel="noreferrer">{moved}</a></p>}
-              {!moved && row.read_note && row.op_group === "broken" && <p className="description">{row.read_note}</p>}
-            </>
-          ) : <span className="description">{row.fetch_status === "no_page" ? "The maker doesn't publish a page for it." : "No maker page yet."}</span>}
+          <div className="mmi-wb-mp-line">
+            <span className="mmi-wb-mp-label">Current</span>
+            {row.current ? (
+              <>
+                <a href={row.current} target="_blank" rel="noreferrer" className="mmi-wb-mp-url">{row.current}</a>
+                {row.verified && <span className="mmi-badge success inline">verified</span>}
+                <span className={`mmi-badge ${row.result_badge} inline`}>{row.result_label}</span>
+                {row.page_title && row.op_group !== "open" && <span className="description"> {row.page_title}</span>}
+                {(row.result === "read" || row.result === "no_copy") && <button type="button" className="button-link" onClick={() => look(row, "current")}>Stored copy</button>}
+                {row.op_wrong_note && <p className="mmi-wb-mp-warn"><Dashicon name="warning" /> {row.op_wrong_note}</p>}
+                {moved && <p className="description">Now redirects to <a href={moved} target="_blank" rel="noreferrer">{moved}</a></p>}
+                {!moved && row.read_note && row.op_group === "broken" && <p className="description">{row.read_note}</p>}
+              </>
+            ) : <span className="description">{row.fetch_status === "no_page" ? "The maker doesn't publish a page for it." : "No maker page yet."}</span>}
+          </div>
+          {doBox(row, here("current"))}
         </div>
         {row.status === "candidate" && row.proposed && (
           <div className="mmi-wb-mp-proposed">
-            <span className="mmi-wb-mp-label">Proposed</span>
-            <a href={row.proposed} target="_blank" rel="noreferrer" className="mmi-wb-mp-url">{row.proposed}</a>
-            {row.op_conf !== null && <span className={`mmi-badge ${CONF_BANDS.find((b) => b.value === confBand(row.op_conf))?.badge ?? ""} inline`} title="How sure this page is the product's">Confidence {row.op_conf}</span>}
-            {row.page_title && <span className="description"> {row.page_title}</span>}
-            <p className="description">{row.reason_label}{fills.length ? `. Would add: ${fills.join(", ")}.` : "."}</p>
-            <button type="button" className="button-link" aria-expanded={!!evidence[row.id]} onClick={() => why(row)}>{evidence[row.id] ? "Hide why" : "Why?"}</button>
-            {" · "}<button type="button" className="button-link" onClick={() => look(row, "proposed")}>Stored copy</button>
+            <div className="mmi-wb-mp-line">
+              <span className="mmi-wb-mp-label">Proposed</span>
+              <a href={row.proposed} target="_blank" rel="noreferrer" className="mmi-wb-mp-url">{row.proposed}</a>
+              {row.op_conf !== null && <span className={`mmi-badge ${CONF_BANDS.find((b) => b.value === confBand(row.op_conf))?.badge ?? ""} inline`} title="How sure this page is the product's">Confidence {row.op_conf}</span>}
+              <p className="mmi-wb-mp-links">
+                <button type="button" className="button-link" aria-expanded={!!evidence[row.id]} onClick={() => why(row)}>{evidence[row.id] ? "Hide why" : "Why?"}</button>
+                {" · "}<button type="button" className="button-link" onClick={() => look(row, "proposed")}>Stored copy</button>
+              </p>
+            </div>
+            {doBox(row, here("proposed"))}
             {evidenceBox(row)}
           </div>
         )}
@@ -240,18 +309,25 @@ export function usePageRows(cfg: TitleRulesConfig, refetch: (id: number) => Prom
     );
   };
 
-  /** A row's two cells: its pages (with the editor and its outcome) and its actions. */
+  /**
+   * A row's two cells: its pages, each URL with its own buttons (with the editor, its outcome and the brand-wide offer),
+   * and the product's own actions.
+   */
   const cells = (row: PageRow): { page: ReactNode; actions: ReactNode } => {
     const st = state[row.id];
+    drawn.current.add(row.id);
+    const acts = st?.gone ? [] : pageActions(row);
+    const own = acts.filter((a) => actionPlace(a) === "row");
     return {
       page: (
         <>
-          {pageCell(row)}
+          {pageCell(row, acts)}
           {editing?.id === row.id && !st?.gone && editor(row)}
           {st?.notice && <div className={`notice notice-${st.notice.kind === "error" ? "error" : "success"} inline`} role="status"><p>{st.notice.text}{st.gone ? " It leaves this list." : ""}</p></div>}
+          {offerBox(row)}
         </>
       ),
-      actions: !st?.gone ? pageActions(row).map((a) => button(row, a)) : null,
+      actions: own.length ? own.map((a) => button(row, a)) : null,
     };
   };
 
