@@ -4,7 +4,7 @@
  * row decides the same way wherever it is. The list around it owns its rows and filters; after an action it reads
  * the row again through `refetch` (true: still listed, false: no longer belongs, null: unknown).
  */
-import { useRef, useState, type ReactNode } from "react";
+import { useCallback, useRef, useState, type ReactNode } from "react";
 import { ApiError } from "./api";
 import { actionPlace, CONF_BANDS, CONFIRM, confBand, DONE, movedTo, NOTE_ICON, pageActions, urlError, type Evidence, type KeepAlike, type PageAction, type PageRow } from "./pagesApi";
 import type { Match, SitePages } from "./brandsApi";
@@ -337,7 +337,7 @@ export function usePageRows(cfg: TitleRulesConfig, refetch: (id: number) => Prom
   };
 
   /** The brand-wide "Keep current URL" offer still waits in this row, so the row stays until it is answered. */
-  const offerOpen = (id: number) => !!offers[id];
+  const offerOpen = useCallback((id: number) => !!offers[id], [offers]);
 
   return { state, setState, busy, setBusy, working, armed, setArmed, reset, cells, act, why, evidence, offerOpen };
 }

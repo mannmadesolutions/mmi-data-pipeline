@@ -74,7 +74,10 @@ export function MakerPages({ cfg }: { cfg: TitleRulesConfig }) {
   const [leaving, setLeaving] = useState<ReadonlySet<number>>(new Set());
   const timers = useRef(new Map<number, number[]>());
   const stopTimers = () => { timers.current.forEach((ts) => ts.forEach((t) => window.clearTimeout(t))); timers.current.clear(); };
-  // After every render: a row that no longer belongs (and has no brand-wide offer waiting) is scheduled to leave, once.
+  // A new list (filter, page, bulk reload) no longer holds the rows that were about to leave. Before the effect below, so
+  // its rows are scheduled again after the clear.
+  useEffect(() => { stopTimers(); setLeaving(new Set()); }, [reply?.rows]);
+  // When the rows or their state change: a row that no longer belongs (and has no brand-wide offer waiting) is scheduled to leave, once.
   useEffect(() => {
     for (const [id, st] of Object.entries(state)) {
       const n = Number(id);
@@ -91,10 +94,8 @@ export function MakerPages({ cfg }: { cfg: TitleRulesConfig }) {
         }, LEAVE_SHOW_MS + LEAVE_FADE_MS),
       ]);
     }
-  });
+  }, [state, rows, offerOpen]);
   useEffect(() => stopTimers, []);
-  // A new list (filter, page, bulk reload) no longer holds the rows that were about to leave.
-  useEffect(() => { stopTimers(); setLeaving(new Set()); }, [reply?.rows]);
 
   const bulk = async (a: "use" | "reject" | "none" | "read" | "scrape" | "pictures") => {
     const live = rows.filter((r) => selected.includes(r.id) && !state[r.id]?.gone);
