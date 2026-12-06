@@ -86,8 +86,6 @@ class ExtBridge {
 	private static bool $v13 = false;
 	/** Protocol 14 asking (owner 2026-11-15): every part in one order whatever its outcome, each row a form field with Undo, Redo and "not here"; the re-read a commit waits on as a progress bar; one store link. */
 	private static bool $v14 = false;
-	/** The asking copy is the current download (its build is the store's): what it draws can't be told by protocol, which the store hands out (sw.js). */
-	private static bool $fresh = false;
 	/** Owner 2026-12-06: a section's rows by tier (LayoutMaps::TIER_WORDS), as the panel groups them; `fold`: shut until opened. */
 	const TIERS = [ [ 'id' => 'blocked', 'title' => 'Blocked' ], [ 'id' => 'hand', 'title' => 'Needs you' ], [ 'id' => 'auto', 'title' => 'Found automatically', 'fold' => true ] ];
 	/** Protocol 13: the groups a part falls in, per scope: [ key, heading, folded ]. */
@@ -289,7 +287,11 @@ class ExtBridge {
 		self::$v12 = (int) $client['protocol'] >= 12; // the layout's map commits its parts, the site's picks with them
 		self::$v13 = (int) $client['protocol'] >= 13; // the product's parts once, for this product or its layout
 		self::$v14 = (int) $client['protocol'] >= 14; // the parts as a form in one order, with Undo / Redo / not here; the re-read as a bar
-		self::$fresh = ( $client['build'] ?? '' ) !== '' && $client['build'] === \MMI_Browser_Extension::build();
+	}
+
+	/** The asking copy is the current download (its build is the store's): what it draws can't be told by protocol, which the store hands out (sw.js). */
+	private static function fresh( array $client ): bool {
+		return ( $client['build'] ?? '' ) !== '' && $client['build'] === \MMI_Browser_Extension::build();
 	}
 
 	/**
@@ -441,7 +443,7 @@ class ExtBridge {
 		if ( $v2 && $map && ! $focus ) {
 			$actions[] = [ 'id' => 'map', 'label' => 'Pick a part on this page', 'help' => 'Choose what a part reads on this site’s pages.', 'kind' => 'map' ];
 		}
-		if ( $v3 && $brands && ! ( self::$fresh && ! empty( $linked['find'] ) ) ) { // the linked products' section has the field
+		if ( $v3 && $brands && ! ( self::fresh( $client ) && ! empty( $linked['find'] ) ) ) { // the linked products' section has the field
 			$actions[] = [ 'id' => 'link', 'label' => 'Link this page to a product…', 'help' => 'Makes this page the vendor page of a product you search for.', 'kind' => 'search', 'placeholder' => 'Product name, SKU or #ID' ];
 		}
 		if ( $v3 && ! $v4 && $map && ! $focus ) {
@@ -801,7 +803,7 @@ class ExtBridge {
 
 	/** The extension asking is older than the one on offer: the panel says so, with the way to the new one. */
 	private static function say_stale( array $client, array &$notices, array &$actions ): void {
-		if ( (int) $client['protocol'] < 2 || $client['build'] !== \MMI_Browser_Extension::build() ) {
+		if ( (int) $client['protocol'] < 2 || ! self::fresh( $client ) ) {
 			$notices[] = [ 'kind' => 'warn', 'text' => 'A newer version of the extension is out.' ]; // owner 2026-12-06: five lines of how-to on every page; the button's help says it
 			$actions[] = [ 'id' => 'update', 'label' => 'Get the new version', 'help' => \MMI_Browser_Extension::update_help( '' ), 'kind' => 'open', 'primary' => true, 'href' => \MMI_Browser_Extension::page_url() ];
 		}
@@ -1640,11 +1642,12 @@ class ExtBridge {
 		$l    = self::layout_rows( $v, $i );
 		$name = 'Layout ' . $v['letter'];
 		[ $rows, $done ] = self::with_steps( $l['rows'], $steps, $host, $url, $here, $i );
+		$mine = array_filter( $steps, static fn( $s ) => ! $s['done'] && (string) ( $s['part'] ?? '' ) === '' && isset( $s['layout'] ) && (int) $s['layout'] === $i ); // with_steps() gives it no row: it is the commit below
 		$sec  = [
 			'id'      => 'layout',
 			'title'   => sprintf( '%s’s map · %d %s built like this one', $name, $v['products'], $v['products'] === 1 ? 'product' : 'products' ),
 			'badge'   => [ 'committed' => [ 'word' => 'Committed', 'kind' => 'ok' ], 'changed' => [ 'word' => 'Changed since its commit', 'kind' => 'review' ] ][ $v['status'] ] ?? [ 'word' => 'Not committed', 'kind' => 'review' ],
-			'summary' => $steps ? sprintf( 'This site’s map: %d of %d steps done', $done, count( $steps ) ) : '',
+			'summary' => $steps ? sprintf( 'This site’s map: %d of %d steps done', $done, count( $steps ) ) . ( $mine ? ' · one left is committing this map' : '' ) : '',
 			'href'    => Module::workbench_url( [ 'site' => $host ] ),
 			'rows'    => array_map( static fn( $r ) => array_diff_key( $r, [ 'group' => 1 ] ), $rows ),
 			'groups'  => self::TIERS,

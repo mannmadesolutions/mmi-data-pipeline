@@ -581,6 +581,7 @@
 	 * or shut, per site (`host|id`), kept across its pages and reloads; the server's `fold` is the default.
 	 */
 	const FOLDS = 'mmiPanelFolds';
+	const FOLD_HOSTS = 50; // the sites kept, the last used: the oldest site's folds go back to the server's defaults
 	const folds = {};
 	const foldKey = ( id ) => location.host + '|' + id;
 	const isShut = ( id, shut ) => ( foldKey( id ) in folds ? !! folds[ foldKey( id ) ] : !! shut );
@@ -591,7 +592,14 @@
 		}
 	} ).catch( () => {} );
 	function setShut( id, shut ) {
+		delete folds[ foldKey( id ) ]; // re-added last: keys keep the order they were set in, the oldest site first
 		folds[ foldKey( id ) ] = shut;
+		const hosts = [ ...new Set( Object.keys( folds ).reverse().map( ( k ) => k.split( '|' )[ 0 ] ) ) ];
+		for ( const k of Object.keys( folds ) ) {
+			if ( ! hosts.slice( 0, FOLD_HOSTS ).includes( k.split( '|' )[ 0 ] ) ) {
+				delete folds[ k ];
+			}
+		}
 		chrome.storage.local.set( { [ FOLDS ]: folds } ).catch( () => {} );
 		draw( state.panel );
 	}
