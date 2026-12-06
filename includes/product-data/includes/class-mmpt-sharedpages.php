@@ -39,6 +39,7 @@ class SharedPages {
 	const CARD_CLIMB = 5;    // levels above a code's element to look for the block with its picture
 	const CARD_MAX   = 3000; // a card's text at most: past this it has grown into a section of cards
 	const BLOCKS_MAX = 12;   // products sharing a page past this: a listing, each product reads only its card (html_for())
+	const BLOCKS_BYTES = 4194304; // the numbered pages blocks() keeps past this many bytes: the cache starts again
 	const BLOCK_META = '_mmpt_page_block'; // a person's mark of the product's block on its page: {url, sel, by, at}
 	const BLOCK_TAGS = [ 'div', 'section', 'article', 'aside', 'figure', 'ul', 'ol', 'table', 'form' ]; // a block's end is found in the HTML only for tags whose end the HTML must write
 	const MARK       = 'data-mmpt-i'; // each element's number while a page's blocks are found
@@ -510,7 +511,7 @@ class SharedPages {
 		if ( isset( self::$blocks[ $key ] ) ) {
 			return self::$blocks[ $key ];
 		}
-		if ( count( self::$blocks ) > 8 ) {
+		if ( count( self::$blocks ) > 8 || array_sum( array_map( 'strlen', array_column( self::$blocks, 'tagged' ) ) ) > self::BLOCKS_BYTES ) {
 			self::$blocks = []; // a run over many pages: the latest few are enough
 		}
 		$out = [ 'tagged' => '', 'ranges' => [], 'marked' => [] ];

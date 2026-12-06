@@ -3251,7 +3251,7 @@ class ExtBridge {
 
 	/**
 	 * Pictures picked for the page's other products (protocol 15, {id: [pictures]}): each must use this page as its verified
-	 * vendor URL and be one Product Data works on. @return array<int,string[]>|\WP_Error
+	 * vendor URL, be one Product Data works on and one the signed-in person may edit. @return array<int,string[]>|\WP_Error
 	 */
 	private static function also_for( string $url, int $id, array $also ) {
 		$ids = array_flip( array_merge( [], ...array_values( LiveMapper::same_page( $url ) ) ) );
@@ -3267,6 +3267,9 @@ class ExtBridge {
 			}
 			if ( ProductPreview::skip( $other ) !== '' ) {
 				return new \WP_Error( 'mmpt_ext_product', sprintf( 'Product Data leaves #%d alone, so nothing was sent.', $other ) );
+			}
+			if ( ! current_user_can( 'edit_post', $other ) ) {
+				return new \WP_Error( 'mmpt_ext_product', sprintf( 'You can’t edit product #%d, so nothing was sent.', $other ) );
 			}
 			$out[ $other ] = $urls;
 		}
