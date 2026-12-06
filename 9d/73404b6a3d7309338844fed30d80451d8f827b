@@ -1,3 +1,11 @@
 lint pass ship 2 files
 audit pass ship 2 files
 site-rules pass ship 2 files
+shared-lib pass 8 scenarios
+ui-check pass 182
+ui-e2e pass 330
+customer-site pass 27 ok on 9d73404 as installed
+page pass 13 features, 15 screenshots; 8 warnings
+ajax-timing pass 9 timed, 0 slow, 0 failed
+release-audit pass 0 dead, 0 high, 0 new
+review pass 0 open, 2 fixed, 2 not real
