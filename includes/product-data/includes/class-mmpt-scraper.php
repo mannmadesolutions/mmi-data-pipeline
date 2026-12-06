@@ -373,7 +373,7 @@ class Scraper {
 				}
 				// Empty features, manuals, videos and audio from the site's confirmed vendor map (or the generic reader); from
 				// its card on a shared listing; a part the map keeps on the product's sub-page or one site page is read there.
-				$own = $rel['kind'] === 'several' ? ( $card['html'] ?? '' ) : $html;
+				$own = (string) SharedPages::html_for( $id, $url, $html ); // its card, or the page without other products' blocks
 				if ( $own !== '' ) {
 					VendorMaps::fill_product( $id, $url, $own, true, self::$only );
 				}

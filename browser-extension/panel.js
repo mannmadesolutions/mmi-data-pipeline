@@ -2652,9 +2652,10 @@
 				answered( await working( b, MESSAGES.starting, () => ask( { type: 'site', url: location.href, op: a.op || 'start', product: state.product } ) ) );
 				break;
 			case 'map':
-			case 'pictures': {
-				window.__mmiExtPickFor = { product: a.product || state.product, title: a.title || '', part: a.part || '', scope: a.scope || '' }; // scope 'site': a map step saves for the whole site
-				const res = await working( b, MESSAGES.opening, () => ask( { type: 'inject', set: a.kind === 'map' ? 'mapper' : 'pictures' } ) );
+			case 'pictures':
+			case 'block': {
+				window.__mmiExtPickFor = { product: a.product || state.product, title: a.title || '', part: a.part || '', scope: a.scope || '', marked: !! a.marked }; // scope 'site': a map step saves for the whole site; marked: a block the store keeps (block.js)
+				const res = await working( b, MESSAGES.opening, () => ask( { type: 'inject', set: { map: 'mapper', pictures: 'pictures', block: 'block' }[ a.kind ] } ) );
 				if ( res && res.ok ) {
 					stopPolling();
 					forgetReviews();

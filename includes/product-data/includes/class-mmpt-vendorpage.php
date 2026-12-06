@@ -117,6 +117,12 @@ class VendorPage {
 	/** A section of other products by name: the gallery reader's "carousel" and "slider" also take these (owner 2026-11-06, FATSO's "You Might Also Like"). */
 	const OTHER_PRODUCTS = '/upsell|cross-?sell|related|recommend|also-?(?:like|bought|viewed)|you-?may|product[-_]?card|similar-?products/i';
 	const OTHER_CLIMB    = 10; // elements up from the picture
+	/**
+	 * A section about people (testimonials, reviews, a team) by its name: its pictures are portraits and review logos, not
+	 * the product (owner 2026-12-06: Rhodes V8's pictures were its "What Do Artists Think?" carousel). Measured on 2,500
+	 * stored product pages: 409 of 9,621 gallery pictures, on 135 pages, all people or review sites' logos.
+	 */
+	const PEOPLE = '/testimonial|endorse|reviewer|review[-_]?(?:image|photo|avatar|author)|quote[-_]?(?:image|photo|author|avatar)|author[-_]?(?:image|photo|avatar|bio)|team[-_]?member|artist[-_]?(?:image|photo|quote)|customer[-_]?(?:review|story|photo)|user[-_]?(?:review|avatar)/i';
 
 	/** What makes an element around a picture a click-to-play video (owner 2026-11-06): its picture is the video's poster. */
 	const VIDEO_ATTR   = '/^data-(?:video|youtube|yt-|vimeo)/i';
@@ -641,7 +647,7 @@ class VendorPage {
 	}
 
 	/**
-	 * This picture stands for something else on the site: in a section named as other products, or a link to another of
+	 * This picture stands for something else on the site: in a section named as other products or as people (PEOPLE), or a link to another of
 	 * its pages (a tile, a menu's picture). Measured on 2,500 stored product pages: 2,161 of 6,996 gallery pictures, and the
 	 * 12 pages left with none were showing only other products. A link to the same page, or to its parent or child
 	 * (Shopify's /collections/x/products/y), is this product's.
@@ -652,7 +658,7 @@ class VendorPage {
 		$site = VendorMaps::host( (string) ( $page['host'] ?? '' ) );
 		$up   = $img->parentNode;
 		for ( $i = 0; $i < self::OTHER_CLIMB && $up instanceof \DOMElement && ! in_array( $up->nodeName, [ 'body', 'html', 'main' ], true ); $i++, $up = $up->parentNode ) {
-			if ( preg_match( self::OTHER_PRODUCTS, $up->getAttribute( 'class' ) . ' ' . $up->getAttribute( 'id' ) ) ) {
+			if ( preg_match( self::OTHER_PRODUCTS, $up->getAttribute( 'class' ) . ' ' . $up->getAttribute( 'id' ) ) || preg_match( self::PEOPLE, $up->getAttribute( 'class' ) . ' ' . $up->getAttribute( 'id' ) ) ) {
 				return true;
 			}
 			$href = $up->nodeName === 'a' ? trim( $up->getAttribute( 'href' ) ) : '';

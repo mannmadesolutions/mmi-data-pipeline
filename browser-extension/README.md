@@ -20,7 +20,8 @@ shell's `bridge.js`.
 | `sw-part.js` | Product Data's part of the service worker: its messages and routes, the panel, Next and the product in hand, map steps, Send, the reference library |
 | `bridge-part.js` | On the store's admin pages: Send's progress, Makers' ↗ and map steps, the Reference library section's site permissions |
 | `panel.js`, `page-copy.js` | The panel on a maker's page, and the page as Chrome shows it |
-| `pictures.js` | The picture and video picker |
+| `pictures.js` | The picture and video picker; on a page several products share, each pick says which products it goes to |
+| `block.js` | Marks which part of a page several products share is one product's (when the store finds the wrong part) |
 | `mapper.js` | The live mapper's bridge |
 | `send.js` | Send this site, from the maker's own tab |
 

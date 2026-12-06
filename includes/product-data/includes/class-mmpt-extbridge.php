@@ -36,8 +36,11 @@
  *   POST /ext/map {url, op, …}            token: the live mapper's hello / test / save (LiveMapper)
  *   POST /ext/write {url, product, expect, html, dry}  token: store the page, then Write to this product
  *   POST /ext/undo {url, product, what}   token: undo the last write, picture run or videos added
- *   POST /ext/pictures {url, product, pictures, videos, html, dry}  token: picked pictures and videos to the product
- *        op check {url, product, pictures}: which of these pictures the product has already (the merge's own rules)
+ *   POST /ext/pictures {url, product, pictures, videos, html, dry, also}  token: picked pictures and videos to the product;
+ *        also {id: [pictures]}: pictures for the page's other products (protocol 15)
+ *        op check {url, product, pictures}: which of these pictures the product has already (the merge's own rules), and on
+ *        a page several products share which products read each one (owners) and their names (products)
+ *   POST /ext/block {url, product, sel, html}  token: the product's block on this page, marked by a person ('' takes it away)
  *   POST /ext/veto {url, product, picture}  token: a page picture never goes on this product (PictureChoices)
  *   POST /ext/products {url, q}            token: products of the site's brands, to link this page to
  *   POST /ext/link {url, product, confirm, html, dry}  token: this page becomes the product's vendor URL
@@ -76,7 +79,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 class ExtBridge {
 
-	const PROTOCOL     = 14;
+	const PROTOCOL     = 15;
 	/** Protocol 12 asking (LayoutMaps: a layout's map, committed as a whole). */
 	private static bool $v12 = false;                      // the panel description and routes the extension speaks (EXT_PROTOCOL in sw.js)
 	/** Protocol 13 asking (one_list(): a product's parts listed once, for this product or its layout). */
@@ -221,7 +224,7 @@ class ExtBridge {
 		register_rest_route( Rest::NS, '/ext/undo', [ 'methods' => 'POST', 'permission_callback' => $token, 'callback' => [ __CLASS__, 'undo' ] ] );
 		register_rest_route( Rest::NS, '/ext/pictures', [ 'methods' => 'POST', 'permission_callback' => $token, 'callback' => [ __CLASS__, 'pictures' ] ] );
 		register_rest_route( Rest::NS, '/ext/library', [ 'methods' => 'POST', 'permission_callback' => $token, 'callback' => [ Library::class, 'ext' ] ] ); // the reference library: pages kept as they are read
-		foreach ( [ 'veto', 'products', 'link', 'next', 'send', 'layout', 'site', 'example', 'disclaimer', 'mapping', 'sitepart', 'held', 'scrape', 'layoutmap' ] as $route ) {
+		foreach ( [ 'veto', 'block', 'products', 'link', 'next', 'send', 'layout', 'site', 'example', 'disclaimer', 'mapping', 'sitepart', 'held', 'scrape', 'layoutmap' ] as $route ) {
 			register_rest_route( Rest::NS, '/ext/' . $route, [ 'methods' => 'POST', 'permission_callback' => $token, 'callback' => [ __CLASS__, $route ] ] );
 		}
 	}
@@ -405,6 +408,10 @@ class ExtBridge {
 			$sections[] = $page; // a page of none of our products: below the site, which is what it is opened for
 		}
 
+		$shares = (int) $client['protocol'] >= 15 && count( $ids ) >= 2 && $stored && $stored['status'] === 'ok' ? SharedPages::states( $twin, PageStore::read( (string) $stored['html_file'] ) ) : [];
+		if ( $shares ) {
+			$sections[] = self::shares_section( $shares );
+		}
 		$others = array_values( array_filter( array_merge( $ids, $propos ), static fn( $id ) => (int) $id !== $focus ) );
 		if ( $others ) {
 			$rows = [];
@@ -2289,6 +2296,62 @@ class ExtBridge {
 		return $v2 && $verified ? [ 'action' => [ 'kind' => 'focus', 'product' => $id ] ] + $row : $row;
 	}
 
+	/** What a block's state says in the panel. */
+	const SHARE_WORDS = [
+		'shared'  => 'Its block and the parts the products share',
+		'card'    => 'Its block only',
+		'page'    => 'The whole page: its own block isn’t told apart from the others’',
+		'nothing' => 'Nothing: no block of its own was found',
+	];
+
+	/**
+	 * Protocol 15 (owner 2026-12-06, one Rhodes page for V8 and V8 Pro): what each product sharing the page takes from it
+	 * (SharedPages::states()). A row opens the block tool on its product: a person marks the block the reader missed.
+	 * @param array<int,array{block:string,reads:string}> $shares
+	 */
+	private static function shares_section( array $shares ): array {
+		$rows = [];
+		foreach ( $shares as $id => $st ) {
+			$title  = html_entity_decode( get_the_title( $id ), ENT_QUOTES, 'UTF-8' );
+			$rows[] = [
+				'label'  => $title,
+				'value'  => self::SHARE_WORDS[ $st['reads'] ] ?? '',
+				'state'  => $st['reads'] === 'nothing' ? 'warn' : ( $st['block'] === 'none' ? '' : 'ok' ),
+				'status' => $st['block'] === 'marked' ? [ 'kind' => 'same', 'word' => 'Marked by you', 'help' => 'You marked this product’s block. Click to change it or take the mark away.' ] : null,
+				'action' => [ 'kind' => 'block', 'product' => (int) $id, 'title' => $title, 'marked' => $st['block'] === 'marked' ],
+			];
+		}
+		return [ 'title' => 'What each product takes from this page', 'rows' => $rows, 'text' => sprintf( 'This page serves %d products. Each takes its own block and the parts they share, never another’s block. Click a product to mark its block when the reader missed it.', count( $shares ) ) ];
+	}
+
+	/**
+	 * POST /ext/block {url, product, sel, html}: product $product's block on this page, marked by a person in the block tool
+	 * (SharedPages::mark_block(); sel '' takes the mark away). The page as drawn is stored first, so the mark is found in it.
+	 */
+	public static function block( \WP_REST_Request $r ): \WP_REST_Response {
+		$old = self::too_old( $r );
+		if ( $old ) {
+			return $old;
+		}
+		$ctx = self::product_page( $r );
+		if ( is_wp_error( $ctx ) ) {
+			return new \WP_REST_Response( [ 'message' => $ctx->get_error_message() ], 400 );
+		}
+		[ $url, $id ] = $ctx;
+		$page = (string) array_key_first( LiveMapper::same_page( $url ) ); // the address as the products store it (SharedPages' key)
+		$sel  = trim( sanitize_text_field( (string) $r->get_param( 'sel' ) ) );
+		$html = (string) $r->get_param( 'html' );
+		if ( $sel !== '' && $html !== '' && self::bad_html( $html ) === '' ) {
+			self::store( $url, $html );
+		}
+		$res = SharedPages::mark_block( $id, $page, $sel );
+		if ( is_wp_error( $res ) ) {
+			return new \WP_REST_Response( [ 'message' => $res->get_error_message() ], 400 );
+		}
+		$name = html_entity_decode( get_the_title( $id ), ENT_QUOTES, 'UTF-8' );
+		return rest_ensure_response( [ 'message' => $sel !== '' ? sprintf( 'Marked: %s takes this block, and the other products leave it out. The page’s products are being read again.', $name ) : sprintf( 'The mark is gone: the reader finds %s’s block itself again.', $name ), 'panel' => self::panel( $url, $id, self::client( $r ) ) ] );
+	}
+
 	/** Products with an open or approved proposal of exactly this page. @return int[] */
 	private static function proposed_for( string $url ): array {
 		global $wpdb;
@@ -2774,15 +2837,19 @@ class ExtBridge {
 		[ $url, $id ] = $ctx;
 		$host = VendorMaps::host( $url );
 		if ( (string) $r->get_param( 'op' ) === 'check' ) {
-			return rest_ensure_response( self::pictures_check( $id, $host, (array) $r->get_param( 'pictures' ) ) + [ 'layout' => self::picture_layout( $host, $url ) ] );
+			return rest_ensure_response( self::pictures_check( $id, $host, (array) $r->get_param( 'pictures' ) ) + self::picture_owners( $url, (array) $r->get_param( 'pictures' ) ) + [ 'layout' => self::picture_layout( $host, $url ) ] );
 		}
 		if ( ProductPreview::skip( $id ) !== '' ) {
 			return new \WP_REST_Response( [ 'message' => self::SKIPS[ ProductPreview::skip( $id ) ] ?? 'Product Data leaves this product alone.' ], 409 );
 		}
-		$pics = array_values( array_filter( array_map( 'strval', (array) $r->get_param( 'pictures' ) ), static fn( $u ) => preg_match( '#^https?://#i', $u ) && ! self::own_address( $u ) ) );
+		$pics = self::picked_urls( (array) $r->get_param( 'pictures' ) );
 		$vids = (array) $r->get_param( 'videos' );
 		$auds = array_values( array_filter( array_map( [ SoundCloud::class, 'url' ], array_map( 'strval', (array) $r->get_param( 'audio' ) ) ) ) );
-		if ( ! $pics && ! $vids && ! $auds ) {
+		$also = self::also_for( $url, $id, (array) $r->get_param( 'also' ) );
+		if ( is_wp_error( $also ) ) {
+			return new \WP_REST_Response( [ 'message' => $also->get_error_message() ], 400 );
+		}
+		if ( ! $pics && ! $vids && ! $auds && ! $also ) {
 			return new \WP_REST_Response( [ 'message' => 'Pick at least one picture, video or audio demo first.' ], 400 );
 		}
 		$html = (string) $r->get_param( 'html' );
@@ -2790,7 +2857,7 @@ class ExtBridge {
 			$have = class_exists( '\MMI_Product_Content_Registry' ) ? array_map( [ '\MMI_Product_Content_Registry', 'youtube_id' ], (array) \MMI_Product_Content_Registry::canonical_value( $id, 'videos' ) ) : [];
 			$new  = array_diff( array_filter( array_map( static fn( $u ) => class_exists( '\MMI_Product_Content_Registry' ) ? \MMI_Product_Content_Registry::youtube_id( (string) $u ) : '', $vids ) ), $have );
 			$aud = count( self::new_audio( $id, $auds ) );
-			return rest_ensure_response( [ 'dry' => true, 'message' => sprintf( 'Checked, nothing sent: %d picture(s) would go to the picture runner, %d video(s) and %d audio demo(s) would be added.', count( $pics ), count( array_unique( $new ) ), $aud ), 'panel' => self::panel( $url, $id, self::client( $r ) ) ] );
+			return rest_ensure_response( [ 'dry' => true, 'message' => sprintf( 'Checked, nothing sent: %d picture(s) would go to the picture runner, %d video(s) and %d audio demo(s) would be added.', count( $pics ) + array_sum( array_map( 'count', $also ) ), count( array_unique( $new ) ), $aud ), 'panel' => self::panel( $url, $id, self::client( $r ) ) ] );
 		}
 		if ( $html !== '' && self::bad_html( $html ) === '' ) {
 			self::store( $url, $html ); // the page as drawn, for the readers (the keep-better-copy rule decides)
@@ -2799,6 +2866,10 @@ class ExtBridge {
 		if ( $pics ) {
 			$res    = Pictures::pick( $id, $pics, $url );
 			$said[] = sprintf( '%d picture(s) sent to the picture runner: it adds the ones the product doesn’t have.', count( $res['urls'] ) );
+		}
+		foreach ( $also as $other => $urls ) {
+			$res    = Pictures::pick( (int) $other, $urls, $url );
+			$said[] = sprintf( '%d picture(s) sent for %s.', count( $res['urls'] ), html_entity_decode( get_the_title( (int) $other ), ENT_QUOTES, 'UTF-8' ) );
 		}
 		if ( $vids ) {
 			$added  = self::add_videos( $id, $vids );
@@ -2809,7 +2880,7 @@ class ExtBridge {
 			$said[] = $added ? sprintf( '%d audio demo(s) added.', $added ) : 'The product has those audio demos already.';
 		}
 		if ( class_exists( 'MMI_Audit_Log' ) ) {
-			\MMI_Audit_Log::record( 'mmi-admin', 'vendor_pictures.ext_pick', [ 'object_type' => 'product', 'object_id' => (string) $id, 'details' => [ 'host' => $host, 'pictures' => count( $pics ), 'videos' => count( $vids ), 'audio' => count( $auds ) ] ] );
+			\MMI_Audit_Log::record( 'mmi-admin', 'vendor_pictures.ext_pick', [ 'object_type' => 'product', 'object_id' => (string) $id, 'details' => [ 'host' => $host, 'pictures' => count( $pics ), 'videos' => count( $vids ), 'audio' => count( $auds ), 'also' => array_map( 'count', $also ) ] ] );
 		}
 		Module::info( 'Pictures picked in the Chrome extension', [ 'product_id' => $id, 'host' => $host, 'pictures' => count( $pics ), 'videos' => count( $vids ), 'audio' => count( $auds ) ] );
 		return rest_ensure_response( [ 'message' => implode( ' ', $said ), 'panel' => self::panel( $url, $id, self::client( $r ) ) ] );
@@ -3171,6 +3242,62 @@ class ExtBridge {
 			}
 		}
 		return [ 'kinds' => (object) $kinds, 'counts' => [ 'now' => count( Pictures::current( $id ) ) ] ];
+	}
+
+	/** Picked picture addresses: the page's own, never ours. @return string[] */
+	private static function picked_urls( array $list ): array {
+		return array_values( array_filter( array_map( 'strval', $list ), static fn( $u ) => preg_match( '#^https?://#i', $u ) && ! self::own_address( $u ) ) );
+	}
+
+	/**
+	 * Pictures picked for the page's other products (protocol 15, {id: [pictures]}): each must use this page as its verified
+	 * vendor URL and be one Product Data works on. @return array<int,string[]>|\WP_Error
+	 */
+	private static function also_for( string $url, int $id, array $also ) {
+		$ids = array_flip( array_merge( [], ...array_values( LiveMapper::same_page( $url ) ) ) );
+		$out = [];
+		foreach ( array_slice( $also, 0, SharedPages::BLOCKS_MAX, true ) as $other => $urls ) {
+			$other = (int) $other;
+			$urls  = self::picked_urls( (array) $urls );
+			if ( $other === $id || ! $urls ) {
+				continue;
+			}
+			if ( ! isset( $ids[ $other ] ) || ! UrlFinder::is_verified( get_post_meta( $other, 'vendor_product_url_verified', true ) ) ) {
+				return new \WP_Error( 'mmpt_ext_product', sprintf( 'Product #%d doesn’t use this page as its verified vendor URL.', $other ) );
+			}
+			if ( ProductPreview::skip( $other ) !== '' ) {
+				return new \WP_Error( 'mmpt_ext_product', sprintf( 'Product Data leaves #%d alone, so nothing was sent.', $other ) );
+			}
+			$out[ $other ] = $urls;
+		}
+		return $out;
+	}
+
+	/**
+	 * On a page several products share: which of them read each picture (SharedPages::picture_owners(), keyed like the
+	 * picker's addresses) and their names, for the picker's "V8 only" / "Both" labels and its "For" switches.
+	 * @return array{owners?:object,products?:array}
+	 */
+	private static function picture_owners( string $url, array $urls ): array {
+		$page = (string) array_key_first( LiveMapper::same_page( $url ) );
+		$row  = $page !== '' ? PageStore::row( $page ) : null;
+		$by   = $row && $row['status'] === 'ok' ? SharedPages::picture_owners( $page, PageStore::read( (string) $row['html_file'] ) ) : [];
+		if ( count( $by ) < 2 ) {
+			return [];
+		}
+		$owners = [];
+		foreach ( array_slice( array_map( 'strval', $urls ), 0, self::CHECK_MAX ) as $u ) {
+			$key = SharedPages::picture_key( $u );
+			$who = array_keys( array_filter( $by, static fn( $keys ) => isset( $keys[ $key ] ) ) );
+			if ( $who ) {
+				$owners[ $u ] = $who;
+			}
+		}
+		$names = [];
+		foreach ( SharedPages::members( $page ) as $x ) {
+			$names[] = [ 'id' => $x['id'], 'name' => $x['name'] ];
+		}
+		return [ 'owners' => (object) $owners, 'products' => $names ];
 	}
 
 	/** The picker's view of the page's layout (2+ pages): to save a gallery as the layout's Pictures part. */

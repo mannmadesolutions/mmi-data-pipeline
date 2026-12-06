@@ -51,7 +51,7 @@ final class ProductPage {
 	 */
 	public static function own_html( int $id, string $url, string $html ): ?string {
 		$own = SharedPages::html_for( $id, $url, $html );
-		return $own === $html && VendorPage::is_listing_page( $html ) ? null : $own;
+		return $own !== null && strpos( $own, VendorPage::CARD_MARK ) === false && VendorPage::is_listing_page( $html ) ? null : $own; // the page, whole or without other products' blocks
 	}
 
 	/**

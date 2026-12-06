@@ -71,6 +71,12 @@
             "since": "3.4.11"
         },
         {
+            "id": "shared-maker-pages",
+            "text": "Maker pages that serve several products: each product takes only its own part of the page, one picture pick can go to several products at once, and you can mark a product's part when it's missed",
+            "anchor": "file:browser-extension/block.js",
+            "since": "3.8.0"
+        },
+        {
             "id": "reference-library",
             "text": "Reference library: help and knowledge-base pages you read in Chrome are kept with their text and dates, ready to search",
             "anchor": "file:includes/product-data/includes/class-mmpt-library.php",

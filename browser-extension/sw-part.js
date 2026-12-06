@@ -26,6 +26,7 @@
 	const SETS = {
 		mapper: [ `${ DIR }page-copy.js`, `${ DIR }map-select.js`, 'theme.js', 'dock.js', `${ DIR }mapper.js`, `${ DIR }live-mapper.js` ],
 		pictures: [ `${ DIR }page-copy.js`, `${ DIR }map-select.js`, 'theme.js', `${ DIR }pictures.js` ],
+		block: [ `${ DIR }page-copy.js`, 'theme.js', `${ DIR }block.js` ],
 		send: [ `${ DIR }send.js` ],
 	};
 	const PANEL_FILES = [ `${ DIR }page-copy.js`, 'theme.js', 'dock.js', `${ DIR }panel.js` ]; // theme.js: the extension's colours; dock.js: where the panels sit (one setting for the panel and the mapper)
@@ -34,7 +35,11 @@
 	const PARTS = /^[a-z_]{2,20}$/;
 
 	/** Messages that change a product, with the ops of theirs that only read. */
-	const CHANGES = { write: [], undo: [], snapshot: [], scrape: [], link: [], veto: [], disclaimer: [], layoutmap: [], pictures: [ 'check' ], mapping: [ 'list', 'brands' ] };
+	const CHANGES = { write: [], undo: [], snapshot: [], scrape: [], link: [], veto: [], disclaimer: [], layoutmap: [], block: [], pictures: [ 'check' ], mapping: [ 'list', 'brands' ] };
+
+	/** A shared page's picks for its other products ({ product id: [picture] }), bounded as the server reads it (ExtBridge::also_for). */
+	const alsoFor = ( also ) => Object.fromEntries( Object.entries( also && typeof also === 'object' ? also : {} ).slice( 0, 12 )
+		.map( ( [ id, list ] ) => [ String( Number( id ) || 0 ), ( Array.isArray( list ) ? list : [] ).slice( 0, 40 ).map( String ) ] ) );
 
 	/** An answer that changed the product (a check only changes nothing). */
 	function changes( msg, res ) {
@@ -444,7 +449,8 @@
 			map: ( msg, sender ) => api( 'ext/map', { url: String( msg.url || '' ), op: String( msg.op || '' ), field: String( msg.field || '' ), sel: String( msg.sel || '' ), mode: String( msg.mode || '' ), html: String( msg.html || '' ), warn: String( msg.warn || '' ), where: String( msg.where || '' ), layout: Number.isInteger( msg.layout ) ? msg.layout : '', lines: ( msg.lines || [] ).slice( 0, 20 ).map( String ), offset: Number( msg.offset ) || 0, proposal: Number( msg.proposal ) || 0, decision: String( msg.decision || '' ) } ),
 			write: ( msg, sender ) => api( 'ext/write', { url: String( msg.url || '' ), product: Number( msg.product ) || 0, expect: ( msg.expect || [] ).map( String ), only: ( msg.only || [] ).map( String ), html: String( msg.html || '' ) } ),
 			undo: ( msg, sender ) => api( 'ext/undo', { url: String( msg.url || '' ), product: Number( msg.product ) || 0, what: String( msg.what || '' ) } ),
-			pictures: ( msg, sender ) => api( 'ext/pictures', { op: String( msg.op || '' ), url: String( msg.url || '' ), product: Number( msg.product ) || 0, pictures: ( msg.pictures || [] ).map( String ), videos: ( msg.videos || [] ).map( String ), audio: ( msg.audio || [] ).map( String ), html: String( msg.html || '' ) } ),
+			pictures: ( msg, sender ) => api( 'ext/pictures', { op: String( msg.op || '' ), url: String( msg.url || '' ), product: Number( msg.product ) || 0, pictures: ( msg.pictures || [] ).map( String ), also: alsoFor( msg.also ), videos: ( msg.videos || [] ).map( String ), audio: ( msg.audio || [] ).map( String ), html: String( msg.html || '' ) } ),
+			block: ( msg, sender ) => api( 'ext/block', { url: String( msg.url || '' ), product: Number( msg.product ) || 0, sel: String( msg.sel || '' ), html: String( msg.html || '' ) } ),
 			veto: ( msg, sender ) => api( 'ext/veto', { url: String( msg.url || '' ), product: Number( msg.product ) || 0, picture: String( msg.picture || '' ) } ),
 			products: ( msg, sender ) => api( 'ext/products', { url: String( msg.url || '' ), q: String( msg.q || '' ) } ),
 			link: ( msg, sender ) => api( 'ext/link', { url: String( msg.url || '' ), product: Number( msg.product ) || 0, confirm: msg.confirm ? 1 : 0, html: String( msg.html || '' ) } ),

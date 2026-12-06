@@ -17,6 +17,10 @@
  * picture merge's own rules (/ext/pictures op check, fingerprints, never Claude) and labelled on the page: Has it,
  * Maybe has it, New, Sharper copy, Vetoed.
  *
+ * On a page several products share (protocol 15, owner 2026-12-06) each picture is labelled with whose part of the page holds
+ * it ("V8 Pro only", "Both"), and each pick carries a switch per product, set at first to those products: one send gives each
+ * product its own pictures. Pictures in a section about people (testimonials, reviews) are labelled and left out of Pick all.
+ *
  * Owner's testing (2026-11-02, soundiron's Jewel Bandolero): labels floated over a carousel's hidden slides, logos were
  * offered, Pick all took 100 px thumbnails, and nothing unpicked a gallery. So: only pictures a person can see are
  * labelled, header / footer pictures, logos and icons aren't offered, a shop's thumbnail address is turned into its
@@ -46,6 +50,7 @@
 	const HOLDER = { climb: 4, words: 60 }; // VendorPage::in_video()
 	const OTHER_CLIMB = 10; // VendorPage::other_product()
 	const OTHER_PRODUCTS = /upsell|cross-?sell|related|recommend|also-?(?:like|bought|viewed)|you-?may|product[-_]?card|similar-?products/i; // VendorPage::OTHER_PRODUCTS
+	const PEOPLE = /testimonial|endorse|reviewer|review[-_]?(?:image|photo|avatar|author)|quote[-_]?(?:image|photo|author|avatar)|author[-_]?(?:image|photo|avatar|bio)|team[-_]?member|artist[-_]?(?:image|photo|quote)|customer[-_]?(?:review|story|photo)|user[-_]?(?:review|avatar)/i; // VendorPage::PEOPLE
 	const LIMITS = { picks: 40, boxes: 60, small: 300, thumbs: 120, side: 60, natural: 200, levels: 10, check: 60 };
 	const YT_ID = /(?:youtube(?:-nocookie)?\.com\/(?:watch\?(?:.*&)?v=|embed\/|shorts\/|v\/)|youtu\.be\/)([A-Za-z0-9_-]{11})(?![A-Za-z0-9_-])/;
 	const YT_ATTRS = '[data-video-id], [data-videoid], [data-youtube], [data-youtube-id], [data-yt-id], [data-video-url], [data-video-src]';
@@ -106,7 +111,14 @@
 		vetoedN: ', %n% vetoed',
 		isVideo: 'That’s a video’s thumbnail, so the video is ticked below, not the picture.',
 		whichVideo: 'That’s a video’s thumbnail, not a picture. Tick the video below.',
-		kinds: { video: 'Video', other: 'Other product', have: 'Has it', maybe: 'Maybe has it', new: 'New', sharper: 'Sharper copy', vetoed: 'Vetoed', duplicate: 'Has it' },
+		kinds: { video: 'Video', other: 'Other product', person: 'Person or review', have: 'Has it', maybe: 'Maybe has it', new: 'New', sharper: 'Sharper copy', vetoed: 'Vetoed', duplicate: 'Has it' },
+		shared: 'This page serves %n products. Each picture goes to the products ticked under it: at first, the ones whose part of the page it is in.',
+		only: '%p only',
+		both: 'Both',
+		all: 'All %n',
+		forTitle: 'Send this picture to %p',
+		goesTo: 'Goes to: %list%.',
+		forNone: 'Tick at least one product under each picture you keep.',
 		wall: 'This is the site’s bot check, not its page, so nothing was sent.',
 		reloaded: 'The extension was reloaded. Reload this page, then try again.',
 	};
@@ -120,7 +132,11 @@
 		.box.hover { border-width: 2px; border-style: dashed; background: rgba(34,113,177,.08); }
 		.box.gallery { border-width: 2px; border-style: dashed; }
 		.tag { position: fixed; left: 0; top: 0; transform: translate(var(--x), var(--y)); padding: 1px 6px; border-radius: 3px; font: 600 11px/16px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color: #fff; background: #50575e; white-space: nowrap; }
-		.tag.video, .tag.other { background: #1d2327; } .tag.have, .tag.duplicate { background: #646970; } .tag.maybe { background: #996800; } .tag.new, .tag.sharper { background: var(--mmi-accent); } .tag.vetoed { background: #d63638; }
+		.tag.video, .tag.other, .tag.person { background: #1d2327; }
+		.fors { display: flex; flex-wrap: wrap; gap: 2px; margin-top: 2px; }
+		.for { max-width: 76px; min-height: 18px; padding: 0 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border: 1px solid #c3c4c7; border-radius: 3px; background: #fff; color: #50575e; font: 600 10px/16px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; cursor: pointer; }
+		.for.on { background: var(--mmi-accent); border-color: var(--mmi-accent); color: #fff; }
+		.pick.none img { border-color: #d63638; } .tag.have, .tag.duplicate { background: #646970; } .tag.maybe { background: #996800; } .tag.new, .tag.sharper { background: var(--mmi-accent); } .tag.vetoed { background: #d63638; }
 		.pick .k { display: block; font-size: 11px; text-align: center; color: #50575e; }
 		.gal { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 		.chip { position: fixed; left: 0; top: 0; transform: translate(var(--x), var(--y)); display: flex; align-items: center; gap: 6px; padding: 4px 6px 4px 10px; pointer-events: auto; z-index: 2147483647; background: #1d2327; color: #fff; border-radius: 16px; box-shadow: 0 4px 14px rgba(0,0,0,.3); font: 600 12px/1 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; white-space: nowrap; }
@@ -154,7 +170,7 @@
 	`;
 
 	const pickFor = window.__mmiExtPickFor || {};
-	const state = { picks: [], hover: null, videos: [], chosen: new Set(), note: '', sending: false, galleries: [], gi: 0, kinds: new Map(), tags: [], summary: '', videosOpen: false, hoverGal: null, layout: null, saving: false, audio: [], heard: new Set(), audioOpen: false };
+	const state = { picks: [], hover: null, videos: [], chosen: new Set(), note: '', sending: false, galleries: [], gi: 0, kinds: new Map(), tags: [], summary: '', videosOpen: false, hoverGal: null, layout: null, saving: false, audio: [], heard: new Set(), audioOpen: false, owners: new Map(), products: [] };
 
 	/**
 	 * A picture worth offering: drawn at a usable size (or large behind a thumbnail), not in the site's header, menus or
@@ -223,10 +239,53 @@
 		return false;
 	}
 
+	/** This picture is in a section about people (VendorPage::PEOPLE): a portrait or a review's logo, labelled and left out of Pick all. */
+	function aboutPeople( img ) {
+		let up = img.parentElement;
+		for ( let i = 0; i < OTHER_CLIMB && up && ! /^(BODY|HTML|MAIN)$/.test( up.nodeName ); i++, up = up.parentElement ) {
+			if ( PEOPLE.test( `${ typeof up.className === 'string' ? up.className : '' } ${ up.id }` ) ) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/* ── A page several products share (protocol 15) ───────────────────── */
+
+	/** Several products read this page: each pick says which of them it goes to. */
+	const shared = () => state.products.length >= 2;
+	const nameOf = ( id ) => ( state.products.find( ( x ) => x.id === id ) || {} ).name || `#${ id }`;
+
+	/** Who reads this picture, as its tag says it: "V8 Pro only", "Both", "All 3" ('' when no one's part holds it). */
+	function ownersSaid( src ) {
+		const ids = state.owners.get( src );
+		if ( ! shared() || ! ids || ! ids.length ) {
+			return '';
+		}
+		if ( ids.length === state.products.length ) {
+			return ids.length === 2 ? MESSAGES.both : MESSAGES.all.replace( '%n', ids.length );
+		}
+		return MESSAGES.only.replace( '%p', ids.map( nameOf ).join( ' + ' ) );
+	}
+
+	/** Where a pick goes until a person says otherwise: the products whose part of the page holds it, else the product in hand. */
+	function defaultFor( src ) {
+		const ids = state.owners.get( src );
+		return new Set( shared() && ids && ids.length ? ids : [ pickFor.product || 0 ] );
+	}
+
+	/** A new pick of this picture, measured at full size. */
+	function pickOf( img, src, key ) {
+		const p = { img, src, key, w: 0, for: defaultFor( src ), touched: false };
+		state.picks.push( p );
+		measure( p );
+		return p;
+	}
+
 	/** The pictures in a box, one per picture (a slide and its thumbnail are one): [{ img, src, key }]. */
 	function picturesIn( box ) {
 		const out = new Map();
-		Array.from( box.querySelectorAll( 'img' ) ).filter( ( img ) => offered( img ) && ! videoThumb( img ) && ! otherProduct( img ) ).forEach( ( img ) => {
+		Array.from( box.querySelectorAll( 'img' ) ).filter( ( img ) => offered( img ) && ! videoThumb( img ) && ! otherProduct( img ) && ! aboutPeople( img ) ).forEach( ( img ) => {
 			const src = bestSrc( img );
 			const key = keyOf( src );
 			if ( src && ( ! out.has( key ) || ( ! shown( out.get( key ).img ) && shown( img ) ) ) ) {
@@ -336,9 +395,7 @@
 				break;
 			}
 			if ( ! picked( it.key ) ) {
-				const p = { img: it.img, src: it.src, key: it.key, w: 0 };
-				state.picks.push( p );
-				measure( p );
+				pickOf( it.img, it.src, it.key );
 			}
 		}
 	}
@@ -473,7 +530,7 @@
 			}
 			t.hidden = false;
 			t.className = `tag ${ item[ 1 ] }`;
-			t.textContent = MESSAGES.kinds[ item[ 1 ] ] || item[ 1 ];
+			t.textContent = ( MESSAGES.kinds[ item[ 1 ] ] || item[ 1 ] ) + ( item[ 3 ] ? ` · ${ item[ 3 ] }` : '' );
 			t.style.setProperty( '--x', `${ r.left + 3 }px` );
 			t.style.setProperty( '--y', `${ r.top + 3 }px` );
 		} );
@@ -505,6 +562,9 @@
 		top.append( el( 'b', '', ( pickFor.part === 'videos' || pickFor.part === 'audio' ? MESSAGES.titleVideos : MESSAGES.title ).replace( '%t', pickFor.title || 'this product' ) ) );
 		const scroll = el( 'div', 'scroll' );
 		scroll.append( el( 'div', 'hint', MESSAGES.hint ) );
+		if ( shared() ) {
+			scroll.append( el( 'div', 'hint', MESSAGES.shared.replace( '%n', state.products.length ) ) );
+		}
 		if ( state.note ) {
 			scroll.append( el( 'div', 'n', state.note ) );
 		}
@@ -561,6 +621,27 @@
 				d.append( img, x );
 				if ( state.kinds.has( p.src ) ) {
 					d.append( el( 'span', 'k', MESSAGES.kinds[ state.kinds.get( p.src ) ] || '' ) );
+				}
+				if ( shared() ) {
+					d.classList.toggle( 'none', ! p.for.size );
+					const fors = el( 'div', 'fors' );
+					state.products.forEach( ( x ) => {
+						const f = el( 'button', `for${ p.for.has( x.id ) ? ' on' : '' }`, x.name );
+						f.type = 'button';
+						f.title = MESSAGES.forTitle.replace( '%p', x.name );
+						f.setAttribute( 'aria-pressed', String( p.for.has( x.id ) ) );
+						f.addEventListener( 'click', () => {
+							if ( p.for.has( x.id ) ) {
+								p.for.delete( x.id );
+							} else {
+								p.for.add( x.id );
+							}
+							p.touched = true;
+							render();
+						} );
+						fors.append( f );
+					} );
+					d.append( fors );
 				}
 				if ( p.failed ) {
 					d.append( el( 'span', 'w', MESSAGES.failed ) );
@@ -642,6 +723,10 @@
 			scroll.append( fold );
 		} else if ( pickFor.part === 'audio' ) {
 			scroll.append( el( 'div', 'muted', MESSAGES.noAudio ) );
+		}
+		if ( state.picks.length && shared() ) {
+			const list = state.products.map( ( x ) => `${ x.name } ${ state.picks.filter( ( p ) => p.for.has( x.id ) ).length }` ).join( ', ' );
+			scroll.append( el( 'div', 'muted', MESSAGES.goesTo.replace( '%list%', list ) ) );
 		}
 		if ( state.picks.length && state.kinds.size ) {
 			const n = ( k ) => state.picks.filter( ( p ) => kindOf( p.src ) === k ).length;
@@ -814,9 +899,7 @@
 		} else if ( state.picks.length >= LIMITS.picks ) {
 			state.note = MESSAGES.limit.replace( '%n', LIMITS.picks );
 		} else if ( src ) {
-			const p = { img, src, key, w: 0 };
-			state.picks.push( p ); // picked whatever it is: the person is in charge of picks; the notes say what it will do
-			measure( p );
+			pickOf( img, src, key ); // picked whatever it is: the person is in charge of picks; the notes say what it will do
 			const k = kindOf( src );
 			state.note = inOverlay( img ) ? MESSAGES.overlay : ( k === 'have' ? MESSAGES.hasIt : ( k === 'vetoed' ? MESSAGES.isVetoed : '' ) );
 		}
@@ -869,13 +952,28 @@
 			render();
 			return;
 		}
+		const focus = pickFor.product || 0;
+		const also = {};
+		if ( shared() ) {
+			if ( state.picks.some( ( p ) => ! p.for.size ) ) {
+				state.note = MESSAGES.forNone;
+				render();
+				return;
+			}
+			state.picks.forEach( ( p ) => p.for.forEach( ( id ) => {
+				if ( id !== focus ) {
+					( also[ id ] = also[ id ] || [] ).push( p.src );
+				}
+			} ) );
+		}
 		state.sending = true;
 		render();
 		const res = await chrome.runtime.sendMessage( {
 			type: 'pictures',
 			url: location.href,
-			product: pickFor.product || 0,
-			pictures: state.picks.map( ( p ) => p.src ),
+			product: focus,
+			pictures: state.picks.filter( ( p ) => ! shared() || p.for.has( focus ) ).map( ( p ) => p.src ),
+			also,
 			videos: Array.from( state.chosen ).map( ( id ) => `https://www.youtube.com/watch?v=${ id }` ),
 			audio: Array.from( state.heard ),
 			html,
@@ -910,6 +1008,8 @@
 				films.push( [ img, 'video', keyOf( src ) ] );
 			} else if ( src && otherProduct( img ) ) {
 				films.push( [ img, 'other', keyOf( src ) ] );
+			} else if ( src && aboutPeople( img ) ) {
+				films.push( [ img, 'person', keyOf( src ) ] );
 			} else if ( src ) {
 				found.set( img, src );
 			}
@@ -926,9 +1026,13 @@
 		const kinds = ( res && res.ok && res.data.kinds ) || {};
 		state.layout = ( res && res.ok && res.data.layout ) || null;
 		Object.entries( kinds ).forEach( ( [ src, kind ] ) => state.kinds.set( src, kind ) );
+		state.products = ( res && res.ok && Array.isArray( res.data.products ) ? res.data.products : [] ).map( ( x ) => ( { id: Number( x.id ), name: String( x.name || '' ) } ) );
+		Object.entries( ( res && res.ok && res.data.owners ) || {} ).forEach( ( [ src, ids ] ) => state.owners.set( src, ( ids || [] ).map( Number ) ) );
 		// Every copy of a checked picture shares its answer (a slide and its thumbnail).
 		found.forEach( ( src ) => state.kinds.has( src ) || ! byKey.has( keyOf( src ) ) || ! state.kinds.has( byKey.get( keyOf( src ) ) ) || state.kinds.set( src, state.kinds.get( byKey.get( keyOf( src ) ) ) ) );
-		state.tags = [ ...films, ...[ ...found ].filter( ( [ , src ] ) => state.kinds.has( src ) ).map( ( [ img, src ] ) => [ img, kindOf( src ), keyOf( src ) ] ) ];
+		found.forEach( ( src ) => state.owners.has( src ) || ! byKey.has( keyOf( src ) ) || ! state.owners.has( byKey.get( keyOf( src ) ) ) || state.owners.set( src, state.owners.get( byKey.get( keyOf( src ) ) ) ) );
+		state.picks.forEach( ( p ) => p.touched || ( p.for = defaultFor( p.src ) ) ); // picked before the answer came
+		state.tags = [ ...films, ...[ ...found ].filter( ( [ , src ] ) => state.kinds.has( src ) ).map( ( [ img, src ] ) => [ img, kindOf( src ), keyOf( src ), ownersSaid( src ) ] ) ];
 		const n = ( k ) => Object.values( kinds ).filter( ( v ) => k.includes( v ) ).length;
 		renderChip();
 		state.summary = res && res.ok ? MESSAGES.checked.replace( '%have%', n( [ 'have', 'duplicate' ] ) ).replace( '%maybe%', n( [ 'maybe' ] ) ).replace( '%new%', n( [ 'new', 'sharper' ] ) ).replace( '%vetoed%', n( [ 'vetoed' ] ) ? MESSAGES.vetoedN.replace( '%n%', n( [ 'vetoed' ] ) ) : '' ) : '';

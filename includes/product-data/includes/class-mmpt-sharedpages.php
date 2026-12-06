@@ -38,6 +38,16 @@ class SharedPages {
 	const FAMILY_SHARE = 3;  // the largest family is the page's subject when it's at least 1 in this many of its products
 	const CARD_CLIMB = 5;    // levels above a code's element to look for the block with its picture
 	const CARD_MAX   = 3000; // a card's text at most: past this it has grown into a section of cards
+	const BLOCKS_MAX = 12;   // products sharing a page past this: a listing, each product reads only its card (html_for())
+	const BLOCK_META = '_mmpt_page_block'; // a person's mark of the product's block on its page: {url, sel, by, at}
+	const BLOCK_TAGS = [ 'div', 'section', 'article', 'aside', 'figure', 'ul', 'ol', 'table', 'form' ]; // a block's end is found in the HTML only for tags whose end the HTML must write
+	const MARK       = 'data-mmpt-i'; // each element's number while a page's blocks are found
+	/** Start tags, past comments and the insides of scripts, styles, templates and text areas (group 2: the tag). */
+	const TAG_RE = '~<!--.*?-->|<(script|style|template|textarea)\\b[^>]*>.*?</\\1\\s*>|<([a-zA-Z][a-zA-Z0-9:-]*)(?=[\\s/>])~is';
+	/** Start and end tags, past the same (group 2: "/" for an end tag, group 3: the tag). */
+	const END_RE = '~<!--.*?-->|<(script|style|template|textarea)\\b[^>]*>.*?</\\1\\s*>|<(/?)([a-zA-Z][a-zA-Z0-9:-]*)\\b[^>]*>~is';
+	/** The page's share picture and product markup: its subject's, left out of what an edition of it reads. */
+	const SUBJECT_HEAD = [ '~<meta\\b[^>]*(?:og:image|twitter:image)[^>]*>~i', '~<script\\b[^>]*application/ld\\+json[^>]*>.*?</script\\s*>~is' ];
 	/** Words that say how a product is sold or supported, not what it is (removed before families compare). */
 	/** What kind of product it is, words our titles add that a card often leaves out ("Bollywood Gold" for "Bollywood Gold Expansion"). */
 	const KIND_WORDS = [ 'expansion', 'expansions', 'pack', 'packs', 'kit', 'kits', 'bundle', 'collection', 'library', 'sound', 'sounds', 'soundset', 'presets', 'preset', 'loops', 'samples', 'sample', 'instrument', 'instruments', 'effect', 'effects', 'plugin', 'plugins', 'virtual', 'essentials' ];
@@ -57,6 +67,9 @@ class SharedPages {
 
 	/** @var array<string,bool> "url|version" → whether the page is about that version (description_for()) */
 	private static $about = [];
+
+	/** @var array<string,array> page copy → its products' blocks (blocks()) */
+	private static $blocks = [];
 
 	public static function table(): string {
 		global $wpdb;
@@ -283,6 +296,18 @@ class SharedPages {
 		if ( count( $m ) < 2 ) {
 			return []; // shared by nobody once left-out products are set aside
 		}
+		$main = self::main_members( $m, $url );
+		$same = count( array_unique( array_map( static fn( $i ) => $m[ $i ]['edition'] . '|' . $m[ $i ]['version'], $main ) ) ) <= 1;
+		$out  = [];
+		foreach ( $m as $i => $x ) {
+			// audit-ok: loop is the products sharing one page (dozens); haystack is its main family
+			$out[ $x['id'] ] = in_array( $i, $main, true ) ? ( $same ? 'one' : 'editions' ) : 'several';
+		}
+		return $out;
+	}
+
+	/** The members (indexes of $m) of the family the page is about. @param array $m members() @return int[] */
+	private static function main_members( array $m, string $url ): array {
 		// Families: two products are one family when Product Variants, Product Paths or their stems say so.
 		$parent = [];
 		$find   = static function ( $i ) use ( &$parent, &$find ) {
@@ -322,13 +347,30 @@ class SharedPages {
 				}
 			}
 		}
-		$same = count( array_unique( array_map( static fn( $i ) => $m[ $i ]['edition'] . '|' . $m[ $i ]['version'], $main ) ) ) <= 1;
-		$out  = [];
-		foreach ( $m as $i => $x ) {
-			// audit-ok: loop is the products sharing one page (dozens); haystack is its main family
-			$out[ $x['id'] ] = in_array( $i, $main, true ) ? ( $same ? 'one' : 'editions' ) : 'several';
+		return $main;
+	}
+
+	/**
+	 * A product listed on a page about another whose name is the subject's with more words: an edition of it ("Rhodes V8
+	 * Pro" on the Rhodes V8 page, owner 2026-12-06). It shares the page's common parts, never the subject's own block.
+	 */
+	private static function edition_of_subject( int $id, string $url ): bool {
+		$m  = self::members( $url );
+		$me = null;
+		foreach ( $m as $x ) {
+			if ( $x['id'] === $id ) {
+				$me = $x;
+			}
 		}
-		return $out;
+		if ( ! $me ) {
+			return false;
+		}
+		foreach ( self::main_members( $m, $url ) as $i ) {
+			if ( $m[ $i ]['id'] !== $id && self::covers( $m[ $i ]['name'], $m[ $i ]['brand'], $me['name'], 300 ) > 0 ) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	private static function page_title( string $url ): string {
@@ -339,15 +381,267 @@ class SharedPages {
 	/* ── What a product reads ───────────────────────────────────────────── */
 
 	/**
-	 * The HTML product $id reads from its page: the page, or for a product listed with others only its card
-	 * (null when no card on the page names it: it reads nothing rather than everyone's text and pictures).
+	 * The HTML product $id reads from its page (owner 2026-12-06, one Rhodes page for V8 and V8 Pro: "How to assign assets
+	 * to the correct product knowing this structure?"):
+	 *  - the page's own products (one, editions): the page without the other products' blocks;
+	 *  - a product listed with others (several): only its card, null when no card names it (it reads nothing rather than
+	 *    everyone's text and pictures). An edition of the page's subject, when every product's block is found, reads the
+	 *    page without the others' blocks and without the subject's share picture and product markup.
+	 * Blocks are found on pages up to BLOCKS_MAX products; a block a person marked (BLOCK_META) comes first.
 	 */
 	public static function html_for( int $id, string $url, string $html ): ?string {
-		if ( $html === '' || self::relation( $id, $url )['kind'] !== 'several' ) {
+		if ( $html === '' ) {
 			return $html;
+		}
+		$rel = self::relation( $id, $url );
+		if ( $rel['kind'] === 'own' ) {
+			return $html;
+		}
+		$b = self::blocks( $url, $html );
+		if ( $rel['kind'] !== 'several' ) {
+			// Only a product with its own block beside the others' leaves theirs out: with none, the page is its own.
+			return isset( $b['ranges'][ $id ] ) ? self::without( $b, self::not_cut( $id, $url, $rel['kind'] ), false, $html ) : $html;
+		}
+		if ( ! $rel['set'] && isset( $b['ranges'][ $id ] ) && count( $b['ranges'] ) === count( self::members( $url ) ) && self::edition_of_subject( $id, $url ) ) {
+			return self::without( $b, [ $id => true ], true, $html );
 		}
 		$card = self::card( $html, $id, $url );
 		return $card ? $card['html'] : null;
+	}
+
+	/**
+	 * The pictures each product sharing the page reads from it (html_for()), by picture_key(): for the picker's "V8 only" and
+	 * "Both" labels. [] when the page isn't shared. @return array<int,array<string,true>>
+	 */
+	public static function picture_owners( string $url, string $html ): array {
+		$out = [];
+		if ( $html === '' || ! isset( self::shared_urls()[ $url ] ) ) {
+			return $out;
+		}
+		foreach ( self::members( $url ) as $x ) {
+			$own = self::html_for( $x['id'], $url, $html );
+			$out[ $x['id'] ] = [];
+			if ( $own === null || ! preg_match_all( '~\\s(?:src|srcset|data-[\\w-]*src[\\w-]*|href|content)\\s*=\\s*["\']([^"\']+)["\']~i', $own, $hits ) ) {
+				continue;
+			}
+			foreach ( $hits[1] as $attr ) {
+				foreach ( explode( ',', html_entity_decode( $attr, ENT_QUOTES | ENT_HTML5, 'UTF-8' ) ) as $cand ) {
+					$u = (string) strtok( trim( $cand ), ' ' );
+					if ( preg_match( '~\\.(?:jpe?g|png|webp|gif|avif)(?:[?#]|$)~i', $u ) ) {
+						$out[ $x['id'] ][ self::picture_key( $u ) ] = true;
+					}
+				}
+			}
+		}
+		return $out;
+	}
+
+	/**
+	 * What each product sharing the page takes from it, for the extension's panel: its block (marked by a person, found,
+	 * none) and what it reads (its card, the page without the others' blocks, the whole page, nothing).
+	 * [] when the page isn't shared or has more than BLOCKS_MAX products. @return array<int,array{block:string,reads:string}>
+	 */
+	public static function states( string $url, string $html ): array {
+		$m = isset( self::shared_urls()[ $url ] ) && $html !== '' ? self::members( $url ) : [];
+		if ( count( $m ) < 2 || count( $m ) > self::BLOCKS_MAX ) {
+			return [];
+		}
+		$b   = self::blocks( $url, $html );
+		$out = [];
+		foreach ( $m as $x ) {
+			$own = self::html_for( $x['id'], $url, $html );
+			$out[ $x['id'] ] = [
+				'block' => isset( $b['marked'][ $x['id'] ] ) ? 'marked' : ( isset( $b['ranges'][ $x['id'] ] ) ? 'found' : 'none' ),
+				'reads' => $own === null ? 'nothing' : ( strpos( $own, VendorPage::CARD_MARK ) !== false ? 'card' : ( $own === $html ? 'page' : 'shared' ) ),
+			];
+		}
+		return $out;
+	}
+
+	/**
+	 * A person marks product $id's block on its page ($sel, as the extension's block tool names it), or takes the mark away
+	 * ($sel ''). The page's products are read again. A mark the stored page doesn't hold is refused.
+	 * @return true|\WP_Error
+	 */
+	public static function mark_block( int $id, string $url, string $sel ) {
+		if ( $sel === '' ) {
+			delete_post_meta( $id, self::BLOCK_META );
+		} else {
+			$q = VendorMaps::css_to_xpath( $sel );
+			if ( is_wp_error( $q ) ) {
+				return $q;
+			}
+			$html         = self::stored_html( $url );
+			[ $doc, $xp ] = self::dom( $html );
+			$hit          = $doc ? $xp->query( $q ) : false;
+			if ( ! $hit || ! $hit->length ) {
+				return new \WP_Error( 'mmpt_block', 'That part isn’t in the copy of the page the store keeps. Store this page, then mark it again.' );
+			}
+			update_post_meta( $id, self::BLOCK_META, [ 'url' => $url, 'sel' => $sel, 'by' => get_current_user_id(), 'at' => current_time( 'mysql', true ) ] );
+		}
+		self::$blocks = [];
+		SiteGaps::relations_changed( $url );
+		$ids = array_column( self::members( $url ), 'id' );
+		if ( $ids ) {
+			Scraper::enqueue( $ids, 'scrape', true, 'manual' ); // what each product reads from the page changed
+			Scraper::kick();
+		}
+		if ( class_exists( 'MMI_Audit_Log' ) ) {
+			\MMI_Audit_Log::record( 'mmi-admin', 'vendor_page.block', [ 'object_type' => 'product', 'object_id' => (string) $id, 'details' => [ 'host' => VendorMaps::host( $url ), 'marked' => $sel !== '' ] ] );
+		}
+		return true;
+	}
+
+	/** A picture's name without its size copy ("rhodes-v8-pro-1024x1024.png" → "rhodes-v8-pro.png"). */
+	public static function picture_key( string $u ): string {
+		$name = strtolower( basename( (string) wp_parse_url( $u, PHP_URL_PATH ) ) );
+		return (string) preg_replace( '~(?:-\\d+x\\d+|-scaled|_\\d+x\\d*)(?=\\.[a-z0-9]+$)~', '', $name );
+	}
+
+	/**
+	 * Each product's block on a page it shares with up to BLOCKS_MAX others, found once per page copy: its place in
+	 * $tagged, the page with each element numbered (MARK). A product has none when its block can't be told apart from
+	 * another's (the same block or one inside the other: none for either, unless one was marked by a person) or is of a
+	 * tag whose end the HTML may leave out.
+	 * @return array{tagged:string,ranges:array<int,array{0:int,1:int}>,marked:array<int,true>}
+	 */
+	private static function blocks( string $url, string $html ): array {
+		$key = md5( $url . '|' . md5( $html ) );
+		if ( isset( self::$blocks[ $key ] ) ) {
+			return self::$blocks[ $key ];
+		}
+		if ( count( self::$blocks ) > 8 ) {
+			self::$blocks = []; // a run over many pages: the latest few are enough
+		}
+		$out = [ 'tagged' => '', 'ranges' => [], 'marked' => [] ];
+		$m   = self::members( $url );
+		if ( count( $m ) < 2 || count( $m ) > self::BLOCKS_MAX ) {
+			return self::$blocks[ $key ] = $out;
+		}
+		$n      = 0;
+		$tagged = preg_replace_callback(
+			self::TAG_RE,
+			static function ( array $x ) use ( &$n ): string {
+				return isset( $x[2] ) && $x[2] !== '' ? '<' . $x[2] . ' ' . self::MARK . '="m' . ( $n++ ) . '"' : $x[0];
+			},
+			$html
+		);
+		[ $doc, $xp ] = is_string( $tagged ) ? self::dom( $tagged ) : [ null, null ];
+		if ( ! $doc ) {
+			return self::$blocks[ $key ] = $out;
+		}
+		$first = [];
+		foreach ( $m as $x ) {
+			$first[ $x['id'] ] = self::card_node( $xp, $x['id'], $url, [], self::CARD_MAX );
+		}
+		// Cards on one page are alike: each product's block is the one named like the others' (a second look with their names' shape).
+		$found = [];
+		foreach ( $first as $id => $f ) {
+			$sigs = [];
+			foreach ( $first as $o => $g ) {
+				if ( $o !== $id && $g ) {
+					$sigs[ self::signature( $g[1] ) ] = true;
+				}
+			}
+			$f = $f && ! $f[5] && $sigs ? self::card_node( $xp, $id, $url, $sigs, self::CARD_MAX ) : $f;
+			if ( $f && $f[0] instanceof \DOMElement ) {
+				$found[ $id ] = [ $f[0], $f[5] ];
+			}
+		}
+		$drop = [];
+		foreach ( $found as $a => [ $na, $ma ] ) {
+			foreach ( $found as $b => [ $nb, $mb ] ) {
+				// audit-ok: pairs of the products sharing one page, at most BLOCKS_MAX
+				if ( $a < $b && ( self::within( $na, $nb ) || self::within( $nb, $na ) ) ) {
+					if ( $ma xor $mb ) {
+						$drop[ $ma ? $b : $a ] = true; // a person's mark wins
+					} else {
+						$drop[ $a ] = $drop[ $b ] = true;
+					}
+				}
+			}
+		}
+		$out['tagged'] = $tagged;
+		foreach ( array_diff_key( $found, $drop ) as $id => [ $node ] ) {
+			$r = in_array( $node->nodeName, self::BLOCK_TAGS, true ) ? self::range_of( $tagged, $node->getAttribute( self::MARK ), $node->nodeName ) : null;
+			if ( $r ) {
+				$out['ranges'][ $id ] = $r;
+				if ( $found[ $id ][1] ) {
+					$out['marked'][ $id ] = true;
+				}
+			}
+		}
+		return self::$blocks[ $key ] = $out;
+	}
+
+	/** $a is $b or inside it. */
+	private static function within( \DOMNode $a, \DOMNode $b ): bool {
+		for ( $p = $a; $p; $p = $p->parentNode ) {
+			if ( $p === $b ) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/** Where element number $mark (a $tag) starts and ends in $tagged, counting nested elements of its tag. @return array{0:int,1:int}|null */
+	private static function range_of( string $tagged, string $mark, string $tag ): ?array {
+		$at = strpos( $tagged, ' ' . self::MARK . '="' . $mark . '"' );
+		$start = $at === false ? false : strrpos( $tagged, '<', $at - strlen( $tagged ) );
+		if ( $start === false ) {
+			return null;
+		}
+		$depth = 0;
+		$pos   = $start;
+		while ( preg_match( self::END_RE, $tagged, $t, PREG_OFFSET_CAPTURE, $pos ) ) {
+			$pos = $t[0][1] + strlen( $t[0][0] );
+			if ( ! isset( $t[3] ) || $t[3][1] < 0 || strtolower( $t[3][0] ) !== $tag ) {
+				continue;
+			}
+			if ( $t[2][0] === '/' ) {
+				if ( --$depth === 0 ) {
+					return [ $start, $pos ];
+				}
+			} elseif ( ! str_ends_with( rtrim( $t[0][0], '> ' ), '/' ) ) {
+				$depth++;
+			}
+		}
+		return null;
+	}
+
+	/**
+	 * The products whose blocks product $id keeps: itself, and for "one" every other product the page is about (the same
+	 * product sold another way: its block is this one's too). An edition leaves out the other editions'. @return array<int,true>
+	 */
+	private static function not_cut( int $id, string $url, string $kind ): array {
+		$keep = [ $id => true ];
+		if ( $kind === 'one' ) {
+			$auto = self::kind_set( $url ) === '' ? self::auto( $url ) : [];
+			foreach ( self::members( $url ) as $x ) {
+				if ( ( $auto[ $x['id'] ] ?? 'one' ) !== 'several' ) {
+					$keep[ $x['id'] ] = true;
+				}
+			}
+		}
+		return $keep;
+	}
+
+	/**
+	 * $html without the blocks of the products not in $keep; $subject_head: also without the page's share picture and
+	 * product markup (they are its subject's). $html itself when there is nothing to leave out.
+	 */
+	private static function without( array $b, array $keep, bool $subject_head, string $html ): string {
+		$cut = array_values( array_diff_key( $b['ranges'], $keep ) );
+		if ( ! $cut && ! $subject_head ) {
+			return $html;
+		}
+		usort( $cut, static fn( $x, $y ) => $y[0] <=> $x[0] ); // from the end, so the places before stay true
+		$s = $b['tagged'] !== '' ? $b['tagged'] : $html;
+		foreach ( $cut as [ $from, $to ] ) {
+			$s = substr( $s, 0, $from ) . substr( $s, $to );
+		}
+		$s = (string) preg_replace( '~ ' . self::MARK . '="m\\d+"~', '', $s );
+		return $subject_head ? (string) preg_replace( self::SUBJECT_HEAD, '', $s ) : $s;
 	}
 
 	/**
@@ -411,6 +705,20 @@ class SharedPages {
 	 * @return array{html:string,name:string,link:string}|null
 	 */
 	public static function card( string $html, int $id, string $url ): ?array {
+		[ $doc, $xp ] = self::dom( $html );
+		$f = $doc ? self::card_node( $xp, $id, $url ) : null;
+		return $f ? self::card_out( $doc, $xp, $f[0], $f[1], $f[2], $url, $f[3], $f[4] ) : null;
+	}
+
+	/**
+	 * Product $id's card in a page's DOM (dom()): the block a person marked, the one carrying its code, or the block grown
+	 * from an element naming it. Every element naming it best is tried, in page order (the Rhodes page names V8 in its
+	 * slider and its hero before its card); one shaped like the other products' names ($prefer: signature() => true) wins.
+	 * $max: a grown block's text at most (0: any; a block cut from other products' readings stays under CARD_MAX).
+	 * @return array{0:\DOMNode,1:\DOMNode,2:string,3:string,4:string,5:bool}|null [ card, the element naming it, its name,
+	 * our title, brand, marked by a person ]
+	 */
+	private static function card_node( \DOMXPath $xp, int $id, string $url, array $prefer = [], int $max = 0 ): ?array {
 		$me = null;
 		foreach ( self::members( $url ) as $x ) {
 			if ( $x['id'] === $id ) {
@@ -419,30 +727,43 @@ class SharedPages {
 		}
 		$title = $me['title'] ?? html_entity_decode( get_the_title( $id ), ENT_QUOTES | ENT_HTML5, 'UTF-8' );
 		$brand = $me['brand'] ?? '';
-		[ $doc, $xp ] = self::dom( $html );
-		if ( ! $doc ) {
-			return null;
+		$name  = (string) ( $me['name'] ?? '' );
+		$name  = $name !== '' ? $name : PageName::of( $title, $brand, $title );
+		$marked = self::marked( $xp, $id, $url );
+		if ( $marked ) {
+			return [ $marked, $marked, self::card_name( $xp, $marked, $name ), $title, $brand, true ];
 		}
-		$name = (string) ( $me['name'] ?? '' );
-		$name = $name !== '' ? $name : PageName::of( $title, $brand, $title );
 		$coded = self::coded( $xp, $id );
 		if ( $coded ) {
-			return self::card_out( $doc, $xp, $coded, $coded, self::card_name( $xp, $coded, $name ), $url, $title, $brand );
+			return [ $coded, $coded, self::card_name( $xp, $coded, $name ), $title, $brand, false ];
 		}
-		$best = null;
+		$named = [];
+		$top   = 0;
 		foreach ( self::name_nodes( $xp ) as $n ) {
 			$text = self::text_of( $n );
 			$s    = self::covers( $name, $brand, $text );
 			$s    = $s ? $s + ( preg_match( '/^h[1-6]$/', $n->nodeName ) ? 2 : 0 ) : 0;
-			if ( $s >= self::CARD_MIN && ( ! $best || $s > $best[1] ) ) {
-				$best = [ $n, $s, $text ];
+			if ( $s >= self::CARD_MIN ) {
+				$named[] = [ $n, $s, $text ];
+				$top     = max( $top, $s );
 			}
 		}
-		if ( ! $best ) {
-			return null;
+		$first = null;
+		foreach ( $named as [ $node, $s, $text ] ) {
+			$card = $s === $top ? self::grown( $xp, $node, $text, $max ) : null;
+			if ( ! $card ) {
+				continue;
+			}
+			$first = $first ?? [ $card, $node, $text, $title, $brand, false ];
+			if ( ! $prefer || isset( $prefer[ self::signature( $node ) ] ) ) {
+				return [ $card, $node, $text, $title, $brand, false ];
+			}
 		}
-		[ $node, , $name ] = $best;
-		$el   = $node->nodeName === 'img' ? $node : $node;
+		return $first;
+	}
+
+	/** The block element $el (naming $name) grows to: the largest holding no other card's name. null when that is $el alone, a name with nothing else, or past $max characters (0: any). */
+	private static function grown( \DOMXPath $xp, \DOMNode $el, string $name, int $max = 0 ): ?\DOMNode {
 		$sig  = self::signature( $el );
 		$card = $el;
 		for ( $p = $el->parentNode; $p && ! in_array( $p->nodeName, [ 'body', 'main', 'html' ], true ); $p = $p->parentNode ) {
@@ -459,10 +780,21 @@ class SharedPages {
 			$card = $p;
 		}
 		$text = self::text_of( $card );
-		if ( $card === $el || mb_strlen( $text ) < mb_strlen( $name ) + 20 && ! $xp->query( './/img', $card )->length ) {
-			return null; // a name with nothing else: no card to read
+		if ( $card === $el || ( $max && mb_strlen( $text ) > $max ) || mb_strlen( $text ) < mb_strlen( $name ) + 20 && ! $xp->query( './/img', $card )->length ) {
+			return null; // a name alone, or grown past what a block cut from others may be
 		}
-		return self::card_out( $doc, $xp, $card, $el, $name, $url, $title, $brand );
+		return $card;
+	}
+
+	/** The block a person marked as product $id's on this page (BLOCK_META), when the page still has it. */
+	private static function marked( \DOMXPath $xp, int $id, string $url ): ?\DOMElement {
+		$b = get_post_meta( $id, self::BLOCK_META, true );
+		if ( ! is_array( $b ) || empty( $b['sel'] ) || ! UrlFinder::same_url( (string) ( $b['url'] ?? '' ), $url ) ) {
+			return null;
+		}
+		$q   = VendorMaps::css_to_xpath( (string) $b['sel'] );
+		$hit = is_string( $q ) && $q !== '' ? $xp->query( $q ) : false;
+		return $hit && $hit->length && $hit->item( 0 ) instanceof \DOMElement ? $hit->item( 0 ) : null;
 	}
 
 	/** What a card gives, for card(): its HTML as a page of its own, its lines of text, its link and its id. */
