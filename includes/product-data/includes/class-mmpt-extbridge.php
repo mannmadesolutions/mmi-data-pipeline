@@ -854,6 +854,7 @@ class ExtBridge {
 				'label'  => 'Maker site',
 				'value'  => $sites ? implode( ', ', array_keys( $sites ) ) : ( $gone ? 'This brand has no maker site' : 'None yet' ),
 				// owner 2026-12-06: one maker site opens in a new tab from its name (the panel links a row's value_url).
+				// Two or more stay plain text: the panel links the whole value, so the list of hosts would all open the first one.
 				'value_url' => count( $sites ) === 1 ? esc_url_raw( (string) reset( $sites ) ) : '',
 				'state'  => '',
 				'status' => $away
