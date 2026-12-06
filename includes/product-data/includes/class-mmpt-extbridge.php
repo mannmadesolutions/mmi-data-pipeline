@@ -853,6 +853,8 @@ class ExtBridge {
 			$rows[] = [
 				'label'  => 'Maker site',
 				'value'  => $sites ? implode( ', ', array_keys( $sites ) ) : ( $gone ? 'This brand has no maker site' : 'None yet' ),
+				// owner 2026-12-06: one maker site opens in a new tab from its name (the panel links a row's value_url).
+				'value_url' => count( $sites ) === 1 ? esc_url_raw( (string) reset( $sites ) ) : '',
 				'state'  => '',
 				'status' => $away
 					? [ 'kind' => 'review', 'word' => 'Worth checking', 'help' => 'Its page is on ' . $on . ', which ' . ( $said !== '' ? 'is saved as not ' . $names[0] . '’s own site.' : 'isn’t listed as ' . $names[0] . '’s site.' ) ]
