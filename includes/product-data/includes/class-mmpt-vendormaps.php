@@ -3322,6 +3322,17 @@ class VendorMaps {
 
 	/* ── Status and list ───────────────────────────────────────────────── */
 
+	/** A map's status as a chip, in the words Makers' site list uses: [ word, kind (the extension's chip kinds) ]. */
+	const STATUS_WORDS = [
+		'confirmed' => [ 'Map confirmed', 'ok' ],
+		'auto'      => [ 'Reads fine', 'ok' ],
+		'draft'     => [ 'Draft map', 'review' ],
+		'needs'     => [ 'Needs a map', 'review' ],
+		'refused'   => [ 'Refuses the server', 'missing' ],
+		'broken'    => [ 'Map stopped matching', 'missing' ],
+		'off'       => [ 'Map off', 'same' ],
+	];
+
 	/** What the list shows: broken (a confirmed field stopped matching) / confirmed / off / refused / draft (a draft improves something) / needs / auto. */
 	public static function status_of( array $r ): string {
 		if ( $r['status'] === 'confirmed' && self::broken_fields( $r ) ) {

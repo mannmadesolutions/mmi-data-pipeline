@@ -111,6 +111,7 @@
 		linking: 'Linking…',
 		stop: 'Stop',
 		searchLabel: 'Find a product',
+		openWorkbench: 'Open in the Product Workbench',
 		wall: 'This is the site’s bot check, not its page, so nothing was sent. If you get through it yourself, try again.',
 		stored: 'Stored under %n address(es): %t characters of text and %i pictures the readers can use.',
 		kept: 'Not stored: the copy the store has reads more (%t characters, %i pictures) than this page as shown. Close anything covering the page or open its hidden parts, then store it again.',
@@ -294,6 +295,21 @@
 		.sec.product { padding: 10px 12px; border: 1px solid #c3c4c7; border-radius: 6px; background: #fbfbfc; }
 		h2 { margin: 0 0 6px; font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: #50575e; }
 		.sec.product h2 { text-transform: none; letter-spacing: 0; font-size: 13.5px; color: #1d2327; }
+		.sec.fd { padding-bottom: 8px; border-bottom: 1px solid #dcdcde; }
+		.sec.fd > h2 { display: flex; align-items: center; gap: 8px; margin-bottom: 2px; }
+		.sec.fd > h2 .chip { text-transform: none; letter-spacing: 0; }
+		.sec.fd > h2 a.go { flex: none; }
+		.tg { display: flex; flex: 1; align-items: baseline; gap: 6px; min-width: 0; padding: 3px 0; border: 0; background: none; color: inherit; font: inherit; letter-spacing: inherit; text-transform: inherit; text-align: left; cursor: pointer; }
+		.tg:hover .tt { color: var(--mmi-accent); }
+		.tg:focus-visible { outline: 2px solid var(--mmi-accent); outline-offset: 2px; border-radius: 3px; }
+		.tg .ar { flex: none; width: 10px; color: #646970; font-size: 10px; }
+		.sum { margin: 0 0 6px 16px; font-size: 12px; color: #646970; }
+		.grp { margin: 6px 0 0; }
+		.grp > .tg { font-size: 11.5px; font-weight: 600; color: var(--mmi-accent-ink); }
+		.grp.g-hand > .tg { color: #6d5100; }
+		.grp.g-blocked > .tg { color: #a12224; }
+		.grp > .row:first-of-type { border-top: 1px solid #f0f0f1; }
+		.sec .find { margin: 4px 0 6px; }
 		h2 a { color: var(--mmi-accent); text-decoration: none; }
 		h2 a:hover { text-decoration: underline; }
 		.lks { display: flex; flex-wrap: wrap; gap: 2px 14px; margin: -2px 0 6px; font-size: 12px; }
@@ -350,7 +366,7 @@
 		.lh { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
 		.chip { flex: none; padding: 1px 8px; border-radius: 10px; background: #f0f0f1; color: #50575e; font-size: 11px; font-weight: 600; line-height: 16px; white-space: nowrap; }
 		.chip.change { background: var(--mmi-accent-tint); color: var(--mmi-accent-ink); }
-		.chip.ok, .chip.same { background: var(--mmi-accent-tint); color: var(--mmi-accent-ink); }
+		.chip.ok { background: var(--mmi-accent-tint); color: var(--mmi-accent-ink); }
 		.chip.missing { background: #fbe3e4; color: #a12224; }
 		.chip.review, .chip.look { background: #fbf0c9; color: #6d5100; }
 		.row > div { min-width: 0; flex: 1; }
@@ -558,7 +574,55 @@
 
 	// site: the site overview from the start, for a tab opened from Makers' ↗ (sw.js openOverview())
 	// pick (protocol 11): a map step opened this page for one of its parts, so the mapper opens on it once the panel is drawn.
-	const state = { product: 0, poll: 0, timer: 0, site: !! ( window.__mmiExtStart && window.__mmiExtStart.site ), pick: ( window.__mmiExtStart && window.__mmiExtStart.pick ) || null, allowed: true, href: location.href, productFor: 0, scope: 'product', field: '', steps: false, panel: null, more: false, key: false, shown: '', reviews: {}, out: {}, outFor: 0, stale: false };
+	const state = { product: 0, poll: 0, timer: 0, site: !! ( window.__mmiExtStart && window.__mmiExtStart.site ), pick: ( window.__mmiExtStart && window.__mmiExtStart.pick ) || null, allowed: true, href: location.href, productFor: 0, scope: 'product', field: '', steps: false, panel: null, more: false, key: false, shown: '', reviews: {}, out: {}, outFor: 0, stale: false, findQ: '' };
+
+	/**
+	 * Owner 2026-12-06 ("there is simply too much for a user to keep an eye on"): which sections and groups a person opened
+	 * or shut, per site (`host|id`), kept across its pages and reloads; the server's `fold` is the default.
+	 */
+	const FOLDS = 'mmiPanelFolds';
+	const folds = {};
+	const foldKey = ( id ) => location.host + '|' + id;
+	const isShut = ( id, shut ) => ( foldKey( id ) in folds ? !! folds[ foldKey( id ) ] : !! shut );
+	chrome.storage.local.get( FOLDS ).then( ( r ) => {
+		Object.assign( folds, ( r && r[ FOLDS ] ) || {} );
+		if ( state.panel ) {
+			draw( state.panel ); // drawn before they were read
+		}
+	} ).catch( () => {} );
+	function setShut( id, shut ) {
+		folds[ foldKey( id ) ] = shut;
+		chrome.storage.local.set( { [ FOLDS ]: folds } ).catch( () => {} );
+		draw( state.panel );
+	}
+
+	/** A fold's heading: a button that opens or shuts what follows. */
+	function foldButton( id, title, shut ) {
+		const b = el( 'button', 'tg' );
+		b.type = 'button';
+		b.setAttribute( 'aria-expanded', String( ! shut ) );
+		b.append( el( 'span', 'ar', shut ? '▸' : '▾' ), el( 'span', 'tt', title ) );
+		b.addEventListener( 'click', () => setShut( id, ! shut ) );
+		return b;
+	}
+
+	/** Rows by tier (the server's `groups`: Blocked, Needs you, Found automatically), each group a fold with its count; empty ones left out. */
+	function tiersOf( id, groups, rows ) {
+		const out = rows.filter( ( r ) => ! groups.some( ( g ) => g.id === r.tier ) ).map( rowOf );
+		groups.forEach( ( g ) => {
+			const mine = rows.filter( ( r ) => r.tier === g.id );
+			if ( mine.length ) {
+				const box = el( 'div', 'grp g-' + g.id );
+				const shut = isShut( id + '.' + g.id, g.fold );
+				box.append( foldButton( id + '.' + g.id, `${ g.title || '' } (${ mine.length })`, shut ) );
+				if ( ! shut ) {
+					mine.forEach( ( r ) => box.append( rowOf( r ) ) );
+				}
+				out.push( box );
+			}
+		} );
+		return out;
+	}
 
 	/** Open or closed, folded or not: the service worker keeps it for this tab, and puts the panel back on the next page. */
 	const report = () => chrome.runtime.sendMessage( { type: 'panelstate', open: host.style.display !== 'none', folded: box.hidden } ).catch( () => {} );
@@ -1413,6 +1477,9 @@
 
 	function button( a ) {
 		const b = el( 'button', 'b' + ( a.primary ? ' pr' : '' ), a.label || '' );
+		if ( a.help ) {
+			b.title = a.help;
+		}
 		b.addEventListener( 'click', () => act( a, b ) );
 		return b;
 	}
@@ -2038,7 +2105,8 @@
 			out.push( meterOf( meter ) );
 		}
 		const form = el( 'div', 'frm' ); // every part, in one order, whatever its outcome (owner 2026-11-15)
-		panel.parts.filter( ( p ) => p[ sc ] ).forEach( ( p ) => form.append( rowOf( Object.assign( {}, p[ sc ], { tag: p.tag || '', key: `${ sc }:${ p.key }` } ) ) ) );
+		const rows = panel.parts.filter( ( p ) => p[ sc ] ).map( ( p ) => Object.assign( {}, p[ sc ], { tag: p.tag || '', key: `${ sc }:${ p.key }` } ) );
+		form.append( ...( Array.isArray( panel.tiers ) ? tiersOf( 'form.' + sc, panel.tiers, rows ) : rows.map( rowOf ) ) ); // owner 2026-12-06: what needs you, apart from what the readers do
 		out.push( form );
 		if ( ( panel.undo || [] ).length ) {
 			out.push( undoList( panel.undo ) );
@@ -2205,41 +2273,72 @@
 		if ( Array.isArray( panel.parts ) ) {
 			body.append( ...listOf( panel ) );
 		}
-		( panel.sections || [] ).forEach( ( s ) => {
-			const sec = el( 'div', 'sec' + ( s.commit || ( s.links && s.links.length ) ? ' product' : '' ) ); // the product's box: not every section that sends `actions: []` (owner 2026-11-15: three sections looked like the product)
-			const h2 = el( 'h2' );
-			const href = s.href ? ownLink( s.href ) : '';
-			h2.append( href ? link( 'a', '', s.title || '', href ) : document.createTextNode( s.title || '' ) );
-			sec.append( h2 );
-			const links = ( s.links || [] ).map( ( l ) => [ l.label || '', ownLink( l.href || '' ) ] ).filter( ( [ , href ] ) => href );
-			if ( links.length ) {
-				const lks = el( 'div', 'lks' );
-				links.forEach( ( [ label, href ] ) => lks.append( link( 'a', '', label + ' ↗', href ) ) );
-				sec.append( lks );
-			}
-			if ( s.busy ) {
-				sec.append( spinning( s.busy ) );
-			}
-			( s.rows || [] ).forEach( ( r ) => sec.append( rowOf( r ) ) );
-			if ( Array.isArray( s.key ) && s.key.length ) {
-				sec.append( keyOf( s.key ) );
-			}
-			if ( s.text ) {
-				sec.append( el( 'div', 'more', s.text ) );
-			}
-			if ( Array.isArray( s.undo ) && s.undo.length ) {
-				sec.append( undoList( s.undo ) );
-			}
-			if ( Array.isArray( s.actions ) && s.actions.length ) {
-				const acts = el( 'div', 'acts' );
-				s.actions.forEach( ( a ) => acts.append( button( a ) ) );
-				sec.append( acts );
-			}
-			body.append( sec );
-		} );
+		( panel.sections || [] ).forEach( ( s ) => body.append( sectionOf( s ) ) );
 		drawFoot( panel );
 		body.scrollTop = extra ? 0 : scroll;
 		polling( panel.poll || 0 );
+	}
+
+	/**
+	 * A section. With an `id` (owner 2026-12-06) it is a fold, its `badge` and `summary` beside and under its title, its
+	 * rows grouped by tier (`groups`), and `find` the product search in place.
+	 */
+	function sectionOf( s ) {
+		const sec = el( 'div', 'sec' + ( s.commit || ( s.links && s.links.length ) ? ' product' : '' ) ); // the product's box: not every section that sends `actions: []` (owner 2026-11-15: three sections looked like the product)
+		const h2 = el( 'h2' );
+		const href = s.href ? ownLink( s.href ) : '';
+		const shut = !! s.id && isShut( s.id, s.fold );
+		if ( s.id ) {
+			sec.classList.add( 'fd' );
+			h2.append( foldButton( s.id, s.title || '', shut ) );
+			if ( href ) {
+				const go = link( 'a', 'go', '↗', href );
+				go.title = MESSAGES.openWorkbench;
+				go.setAttribute( 'aria-label', MESSAGES.openWorkbench );
+				h2.append( go );
+			}
+		} else {
+			h2.append( href ? link( 'a', '', s.title || '', href ) : document.createTextNode( s.title || '' ) );
+		}
+		if ( s.badge && s.badge.word ) {
+			h2.append( el( 'span', 'chip ' + ( s.badge.kind || '' ), s.badge.word ) );
+		}
+		sec.append( h2 );
+		if ( s.summary ) {
+			sec.append( el( 'div', 'sum', s.summary ) );
+		}
+		if ( shut ) {
+			return sec;
+		}
+		const links = ( s.links || [] ).map( ( l ) => [ l.label || '', ownLink( l.href || '' ) ] ).filter( ( [ , lhref ] ) => lhref );
+		if ( links.length ) {
+			const lks = el( 'div', 'lks' );
+			links.forEach( ( [ label, lhref ] ) => lks.append( link( 'a', '', label + ' ↗', lhref ) ) );
+			sec.append( lks );
+		}
+		if ( s.busy ) {
+			sec.append( spinning( s.busy ) );
+		}
+		const rows = s.rows || [];
+		sec.append( ...( Array.isArray( s.groups ) && s.groups.length ? tiersOf( s.id || s.title || '', s.groups, rows ) : rows.map( rowOf ) ) );
+		if ( s.find ) {
+			sec.append( findBox( s.find, false ) );
+		}
+		if ( Array.isArray( s.key ) && s.key.length ) {
+			sec.append( keyOf( s.key ) );
+		}
+		if ( s.text ) {
+			sec.append( el( 'div', 'more', s.text ) );
+		}
+		if ( Array.isArray( s.undo ) && s.undo.length ) {
+			sec.append( undoList( s.undo ) );
+		}
+		if ( Array.isArray( s.actions ) && s.actions.length ) {
+			const acts = el( 'div', 'acts' );
+			s.actions.forEach( ( a ) => acts.append( button( a ) ) );
+			sec.append( acts );
+		}
+		return sec;
 	}
 
 	/** The product in hand: this page, whichever it is, can become its page. */
@@ -2699,19 +2798,27 @@
 			old.querySelector( 'input' ).focus();
 			return;
 		}
+		const box = findBox( a, true );
+		body.prepend( box );
+		body.scrollTop = 0;
+		box.querySelector( 'input' ).focus();
+	}
+
+	/** The search box and its results; $head: its own heading (the footer's search, not one in a section). */
+	function findBox( a, head ) {
 		const box = el( 'div', 'find' );
 		const input = el( 'input' );
 		input.type = 'search';
 		input.placeholder = a.placeholder || '';
-		input.setAttribute( 'aria-label', MESSAGES.searchLabel );
+		input.setAttribute( 'aria-label', a.label || MESSAGES.searchLabel );
 		const list = el( 'div' );
-		box.append( el( 'h2', '', a.label || '' ), input, list );
-		body.prepend( box );
-		body.scrollTop = 0;
-		input.focus();
+		if ( head ) {
+			box.append( el( 'h2', '', a.label || '' ) );
+		}
+		box.append( input, list );
 		let timer = 0;
 		let seq = 0;
-		input.addEventListener( 'input', () => {
+		const search = () => {
 			window.clearTimeout( timer );
 			timer = window.setTimeout( async () => {
 				const q = input.value.trim();
@@ -2728,7 +2835,18 @@
 				const rows = ( res && res.ok && res.data.rows ) || [];
 				list.replaceChildren( ...( rows.length ? rows.map( rowOf ) : [ notice( res && res.ok ? '' : 'error', res && res.ok ? MESSAGES.noMatch : ( res && res.data && res.data.message ) || MESSAGES.failed ) ] ) );
 			}, 400 );
+		};
+		input.addEventListener( 'input', () => {
+			if ( ! head ) {
+				state.findQ = input.value; // a section's box is drawn again with the panel (a poll): what was typed stays
+			}
+			search();
 		} );
+		if ( ! head && state.findQ ) {
+			input.value = state.findQ;
+			search();
+		}
+		return box;
 	}
 
 	/** Link this page to a product; a verified page is replaced only after the second click the server asks for. */

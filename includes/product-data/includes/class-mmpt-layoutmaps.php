@@ -39,6 +39,14 @@ class LayoutMaps {
 	const UNREAD = [ 'S', 'P', 'N' ];
 	/** Pages read twice for what the map would take away while the panel shows a layout (every page at commit). */
 	const CHECK_PAGES = 40;
+	/** A part's chip by where its criteria come from (the extension panel and Makers say the same words). */
+	const SOURCE_WORDS = [ 'layout' => 'Picked', 'site' => 'Site’s pick', 'generic' => 'General reader', 'none' => 'Not on this layout' ];
+	/**
+	 * A part's tier (owner 2026-12-06: "better clarification of what automated scripts detect and are considered acceptable
+	 * vs what gaps exist to be attempted manually"): auto, what the readers do is fine as it is; hand, a person picks it or
+	 * marks it not on the pages; blocked, the commit waits on it.
+	 */
+	const TIER_WORDS = [ 'hand' => [ 'Pick it, or mark it not here', 'review' ], 'blocked' => [ 'Fix it to commit', 'missing' ] ];
 
 	/** The layout's record (none, commit), or an empty one. */
 	public static function entry( string $host, int $i ): array {
@@ -124,6 +132,11 @@ class LayoutMaps {
 		$pics   = array_values( array_intersect( (array) ( $fill['pictures'] ?? [] ), $ids ) );
 		$stamp  = self::stamp( $t, $row, $e );
 		$commit = $e['commit'] ? $e['commit'] + [ 'who' => self::who( (int) ( $e['commit']['by'] ?? 0 ) ) ] : null;
+		$why    = $check === null ? [] : self::blockers( $host, $m, (array) $l['urls'], $check );
+		$losses = array_diff_key( $why, [ 'pending' => 1 ] ); // part → why its commit waits on it
+		foreach ( array_intersect_key( $parts, $losses ) as $part => $p ) {
+			$parts[ $part ] = self::tiered( $p, 'blocked' );
+		}
 		return [
 			'i'         => $i,
 			'letter'    => self::letter( $i ),
@@ -134,8 +147,8 @@ class LayoutMaps {
 			'fills'     => count( array_unique( array_merge( $scrape, $pics ) ) ),
 			'scrape'    => $scrape,
 			'pictures'  => $pics,
-			'blocked'   => $check === null ? [] : array_values( $why = self::blockers( $host, $m, (array) $l['urls'], $check ) ),
-			'losses'    => $check === null ? [] : array_diff_key( $why, [ 'pending' => 1 ] ), // part → why its commit waits on it
+			'blocked'   => array_values( $why ),
+			'losses'    => $losses,
 			'recheck'   => ! empty( $m['pending'] ) ? [ 'left' => (int) $m['pending'], 'of' => max( (int) $m['pending'], (int) ( $m['ready']['read'] ?? 0 ) ) ] : null, // the re-read a commit waits on
 			'status'    => ! $commit ? 'draft' : ( (string) ( $commit['stamp'] ?? '' ) === $stamp && ( $t['status'] ?? '' ) === 'confirmed' ? 'committed' : 'changed' ),
 			'committed' => $commit,
@@ -232,7 +245,15 @@ class LayoutMaps {
 		}
 		$source = $none ? 'none' : ( ! empty( $own['sel'] ) ? 'layout' : ( ! empty( $own['generic'] ) ? 'generic' : ( ! empty( $sitef['sel'] ) ? 'site' : 'generic' ) ) );
 		$sel    = $source === 'layout' ? (string) $own['sel'] : ( $source === 'site' ? (string) $sitef['sel'] : '' );
-		return [ 'label' => VendorMaps::FIELDS[ $part ][0] ?? $part, 'source' => $source, 'sel' => $sel, 'found' => (int) ( ( $source === 'layout' ? $own : $sitef )['found'] ?? 0 ), 'of' => (int) ( ( $source === 'layout' ? $own : $sitef )['of'] ?? 0 ), 'counts' => $n, 'pickable' => $part !== 'features' ];
+		$hand   = $source === 'generic' && ( $n['unread'] || ( $n['gap'] && ! $n['has'] && ! $n['adds'] ) ); // pages show it and nothing reads it, or none of them has it
+		$view   = [ 'label' => VendorMaps::FIELDS[ $part ][0] ?? $part, 'source' => $source, 'sel' => $sel, 'found' => (int) ( ( $source === 'layout' ? $own : $sitef )['found'] ?? 0 ), 'of' => (int) ( ( $source === 'layout' ? $own : $sitef )['of'] ?? 0 ), 'counts' => $n, 'pickable' => $part !== 'features' ];
+		return self::tiered( $view, $hand ? 'hand' : 'auto' );
+	}
+
+	/** A part view with its tier and chip (TIER_WORDS; an automatic part says where its criteria come from). */
+	private static function tiered( array $p, string $tier ): array {
+		[ $word, $kind ] = self::TIER_WORDS[ $tier ] ?? [ self::SOURCE_WORDS[ $p['source'] ] ?? '', $p['source'] === 'none' ? 'same' : 'ok' ];
+		return array_merge( $p, [ 'tier' => $tier, 'word' => $word, 'kind' => $kind ] );
 	}
 
 	/**

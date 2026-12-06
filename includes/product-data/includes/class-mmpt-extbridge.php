@@ -86,6 +86,10 @@ class ExtBridge {
 	private static bool $v13 = false;
 	/** Protocol 14 asking (owner 2026-11-15): every part in one order whatever its outcome, each row a form field with Undo, Redo and "not here"; the re-read a commit waits on as a progress bar; one store link. */
 	private static bool $v14 = false;
+	/** The asking copy is the current download (its build is the store's): what it draws can't be told by protocol, which the store hands out (sw.js). */
+	private static bool $fresh = false;
+	/** Owner 2026-12-06: a section's rows by tier (LayoutMaps::TIER_WORDS), as the panel groups them; `fold`: shut until opened. */
+	const TIERS = [ [ 'id' => 'blocked', 'title' => 'Blocked' ], [ 'id' => 'hand', 'title' => 'Needs you' ], [ 'id' => 'auto', 'title' => 'Found automatically', 'fold' => true ] ];
 	/** Protocol 13: the groups a part falls in, per scope: [ key, heading, folded ]. */
 	const GROUPS = [
 		'product' => [ [ 'change', 'Will change', false ], [ 'look', 'Needs a look', false ], [ 'done', 'Up to date', true ] ],
@@ -285,6 +289,7 @@ class ExtBridge {
 		self::$v12 = (int) $client['protocol'] >= 12; // the layout's map commits its parts, the site's picks with them
 		self::$v13 = (int) $client['protocol'] >= 13; // the product's parts once, for this product or its layout
 		self::$v14 = (int) $client['protocol'] >= 14; // the parts as a form in one order, with Undo / Redo / not here; the re-read as a bar
+		self::$fresh = ( $client['build'] ?? '' ) !== '' && $client['build'] === \MMI_Browser_Extension::build();
 	}
 
 	/**
@@ -382,45 +387,47 @@ class ExtBridge {
 		];
 		$v11   = (int) $client['protocol'] >= 11;
 		$one   = self::$v13 && $focus && ! empty( $sections[0]['commit'] ); // protocol 13: one_list() says the layout, the steps and the page once (the site overview, when asked, follows)
-		$tmpl  = ! $one && self::$v12 && $map && $here && (int) $here['pages'] >= 2 ? self::template_section( $host, (int) $here['i'] ) : null;
-		if ( $tmpl ) {
-			$sections[] = $tmpl; // protocol 12: this page's layout's map, after the product, with its commit
-		}
-		$steps = ! $one && $v11 && ( $brands || $map ) ? self::steps_section( $host, $url, $here, (bool) $focus && ! $site ) : null;
 		$ours  = $ids || $propos;
-		if ( $steps ) {
-			$sections[] = $steps; // owner 2026-11-14: on the maker's home page, what to do next comes first; on a product's page, after the product
-		}
-		if ( ! ( $v11 && $site && ! $ours ) && ! $one ) {
-			$sections[] = $page; // above the site, so its layout is in sight
-		}
+		$steps = ! $one && $v11 && ( $brands || $map ) ? MapSteps::of( $host ) : [];
+		$tmpl  = ! $one && self::$v12 && $map && $here && (int) $here['pages'] >= 2 ? self::template_section( $host, $url, (int) $here['i'], $here, $steps ) : null;
+		$next  = ! $tmpl && $steps ? self::steps_section( $host, $url, $here, (bool) $focus && ! $site, $steps ) : null;
+		// Owner 2026-12-06 ("too much for a user to keep an eye on"): the site and its layouts, the products linked to this
+		// address, then this page's layout's map with what needs a person first; each section folds.
 		if ( $site ) {
 			$whole = self::mark_layout( self::site_section( $host, $poll, (int) $client['protocol'] >= 8 ), $here );
 			if ( $focus ) { // the product's own Next is in the panel's More
 				$whole['actions'] = array_values( array_filter( $whole['actions'], static fn( $a ) => $a['id'] !== 'next' ) );
 			}
-			if ( $steps ) { // the step's button is the one to press; Next stays, plain
+			if ( $tmpl || $next ) { // the step's button is the one to press; Next stays, plain
 				$whole['actions'] = array_map( static fn( $a ) => array_merge( $a, [ 'primary' => false ] ), $whole['actions'] );
 			}
-			$sections[] = $whole;
-		}
-		if ( $v11 && $site && ! $ours ) {
-			$sections[] = $page; // a page of none of our products: below the site, which is what it is opened for
+			$status     = $map ? VendorMaps::status_of( $map ) : '';
+			$sections[] = array_merge(
+				$whole,
+				[
+					'id'    => 'site',
+					'fold'    => $ours && empty( $client['site'] ), // on a product's page the site is context (open when asked for); on its home or a listing it is the work
+					'summary' => trim( ( $brands ? 'Maker site of ' . implode( ', ', $brands ) . ' · ' : '' ) . (string) ( $whole['summary'] ?? '' ), ' ·' ),
+					'badge' => isset( VendorMaps::STATUS_WORDS[ $status ] ) ? [ 'word' => VendorMaps::STATUS_WORDS[ $status ][0], 'kind' => VendorMaps::STATUS_WORDS[ $status ][1] ] : null,
+					'rows'  => array_merge( $whole['rows'], self::page_rows( $page['rows'] ) ),
+				]
+			);
+		} elseif ( ! $one ) {
+			$sections[] = $page + [ 'id' => 'page', 'fold' => true ];
 		}
 
 		$shares = (int) $client['protocol'] >= 15 && count( $ids ) >= 2 && $stored && $stored['status'] === 'ok' ? SharedPages::states( $twin, PageStore::read( (string) $stored['html_file'] ) ) : [];
-		if ( $shares ) {
-			$sections[] = self::shares_section( $shares );
+		if ( $shares && $focus ) {
+			$sections[] = self::shares_section( $shares ) + [ 'id' => 'shares', 'fold' => true ];
 		}
-		$others = array_values( array_filter( array_merge( $ids, $propos ), static fn( $id ) => (int) $id !== $focus ) );
-		if ( $others ) {
-			$rows = [];
-			foreach ( array_slice( $others, 0, self::MAX_PRODUCTS ) as $id ) {
-				// audit-ok: loop capped at MAX_PRODUCTS (20); haystack is the products linked to one URL
-				$rows[] = self::product_row( (int) $id, in_array( $id, $ids, true ), $v2 );
-			}
-			$more       = count( $others ) - count( $rows );
-			$sections[] = [ 'title' => $focus ? 'Other products linked to this address' : 'Products linked to this address', 'rows' => $rows, 'text' => trim( ( $v2 && ! $focus && count( $ids ) > 1 ? 'Choose a product to see what this page gives it. ' : '' ) . ( $more > 0 ? sprintf( 'And %d more.', $more ) : '' ) ) ];
+		$linked = self::linked_section( array_values( array_filter( array_merge( $ids, $propos ), static fn( $id ) => (int) $id !== $focus ) ), $ids, $focus, $v2, $focus ? [] : $shares, ! $focus && (int) $client['protocol'] >= 3 && $brands && trim( (string) wp_parse_url( $url, PHP_URL_PATH ), '/' ) !== '' ); // the field on a page that may be a product's, not the maker's home
+		if ( $linked ) {
+			$sections[] = $linked;
+		}
+		if ( $tmpl ) {
+			$sections[] = $tmpl; // protocol 12: this page's layout's map, with its commit and the site's steps for it
+		} elseif ( $next ) {
+			$sections[] = $next;
 		}
 
 		if ( $known ) {
@@ -434,7 +441,7 @@ class ExtBridge {
 		if ( $v2 && $map && ! $focus ) {
 			$actions[] = [ 'id' => 'map', 'label' => 'Pick a part on this page', 'help' => 'Choose what a part reads on this site’s pages.', 'kind' => 'map' ];
 		}
-		if ( $v3 && $brands ) {
+		if ( $v3 && $brands && ! ( self::$fresh && ! empty( $linked['find'] ) ) ) { // the linked products' section has the field
 			$actions[] = [ 'id' => 'link', 'label' => 'Link this page to a product…', 'help' => 'Makes this page the vendor page of a product you search for.', 'kind' => 'search', 'placeholder' => 'Product name, SKU or #ID' ];
 		}
 		if ( $v3 && ! $v4 && $map && ! $focus ) {
@@ -459,7 +466,11 @@ class ExtBridge {
 			$sections[] = [ 'title' => 'System requirements for ' . $maker, 'text' => '', 'rows' => $rows ];
 			$actions[]  = [ 'id' => 'map', 'label' => $picked ? 'Change the part' : ( $others ? 'Add the part from this page' : 'Pick the part that applies' ), 'help' => 'Opens the mapper on this page. The page is stored with your pick.', 'kind' => 'map', 'part' => 'requirements', 'primary' => true ];
 		}
-		$out = [ 'title' => self::store_name() . ' · ' . $host, 'href' => Module::workbench_url( [ 'site' => $host ] ), 'subtitle' => self::short_url( $url ), 'notices' => $notices, 'sections' => $sections, 'actions' => $actions, 'product' => $focus ];
+		$first = self::first_hand( $tmpl ?? $next );
+		if ( $first ) { // owner 2026-12-06: the footer's button is the first thing that needs you
+			$actions = array_merge( [ $first ], array_map( static fn( $a ) => ( $a['id'] ?? '' ) === 'update' ? $a : array_merge( $a, [ 'primary' => false ] ), $actions ) );
+		}
+		$out = [ 'title' => self::store_name() . ' · ' . $host, 'href' => Module::workbench_url( [ 'site' => $host ] ), 'subtitle' => self::short_url( $url ) . ( $here && (int) $here['pages'] >= 2 ? ' · Layout ' . self::letter( (int) $here['i'] ) : '' ), 'notices' => $notices, 'sections' => $sections, 'actions' => $actions, 'product' => $focus ];
 		if ( $one ) {
 			$out = self::one_list( $out, $host, $url, $map && $here && (int) $here['pages'] >= 2 ? $here : null, $here, $stored );
 		}
@@ -532,6 +543,16 @@ class ExtBridge {
 			$parts = self::as_form( $parts, $host, $id, $here, $view, $name );
 			$out['meter'] = self::meter( $parts, $name );
 		}
+		foreach ( $parts as &$p ) { // owner 2026-12-06: each scope's rows split into what needs you and what the readers do (TIERS)
+			foreach ( [ 'product', 'layout' ] as $scope ) {
+				if ( isset( $p[ $scope ] ) ) {
+					$blocked             = $scope === 'layout' && ( $p[ $scope ]['status']['kind'] ?? '' ) === 'missing'; // the layout's commit waits on it
+					$p[ $scope ]['tier'] = $blocked ? 'blocked' : ( ( $p[ $scope ]['group'] ?? '' ) === 'look' ? 'hand' : 'auto' );
+				}
+			}
+		}
+		unset( $p );
+		$out['tiers']  = self::TIERS;
 		$out['parts']  = $parts;
 		$out['scopes'] = [ [ 'key' => 'product', 'label' => 'This product' ] ];
 		$out['groups'] = self::GROUPS;
@@ -781,8 +802,8 @@ class ExtBridge {
 	/** The extension asking is older than the one on offer: the panel says so, with the way to the new one. */
 	private static function say_stale( array $client, array &$notices, array &$actions ): void {
 		if ( (int) $client['protocol'] < 2 || $client['build'] !== \MMI_Browser_Extension::build() ) {
-			$notices[] = [ 'kind' => 'warn', 'text' => \MMI_Browser_Extension::update_help( 'A newer version of the extension is out.' ) ];
-			$actions[] = [ 'id' => 'update', 'label' => 'Get the new version', 'kind' => 'open', 'primary' => true, 'href' => \MMI_Browser_Extension::page_url() ];
+			$notices[] = [ 'kind' => 'warn', 'text' => 'A newer version of the extension is out.' ]; // owner 2026-12-06: five lines of how-to on every page; the button's help says it
+			$actions[] = [ 'id' => 'update', 'label' => 'Get the new version', 'help' => \MMI_Browser_Extension::update_help( '' ), 'kind' => 'open', 'primary' => true, 'href' => \MMI_Browser_Extension::page_url() ];
 		}
 	}
 
@@ -1606,25 +1627,27 @@ class ExtBridge {
 
 	/* ── A layout's map (protocol 12, LayoutMaps) ─────────────────────────── */
 
-	/** The words for where a layout's part comes from: [ chip word, chip kind ]. */
-	const TEMPLATE_SOURCE = [ 'layout' => [ 'Picked', 'ok' ], 'site' => [ 'Site’s pick', 'ok' ], 'generic' => [ 'General reader', 'same' ], 'none' => [ 'Not on this layout', 'same' ] ];
-
 	/**
 	 * Owner 2026-11-15: on a page of a layout (a vendor product page template), its map as a whole: each part picked here,
 	 * the site's, the general reader's or not on its pages, with what it does on the layout's products; a part the pages
 	 * don't have is marked so in one click; then Commit vendor product map, with what it will write, or why it can't.
 	 */
-	private static function template_section( string $host, int $i ): ?array {
+	private static function template_section( string $host, string $url, int $i, ?array $here, array $steps ): ?array {
 		$v = LayoutMaps::view( $host, $i, null, LayoutMaps::CHECK_PAGES );
 		if ( ! $v ) {
 			return null;
 		}
 		$l    = self::layout_rows( $v, $i );
 		$name = 'Layout ' . $v['letter'];
+		[ $rows, $done ] = self::with_steps( $l['rows'], $steps, $host, $url, $here, $i );
 		$sec  = [
+			'id'      => 'layout',
 			'title'   => sprintf( '%s’s map · %d %s built like this one', $name, $v['products'], $v['products'] === 1 ? 'product' : 'products' ),
+			'badge'   => [ 'committed' => [ 'word' => 'Committed', 'kind' => 'ok' ], 'changed' => [ 'word' => 'Changed since its commit', 'kind' => 'review' ] ][ $v['status'] ] ?? [ 'word' => 'Not committed', 'kind' => 'review' ],
+			'summary' => $steps ? sprintf( 'This site’s map: %d of %d steps done', $done, count( $steps ) ) : '',
 			'href'    => Module::workbench_url( [ 'site' => $host ] ),
-			'rows'    => array_values( array_map( static fn( $r ) => array_diff_key( $r, [ 'group' => 1 ] ), $l['rows'] ) ),
+			'rows'    => array_map( static fn( $r ) => array_diff_key( $r, [ 'group' => 1 ] ), $rows ),
+			'groups'  => self::TIERS,
 			'text'    => $l['said'],
 			'actions' => [],
 		];
@@ -1632,6 +1655,53 @@ class ExtBridge {
 			$sec['actions'][] = [ 'id' => 'layoutcommit', 'kind' => 'layoutcommit', 'layout' => $i, 'label' => 'Commit vendor product map', 'confirm' => sprintf( 'Commit to %s’s %d products? Click again', $name, $v['products'] ), 'primary' => true ];
 		}
 		return $sec;
+	}
+
+	/**
+	 * Owner 2026-12-06 ("there is simply too much for a user to keep an eye on"): the site's map steps are the layout's
+	 * Needs you rows, not a list of their own beside its parts. A step for one of the layout's parts is that part's row
+	 * (its tag, its why, its button: on another page, Open that page and pick); any other step left is a row of its own;
+	 * the step that commits this layout is the section's commit. Rows come blocked first, then what needs you in step
+	 * order, then what the readers do by themselves. @return array{0:array<int,array>,1:int} rows, steps done
+	 */
+	private static function with_steps( array $rows, array $steps, string $host, string $url, ?array $here, int $i ): array {
+		$extra = [];
+		foreach ( $steps as $n => $s ) {
+			$part = (string) ( $s['part'] ?? '' );
+			if ( $s['done'] || ( $part === '' && isset( $s['layout'] ) && (int) $s['layout'] === $i ) ) {
+				continue; // done, or this layout's commit: the section's own button
+			}
+			$act = self::step_action( $host, $url, $here, $s );
+			$tag = sprintf( 'Step %d', $n + 1 );
+			$go  = $act ? [ 'action' => $act, 'hint' => $act['label'] ] : [];
+			if ( $part !== '' && isset( $rows[ $part ] ) && empty( $rows[ $part ]['tag'] ) ) {
+				$r             = $rows[ $part ];
+				$r['tag']      = $tag;
+				$r['n']        = $n;
+				$r['criteria'] = (string) $s['why'];
+				if ( $r['tier'] !== 'blocked' ) {
+					$r['tier']   = 'hand';
+					$r['status'] = (string) ( $r['status']['kind'] ?? '' ) === 'review' ? $r['status'] : [ 'kind' => 'review', 'word' => 'Needs a pick', 'help' => '' ];
+				}
+				$rows[ $part ] = $go + $r;
+				continue;
+			}
+			$extra[] = [ 'label' => (string) $s['title'], 'value' => (string) $s['why'], 'state' => '', 'tag' => $tag, 'n' => $n, 'tier' => 'hand', 'status' => [ 'kind' => 'review', 'word' => 'Next', 'help' => '' ] ] + $go;
+		}
+		$rank = [ 'blocked' => 0, 'hand' => 1, 'auto' => 2 ];
+		$all  = array_merge( array_values( $rows ), $extra );
+		usort( $all, static fn( $a, $b ) => [ $rank[ $a['tier'] ?? 'auto' ] ?? 2, $a['n'] ?? 99 ] <=> [ $rank[ $b['tier'] ?? 'auto' ] ?? 2, $b['n'] ?? 99 ] );
+		return [ array_map( static fn( $r ) => array_diff_key( $r, [ 'n' => 1 ] ), $all ), count( array_filter( $steps, static fn( $s ) => $s['done'] ) ) ];
+	}
+
+	/** The first row a section's Needs you group can act on, as the footer's button (the store's update keeps its place). */
+	private static function first_hand( ?array $sec ): ?array {
+		foreach ( (array) ( $sec['rows'] ?? [] ) as $r ) {
+			if ( ( $r['tier'] ?? '' ) === 'hand' && ! empty( $r['action'] ) && ! empty( $r['action']['label'] ) ) {
+				return $r['action'] + [ 'id' => 'step', 'primary' => true ];
+			}
+		}
+		return null;
 	}
 
 	/**
@@ -1657,15 +1727,14 @@ class ExtBridge {
 				]
 			);
 			$how   = [ 'layout' => sprintf( 'This layout’s pick, found on %d of %d of its pages', $p['found'], $p['of'] ), 'site' => sprintf( 'The site’s pick, found on %d of %d stored pages', $p['found'], $p['of'] ), 'generic' => $part === 'features' ? 'The lists on its pages' : 'Nothing picked: the general reader', 'none' => 'Not on its pages: its gaps are closed' ][ $p['source'] ];
-			[ $word, $kind ] = self::TEMPLATE_SOURCE[ $p['source'] ];
-			$missing         = $p['source'] === 'generic' && ( $n['unread'] || ( $n['gap'] && ! $n['has'] && ! $n['adds'] ) );
-			$row             = [
+			$row   = [
 				'label'  => $p['label'],
 				'value'  => $how . ( $bits ? ' · ' . implode( ', ', $bits ) : '' ),
 				'state'  => '',
-				'status' => $missing ? [ 'kind' => 'review', 'word' => 'Pick it, or mark it not here', 'help' => '' ] : [ 'kind' => $kind, 'word' => $word, 'help' => '' ],
+				'status' => [ 'kind' => $p['kind'], 'word' => $p['word'], 'help' => (string) ( $v['losses'][ $part ] ?? '' ) ],
 				'sel'    => $p['sel'],
-				'group'  => $n['adds'] ? 'fills' : ( $missing ? 'look' : 'done' ),
+				'tier'   => $p['tier'],
+				'group'  => $n['adds'] ? 'fills' : ( $p['tier'] === 'auto' ? 'done' : 'look' ),
 			];
 			if ( $p['pickable'] && $p['source'] !== 'none' ) {
 				$row['action'] = [ 'kind' => 'map', 'part' => $part ];
@@ -1863,34 +1932,36 @@ class ExtBridge {
 	 * ticked and the first one not done as the section's button and a clickable row. $compact: on a product's page, that
 	 * step alone. Null when nothing is left to do.
 	 */
-	private static function steps_section( string $host, string $url, ?array $here, bool $compact ): ?array {
-		$steps = MapSteps::of( $host );
-		$now   = MapSteps::now( $steps );
+	private static function steps_section( string $host, string $url, ?array $here, bool $compact, array $steps ): ?array {
+		$now = MapSteps::now( $steps );
 		if ( ! $now ) {
 			return null;
 		}
-		$act  = self::step_action( $host, $url, $here, $now );
 		$rows = [];
 		foreach ( $steps as $n => $s ) {
 			if ( $compact && $s['key'] !== $now['key'] ) {
 				continue;
 			}
-			$row = [ 'label' => sprintf( '%d. %s', $n + 1, $s['title'] ), 'value' => $s['why'], 'state' => $s['done'] ? 'ok' : '' ];
-			if ( $s['done'] ) {
-				$row['status'] = [ 'kind' => 'ok', 'word' => 'Done', 'help' => '' ];
-			} elseif ( $s['key'] === $now['key'] ) {
-				$row['status'] = [ 'kind' => 'change', 'word' => 'Next', 'help' => '' ];
-				$row          += $act ? [ 'action' => $act, 'hint' => $act['label'] ] : [];
-			}
-			$rows[] = $row;
+			$act    = $s['done'] ? null : self::step_action( $host, $url, $here, $s );
+			$rows[] = [
+				'label'  => $s['title'],
+				'tag'    => sprintf( 'Step %d', $n + 1 ),
+				'value'  => $s['why'],
+				'state'  => $s['done'] ? 'ok' : '',
+				'tier'   => $s['done'] ? 'auto' : 'hand', // owner 2026-12-06: what needs you, apart from what is done
+				'status' => $s['done'] ? [ 'kind' => 'ok', 'word' => 'Done', 'help' => '' ] : ( $s['key'] === $now['key'] ? [ 'kind' => 'review', 'word' => 'Next', 'help' => '' ] : null ),
+			] + ( $act ? [ 'action' => $act, 'hint' => $act['label'] ] : [] );
 		}
 		$done = count( array_filter( $steps, static fn( $s ) => $s['done'] ) );
 		return [
-			'title'   => $compact ? 'Next for this site’s map' : sprintf( 'This site’s map: %d of %d steps done', $done, count( $steps ) ),
+			'id'      => 'next',
+			'title'   => $compact ? 'Next for this site’s map' : 'This site’s map',
+			'summary' => sprintf( '%d of %d steps done', $done, count( $steps ) ),
 			'href'    => Module::workbench_url( [ 'site' => $host ] ),
 			'rows'    => $rows,
+			'groups'  => [ [ 'id' => 'hand', 'title' => 'Needs you' ], [ 'id' => 'auto', 'title' => 'Done', 'fold' => true ] ],
 			'text'    => $compact ? sprintf( 'Step %d of %d. Show the site overview (More) for the rest.', array_search( $now, $steps, true ) + 1, count( $steps ) ) : '',
-			'actions' => $act ? [ $act + [ 'id' => 'step', 'primary' => true ] ] : [],
+			'actions' => [],
 		];
 	}
 
@@ -1943,7 +2014,7 @@ class ExtBridge {
 		global $wpdb;
 		$map  = VendorMaps::get( $host );
 		$kept = $wpdb->get_row( $wpdb->prepare( 'SELECT COUNT(*) n, MAX(fetched_at) at FROM ' . PageStore::table() . ' WHERE host IN (%s, %s)', $host, 'www.' . $host ), ARRAY_A ); // the host index: a page stored or linked here (Link stores it) shows at once, so a new store's first page offers Start
-		$key  = 'mmpt_ext_site3_' . md5( implode( '|', [ $host, SiteGaps::stamp( $host ), $list['at'] ?? '', (int) $start, $map['drafted_at'] ?? 'none', $map['gaps']['at'] ?? '', $kept['n'] ?? 0, $kept['at'] ?? '' ] ) ); // a new map or a new grouping shows at once
+		$key  = 'mmpt_ext_site4_' . md5( implode( '|', [ $host, SiteGaps::stamp( $host ), $list['at'] ?? '', (int) $start, $map['drafted_at'] ?? 'none', $map['gaps']['at'] ?? '', $kept['n'] ?? 0, $kept['at'] ?? '' ] ) ); // a new map or a new grouping shows at once
 		$busy = self::site_busy( $host );
 		$sec  = $busy === '' ? get_transient( $key ) : false;
 		if ( is_array( $sec ) ) {
@@ -1958,7 +2029,8 @@ class ExtBridge {
 		$sec = [
 			'title'   => 'Site overview · ' . $host,
 			'href'    => Module::workbench_url( [ 'site' => $host ] ),
-			'rows'    => array_merge( self::site_pages( $host, $list ), [ self::site_map_row( $map, $stored, $start ) ], self::site_layouts( $host, $m, $map !== null ) ),
+			'summary' => self::site_summary( $m, $stored ),
+			'rows'    => array_merge( self::site_layouts( $host, $m, $map !== null ), [ self::site_map_row( $map, $stored, $start ) ], self::site_pages( $host, $list ) ), // owner 2026-12-06: the layouts found on the site first
 			'text'    => self::site_work( $host ),
 			'actions' => [],
 		];
@@ -1979,6 +2051,22 @@ class ExtBridge {
 		$grouped = $m && $m['layouts'];
 		set_transient( $key, $sec, $grouped ? self::SITE_CACHE_S : MINUTE_IN_SECONDS );
 		return $sec;
+	}
+
+	/** The site in one line, under its section's title: its layouts, our products on it and its stored pages. */
+	private static function site_summary( ?array $m, int $stored ): string {
+		$many = $m ? count( array_filter( (array) $m['layouts'], static fn( $l ) => (int) $l['pages'] >= 2 ) ) : 0;
+		$prod = $m ? (int) ( $m['products'] ?? 0 ) : 0;
+		return implode(
+			' · ',
+			array_filter(
+				[
+					$m && $m['layouts'] ? sprintf( '%d %s', $many, $many === 1 ? 'layout' : 'layouts' ) : 'Layouts not grouped yet',
+					$prod ? sprintf( '%d of our products', $prod ) : '',
+					sprintf( '%d stored %s', $stored, $stored === 1 ? 'page' : 'pages' ),
+				]
+			)
+		);
 	}
 
 	/**
@@ -2276,6 +2364,54 @@ class ExtBridge {
 		}
 		arsort( $n );
 		return sprintf( 'Work on its %d products’ pages: ', (int) $m['products'] ) . implode( '; ', array_map( static fn( $what, $k ) => $what . ' on ' . $k, array_keys( $n ), $n ) ) . '.';
+	}
+
+	/** "This page"'s rows inside the site's section: its layout and stored copy (the title says whose site it is, the site its map). */
+	private static function page_rows( array $rows ): array {
+		$out = [];
+		foreach ( $rows as $r ) {
+			$label = [ 'Layout' => 'This page’s layout', 'Stored copy' => 'This page’s stored copy' ][ $r['label'] ] ?? '';
+			if ( $label !== '' ) {
+				$out[] = array_merge( $r, [ 'label' => $label ] );
+			}
+		}
+		return $out;
+	}
+
+	/**
+	 * The products linked to this address (owner 2026-12-06: "'Products linked to this address' data first with UI's to
+	 * link products if none exist"): each with whether this is its page and, on a page several share, what it takes from
+	 * it (its block, marked here); with none, the product search to link one (`find`). $list: the products to list (the
+	 * one in focus left out); $ids: those whose vendor URL this is.
+	 * @param array<int,array{block:string,reads:string}> $shares
+	 */
+	private static function linked_section( array $list, array $ids, int $focus, bool $v2, array $shares, bool $find ): ?array {
+		$rows = [];
+		foreach ( array_slice( $list, 0, self::MAX_PRODUCTS ) as $id ) {
+			// audit-ok: loop capped at MAX_PRODUCTS (20); haystack is the products linked to one URL
+			$row = self::product_row( (int) $id, in_array( $id, $ids, true ), $v2 );
+			$st  = $shares[ (int) $id ] ?? null;
+			if ( $st ) {
+				$row['criteria'] = 'Takes from this page: ' . strtolower( self::SHARE_WORDS[ $st['reads'] ] ?? '' );
+				$row['also']     = [ 'label' => $st['block'] === 'marked' ? 'Change its marked block' : 'Mark its block', 'action' => [ 'kind' => 'block', 'product' => (int) $id, 'title' => $row['label'], 'marked' => $st['block'] === 'marked' ] ];
+			}
+			$rows[] = $row;
+		}
+		if ( ! $rows && ! $find ) {
+			return null;
+		}
+		$more = count( $list ) - count( $rows );
+		$sec  = [
+			'id'    => 'products',
+			'title' => ( $focus ? 'Other products linked to this address' : 'Products linked to this address' ) . ( $rows ? sprintf( ' (%d)', count( $list ) ) : '' ),
+			'rows'  => $rows,
+			'text'  => trim( ( $v2 && ! $focus && count( $ids ) > 1 ? 'Choose a product to see what this page gives it. ' : '' ) . ( $shares ? 'Each takes its own block and the parts they share, never another’s block. ' : '' ) . ( $more > 0 ? sprintf( 'And %d more.', $more ) : '' ) ),
+		];
+		if ( ! $rows ) {
+			$sec['text'] = 'No product uses this page yet. Find the one it belongs to and link it.';
+			$sec['find'] = [ 'label' => 'Link this page to a product', 'placeholder' => 'Product name, SKU or #ID' ];
+		}
+		return $sec;
 	}
 
 	/**
