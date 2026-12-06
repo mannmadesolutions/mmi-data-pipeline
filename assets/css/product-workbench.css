@@ -1472,6 +1472,15 @@ tr.mmi-wb-mp-gone > * > *:not(.notice) {
     opacity: 0.6;
 }
 
+/* A decided row fades out before it leaves the list (MakerPages.tsx LEAVE_FADE_MS matches the token). */
+tr.mmi-wb-mp-gone {
+    transition: opacity var(--mmi-transition-slow);
+}
+
+tr.mmi-wb-mp-gone.is-leaving {
+    opacity: 0;
+}
+
 /* ── Brands & sites (src/workbench/BrandSites.tsx; the split view's rules are below) ── */
 .mmi-wb-bs-brand {
     display: flex;

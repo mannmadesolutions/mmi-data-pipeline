@@ -190,6 +190,9 @@ class PageList {
 			$rows[ $i ]['op_conf']       = $rated['n'][ (int) $x['id'] ] ?? null;
 			$rows[ $i ]['op_wrong']      = $wrong[ (int) $x['id'] ] ?? '';
 			$rows[ $i ]['op_wrong_note'] = isset( $wrong[ (int) $x['id'] ] ) ? UrlFinder::NOT_PRODUCT_WHY[ $wrong[ (int) $x['id'] ] ] : '';
+			// A proposal "Use proposed URL" in bulk leaves alone (a verified page it would replace), so the bulk button counts only the rest.
+			// audit-ok: bounded by the page's rows (≤ 200), and only proposals over a different verified page reach replace_refused()
+			$rows[ $i ]['op_bulk_held']  = $x['status'] === 'candidate' && $x['proposed'] !== '' ? UrlQueue::bulk_held( (int) $x['id'], (string) $x['current'], (bool) $x['verified'], (string) $x['proposed'] ) : '';
 		}
 		return rest_ensure_response(
 			[

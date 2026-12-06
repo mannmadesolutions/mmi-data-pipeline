@@ -44,6 +44,8 @@ export interface PageRow {
   op_conf: number | null;
   op_wrong: string;
   op_wrong_note: string;
+  /** Why "Use proposed URL" in bulk leaves this proposal alone ("" when it doesn't): a different verified page it would replace. */
+  op_bulk_held?: "" | "verified" | "moved_offsite";
 }
 
 export interface Option { key: string; label: string; n: number }
@@ -210,9 +212,15 @@ export const DONE: Record<PageAction, string> = {
 };
 
 /** Bulk "Use proposed URL" answers how many were approved and which it left (a verified page never goes in bulk). */
-export function bulkUseText(d: { done: number; skipped: number[] }): string {
+export function bulkUseText(d: { done: number; skipped: number[] }, held = 0): string {
   const s = `${d.done} page${d.done === 1 ? "" : "s"} approved and being read.`;
-  return d.skipped.length ? `${s} ${d.skipped.length} left as they are: they have a different verified page, so decide those one at a time.` : s;
+  const left = d.skipped.length + held;
+  return left ? `${s} ${left} left as ${left === 1 ? "it is: it has" : "they are: they have"} a different verified page, so use ${left === 1 ? "its" : "each one's"} proposed URL in ${left === 1 ? "its" : "its own"} row.` : s;
+}
+
+/** The bulk bar's note on ticked proposals "Use proposed URL" leaves alone. */
+export function heldText(n: number): string {
+  return `${n} ticked ${n === 1 ? "has" : "have"} a different verified page: use ${n === 1 ? "its" : "each one's"} proposed URL in ${n === 1 ? "its" : "its own"} row.`;
 }
 
 /** POST /urls/evidence: why a proposed page is (or isn't) the product's, from its stored copy. */

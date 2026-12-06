@@ -539,7 +539,7 @@ class UrlQueue {
 			// except a move off a site the brand saved as a reseller, a store or not its own, onto a site a
 			// person confirmed as the brand's own (owner 2026-10-14, a brand's pages on a distributor's site).
 			$stored = (string) get_post_meta( $id, 'vendor_product_url', true );
-			if ( $to === 'approved' && str_starts_with( $stored, 'http' ) && UrlFinder::is_verified( get_post_meta( $id, 'vendor_product_url_verified', true ) ) && ! UrlFinder::same_url( $stored, $url ) ) {
+			if ( $to === 'approved' && self::replaces_verified( $stored, UrlFinder::is_verified( get_post_meta( $id, 'vendor_product_url_verified', true ) ), $url ) ) {
 				$why = count( $ids ) > 1 ? self::replace_refused( $id, $stored, $url ) : '';
 				if ( $why !== '' ) {
 					$skipped[] = $id;
@@ -562,6 +562,19 @@ class UrlQueue {
 			\MMI_Audit_Log::record( 'mmi-admin', 'vendor_url.' . $action, [ 'object_type' => 'product', 'details' => [ 'count' => $done, 'skipped' => count( $skipped ), 'ids' => array_values( array_diff( array_slice( $ids, 0, 500 ), $skipped ) ), 'replaced' => $replaced ] ] ); // every id, so a bulk decision can be undone
 		}
 		return rest_ensure_response( [ 'done' => $done, 'skipped' => $skipped, 'offsite' => (object) $offsite, 'status' => $to, 'rows' => self::rows_for( array_slice( $ids, 0, 500 ) ), 'queue' => $adopted ? self::scrape_now( $adopted ) : null ] );
+	}
+
+	/** Approving $url would put it in place of a different verified page (decide() then asks replace_refused() when in bulk). */
+	private static function replaces_verified( string $stored, bool $verified, string $url ): bool {
+		return $verified && str_starts_with( $stored, 'http' ) && ! UrlFinder::same_url( $stored, $url );
+	}
+
+	/**
+	 * Why a bulk approve leaves this proposal as it is ('' when it doesn't): decide()'s own test, so a list can count only
+	 * the rows its bulk button will approve. 'verified' | 'moved_offsite' (replace_refused()).
+	 */
+	public static function bulk_held( int $id, string $stored, bool $verified, string $url ): string {
+		return self::replaces_verified( $stored, $verified, $url ) ? self::replace_refused( $id, $stored, $url ) : '';
 	}
 
 	/** Reasons a proposal can't be kept off in bulk: the current page itself redirects, so each needs its own look. */

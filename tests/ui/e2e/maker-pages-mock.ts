@@ -16,6 +16,8 @@ const WRONG: Record<string, string> = { home: "The maker's home page: no product
 export class MakerPagesMock {
   /** The next evidence request answers as the server does under load. */
   busyOnce = false;
+  /** urls/decide answers after a pause, so a test can act on another row meanwhile. */
+  slowDecide = false;
   pages: MockPage[] = [
     { id: 4001, title: "Acme Synth 1 (Download)", current: "", verified: false, proposed: "https://maker.example/synth-1", status: "candidate", conf: 92, reason: "sku_slug" },
     { id: 4002, title: "Acme Synth 2 (Download)", current: "https://maker.example/synths", verified: true, proposed: "https://maker.example/synth-2", status: "candidate", conf: 60, reason: "sitemap_slug" },
@@ -83,6 +85,11 @@ export class MakerPagesMock {
     return "";
   }
 
+  /** UrlQueue::bulk_held(): a proposal over a different verified page waits for its own row's decision. */
+  private heldInBulk(p: MockPage): boolean {
+    return p.status === "candidate" && !!p.proposed && p.verified && !!p.current && p.current !== p.proposed;
+  }
+
   private row(p: MockPage, group: string) {
     const read = p.noPage ? "no_page" : p.broken ? "moved" : p.current ? "read" : "not_read";
     return {
@@ -94,11 +101,12 @@ export class MakerPagesMock {
       read_at: "", read_note: p.final ? `Now at ${p.final}` : "", read_final: p.final ?? "", bundle: null, proposals: [], pictures: null, queued: "", map: "",
       coverage: { score: 1, attrs: [{ key: "images", label: "Images", icon: "", state: "missing", detail: "", page: "2 images", fills: true }] },
       op_group: group, op_conf: p.conf, op_wrong: p.wrong && !p.kept ? p.wrong : "", op_wrong_note: p.wrong && !p.kept ? WRONG[p.wrong] : "",
+      op_bulk_held: this.heldInBulk(p) ? "verified" : "",
     };
   }
 
   /** The reply to a path this mock knows, else null. */
-  handle(method: string, url: URL, path: string, body: Record<string, unknown>): { data: unknown; status?: number } | null {
+  handle(method: string, url: URL, path: string, body: Record<string, unknown>): { data: unknown; status?: number; delay?: number } | null {
     const find = (id: number) => this.pages.find((p) => p.id === id)!;
     if (path === "page-list" && method === "GET") {
       const g = url.searchParams.get("group") ?? "";
@@ -154,13 +162,13 @@ export class MakerPagesMock {
         let done = 0;
         for (const id of ids) {
           const p = find(id);
-          if (body.action === "approve" && ids.length > 1 && p.verified && p.current && p.current !== p.proposed) { skipped.push(id); continue; }
+          if (body.action === "approve" && ids.length > 1 && this.heldInBulk(p)) { skipped.push(id); continue; }
           if (body.action === "approve") Object.assign(p, { status: "approved", current: p.proposed, verified: true });
           else if (body.action === "reject") p.status = "rejected";
           else p.status = "candidate";
           done++;
         }
-        return { data: { done, skipped, offsite: {}, status: body.action, rows: [], queue: null } };
+        return { data: { done, skipped, offsite: {}, status: body.action, rows: [], queue: null }, delay: this.slowDecide ? 1500 : 0 };
       }
       case "urls/keep-current": {
         const ids = body.ids as number[];

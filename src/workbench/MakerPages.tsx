@@ -4,12 +4,13 @@
  * proposed page is used or turned down, with the evidence for it on request;
  * a page that's gone, moved or isn't a product page is read again, kept,
  * replaced or cleared; "Maker doesn't publish it" stops the finder looking.
- * After an action the row is read again in place: it stays, dimmed with its
- * outcome, when it no longer belongs in the list.
+ * After an action the row is read again in place; when it no longer belongs in
+ * the list it shows its outcome for a moment, fades and leaves (the outcome
+ * stays in the section's notice). Only that row waits meanwhile.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  bulkUseText, CONF_BANDS, CONFIRM, EMPTY_PAGES, groupCount, PAGE_GROUPS, pagesQuery, queuedText, rowQuery, WAITING,
+  bulkUseText, CONF_BANDS, CONFIRM, EMPTY_PAGES, groupCount, heldText, PAGE_GROUPS, pagesQuery, queuedText, rowQuery, WAITING,
   type PageFilter, type PageListReply, type PageRow,
 } from "./pagesApi";
 import { QUEUED_EVENT } from "./ProductPictures";
@@ -17,6 +18,9 @@ import { msg, usePageRows, type Notice } from "./pageRows";
 import { rest, type TermOption, type TitleRulesConfig } from "./titleRulesApi";
 import { Section, useColumnResize } from "./ui";
 
+/** A decided row that leaves the list: its outcome is shown this long, then it fades (LEAVE_FADE_MS, the CSS transition) and goes. */
+const LEAVE_SHOW_MS = 900;
+const LEAVE_FADE_MS = 300;
 
 export function MakerPages({ cfg }: { cfg: TitleRulesConfig }) {
   const [filter, setFilter] = useState<PageFilter>(EMPTY_PAGES);
@@ -49,30 +53,53 @@ export function MakerPages({ cfg }: { cfg: TitleRulesConfig }) {
     return () => window.clearTimeout(t);
   }, [q]);
 
-  /** The counts again (the list itself stays as it is, rows decided in place included). */
-  const recount = async () => {
-    try {
-      const d = await rest<PageListReply>(cfg, "GET", `page-list?${pagesQuery(filter, { rows: "0" })}`);
-      setReply((r) => (r ? { ...r, counts: d.counts, conf_counts: d.conf_counts, total: d.total, pages: d.pages, reasons: d.reasons, results: d.results } : d));
-    } catch { /* the counts catch up on the next load */ }
-  };
-
-  /** One product's row again: replaced when it still belongs in the list (false when it no longer does). */
+  /**
+   * One product's row again: replaced when it still belongs in the list (false when it no longer does). The same reply
+   * carries the counts, so they follow without a second request.
+   */
   const refetch = async (id: number): Promise<boolean | null> => {
     try {
       const d = await rest<PageListReply>(cfg, "GET", `page-list?${rowQuery(filter, id)}`);
       const fresh = d.rows.find((r) => r.id === id);
       if (fresh) setRows((rs) => rs.map((r) => (r.id === id ? fresh : r)));
+      setReply((r) => (r ? { ...r, counts: d.counts, conf_counts: d.conf_counts, total: d.total, pages: d.pages, reasons: d.reasons, results: d.results } : d));
       return !!fresh;
     } catch {
       return null;
     }
   };
-  const { state, busy, setBusy, armed, setArmed, reset, cells } = usePageRows(cfg, refetch, () => void recount());
+  const { state, busy, setBusy, armed, setArmed, reset, cells, offerOpen } = usePageRows(cfg, refetch);
+
+  /* ── Decided rows leave ── */
+  const [leaving, setLeaving] = useState<ReadonlySet<number>>(new Set());
+  const timers = useRef(new Map<number, number[]>());
+  const stopTimers = () => { timers.current.forEach((ts) => ts.forEach((t) => window.clearTimeout(t))); timers.current.clear(); };
+  // After every render: a row that no longer belongs (and has no brand-wide offer waiting) is scheduled to leave, once.
+  useEffect(() => {
+    for (const [id, st] of Object.entries(state)) {
+      const n = Number(id);
+      const row = rows.find((r) => r.id === n);
+      if (!st.gone || !row || timers.current.has(n) || offerOpen(n)) continue;
+      timers.current.set(n, [
+        window.setTimeout(() => setLeaving((l) => new Set(l).add(n)), LEAVE_SHOW_MS),
+        window.setTimeout(() => {
+          timers.current.delete(n);
+          setRows((rs) => rs.filter((r) => r.id !== n));
+          setSelected((sel) => sel.filter((x) => x !== n));
+          setLeaving((l) => { const c = new Set(l); c.delete(n); return c; });
+          if (st.notice) setNotice({ text: `${row.title}: ${st.notice.text}`, kind: st.notice.kind });
+        }, LEAVE_SHOW_MS + LEAVE_FADE_MS),
+      ]);
+    }
+  });
+  useEffect(() => stopTimers, []);
+  // A new list (filter, page, bulk reload) no longer holds the rows that were about to leave.
+  useEffect(() => { stopTimers(); setLeaving(new Set()); }, [reply?.rows]);
 
   const bulk = async (a: "use" | "reject" | "none" | "read" | "scrape" | "pictures") => {
     const live = rows.filter((r) => selected.includes(r.id) && !state[r.id]?.gone);
-    const ids = (a === "use" || a === "reject" ? live.filter((r) => r.status === "candidate" && r.proposed) : live).map((r) => r.id);
+    const open = live.filter((r) => r.status === "candidate" && r.proposed);
+    const ids = (a === "use" ? open.filter((r) => !r.op_bulk_held) : a === "reject" ? open : live).map((r) => r.id);
     if (!ids.length) return;
     if (a === "none" && !(armed && armed.id === "bulk" && armed.action === "none")) { setArmed({ id: "bulk", action: "none" }); return; }
     setArmed(null);
@@ -81,7 +108,7 @@ export function MakerPages({ cfg }: { cfg: TitleRulesConfig }) {
     try {
       if (a === "use" || a === "reject") {
         const d = await rest<{ done: number; skipped: number[] }>(cfg, "POST", "urls/decide", { action: a === "use" ? "approve" : "reject", ids });
-        setNotice({ text: a === "use" ? bulkUseText(d) : `${d.done} proposed page${d.done === 1 ? "" : "s"} turned down.`, kind: "ok" });
+        setNotice({ text: a === "use" ? bulkUseText(d, open.length - ids.length) : `${d.done} proposed page${d.done === 1 ? "" : "s"} turned down.`, kind: "ok" });
       } else if (a === "none") {
         const d = await rest<{ done: number[]; kept: number[] }>(cfg, "POST", "urls/none-many", { ids });
         setNotice({ text: `${d.done.length} marked: the maker doesn't publish them.${d.kept.length ? ` ${d.kept.length} kept: their verified page reads fine, so take it away one row at a time.` : ""}`, kind: "ok" });
@@ -99,7 +126,11 @@ export function MakerPages({ cfg }: { cfg: TitleRulesConfig }) {
   const tableRef = useRef<HTMLTableElement>(null);
   useColumnResize(tableRef, rows.length > 0);
   const allTicked = live.length > 0 && live.every((r) => selected.includes(r.id));
-  const tickedOpen = rows.filter((r) => selected.includes(r.id) && r.status === "candidate" && r.proposed && !state[r.id]?.gone).length;
+  const tickedOpenRows = rows.filter((r) => selected.includes(r.id) && r.status === "candidate" && r.proposed && !state[r.id]?.gone);
+  const tickedOpen = tickedOpenRows.length;
+  /** Ticked proposals bulk approve leaves alone (a different verified page): counted apart, decided in their own rows. */
+  const tickedHeld = tickedOpenRows.filter((r) => r.op_bulk_held).length;
+  const tickedUse = tickedOpen - tickedHeld;
   const showConf = filter.group === "" || WAITING.includes(filter.group as never);
 
   return (
@@ -146,7 +177,7 @@ export function MakerPages({ cfg }: { cfg: TitleRulesConfig }) {
         {selected.length > 0 && (
           <span className="mmi-wb-pr-bulk">
             <span className="mmi-wb-selected">{selected.length} ticked</span>
-            <button type="button" className="button button-small button-primary" id="mmi-wb-mp-use-ticked" disabled={busy !== null || !tickedOpen} title="Approve the proposed pages of the ticked products (a verified page is never replaced in bulk)" onClick={() => bulk("use")}>Use proposed URL ({tickedOpen})</button>
+            <button type="button" className="button button-small button-primary" id="mmi-wb-mp-use-ticked" disabled={busy !== null || !tickedUse} title="Approve the proposed pages of the ticked products (a verified page is never replaced in bulk)" onClick={() => bulk("use")}>Use proposed URL ({tickedUse})</button>
             <button type="button" className="button button-small" id="mmi-wb-mp-reject-ticked" disabled={busy !== null || !tickedOpen} onClick={() => bulk("reject")}>Not this page ({tickedOpen})</button>
             <button type="button" className="button button-small" id="mmi-wb-mp-read-ticked" disabled={busy !== null} title="Read each product's current page again, the page only (queued)" onClick={() => bulk("read")}>Read again</button>
             <button type="button" className="button button-small" id="mmi-wb-mp-scrape-ticked" disabled={busy !== null} title="Read each product's current page again and update its description and pictures (queued)" onClick={() => bulk("scrape")}>Scrape again</button>
@@ -154,6 +185,7 @@ export function MakerPages({ cfg }: { cfg: TitleRulesConfig }) {
             <button type="button" className={`button button-small mmi-wb-mp-danger${armed?.id === "bulk" ? " is-armed" : ""}`} id="mmi-wb-mp-none-ticked" disabled={busy !== null} onClick={() => bulk("none")}>
               {armed?.id === "bulk" ? CONFIRM.none : "Maker doesn't publish them"}
             </button>
+            {tickedHeld > 0 && <span className="description" id="mmi-wb-mp-held">{heldText(tickedHeld)}</span>}
           </span>
         )}
       </div>
@@ -176,7 +208,7 @@ export function MakerPages({ cfg }: { cfg: TitleRulesConfig }) {
               const st = state[row.id];
               const c = cells(row);
               return (
-                <tr key={row.id} data-id={row.id} className={st?.gone ? "mmi-wb-mp-gone" : undefined}>
+                <tr key={row.id} data-id={row.id} className={st?.gone ? `mmi-wb-mp-gone${leaving.has(row.id) ? " is-leaving" : ""}` : undefined}>
                   <th scope="row" className="check-column">
                     {!st?.gone && <input type="checkbox" aria-label={`Tick #${row.id}`} checked={selected.includes(row.id)}
                       onChange={(e) => setSelected((s) => (e.target.checked ? [...s, row.id] : s.filter((x) => x !== row.id)))} />}

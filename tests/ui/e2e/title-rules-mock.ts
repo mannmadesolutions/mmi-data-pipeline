@@ -526,6 +526,7 @@ export class TitleRulesMock {
       }
     }
     const mp = this.makerPages.handle(req.method(), new URL(req.url()), path, body);
+    if (mp?.delay) await new Promise((r) => setTimeout(r, mp.delay));
     if (mp && (mp.status ?? 200) < 300) this.afterPageChange(path, body);
     if (mp) return this.json(route, mp.data, mp.status ?? 200);
     return this.json(route, { code: "rest_no_route", message: "No route" }, 404);

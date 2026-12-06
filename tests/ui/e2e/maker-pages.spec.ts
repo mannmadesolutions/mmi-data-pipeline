@@ -49,6 +49,7 @@ test("use a proposed page: decided in place, the row leaves the list, counts fol
   await row(page, 4002).getByRole("button", { name: "Why?" }).click();
   await expect(row(page, 4002).locator(".mmi-wb-mp-evidence")).toContainText("Its title names it (+25)");
   await expect(row(page, 4002).locator(".mmi-wb-mp-evidence")).toContainText("Confidence 60");
+  const lists = api.callsTo("page-list").length;
   await row(page, 4001).getByRole("button", { name: "Use proposed URL" }).click();
   await expect(row(page, 4001)).toHaveClass(/mmi-wb-mp-gone/);
   await expect(row(page, 4001).locator(".notice")).toHaveText("Approved: now its maker page; reading it. It leaves this list.");
@@ -56,6 +57,33 @@ test("use a proposed page: decided in place, the row leaves the list, counts fol
   expect(api.callsTo("urls/decide")[0]!.body).toEqual({ action: "approve", ids: [4001] });
   await expect(sec.locator('[data-group="open"]')).toContainText("1");
   await expect(sec.locator('[data-group="approved"]')).toContainText("2");
+  // The row is read again once (that reply carries the counts too), then fades and leaves; its outcome stays in the notice.
+  await expect(row(page, 4001)).toHaveCount(0, { timeout: 3_000 });
+  await expect(sec.locator("#mmi-wb-mp-rows tr[data-id]")).toHaveCount(4);
+  await expect(page.locator("#mmi-wb-mp-notice")).toHaveText("Acme Synth 1 (Download): Approved: now its maker page; reading it.");
+  expect(api.callsTo("page-list").length - lists).toBe(1);
+});
+
+test("a row's action waits only in that row: the next row can be decided meanwhile", async ({ page }) => {
+  const { api } = await open(page);
+  api.makerPages.slowDecide = true;
+  await row(page, 4001).getByRole("button", { name: "Reject proposed URL" }).click();
+  await expect(row(page, 4001).getByRole("button", { name: "Use proposed URL" })).toBeDisabled();
+  await expect(row(page, 4002).getByRole("button", { name: "Use proposed URL" })).toBeEnabled();
+  await expect(row(page, 4005).getByRole("button", { name: "Keep this page" })).toBeEnabled();
+  await row(page, 4005).getByRole("button", { name: "Keep this page" }).click();
+  await expect(row(page, 4005).locator(".notice")).toHaveText("Kept: this is its page. It leaves this list.");
+  await expect(row(page, 4001).locator(".notice")).toContainText("Rejected");
+});
+
+test("bulk: when every ticked proposal has a verified page, Use proposed URL is off and says why", async ({ page }) => {
+  await open(page);
+  await page.locator("#mmi-wb-mp-table thead input[type=checkbox]").check();
+  await expect(page.locator("#mmi-wb-mp-use-ticked")).toHaveText("Use proposed URL (1)");
+  await row(page, 4001).getByRole("checkbox").uncheck();
+  await expect(page.locator("#mmi-wb-mp-use-ticked")).toHaveText("Use proposed URL (0)");
+  await expect(page.locator("#mmi-wb-mp-use-ticked")).toBeDisabled();
+  await expect(page.locator("#mmi-wb-mp-held")).toContainText("1 ticked has a different verified page");
 });
 
 test("Keep current URL turns the proposal down and offers the same for the brand's products alike", async ({ page }) => {
@@ -117,15 +145,18 @@ test("Maker doesn't publish it asks for a second click, and Look again undoes it
   expect(api.callsTo("urls/4004/look")).toHaveLength(1);
 });
 
-test("bulk: Use proposed URL never replaces a verified page; Read again queues the ticked", async ({ page }) => {
+test("bulk: Use proposed URL counts and sends only what it approves, never a verified page; Read again queues the ticked", async ({ page }) => {
   const { api } = await open(page);
   await row(page, 4001).getByRole("checkbox").check();
   await row(page, 4002).getByRole("checkbox").check();
   await row(page, 4003).getByRole("checkbox").check();
-  await expect(page.locator("#mmi-wb-mp-use-ticked")).toHaveText("Use proposed URL (2)");
+  // #4002's proposal would replace its verified page: not counted, said why, left for its own row.
+  await expect(page.locator("#mmi-wb-mp-use-ticked")).toHaveText("Use proposed URL (1)");
+  await expect(page.locator("#mmi-wb-mp-reject-ticked")).toHaveText("Not this page (2)");
+  await expect(page.locator("#mmi-wb-mp-held")).toHaveText("1 ticked has a different verified page: use its proposed URL in its row.");
   await page.locator("#mmi-wb-mp-use-ticked").click();
-  await expect(page.locator("#mmi-wb-mp-notice")).toHaveText("1 page approved and being read. 1 left as they are: they have a different verified page, so decide those one at a time.");
-  expect(api.callsTo("urls/decide")[0]!.body).toEqual({ action: "approve", ids: [4001, 4002] });
+  await expect(page.locator("#mmi-wb-mp-notice")).toHaveText("1 page approved and being read. 1 left as it is: it has a different verified page, so use its proposed URL in its row.");
+  expect(api.callsTo("urls/decide")[0]!.body).toEqual({ action: "approve", ids: [4001] });
   await expect(page.locator("#mmi-wb-mp-rows tr[data-id]")).toHaveCount(4);
   await row(page, 4003).getByRole("checkbox").check();
   await page.locator("#mmi-wb-mp-read-ticked").click();

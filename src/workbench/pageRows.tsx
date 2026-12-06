@@ -38,6 +38,11 @@ const HINT: Partial<Record<PageAction, string>> = {
 export function usePageRows(cfg: TitleRulesConfig, refetch: (id: number) => Promise<boolean | null>, onChanged?: (id: number, action: PageAction) => void) {
   const [state, setState] = useState<Record<number, RowState>>({});
   const [busy, setBusy] = useState<number | "bulk" | null>(null);
+  /** Rows whose own action is under way: only their buttons wait, so the next row can be decided meanwhile. */
+  const [working, setWorking] = useState<ReadonlySet<number>>(new Set());
+  const work = (id: number, on: boolean) => setWorking((w) => { const c = new Set(w); if (on) c.add(id); else c.delete(id); return c; });
+  /** Nothing else may start on this row (a bulk run, the brand-wide keep, or its own action under way). */
+  const held = (id: number) => busy !== null || working.has(id);
   const [armed, setArmed] = useState<{ id: number | "bulk"; action: PageAction } | null>(null);
   const [editing, setEditing] = useState<{ id: number; text: string; error: string } | null>(null);
   const [evidence, setEvidence] = useState<Record<number, Evidence | "loading" | string>>({});
@@ -88,7 +93,7 @@ export function usePageRows(cfg: TitleRulesConfig, refetch: (id: number) => Prom
   const act = async (row: PageRow, a: PageAction, url = "") => {
     if (CONFIRM[a] && !(armed && armed.id === row.id && armed.action === a)) { setArmed({ id: row.id, action: a }); return; }
     setArmed(null);
-    setBusy(row.id);
+    work(row.id, true);
     try {
       const text = await call(row, a, url);
       if (a === "set") setEditing(null);
@@ -99,7 +104,7 @@ export function usePageRows(cfg: TitleRulesConfig, refetch: (id: number) => Prom
     } catch (e) {
       if (a === "set" && editing?.id === row.id) setEditing({ ...editing, error: msg(e) });
       else setState((s) => ({ ...s, [row.id]: { notice: { text: msg(e), kind: "error" } } }));
-    } finally { setBusy(null); }
+    } finally { work(row.id, false); }
   };
 
   /** The offer taken: the same decision for the brand's other products alike; the rows on screen are read again. */
@@ -141,10 +146,10 @@ export function usePageRows(cfg: TitleRulesConfig, refetch: (id: number) => Prom
           </ul>
         </details>
         <p>
-          <button type="button" className="button button-small button-primary" data-offer-action="all" disabled={busy !== null} onClick={() => void keepAlike(row)}>
+          <button type="button" className="button button-small button-primary" data-offer-action="all" disabled={held(row.id)} onClick={() => void keepAlike(row)}>
             Keep current URL for {n === 1 ? "it" : `all ${n}`}
           </button>{" "}
-          <button type="button" className="button button-small" data-offer-action="one" disabled={busy !== null}
+          <button type="button" className="button button-small" data-offer-action="one" disabled={held(row.id)}
             onClick={() => setOffers((m) => { const c = { ...m }; delete c[row.id]; return c; })}>Just this one</button>
         </p>
       </div>
@@ -171,7 +176,7 @@ export function usePageRows(cfg: TitleRulesConfig, refetch: (id: number) => Prom
   const button = (row: PageRow, a: PageAction) => {
     if (a === "set") {
       return (
-        <button key={a} type="button" className="button button-small" disabled={busy !== null} data-action={a}
+        <button key={a} type="button" className="button button-small" disabled={held(row.id)} data-action={a}
           onClick={() => {
             if (editing?.id === row.id) { setEditing(null); return; }
             setEditing({ id: row.id, text: row.current || row.proposed || "", error: "" });
@@ -184,7 +189,7 @@ export function usePageRows(cfg: TitleRulesConfig, refetch: (id: number) => Prom
     const primary = a === "use" || a === "useMoved" || a === "keep";
     const armedHere = armed && armed.id === row.id && armed.action === a;
     return (
-      <button key={a} type="button" data-action={a} title={HINT[a]} disabled={busy !== null}
+      <button key={a} type="button" data-action={a} title={HINT[a]} disabled={held(row.id)}
         className={`button button-small${primary ? " button-primary" : ""}${CONFIRM[a] ? " mmi-wb-mp-danger" : ""}${armedHere ? " is-armed" : ""}`}
         onClick={() => act(row, a)}>
         {armedHere ? CONFIRM[a] : LABEL[a]}
@@ -257,7 +262,7 @@ export function usePageRows(cfg: TitleRulesConfig, refetch: (id: number) => Prom
       <input id={`mmi-wb-mp-url-${row.id}`} type="url" className="regular-text" placeholder="https://" value={editing!.text} autoFocus list={`mmi-wb-mp-pages-${row.id}`}
         onChange={(e) => setEditing({ ...editing!, text: e.target.value, error: "" })} onKeyDown={(e) => { if (e.key === "Escape") setEditing(null); }} />
       <datalist id={`mmi-wb-mp-pages-${row.id}`}>{(sitePages[row.id]?.items ?? []).map((i) => <option key={i.url} value={i.url} label={i.name} />)}</datalist>
-      <button type="submit" className="button button-small button-primary" disabled={busy !== null}>Save</button>
+      <button type="submit" className="button button-small button-primary" disabled={held(row.id)}>Save</button>
       <button type="button" className="button button-small" onClick={() => setEditing(null)}>Cancel</button>
       {editing!.error ? <p className="mmi-wb-mp-error" role="alert">{editing!.error}</p> : <p className="description">Saving makes this the product's maker page and reads it now.</p>}
       {pickLine(row)}
@@ -331,5 +336,8 @@ export function usePageRows(cfg: TitleRulesConfig, refetch: (id: number) => Prom
     };
   };
 
-  return { state, setState, busy, setBusy, armed, setArmed, reset, cells, act, why, evidence };
+  /** The brand-wide "Keep current URL" offer still waits in this row, so the row stays until it is answered. */
+  const offerOpen = (id: number) => !!offers[id];
+
+  return { state, setState, busy, setBusy, working, armed, setArmed, reset, cells, act, why, evidence, offerOpen };
 }
