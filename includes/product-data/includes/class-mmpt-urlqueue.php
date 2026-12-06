@@ -583,7 +583,7 @@ class UrlQueue {
 		}
 		$many  = count( $ids ) > 1;
 		$t     = UrlFinder::table();
-		$cands = (array) $wpdb->get_results( "SELECT product_id, url, reason FROM {$t} WHERE status = 'candidate' AND product_id IN (" . implode( ',', $ids ) . ')', OBJECT_K ); // phpcs:ignore WordPress.DB.PreparedSQL -- ints only (intval above)
+		$cands = (array) $wpdb->get_results( $wpdb->prepare( "SELECT product_id, url, reason FROM {$t} WHERE status = 'candidate' AND product_id IN (" . implode( ',', array_fill( 0, count( $ids ), '%d' ) ) . ')', $ids ), OBJECT_K ); // phpcs:ignore WordPress.DB.PreparedSQL -- the table name and the placeholders only
 		$done  = [];
 		$prior = [];
 		foreach ( $ids as $id ) {
@@ -627,16 +627,20 @@ class UrlQueue {
 			return null;
 		}
 		$t    = UrlFinder::table();
-		$not  = "'" . implode( "','", self::KEEP_ALIKE_NOT ) . "'";
-		// phpcs:disable WordPress.DB.PreparedSQL -- constants and ints only
+		$not  = implode( ',', array_fill( 0, count( self::KEEP_ALIKE_NOT ), '%s' ) );
+		$in   = implode( ',', array_fill( 0, count( $scope ), '%d' ) );
+		// phpcs:disable WordPress.DB.PreparedSQL -- the table names and the placeholders only
 		$rows = (array) $wpdb->get_results(
-			"SELECT c.product_id id, c.url proposed, u.meta_value current, p.post_title title
+			$wpdb->prepare(
+				"SELECT c.product_id id, c.url proposed, u.meta_value current, p.post_title title
 			 FROM {$t} c
 			 JOIN {$wpdb->posts} p ON p.ID = c.product_id
 			 JOIN {$wpdb->postmeta} u ON u.post_id = c.product_id AND u.meta_key = 'vendor_product_url' AND LEFT( u.meta_value, 4 ) = 'http'
 			 JOIN {$wpdb->postmeta} v ON v.post_id = c.product_id AND v.meta_key = 'vendor_product_url_verified' AND UPPER( v.meta_value ) IN ('TRUE','1')
-			 WHERE c.status = 'candidate' AND c.reason NOT IN ({$not}) AND c.product_id IN (" . implode( ',', $scope ) . ')
-			 ORDER BY c.product_id',
+			 WHERE c.status = 'candidate' AND c.reason NOT IN ({$not}) AND c.product_id IN ({$in})
+			 ORDER BY c.product_id",
+				array_merge( self::KEEP_ALIKE_NOT, $scope )
+			),
 			ARRAY_A
 		);
 		// phpcs:enable
