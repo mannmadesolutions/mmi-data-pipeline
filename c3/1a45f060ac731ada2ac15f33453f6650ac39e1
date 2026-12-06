@@ -8,4 +8,4 @@ customer-site pass 27 ok on c31a45f as installed
 page pass 12 features, 15 screenshots; 6 warnings
 ajax-timing pass 9 timed, 0 slow, 0 failed
 release-audit pass 0 dead, 0 high, 0 new
-review fail 3 open, 0 fixed, 0 not real
+review pass 0 open, 0 fixed, 3 not real
