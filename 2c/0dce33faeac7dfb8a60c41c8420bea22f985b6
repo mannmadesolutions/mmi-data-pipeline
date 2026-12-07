@@ -5,3 +5,7 @@ shared-lib pass carried from d9f2c40, only comments in 1 PHP file(s) changed sin
 ui-check pass carried from d9f2c40, only comments in 1 PHP file(s) changed since
 ajax-timing pass carried from d9f2c40, only comments in 1 PHP file(s) changed since
 ui-e2e pass carried from 8a0265d, only nothing changed since
+customer-site fail exit 1 on 2c0dce3 as installed
+page pass 13 features, 15 screenshots; 3 warnings
+release-audit pass 0 dead, 0 high, 0 new
+review fail 2 open, 6 fixed, 1 not real
