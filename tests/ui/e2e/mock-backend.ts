@@ -34,8 +34,8 @@ export interface MockOptions {
   staleNonce?: number;
   /** Refreshing the nonce fails too (the WordPress session itself has ended). */
   loggedOut?: boolean;
-  /** Reply "busy" to this many run batches first (another batch holds the job's lock). */
-  busyBatches?: number;
+  /** Reply "busy" to every run batch until Stop (another batch holds the job's lock), so the run is still going whenever Stop is clicked. */
+  busyUntilStop?: boolean;
   /** Delay every search reply by this many ms. */
   searchDelayMs?: number;
 }
@@ -174,7 +174,7 @@ export class MockBackend {
         // As Product_Workbench::run_batch(): resume first, then the lock (busy) check.
         if (body.get("resume") === "1" && job.status === "stopped" && (job.cursor as number) < (job.total as number)) job.status = "running";
         if (job.status !== "running") return this.reply(route, { job });
-        if ((this.o.busyBatches ?? 0) > 0) { this.o.busyBatches!--; return this.reply(route, { job, busy: true }); }
+        if (this.o.busyUntilStop) return this.reply(route, { job, busy: true });
         const step = Math.min(50, (job.total as number) - (job.cursor as number));
         job.cursor = (job.cursor as number) + step;
         job.changed = (job.changed as number) + step;
@@ -184,6 +184,7 @@ export class MockBackend {
       case "mmi_workbench_stop": {
         const job = this.job(body);
         job.status = "stopped";
+        this.o.busyUntilStop = false; // the lock is free again, so Resume runs
         return this.reply(route, { job });
       }
       case "mmi_workbench_undo": {

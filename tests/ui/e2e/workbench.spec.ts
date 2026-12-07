@@ -122,7 +122,7 @@ test("select all matching, preview, then apply to all with progress and undo", a
 });
 
 test("Stop ends a run where it is and it can be resumed", async ({ page }) => {
-  await open(page, { busyBatches: 2 });
+  await open(page, { busyUntilStop: true });
   await searchFor(page, "test");
   await page.locator("#mmi-wb-apply-all").click();
   await expect(page.locator("#mmi-wb-progress")).toBeVisible();
