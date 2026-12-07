@@ -4,3 +4,4 @@ site-rules pass ship 2 files
 shared-lib pass 8 scenarios
 ui-check pass 182
 ui-e2e pass 330
+customer-site pass 27 ok on 5f36cbf as installed
