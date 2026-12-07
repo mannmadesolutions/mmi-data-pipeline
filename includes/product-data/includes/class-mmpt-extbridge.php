@@ -1641,8 +1641,7 @@ class ExtBridge {
 		}
 		$l    = self::layout_rows( $v, $i );
 		$name = 'Layout ' . $v['letter'];
-		[ $rows, $done ] = self::with_steps( $l['rows'], $steps, $host, $url, $here, $i );
-		$mine = array_filter( $steps, static fn( $s ) => ! $s['done'] && (string) ( $s['part'] ?? '' ) === '' && isset( $s['layout'] ) && (int) $s['layout'] === $i ); // with_steps() gives it no row: it is the commit below
+		[ $rows, $done, $mine ] = self::with_steps( $l['rows'], $steps, $host, $url, $here, $i ); // $mine: an undone commit step it gave no row (said even when the commit can't run yet: $l['said'] tells why)
 		$sec  = [
 			'id'      => 'layout',
 			'title'   => sprintf( '%s’s map · %d %s built like this one', $name, $v['products'], $v['products'] === 1 ? 'product' : 'products' ),
@@ -1665,14 +1664,19 @@ class ExtBridge {
 	 * Needs you rows, not a list of their own beside its parts. A step for one of the layout's parts is that part's row
 	 * (its tag, its why, its button: on another page, Open that page and pick); any other step left is a row of its own;
 	 * the step that commits this layout is the section's commit. Rows come blocked first, then what needs you in step
-	 * order, then what the readers do by themselves. @return array{0:array<int,array>,1:int} rows, steps done
+	 * order, then what the readers do by themselves. @return array{0:array<int,array>,1:int,2:bool} rows, steps done, commit step left
 	 */
 	private static function with_steps( array $rows, array $steps, string $host, string $url, ?array $here, int $i ): array {
-		$extra = [];
+		$extra  = [];
+		$commit = false;
 		foreach ( $steps as $n => $s ) {
 			$part = (string) ( $s['part'] ?? '' );
-			if ( $s['done'] || ( $part === '' && isset( $s['layout'] ) && (int) $s['layout'] === $i ) ) {
-				continue; // done, or this layout's commit: the section's own button
+			if ( $s['done'] ) {
+				continue;
+			}
+			if ( $part === '' && isset( $s['layout'] ) && (int) $s['layout'] === $i ) {
+				$commit = true;
+				continue; // this layout's commit: the section's own button
 			}
 			$act = self::step_action( $host, $url, $here, $s );
 			$tag = sprintf( 'Step %d', $n + 1 );
@@ -1694,7 +1698,7 @@ class ExtBridge {
 		$rank = [ 'blocked' => 0, 'hand' => 1, 'auto' => 2 ];
 		$all  = array_merge( array_values( $rows ), $extra );
 		usort( $all, static fn( $a, $b ) => [ $rank[ $a['tier'] ?? 'auto' ] ?? 2, $a['n'] ?? 99 ] <=> [ $rank[ $b['tier'] ?? 'auto' ] ?? 2, $b['n'] ?? 99 ] );
-		return [ array_map( static fn( $r ) => array_diff_key( $r, [ 'n' => 1 ] ), $all ), count( array_filter( $steps, static fn( $s ) => $s['done'] ) ) ];
+		return [ array_map( static fn( $r ) => array_diff_key( $r, [ 'n' => 1 ] ), $all ), count( array_filter( $steps, static fn( $s ) => $s['done'] ) ), $commit ];
 	}
 
 	/** The first row a section's Needs you group can act on, as the footer's button (the store's update keeps its place). */
