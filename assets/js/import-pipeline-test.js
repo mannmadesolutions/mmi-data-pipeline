@@ -163,7 +163,7 @@
                 let loadingHint = '';
                 if (authType === 'timed_token') {
                     loadingHint = '<span class="mmi-test-hint">' +
-                        'Verifying Token Key with provider, then testing the API endpoint \u2014 this may take a moment.' +
+                        'Testing the API endpoint with your API Key and Token Key \u2014 this may take a moment.' +
                         '</span>';
                 } else if (authType === 'none' || !hasCredentials) {
                     loadingHint = '<span class="mmi-test-hint">' +
@@ -249,8 +249,8 @@
 
                         if (statusCode === 401 || statusCode === 403) {
                             if (errAuthType === 'timed_token') {
-                                // Pre-flight passed so Token Key is valid — the API itself rejected it.
-                                hint = '<span class="mmi-test-hint">The timed token was fetched successfully but the API rejected the request. Two likely causes: (1) your <strong>API Key</strong> is incorrect — <a class="mmi-tab-jump" data-jump-tab="auth">verify it in the Authentication tab</a>; or (2) the <strong>endpoint URL is missing a resource path</strong> (e.g. the URL should end with <code>/products</code>, not just the base URL) — <a class="mmi-tab-jump" data-jump-tab="endpoints">check the Endpoints tab</a>.</span>';
+                                // XChange validates only the API Key; the Token Key is a reference value.
+                                hint = '<span class="mmi-test-hint">The API rejected the request. Two likely causes: (1) your <strong>API Key</strong> is incorrect — <a class="mmi-tab-jump" data-jump-tab="auth">verify it in the Authentication tab</a>; or (2) the <strong>endpoint URL is missing a resource path</strong> (e.g. the URL should end with <code>/products</code>, not just the base URL) — <a class="mmi-tab-jump" data-jump-tab="endpoints">check the Endpoints tab</a>.</span>';
                             } else if (errAuthType === 'none') {
                                 hint = '<span class="mmi-test-hint">This endpoint requires authentication but <strong>None</strong> is selected. <a class="mmi-tab-jump" data-jump-tab="auth">Open the Authentication tab</a>, choose the correct auth type, and enter your credentials.</span>';
                             } else {

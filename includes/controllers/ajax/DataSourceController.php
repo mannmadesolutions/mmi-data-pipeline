@@ -281,10 +281,10 @@ add_action('wp_ajax_mmi_get_data_source', function () {
         $source['configuration']['base_url'] = $source['auth_config']['api_url'];
     }
 
-    // Preconfigured templates resolve base_url/token_url from the credential vault
-    // (the same source XchangeUpdater reads). Rows created before the vault keys were
-    // populated have empty stored values, leaving Token Endpoint URL blank so the admin
-    // can't Test Connection. Re-resolve from the vault at load so it self-heals.
+    // Preconfigured templates resolve base_url from the credential vault (the same
+    // source XchangeUpdater reads). Rows created before the vault keys were populated
+    // have an empty stored value, so the admin couldn't Test Connection. Re-resolve
+    // from the vault at load so it self-heals.
     // Fall back to supplier_id when preconfigured_template wasn't recorded (rows
     // created before this field existed) — for every built-in supplier the
     // template array key equals the supplier_id, so this still resolves
@@ -305,12 +305,6 @@ add_action('wp_ajax_mmi_get_data_source', function () {
                     $key
                 )));
             };
-            if (empty($source['auth_config']['token_url']) && !empty($template['token_url_vault_key'])) {
-                $resolved = $resolve_vault($template['token_url_vault_key']);
-                if ($resolved !== '') {
-                    $source['auth_config']['token_url'] = $resolved;
-                }
-            }
             if (empty($source['configuration']['base_url']) && !empty($template['base_url_vault_key'])) {
                 $resolved = $resolve_vault($template['base_url_vault_key']);
                 if ($resolved !== '') {
@@ -425,9 +419,8 @@ add_action('wp_ajax_mmi_add_data_source', function () {
 
     // ── Build initial configuration ──────────────────────────────────────────
     if ($template_insert !== null) {
-        // Resolve any base URL and token URL already stored in the credential vault
+        // Resolve any base URL already stored in the credential vault
         $resolved_base_url  = '';
-        $resolved_token_url = '';
         $mmi_table = class_exists( 'MMI_Settings' ) ? \MMI_Settings::ensure_table() : $wpdb->prefix . 'mmi';
         $vault_tab = 'Credentials & API Keys';
 
@@ -438,14 +431,6 @@ add_action('wp_ajax_mmi_add_data_source', function () {
                 $template_insert['base_url_vault_key']
             )) ?: '';
             $resolved_base_url = mmi_ds_reveal($resolved_base_url);
-        }
-        if (!empty($template_insert['token_url_vault_key']) && $wpdb->get_var("SHOW TABLES LIKE '{$mmi_table}'") === $mmi_table) {
-            $resolved_token_url = $wpdb->get_var($wpdb->prepare(
-                "SELECT field_value FROM {$mmi_table} WHERE tab_name = %s AND field_name = %s",
-                $vault_tab,
-                $template_insert['token_url_vault_key']
-            )) ?: '';
-            $resolved_token_url = mmi_ds_reveal($resolved_token_url);
         }
 
         $initial_config = [
@@ -464,10 +449,6 @@ add_action('wp_ajax_mmi_add_data_source', function () {
             'credential_keys' => $template_insert['credential_keys'],
             'credential_tab'  => $vault_tab,
         ];
-        // Timed-token: store token URL in auth config
-        if (!empty($resolved_token_url)) {
-            $initial_auth['token_url'] = $resolved_token_url;
-        }
         // Extra request headers (e.g. SkuPort Accept header)
         if (!empty($template_insert['extra_headers'])) {
             $initial_auth['custom_headers'] = $template_insert['extra_headers'];
@@ -722,9 +703,6 @@ add_action('wp_ajax_mmi_save_data_source', function () {
     // They don't need credential_keys entries because they aren't secrets.
     $non_credential_params = [];
     switch ($auth_type) {
-        case 'timed_token':
-            $non_credential_params = ['token_url'];
-            break;
         case 'oauth2_client_credentials':
             $non_credential_params = ['token_url', 'scope'];
             break;
@@ -814,11 +792,6 @@ add_action('wp_ajax_mmi_save_data_source', function () {
             $auth_config['auth_url'] = $keep_or_set_url('auth_url');
             $auth_config['redirect_uri'] = $keep_or_set_url('redirect_uri');
         }
-    }
-
-    // Timed token specific
-    if ($auth_type === 'timed_token') {
-        $auth_config['token_url'] = $keep_or_set_url('token_url');
     }
 
     // API key specific
@@ -1494,61 +1467,15 @@ add_action('wp_ajax_mmi_test_data_source', function () {
         }
     }
 
-    // ── Pre-flight: timed_token requires a successful token exchange before the main request.
-    // Validate the token endpoint now and return a precise error message so the user
-    // knows the issue is with their Token Key, not the API endpoint URL.
+    // ── Pre-flight: timed_token needs both keys before the request is worth sending.
+    // XChange no longer issues timed tokens (notice of 2026-12-07): the Token Key is
+    // sent as the reference value in the Basic-Auth header, with no token call first.
     if ($auth_config['type'] === 'timed_token') {
-        $pf_creds     = array_merge(mmi_ds_resolve_credentials($auth_config), $test_cred_overrides);
-        $pf_token_url = $auth_config['token_url'] ?? '';
-        $pf_token_key = $pf_creds['token_key'] ?? '';
-        $pf_api_key   = $pf_creds['api_key'] ?? '';
-
-        if (empty($pf_token_url)) {
-            wp_send_json_error([
-                'message'          => 'Token Endpoint URL is missing. Enter it in the Authentication tab and save before testing.',
-                'status_code'      => 0,
-                'auth_stage'       => 'preflight',
-                'response_time_ms' => 0,
-            ]);
-        }
-
-        if (empty($pf_token_key) || empty($pf_api_key)) {
+        $pf_creds = array_merge(mmi_ds_resolve_credentials($auth_config), $test_cred_overrides);
+        if (empty($pf_creds['token_key']) || empty($pf_creds['api_key'])) {
             wp_send_json_error([
                 'message'          => 'Credentials not found in vault. Enter your Token Key and API Key in the Authentication tab, then save the configuration before testing.',
                 'status_code'      => 0,
-                'auth_stage'       => 'preflight',
-                'response_time_ms' => 0,
-            ]);
-        }
-
-        $pf_resp = wp_safe_remote_get(
-            $pf_token_url . '?tkey=' . rawurlencode($pf_token_key),
-            ['timeout' => 15, 'sslverify' => true]
-        );
-
-        if (is_wp_error($pf_resp)) {
-            wp_send_json_error([
-                'message'          => 'Token endpoint unreachable: ' . $pf_resp->get_error_message(),
-                'status_code'      => 0,
-                'auth_stage'       => 'preflight',
-                'response_time_ms' => 0,
-            ]);
-        }
-
-        $pf_sc = (int) wp_remote_retrieve_response_code($pf_resp);
-        if ($pf_sc < 200 || $pf_sc >= 300) {
-            wp_send_json_error([
-                'message'          => "Token endpoint returned HTTP {$pf_sc} — your Token Key is likely incorrect or expired. Verify it in the Authentication tab.",
-                'status_code'      => $pf_sc,
-                'auth_stage'       => 'preflight',
-                'response_time_ms' => 0,
-            ]);
-        }
-
-        if (empty(trim(wp_remote_retrieve_body($pf_resp)))) {
-            wp_send_json_error([
-                'message'          => 'Token endpoint returned an empty response — cannot build the timed-token Authorization header.',
-                'status_code'      => $pf_sc,
                 'auth_stage'       => 'preflight',
                 'response_time_ms' => 0,
             ]);
@@ -1905,31 +1832,13 @@ function mmi_ds_build_auth_headers(string $supplier_id, array $auth_config, arra
             break;
 
         case 'timed_token':
-            // Fetch timed token first, then use Basic Auth.
-            // The token endpoint MUST return HTTP 2xx; error response bodies are never
-            // used as a token, which would produce a corrupted Authorization header.
-            $token_url = $auth_config['token_url'] ?? ($creds['token_url'] ?? '');
+            // Basic Auth of API Key + Token Key. XChange deprecated the timed-token
+            // call (notice of 2026-12-07) but still wants a value in the second half
+            // of the header; only the API key is validated. No token request first.
             $token_key = $creds['token_key'] ?? '';
-            $api_key = $creds['api_key'] ?? '';
-
-            if ($token_url && $token_key) {
-                $url = $token_url . '?tkey=' . rawurlencode($token_key);
-                if (class_exists('MMI_API_Throttler')) {
-                    \MMI_API_Throttler::throttle('data-source-' . $supplier_id); // the token call counts against the source's limit too
-                }
-                $resp = wp_safe_remote_get($url, ['timeout' => 15, 'sslverify' => true]);
-
-                if (!is_wp_error($resp)) {
-                    $token_sc = (int) wp_remote_retrieve_response_code($resp);
-                    if ($token_sc >= 200 && $token_sc < 300) {
-                        $timed_token = trim(wp_remote_retrieve_body($resp));
-                        if ($timed_token && $api_key) {
-                            $headers['Authorization'] = 'Basic ' . base64_encode("{$api_key}:{$timed_token}");
-                        }
-                    }
-                    // Non-2xx: no Authorization header is set; the subsequent API call
-                    // will also fail, making the problem visible to the caller.
-                }
+            $api_key   = $creds['api_key'] ?? '';
+            if ($token_key && $api_key) {
+                $headers['Authorization'] = 'Basic ' . base64_encode("{$api_key}:{$token_key}");
             }
             break;
 
@@ -2184,9 +2093,8 @@ function mmi_ds_get_auth_type_fields(string $type): array {
             ['key' => 'token', 'label' => 'Bearer Token', 'type' => 'password', 'required' => true],
         ],
         'timed_token' => [
-            ['key' => 'token_url', 'label' => 'Token Endpoint URL', 'type' => 'url', 'required' => true, 'description' => 'URL to fetch the timed token from'],
-            ['key' => 'token_key', 'label' => 'Token Key', 'type' => 'password', 'required' => true, 'description' => 'Key used to request the timed token'],
-            ['key' => 'api_key', 'label' => 'API Key', 'type' => 'password', 'required' => true, 'description' => 'API key used with the timed token for Basic Auth'],
+            ['key' => 'token_key', 'label' => 'Token Key', 'type' => 'password', 'required' => true, 'description' => 'Sent as the reference value in the Basic Auth header'],
+            ['key' => 'api_key', 'label' => 'API Key', 'type' => 'password', 'required' => true, 'description' => 'Sent as the username in the Basic Auth header'],
         ],
         'api_key_header' => [
             ['key' => 'header_name', 'label' => 'Header Name', 'type' => 'text', 'required' => true, 'placeholder' => 'X-API-Key'],
@@ -2319,10 +2227,9 @@ function mmi_ds_get_preconfigured_templates(): array {
             'source_type'         => 'api',
             'auth_type'           => 'timed_token',
             'documentation_url'   => '',
-            'notes'               => 'Xchange B2B API. Fetches products and promotions via a timed-token authentication scheme. Token and API keys are stored in the Credentials & API Keys vault.',
+            'notes'               => 'Xchange B2B API. Fetches products and promotions with Basic Auth (API Key + Token Key; XChange no longer issues timed tokens). Both keys are stored in the Credentials & API Keys vault.',
             // Vault field names used by the legacy XchangeUpdater CLI class
             'base_url_vault_key'  => 'xchange-api-url',   // stored in vault as full base URL
-            'token_url_vault_key' => 'xchange-token-url', // stored in vault; goes into auth_config.token_url
             // Credential key references: param name → vault field name
             'credential_keys'     => [
                 'token_key' => 'xchange-token-key',
@@ -2364,7 +2271,6 @@ function mmi_ds_get_preconfigured_templates(): array {
             'documentation_url'   => '',
             'notes'               => 'SkuPort inventory API. Authenticates with HTTP Basic Auth. Credentials are stored in the Credentials & API Keys vault.',
             'base_url_vault_key'  => 'skuport-api-url',
-            'token_url_vault_key' => '',  // no timed token — basic auth only
             'credential_keys'     => [
                 'username' => 'skuport-remote-username',
                 'password' => 'skuport-remote-password',
@@ -2410,7 +2316,6 @@ function mmi_ds_get_preconfigured_templates(): array {
             'documentation_url'   => 'https://www.plugivery.com/store/help/dev/',
             'notes'               => 'Plugivery Catalog API v1.31. Token (query parameter) + IP allowlist; 300 reads/day, 4,000/month. Credentials are stored in the Credentials & API Keys vault.',
             'base_url_vault_key'  => 'plugivery-api-url',
-            'token_url_vault_key' => '',
             'credential_keys'     => [
                 'api_key' => 'plugivery-api-token',
             ],
