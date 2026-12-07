@@ -549,7 +549,8 @@ class ExtBridge {
 			foreach ( [ 'product', 'layout' ] as $scope ) {
 				if ( isset( $p[ $scope ] ) ) {
 					$blocked             = $scope === 'layout' && ( $p[ $scope ]['status']['kind'] ?? '' ) === 'missing'; // the layout's commit waits on it
-					$p[ $scope ]['tier'] = $blocked ? 'blocked' : ( ( $p[ $scope ]['group'] ?? '' ) === 'look' ? 'hand' : 'auto' );
+					$hand                = ( $p[ $scope ]['group'] ?? '' ) === 'look' || ( $scope === 'product' && ( $p[ $scope ]['status']['kind'] ?? '' ) === 'review' ); // a product's part that goes to Review (or is in doubt) waits on a person, even when its commit is ticked
+					$p[ $scope ]['tier'] = $blocked ? 'blocked' : ( $hand ? 'hand' : 'auto' );
 				}
 			}
 		}
