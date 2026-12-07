@@ -1483,9 +1483,8 @@ add_action('wp_ajax_mmi_test_data_source', function () {
     }
 
     // ── Guard: for timed_token, if the test URL is just the base API URL with no
-    // resource path, the API answers 403 even when the Basic-Auth header (Token Key
-    // and API Key) is correct, which looks like a credential failure. Detect this
-    // early and return a targeted error pointing to the Endpoints tab.
+    // resource path, the API will almost certainly return 403 even with valid auth.
+    // Detect this early and return a targeted error pointing to the Endpoints tab.
     if ( $auth_config['type'] === 'timed_token' ) {
         $base_api_url = rtrim( $auth_config['api_url'] ?? '', '/' );
         if ( $base_api_url && rtrim( $test_url, '/' ) === $base_api_url ) {
