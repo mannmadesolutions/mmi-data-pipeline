@@ -140,7 +140,13 @@
 		stepRow: 'It’s the part tagged %t below.',
 		allSteps: 'All steps',
 		hideSteps: 'Hide the steps',
-		fieldOpen: 'Open this part: pick it, undo or redo, or say it isn’t here',
+		fieldOpen: 'Open this part: undo, redo, or say it isn’t here',
+		pickReader: 'Reader',
+		pickMine: 'My pick',
+		pickSwitch: 'What reads this part',
+		pickMineHelp: 'Opens the picker: click the part on the page.',
+		tierFix: 'Not right',
+		tierOk: 'OK',
 		waitPages: '%d of %t pages read',
 		sheetMap: '%l’s map: what committing it does',
 		mapNote: 'Afterwards, Makers → Fill → Last fills lists what it wrote, with Undo.',
@@ -352,9 +358,8 @@
 		.fc { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 		.fc button.b { min-height: 26px; padding: 0 10px; font-size: 12px; }
 		.fc button.b.on { border-color: #8c8f94; color: #50575e; }
-		.fc .hn, .fc .hs { flex-basis: 100%; color: #50575e; font-size: 12px; }
+		.fc .hs { flex-basis: 100%; color: #50575e; font-size: 12px; }
 		.fc button.b:disabled { border-color: #c3c4c7; border-style: dashed; background: #f6f7f7; color: #8c8f94; opacity: 1; cursor: not-allowed; }
-		.row .src { margin-top: 1px; color: #646970; font-size: 11.5px; }
 		.shh .pv { display: inline-block; margin-top: 4px; color: var(--mmi-accent); font-size: 13px; text-decoration: none; }
 		.shh .pv:hover { text-decoration: underline; }
 		.tag { flex: none; margin-left: auto; padding: 1px 6px; border-radius: 10px; background: var(--mmi-accent); color: #fff; font-size: 11px; font-weight: 600; line-height: 16px; }
@@ -366,8 +371,16 @@
 		.lh { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
 		.chip { flex: none; padding: 1px 8px; border-radius: 10px; background: #f0f0f1; color: #50575e; font-size: 11px; font-weight: 600; line-height: 16px; white-space: nowrap; }
 		.chip.change { background: var(--mmi-accent-tint); color: var(--mmi-accent-ink); }
-		.chip.ok { background: var(--mmi-accent-tint); color: var(--mmi-accent-ink); }
+		.chip.ok { background: #e6f4ea; color: #1e6b34; }
+		.chip.ok::before { content: '✓ '; }
 		.chip.missing { background: #fbe3e4; color: #a12224; }
+		.chip.missing::before { content: '✗ '; }
+		.ps { display: inline-flex; flex: none; border: 1px solid #c3c4c7; border-radius: 10px; overflow: hidden; }
+		.ps button { padding: 0 8px; border: 0; background: #fff; color: #50575e; font: inherit; font-size: 11px; line-height: 18px; cursor: pointer; }
+		.ps button + button { border-left: 1px solid #c3c4c7; }
+		.ps button[aria-pressed="true"] { background: var(--mmi-accent); color: #fff; cursor: default; }
+		.ps button:not([aria-pressed="true"]):hover { background: var(--mmi-accent-soft); }
+		.grp.g-fix > .tg { color: #a12224; }
 		.chip.review, .chip.look { background: #fbf0c9; color: #6d5100; }
 		.row > div { min-width: 0; flex: 1; }
 		.row .l { font-weight: 600; overflow-wrap: anywhere; }
@@ -614,11 +627,15 @@
 		return b;
 	}
 
-	/** Rows by tier (the server's `groups`: Blocked, Needs you, Found automatically), each group a fold with its count; empty ones left out. */
+	/** Owner 2026-12-08: a part is right or not, so the parts come in two groups: Not right (blocked or needing a pick) and OK, folded. */
+	const FORM_TIERS = [ { id: 'fix', title: MESSAGES.tierFix, of: [ 'blocked', 'hand' ] }, { id: 'auto', title: MESSAGES.tierOk, fold: true } ];
+
+	/** Rows by tier (`groups`: the server's for a section, FORM_TIERS for the parts; `of`: the tiers a group holds), each group a fold with its count; empty ones left out. */
 	function tiersOf( id, groups, rows ) {
-		const out = rows.filter( ( r ) => ! groups.some( ( g ) => g.id === r.tier ) ).map( rowOf );
+		const holds = ( g, r ) => ( g.of || [ g.id ] ).includes( r.tier );
+		const out = rows.filter( ( r ) => ! groups.some( ( g ) => holds( g, r ) ) ).map( rowOf );
 		groups.forEach( ( g ) => {
-			const mine = rows.filter( ( r ) => r.tier === g.id );
+			const mine = rows.filter( ( r ) => holds( g, r ) );
 			if ( mine.length ) {
 				const box = el( 'div', 'grp g-' + g.id );
 				const shut = isShut( id + '.' + g.id, g.fold );
@@ -1632,6 +1649,10 @@
 		if ( r.tag ) { // protocol 13: the site map's step this part is
 			line.append( el( 'span', 'tag', r.tag ) );
 		}
+		const sw = pickSwitch( r );
+		if ( sw ) {
+			line.append( sw );
+		}
 		const leftNow = ( r.key || '' ).startsWith( 'product:' ) && state.outFor === state.product && !! state.out[ r.key.slice( 'product:'.length ) ];
 		const chip = leftNow ? el( 'span', 'chip same', MESSAGES.chipLeftOut ) : r.status ? el( 'span', 'chip ' + ( r.status.kind || '' ), r.status.word || '' ) : null;
 		const why = r.status && ( r.status.kind === 'missing' || r.status.kind === 'review' ) && r.status.help ? el( 'div', 'why', r.status.help ) : null;
@@ -1650,11 +1671,8 @@
 		if ( why ) {
 			txt.append( why );
 		}
-		if ( r.criteria ) {
+		if ( r.criteria && ! sw ) { // with the switch, the criteria are its tooltip
 			txt.append( el( 'div', 'cr', r.criteria ) );
-		}
-		if ( field && r.source && open ) {
-			txt.append( el( 'div', 'src', r.source ) );
 		}
 		if ( open ) {
 			txt.append( fieldControls( r ) );
@@ -2114,7 +2132,7 @@
 		}
 		const form = el( 'div', 'frm' ); // every part, in one order, whatever its outcome (owner 2026-11-15)
 		const rows = panel.parts.filter( ( p ) => p[ sc ] ).map( ( p ) => Object.assign( {}, p[ sc ], { tag: p.tag || '', key: `${ sc }:${ p.key }` } ) );
-		form.append( ...( Array.isArray( panel.tiers ) ? tiersOf( 'form.' + sc, panel.tiers, rows ) : rows.map( rowOf ) ) ); // owner 2026-12-06: what needs you, apart from what the readers do
+		form.append( ...( Array.isArray( panel.tiers ) ? tiersOf( 'form.' + sc, FORM_TIERS, rows ) : rows.map( rowOf ) ) ); // owner 2026-12-08: what isn't right, apart from what is
 		out.push( form );
 		if ( ( panel.undo || [] ).length ) {
 			out.push( undoList( panel.undo ) );
@@ -2156,6 +2174,34 @@
 		return box;
 	}
 
+	/** Owner 2026-12-08: a part's Reader | My pick switch. Reader takes the pick away, so the general reader reads it; My pick opens the picker. */
+	function pickSwitch( r ) {
+		if ( ! r.pick || ! r.action || r.action.kind !== 'map' ) {
+			return null;
+		}
+		const box = el( 'span', 'ps' );
+		box.setAttribute( 'role', 'group' );
+		box.setAttribute( 'aria-label', MESSAGES.pickSwitch );
+		box.title = r.criteria || '';
+		const ways = [
+			{ word: MESSAGES.pickReader, on: ! r.pick.mine, help: r.pick.help || '', action: { kind: 'reader', part: r.action.part || '' } },
+			{ word: MESSAGES.pickMine, on: !! r.pick.mine, help: r.hint ? `${ r.hint }. ${ MESSAGES.pickMineHelp }` : MESSAGES.pickMineHelp, action: r.action }, // the hint says where the pick saves
+		];
+		ways.forEach( ( w ) => {
+			const b = el( 'button', '', w.word );
+			b.type = 'button';
+			b.title = w.help;
+			b.setAttribute( 'aria-pressed', String( w.on ) );
+			b.addEventListener( 'click', () => {
+				if ( ! ( w.on && w.action.kind === 'reader' ) ) { // the reader already reads it: nothing to take away
+					act( w.action, b );
+				}
+			} );
+			box.append( b );
+		} );
+		return box;
+	}
+
 	/** Protocol 14: an open part's controls: pick it (the mapper or the picker), say it isn't here, Undo, Redo. */
 	function fieldControls( r ) {
 		const box = el( 'div', 'fc' );
@@ -2170,7 +2216,7 @@
 			box.append( b );
 			return b;
 		};
-		if ( r.action ) {
+		if ( r.action && ! pickSwitch( r ) ) { // with the switch, My pick opens the picker
 			add( { label: ( r.hint || '' ).split( ' · ' )[ 0 ] || r.label }, 'b pr', ( b ) => act( r.action, b ) );
 		}
 		const ctl = r.ctl || {};
@@ -2195,10 +2241,6 @@
 			add( ctl.go, 'b pr', ( b ) => act( ctl.go.action, b ) );
 		}
 		[ ctl.undo, ctl.redo ].filter( Boolean ).forEach( ( c ) => add( c, 'b', ( b ) => act( c.action, b ) ) );
-		const where = ( r.hint || '' ).split( ' · ' ).slice( 1 ).join( ' · ' );
-		if ( where ) {
-			box.append( el( 'div', 'hn', where.charAt( 0 ).toUpperCase() + where.slice( 1 ) + '.' ) );
-		}
 		if ( left ) {
 			box.append( el( 'div', 'hs', MESSAGES.rowLeftOut ) );
 		}
@@ -2736,6 +2778,9 @@
 				}
 				break;
 			}
+			case 'reader': // owner 2026-12-08: the row's switch to the general reader takes the pick it reads through away
+				answered( await working( b, MESSAGES.working, () => ask( { type: 'layoutmap', url: location.href, op: 'reader', part: a.part || '', product: state.product } ) ) );
+				break;
 			case 'partstep': // protocol 14: Undo or Redo the newest change this page reads the part through
 				answered( await working( b, MESSAGES.working, () => ask( { type: 'layoutmap', url: location.href, op: a.op === 'redo' ? 'redo' : 'undo', part: a.part || '', product: state.product } ) ) );
 				break;

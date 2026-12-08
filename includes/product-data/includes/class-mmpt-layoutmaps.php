@@ -46,7 +46,7 @@ class LayoutMaps {
 	 * vs what gaps exist to be attempted manually"): auto, what the readers do is fine as it is; hand, a person picks it or
 	 * marks it not on the pages; blocked, the commit waits on it.
 	 */
-	const TIER_WORDS = [ 'hand' => [ 'Pick it, or mark it not here', 'review' ], 'blocked' => [ 'Fix it to commit', 'missing' ] ];
+	const TIER_WORDS = [ 'hand' => [ 'Needs a pick', 'missing' ], 'blocked' => [ 'Too small', 'missing' ] ]; // owner 2026-12-08: a part is right (green) or not (red, and the word says why)
 
 	/** The layout's record (none, commit), or an empty one. */
 	public static function entry( string $host, int $i ): array {
@@ -290,7 +290,7 @@ class LayoutMaps {
 		$out = [];
 		foreach ( $by as $part => $pages ) {
 			[ $url, $was, $now ] = $pages[0];
-			$out[ $part ] = sprintf( '%s: this map reads less than the general reader on %d %s (%s: %s → %s). Pick a larger area for the part that covers it, or set that part back to the general reader.', VendorMaps::FIELDS[ $part ][0] ?? ucfirst( $part ), count( $pages ), count( $pages ) === 1 ? 'page' : 'pages', self::short( $url ), number_format( $was ), number_format( $now ) );
+			$out[ $part ] = sprintf( '%s: your pick gets less text than the general reader on %d %s (%s: %s → %s characters). Pick a bigger area, or switch it to Reader.', VendorMaps::FIELDS[ $part ][0] ?? ucfirst( $part ), count( $pages ), count( $pages ) === 1 ? 'page' : 'pages', self::short( $url ), number_format( $was ), number_format( $now ) );
 		}
 		return $out;
 	}

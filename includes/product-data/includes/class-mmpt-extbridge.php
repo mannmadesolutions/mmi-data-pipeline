@@ -173,6 +173,13 @@ class ExtBridge {
 		'away'    => [ 'kind' => 'review', 'word' => 'Kept on another page', 'help' => 'The page it’s on has to be stored, by you, with the part that applies picked. The server can’t read it, or hasn’t yet.' ],
 		'copied'  => [ 'kind' => 'review', 'word' => 'Text from this page', 'help' => 'The product’s description is on this page. If this page is another product’s, that text is wrong too: use the right page, then commit Description from there to replace it.' ],
 	];
+	/** Owner 2026-12-08: the product statuses that mean what is read from the page isn't right: [ red word, what to do ]. The rest show OK. */
+	const RED = [
+		'missing' => [ 'Not found', 'Nothing is read from this page. Pick it, or mark it not on this product’s page.' ],
+		'doubt'   => [ 'Wrong page?', 'This page may be another product’s. Settle the page first.' ],
+		'old'     => [ 'Wrong page?', 'It was read from a page that is no longer this product’s.' ],
+		'away'    => [ 'On another page', 'It is kept on another page: open that page and pick it there.' ],
+	];
 	/** Gap cells (SiteGaps) that mean work on the product's page: a write fills it (A), the page shows it and nothing reads it (S), only a mapped part writes it (P). */
 	const WORK_CELLS   = [ 'A' => 'to write', 'S' => 'on the page, nothing reads it', 'P' => 'on the page, needs a part' ];
 	const WORK_FIELDS  = [ 'images', 'description', 'features', 'os', 'manual', 'videos' ];
@@ -543,18 +550,18 @@ class ExtBridge {
 		}
 		if ( self::$v14 ) {
 			$parts = self::as_form( $parts, $host, $id, $here, $view, $name );
-			$out['meter'] = self::meter( $parts, $name );
 		}
-		foreach ( $parts as &$p ) { // owner 2026-12-06: each scope's rows split into what needs you and what the readers do (TIERS)
+		foreach ( $parts as &$p ) {
 			foreach ( [ 'product', 'layout' ] as $scope ) {
 				if ( isset( $p[ $scope ] ) ) {
-					$blocked             = $scope === 'layout' && ( $p[ $scope ]['status']['kind'] ?? '' ) === 'missing'; // the layout's commit waits on it
-					$hand                = ( $p[ $scope ]['group'] ?? '' ) === 'look' || ( $scope === 'product' && ( $p[ $scope ]['status']['kind'] ?? '' ) === 'review' ); // a product's part that goes to Review (or is in doubt) waits on a person, even when its commit is ticked
-					$p[ $scope ]['tier'] = $blocked ? 'blocked' : ( $hand ? 'hand' : 'auto' );
+					$p[ $scope ] = self::badged( $p[ $scope ], $scope );
 				}
 			}
 		}
 		unset( $p );
+		if ( self::$v14 ) {
+			$out['meter'] = self::meter( $parts );
+		}
 		$out['tiers']  = self::TIERS;
 		$out['parts']  = $parts;
 		$out['scopes'] = [ [ 'key' => 'product', 'label' => 'This product' ] ];
@@ -579,7 +586,7 @@ class ExtBridge {
 			$out['links'] = array_values( $out['links'] );
 			if ( $view && ! empty( $view['losses'] ) && isset( $out['commit']['layout'] ) ) {
 				$fix = array_map( static fn( $k ) => VendorMaps::FIELDS[ $k ][0] ?? $k, array_keys( (array) $view['losses'] ) );
-				$out['commit']['layout']['label'] = sprintf( 'Fix %s to commit %s', implode( ' and ', $fix ), $name );
+				$out['commit']['layout']['label'] = sprintf( 'Commit waits on %s', implode( ' and ', $fix ) );
 				$out['commit']['layout']['fix']   = true; // its review says why, part by part
 			}
 			if ( $view && ! empty( $view['recheck'] ) ) {
@@ -663,12 +670,14 @@ class ExtBridge {
 				if ( isset( $outcome[ $g ] ) ) {
 					$n           = (int) ( $view['parts'][ $k ]['counts']['adds'] ?? 0 );
 					$word        = [ 'fills' => sprintf( 'Fills %d', $n ), 'look' => 'Needs a pick', 'done' => ( $view['parts'][ $k ]['source'] ?? '' ) === 'none' ? 'Not on its pages' : 'Nothing to fill', 'only' => 'This product only' ][ $g ];
-					$l['source'] = (string) ( $l['status']['word'] ?? '' ); // General reader / Picked …: the row's line says it too
 					$l['status'] = [ 'kind' => $outcome[ $g ], 'word' => $word, 'help' => (string) ( $l['status']['help'] ?? '' ) ];
 				}
 				if ( ! empty( $view['losses'][ $k ] ) ) { // the commit waits on this part: its row says why, and what to do
 					$l['group']  = 'look';
-					$l['status'] = [ 'kind' => 'missing', 'word' => 'Fix it to commit', 'help' => (string) $view['losses'][ $k ] . ( isset( $l['ctl']['undo'] ) && empty( $l['ctl']['undo']['off'] ) ? ' Undo puts back the pick before this one.' : '' ) ];
+					$l['tier']   = 'blocked';
+					$l['status'] = ( $view['parts'][ $k ]['source'] ?? '' ) === 'none' // marked not on its pages, and the general reader finds it on some
+						? [ 'kind' => 'missing', 'word' => 'Found anyway', 'help' => sprintf( 'Marked not on %1$s’s pages, but the general reader finds it on some of them. If it is there, open this row and choose “It is on %1$s’s pages”.', $name ) ]
+						: [ 'kind' => 'missing', 'word' => 'Too small', 'help' => (string) $view['losses'][ $k ] ];
 				}
 				unset( $l );
 			}
@@ -677,56 +686,60 @@ class ExtBridge {
 		return $parts;
 	}
 
-	/** Protocol 14: how much of the form is in order, per scope: [ scope => { ok, of, text } ]. */
-	private static function meter( array $parts, string $name ): array {
-		$count = static function ( string $scope ) use ( $parts ): array {
-			$n = [];
+	/**
+	 * Owner 2026-12-08 ("Either they were successful (green/ok badge) or not (red)"): a part's chip says whether what is read
+	 * from the page is right. Green: OK, the old outcome kept for the tooltip. Red: a word saying what's wrong, and one line
+	 * saying what to do. Red parts are the ones that need you (tier blocked: the layout's commit waits on it; hand).
+	 */
+	private static function badged( array $row, string $scope ): array {
+		$s   = (array) ( $row['status'] ?? [] );
+		$red = null;
+		if ( $scope === 'layout' ) {
+			if ( ( $row['group'] ?? '' ) === 'only' ) {
+				$row['status'] = [ 'kind' => 'same', 'word' => 'Per product', 'help' => (string) ( $s['help'] ?? '' ) ];
+				$row['tier']   = 'auto';
+				return $row;
+			}
+			if ( ( $row['tier'] ?? '' ) === 'blocked' ) {
+				$red = [ (string) ( $s['word'] ?? 'Too small' ), (string) ( $s['help'] ?? '' ), 'blocked' ]; // as_form's word (Too small, Found anyway), or LayoutMaps::TIER_WORDS' in the older layout section
+			} elseif ( ( $row['group'] ?? '' ) === 'look' || ( $row['tier'] ?? '' ) === 'hand' ) {
+				$red = [ 'Needs a pick', 'Nothing reads it on some of this layout’s pages. Pick it, or mark it not on its pages.', 'hand' ];
+			}
+		} else {
+			$key = array_search( (string) ( $s['word'] ?? '' ), array_column( self::STATUS, 'word' ), true );
+			$key = $key === false ? '' : array_keys( self::STATUS )[ $key ];
+			if ( isset( self::RED[ $key ] ) ) {
+				$red = [ self::RED[ $key ][0], self::RED[ $key ][1], 'hand' ];
+			} elseif ( ! empty( $row['pick']['missed'] ) ) {
+				$red = [ 'Pick missed', 'Your pick finds nothing on this page, so the general reader reads it here. Pick again, or switch to Reader.', 'hand' ];
+			}
+		}
+		if ( $red ) {
+			$row['status'] = [ 'kind' => 'missing', 'word' => $red[0], 'help' => $red[1] ];
+			$row['tier']   = $red[2];
+		} else {
+			$was           = trim( (string) ( $s['word'] ?? '' ) . ( ! empty( $s['help'] ) ? ': ' . $s['help'] : '' ) );
+			$row['status'] = [ 'kind' => 'ok', 'word' => 'OK', 'help' => $was ];
+			$row['tier']   = 'auto';
+		}
+		return $row;
+	}
+
+	/** Protocol 14: how many parts are OK, per scope: [ scope => { ok, of, text } ] (a part picked per product isn't the layout's). */
+	private static function meter( array $parts ): array {
+		$out = [];
+		foreach ( [ 'product', 'layout' ] as $scope ) {
+			$n = [ 'ok' => 0, 'missing' => 0 ];
 			foreach ( $parts as $p ) {
-				if ( isset( $p[ $scope ] ) ) {
-					$g       = (string) ( $p[ $scope ]['group'] ?? '' );
-					$n[ $g ] = ( $n[ $g ] ?? 0 ) + 1;
+				$k = (string) ( $p[ $scope ]['status']['kind'] ?? '' );
+				if ( isset( $n[ $k ] ) ) {
+					++$n[ $k ];
 				}
 			}
-			return $n;
-		};
-		$pr  = $count( 'product' );
-		$of  = array_sum( $pr );
-		$out = [
-			'product' => [
-				'ok'   => $of - (int) ( $pr['look'] ?? 0 ),
-				'of'   => $of,
-				'text' => implode(
-					' · ',
-					array_filter(
-						[
-							sprintf( '%d of %d parts in order', $of - (int) ( $pr['look'] ?? 0 ), $of ),
-							! empty( $pr['change'] ) ? sprintf( '%d change when you commit', $pr['change'] ) : '',
-							! empty( $pr['look'] ) ? sprintf( '%d %s a look', $pr['look'], $pr['look'] === 1 ? 'needs' : 'need' ) : '',
-						]
-					)
-				),
-			],
-		];
-		$ly = $count( 'layout' );
-		if ( $ly ) {
-			$fix           = count( array_filter( $parts, static fn( $p ) => ( $p['layout']['status']['kind'] ?? '' ) === 'missing' ) ); // a pick the commit waits on
-			$pick          = (int) ( $ly['look'] ?? 0 ) - $fix;
-			$of            = array_sum( $ly ) - (int) ( $ly['only'] ?? 0 ); // a part picked for each product isn't the layout's to set
-			$ok            = $of - (int) ( $ly['look'] ?? 0 );
-			$out['layout'] = [
-				'ok'   => $ok,
-				'of'   => $of,
-				'text' => implode(
-					' · ',
-					array_filter(
-						[
-							sprintf( '%d of %d of %s’s parts set', $ok, $of, $name ),
-							$fix ? sprintf( '%d to fix before it commits', $fix ) : '',
-							$pick > 0 ? sprintf( '%d %s a pick, or “not on its pages”', $pick, $pick === 1 ? 'needs' : 'need' ) : '',
-						]
-					)
-				),
-			];
+			$of = $n['ok'] + $n['missing'];
+			if ( $of ) {
+				$out[ $scope ] = [ 'ok' => $n['ok'], 'of' => $of, 'text' => $n['missing'] ? sprintf( '%d of %d parts OK', $n['ok'], $of ) : sprintf( 'All %d parts OK', $of ) ];
+			}
 		}
 		return $out;
 	}
@@ -1304,6 +1317,7 @@ class ExtBridge {
 			}
 			$c               = self::proposed( $c, $prop[ $k ] ?? null, $name );
 			$row['criteria'] = $c['text'];
+			$row['pick']     = self::pick_switch( (string) $c['source'], $missed, $name );
 			$row['sel']      = (string) ( $c['sel'] ?? '' ); // the panel outlines what it reads on the page while the row is hovered
 			if ( $k === 'description' && $row['sel'] === '' && $read !== '' ) {
 				$row['find'] = [ mb_substr( $read, 0, 60 ), mb_substr( $read, -60 ) ]; // no selector to follow: the text's two ends find what was read
@@ -1338,6 +1352,19 @@ class ExtBridge {
 			'site'    => $site && ! ( self::$v12 && $lay ) ? [ 'products' => count( VendorMaps::site_products( $host ) ) ] : null,
 		];
 		return [ $lay, $t ];
+	}
+
+	/**
+	 * Owner 2026-12-08 ("The user should be able to toggle between the 'general reader' and custom selections"): a row's
+	 * Reader | My pick switch. mine: a pick reads it (the layout's or the site's); clears: which one Reader takes away.
+	 */
+	private static function pick_switch( string $source, bool $missed, string $name ): array {
+		$mine = in_array( $source, [ 'layout', 'site' ], true );
+		return [
+			'mine'   => $mine,
+			'missed' => $missed,
+			'help'   => ! $mine ? 'The general reader reads it: no pick.' : ( $source === 'layout' ? sprintf( 'Removes %s’s pick, so the general reader reads it (or the site’s pick, if it has one).', $name ) : 'Removes the site’s pick, for every page of the site, so the general reader reads it.' ),
+		];
 	}
 
 	/** A part's criteria in words, and where they come from: layout (its own pick), site (the site map's pick) or generic. */
@@ -1651,7 +1678,7 @@ class ExtBridge {
 			'href'    => Module::workbench_url( [ 'site' => $host ] ),
 			'rows'    => array_map( static fn( $r ) => array_diff_key( $r, [ 'group' => 1 ] ), $rows ),
 			'groups'  => self::TIERS,
-			'text'    => $l['said'],
+			'text'    => $l['said'] . ( $l['commit']['blocked'] ? ' It can’t be committed until the red parts are fixed.' : '' ),
 			'actions' => [],
 		];
 		if ( $l['commit']['can'] ) {
@@ -1745,6 +1772,7 @@ class ExtBridge {
 				'group'  => $n['adds'] ? 'fills' : ( $p['tier'] === 'auto' ? 'done' : 'look' ),
 			];
 			if ( $p['pickable'] && $p['source'] !== 'none' ) {
+				$row['pick']   = self::pick_switch( (string) $p['source'], false, $name );
 				$row['action'] = [ 'kind' => 'map', 'part' => $part ];
 				$row['hint']   = $p['source'] === 'generic' ? 'Pick it on this page' : 'Change the pick';
 			}
@@ -1761,15 +1789,15 @@ class ExtBridge {
 		}
 		$c    = $v['committed'];
 		$said = match ( $v['status'] ) {
-			'committed' => sprintf( 'Committed %s%s: its pages read with this map.', mysql2date( 'M j, Y', (string) $c['at'] ), ! empty( $c['who'] ) ? ' by ' . $c['who'] : '' ),
-			'changed'   => sprintf( 'Committed %s, and changed since: commit it again to use it as it is now.', mysql2date( 'M j, Y', (string) $c['at'] ) ),
-			default     => 'Not committed yet: its pages read with the site’s map.',
+			'committed' => sprintf( 'Committed %s%s.', mysql2date( 'M j, Y', (string) $c['at'] ), ! empty( $c['who'] ) ? ' by ' . $c['who'] : '' ),
+			'changed'   => sprintf( 'Changed since its commit on %s.', mysql2date( 'M j, Y', (string) $c['at'] ) ),
+			default     => 'Not committed yet.',
 		};
 		$will = sprintf( 'Commit puts this map in use on its %d pages', $v['pages'] ) . ( $v['fills'] ? sprintf( ' and fills %d of its products with what their pages add (%s), with Undo in Makers → Fill → Last fills.', $v['fills'], implode( ', ', $adds ) ) : ': its products already have what their pages give.' );
 		$can  = ! $v['blocked'] && $v['status'] !== 'committed' && $v['products'];
 		return [
 			'rows'   => $rows,
-			'said'   => trim( $said . ' ' . ( $v['blocked'] ? 'It can’t be committed now. ' . implode( ' ', $v['blocked'] ) : ( $v['status'] === 'committed' ? '' : $will ) ) ),
+			'said'   => $said, // owner 2026-12-08: too much copy; why it can't commit is on the red rows, what it does in its review
 			'commit' => [
 				'i'        => $i,
 				'name'     => $name,
@@ -1805,7 +1833,7 @@ class ExtBridge {
 		$lay   = MapTypes::layout_of( $host, $url );
 		$panel = static fn() => self::panel( $url, (int) $r->get_param( 'product' ), self::client( $r ) );
 		$op    = sanitize_key( (string) $r->get_param( 'op' ) );
-		if ( in_array( $op, [ 'undo', 'redo', 'pagenone' ], true ) ) { // protocol 14: a part's row, on any page of the site
+		if ( in_array( $op, [ 'undo', 'redo', 'pagenone', 'reader' ], true ) ) { // protocol 14: a part's row, on any page of the site
 			return self::part_op( $r, $url, $host, $lay, $op, $panel );
 		}
 		if ( ! $lay || (int) $lay['pages'] < 2 || (int) $lay['i'] !== (int) $r->get_param( 'layout' ) ) {
@@ -1873,6 +1901,23 @@ class ExtBridge {
 				? new \WP_REST_Response( [ 'message' => (string) $res['note'], 'panel' => $panel() ], 409 )
 				: rest_ensure_response( [ 'message' => (string) $res['note'], 'panel' => $panel() ] );
 		}
+		if ( $op === 'reader' ) { // owner 2026-12-08: the row's switch back to the general reader
+			$t = $lay && (int) $lay['pages'] >= 2 ? MapTypes::for_layout( VendorMaps::site_of( $url ), (int) $lay['i'] ) : null;
+			$i = $t && ! is_wp_error( $t ) && ! empty( $t['fields'][ $part ]['sel'] ) ? (int) $lay['i'] : null;
+			if ( $i === null && empty( VendorMaps::get( VendorMaps::site_of( $url ) )['fields'][ $part ]['sel'] ) ) {
+				return new \WP_REST_Response( [ 'message' => sprintf( '%s already uses the general reader.', $label ), 'panel' => $panel() ], 409 );
+			}
+			$whose = $i === null ? 'the site’s' : 'Layout ' . self::letter( $i ) . '’s';
+			if ( $dry ) {
+				return rest_ensure_response( [ 'dry' => true, 'message' => sprintf( 'Checked, nothing changed: %s pick of %s would be removed.', $whose, $label ) ] );
+			}
+			$res = self::clear_pick( $url, $part, $i, true );
+			if ( is_wp_error( $res ) ) {
+				return new \WP_REST_Response( [ 'message' => $res->get_error_message(), 'panel' => $panel() ], 409 );
+			}
+			$next = $i !== null && ! empty( VendorMaps::get( VendorMaps::site_of( $url ) )['fields'][ $part ]['sel'] ) ? ' The site’s pick reads it now: switch to Reader again to remove that too.' : ' The general reader reads it now.';
+			return rest_ensure_response( [ 'message' => sprintf( '%s pick of %s is removed.', ucfirst( $whose ), $label ) . $next . ' Undo puts it back.', 'panel' => $panel() ] );
+		}
 		$redo = $op === 'redo';
 		if ( $dry ) {
 			$e = PartHistory::state( $host, $part, $sig, $id )[ $redo ? 'redo' : 'undo' ];
@@ -1912,7 +1957,7 @@ class ExtBridge {
 	private static function history_note( string $part, array $h ): string {
 		$label = VendorMaps::FIELDS[ $part ][0] ?? $part;
 		if ( ! $h['undo'] && ! $h['redo'] ) {
-			return sprintf( 'Nothing to undo or redo yet: no pick of %s, and no “not here” for it, has been changed for this site, its layout or this product. A commit to this product is taken back from the Undo list under the parts.', $label );
+			return sprintf( 'Nothing to undo or redo yet for %s.', $label );
 		}
 		$said = [];
 		foreach ( [ 'undo' => 'Undo', 'redo' => 'Redo' ] as $way => $word ) {
@@ -2783,7 +2828,6 @@ class ExtBridge {
 
 	/** A part's saved pick cleared: the layout's own (its pages go back to the site's pick) or the site's. */
 	private static function map_clear( \WP_REST_Request $r, string $url ): \WP_REST_Response {
-		$host  = VendorMaps::site_of( $url );
 		$field = sanitize_key( (string) $r->get_param( 'field' ) );
 		$i     = is_numeric( $r->get_param( 'layout' ) ) ? (int) $r->get_param( 'layout' ) : null;
 		$name  = VendorMaps::FIELDS[ $field ][0] ?? $field;
@@ -2793,24 +2837,38 @@ class ExtBridge {
 		if ( $r->get_param( 'dry' ) ) {
 			return rest_ensure_response( [ 'dry' => true, 'message' => sprintf( 'Checked, nothing changed: %s’s pick would be cleared.', $name ) ] );
 		}
+		$res = self::clear_pick( $url, $field, $i );
+		if ( is_wp_error( $res ) ) {
+			return new \WP_REST_Response( [ 'message' => $res->get_error_message() ], $res->get_error_code() === 'mmpt_no_layout_pick' ? 409 : 400 );
+		}
+		$hello = self::map_hello( $url, '' );
+		return rest_ensure_response( ( $hello->get_status() === 200 ? (array) $hello->get_data() : [] ) + [ 'cleared' => $field ] + ( isset( VendorMaps::RELATIONS[ $field ] ) ? [ 'said' => VendorMaps::$said ] : [] ) );
+	}
+
+	/**
+	 * A saved pick of $field taken away: layout $i's own, or (null) the site's. The mapper's Clear drops only this page's
+	 * kept pick when the site keeps several ($whole false); the panel's Reader switch drops the pick whole.
+	 * @return true|\WP_Error
+	 */
+	private static function clear_pick( string $url, string $field, ?int $i, bool $whole = false ) {
+		$host = VendorMaps::site_of( $url );
 		if ( $i !== null ) {
 			$t = MapTypes::for_layout( $host, $i );
 			if ( ! $t || is_wp_error( $t ) || empty( $t['fields'][ $field ] ) ) {
-				return new \WP_REST_Response( [ 'message' => 'This layout has no pick of its own for that part.' ], 409 );
+				return new \WP_Error( 'mmpt_no_layout_pick', 'This layout has no pick of its own for that part.' );
 			}
 			MapTypes::set_part( $host, (string) $t['type_key'], $field, null );
 			PartHistory::record( $host, 'layout', (array) ( MapTypes::layout_pages( $host )[ $i ]['sig'] ?? [] ), $field, $t['fields'][ $field ], null );
 		} else {
-			$res = VendorMaps::drop_kept( $host, $field, $url ) ?? VendorMaps::set_field( $host, $field, '', '' );
+			$res = ( $whole ? null : VendorMaps::drop_kept( $host, $field, $url ) ) ?? VendorMaps::set_field( $host, $field, '', '' );
 			if ( is_wp_error( $res ) ) {
-				return new \WP_REST_Response( [ 'message' => $res->get_error_message() ], 400 );
+				return $res;
 			}
 		}
 		if ( class_exists( 'MMI_Audit_Log' ) ) {
 			\MMI_Audit_Log::record( 'mmi-admin', 'vendor_maps.field_clear', [ 'object_type' => 'vendor_site', 'object_id' => $host, 'details' => [ 'field' => $field, 'layout' => $i, 'via' => 'extension' ] ] );
 		}
-		$hello = self::map_hello( $url, '' );
-		return rest_ensure_response( ( $hello->get_status() === 200 ? (array) $hello->get_data() : [] ) + [ 'cleared' => $field ] + ( isset( VendorMaps::RELATIONS[ $field ] ) ? [ 'said' => VendorMaps::$said ] : [] ) );
+		return true;
 	}
 
 	private static function map_hello( string $url, string $html ): \WP_REST_Response {
