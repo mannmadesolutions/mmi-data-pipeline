@@ -709,8 +709,7 @@ class ExtBridge {
 				$red = [ 'Needs a pick', 'Nothing reads it on some of this layout’s pages. Pick it, or mark it not on its pages.', 'hand' ];
 			}
 		} else {
-			$key = array_search( (string) ( $s['word'] ?? '' ), array_column( self::STATUS, 'word' ), true );
-			$key = $key === false ? '' : array_keys( self::STATUS )[ $key ];
+			$key = (string) ( $s['key'] ?? '' );
 			if ( isset( self::RED[ $key ] ) ) {
 				$red = [ self::RED[ $key ][0], self::RED[ $key ][1], 'hand' ];
 			} elseif ( ! empty( $row['pick']['missed'] ) ) {
@@ -1275,10 +1274,8 @@ class ExtBridge {
 				$row['state']  = 'old';
 				$row['value'] .= ' · read from ' . self::short_url( $was );
 			}
-			$row['status'] = self::STATUS[ $row['state'] ] ?? null;
-			if ( $doubt && $row['state'] === 'ok' ) {
-				$row['status'] = self::STATUS[ $row['label'] === 'Description' && self::text_on_page( $id, $url ) ? 'copied' : 'doubt' ];
-			}
+			$said = $doubt && $row['state'] === 'ok' ? ( $row['label'] === 'Description' && self::text_on_page( $id, $url ) ? 'copied' : 'doubt' ) : (string) $row['state'];
+			$row['status'] = isset( self::STATUS[ $said ] ) ? self::STATUS[ $said ] + [ 'key' => $said ] : null; // its key rides along for badged(); a status replaced later drops it
 		}
 		unset( $row );
 		$sec['key'] = array_values( self::STATUS );
