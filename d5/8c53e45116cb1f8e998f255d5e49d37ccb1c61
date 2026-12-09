@@ -8,3 +8,4 @@ page pass 13 features, 15 screenshots; 2 warnings dirty:1
 ajax-timing pass 20 timed, 2 slow, 0 failed dirty:1
 release-audit pass 0 dead, 0 high, 0 new dirty:1
 review pass 0 open, 1 fixed, 2 not real dirty:1
+customer-site fail exit 1 on d58c53e as installed dirty:1
