@@ -184,6 +184,9 @@ class ExtBridge {
 	const WORK_CELLS   = [ 'A' => 'to write', 'S' => 'on the page, nothing reads it', 'P' => 'on the page, needs a part' ];
 	const WORK_FIELDS  = [ 'images', 'description', 'features', 'os', 'manual', 'videos' ];
 	const THUMBS       = 6;
+	const HAS_MAX      = 12;  // items an open row lists of what the product has (evidence())
+	const HAS_CHARS    = 240; // a text item's length there
+	const HAS_KEY      = 12;  // an address path shorter than this finds too much on a page to outline (find_key())
 	const SKIPS        = [
 		'not_published' => 'It isn’t published, so Product Data leaves it alone.',
 		'excluded'      => 'It is excluded in Rules, or not sold, so Product Data leaves it alone.',
@@ -1333,6 +1336,7 @@ class ExtBridge {
 			if ( $k === 'features' ) { // no pick of their own: each item is outlined, as they can come from more than one list
 				$row['items'] = array_values( (array) ( ( $plan['fields']['features']['proposed']['items'] ?? [] ) ?: ( $plan['fields']['features']['current']['items'] ?? [] ) ) );
 			}
+			$row['has']      = self::evidence( $k, (array) ( $plan['fields'][ $k ] ?? [] ) );
 			$row['commit']   = [ 'key' => $k, 'checked' => isset( $writes[ $k ] ) ];
 			$parts[ $k ]     = [ 'label' => $row['label'], 'layout' => $lay && $c['source'] === 'layout' && isset( PartFill::PLAN_FIELD[ $k ] ), 'site' => ! empty( $site['fields'][ $k ]['sel'] ) && isset( PartFill::PLAN_FIELD[ $k ] ) ];
 			if ( $pickable ) {
@@ -1365,6 +1369,66 @@ class ExtBridge {
 			'missed' => $missed,
 			'help'   => ! $mine ? 'The general reader reads it: no pick.' : ( $source === 'layout' ? sprintf( 'Removes %s’s pick, so the general reader reads it (or the site’s pick, if it has one).', $name ) : 'Removes the site’s pick, for every page of the site, so the general reader reads it.' ),
 		];
+	}
+
+	/**
+	 * Owner 2026-12-09 ("the user needs to be able to view what content makes that evaluation"): what the product has for a
+	 * part, item by item, for its open row. t: the item in words; u: its link; i: its picture; m: what finds it on the page
+	 * (a video's id, or an address's path), so the panel outlines each one and says when it isn't on the page as shown.
+	 * @return list<array{t:string,u?:string,i?:string,m?:string}>
+	 */
+	private static function evidence( string $k, array $f ): array {
+		$cur = (array) ( $f['current'] ?? [] );
+		if ( $k === 'description' ) {
+			$text = Descriptions::plain( (string) ( $cur['html'] ?? '' ) );
+			return $text !== '' ? [ [ 't' => mb_strimwidth( $text, 0, self::HAS_CHARS, '…' ) ] ] : [];
+		}
+		if ( $k === 'pictures' ) {
+			$imgs = array_slice( (array) ( $cur['images'] ?? [] ), 0, self::HAS_MAX );
+			update_meta_cache( 'post', array_map( static fn( $p ) => (int) ( $p['id'] ?? 0 ), $imgs ) );
+			return array_map(
+				static function ( $p ) {
+					$from = (string) get_post_meta( (int) ( $p['id'] ?? 0 ), \MMI_Media_Helper::SOURCE_URL_META_KEY, true );
+					$url  = (string) ( $p['url'] ?? '' );
+					return array_filter( [ 't' => $from !== '' ? 'From ' . VendorMaps::host( $from ) : 'Uploaded to the store', 'u' => $from, 'i' => (string) ( wp_get_attachment_image_url( (int) ( $p['id'] ?? 0 ), 'thumbnail' ) ?: $url ), 'm' => self::find_key( $from ) ] );
+				},
+				$imgs
+			);
+		}
+		if ( $k === 'requirements' ) {
+			$out = [];
+			foreach ( [ 'mac' => 'Mac', 'windows' => 'Windows', 'linux' => 'Linux' ] as $os => $name ) {
+				if ( isset( $cur[ $os ] ) ) {
+					$say   = array_filter( [ (string) ( $cur[ $os ]['version'] ?? '' ), implode( ', ', array_map( static fn( $p ) => strtoupper( str_replace( '-', ' ', (string) $p ) ), (array) ( $cur[ $os ]['plugins'] ?? [] ) ) ) ] );
+					$out[] = [ 't' => $name . ( $say ? ': ' . implode( ' · ', $say ) : '' ) ];
+				}
+			}
+			return $out;
+		}
+		return array_map(
+			static function ( $item ) {
+				$item = (string) $item;
+				if ( ! preg_match( '~https?://\S+~', $item, $m ) ) {
+					return [ 't' => mb_strimwidth( $item, 0, self::HAS_CHARS, '…' ) ];
+				}
+				$said = trim( str_replace( $m[0], '', $item ) );
+				$addr = VendorMaps::host( $m[0] ) . (string) wp_parse_url( $m[0], PHP_URL_PATH ) . ( (string) wp_parse_url( $m[0], PHP_URL_QUERY ) !== '' ? '?' . wp_parse_url( $m[0], PHP_URL_QUERY ) : '' );
+				return array_filter( [ 't' => $said !== '' ? $said . ' · ' . $addr : $addr, 'u' => $m[0], 'm' => self::find_key( $m[0] ) ] );
+			},
+			array_slice( (array) ( $cur['items'] ?? [] ), 0, self::HAS_MAX )
+		);
+	}
+
+	/** What finds an address on a page: a YouTube or Vimeo id, else its path (decoded, lower case), when long enough to be its own. */
+	private static function find_key( string $url ): string {
+		if ( preg_match( '~(?:youtube(?:-nocookie)?\.com/(?:watch\?(?:.*&)?v=|embed/|shorts/|v/)|youtu\.be/)([A-Za-z0-9_-]{11})~', $url, $m ) ) {
+			return $m[1];
+		}
+		if ( preg_match( '~vimeo\.com/(?:video/)?(\d{6,})~', $url, $m ) ) {
+			return $m[1];
+		}
+		$path = strtolower( trim( rawurldecode( (string) wp_parse_url( $url, PHP_URL_PATH ) ), '/' ) );
+		return mb_strlen( $path ) >= self::HAS_KEY ? $path : '';
 	}
 
 	/** A part's criteria in words, and where they come from: layout (its own pick), site (the site map's pick) or generic. */

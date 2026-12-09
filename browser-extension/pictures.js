@@ -51,6 +51,7 @@
 	const OTHER_CLIMB = 10; // VendorPage::other_product()
 	const OTHER_PRODUCTS = /upsell|cross-?sell|related|recommend|also-?(?:like|bought|viewed)|you-?may|product[-_]?card|similar-?products/i; // VendorPage::OTHER_PRODUCTS
 	const PEOPLE = /testimonial|endorse|reviewer|review[-_]?(?:image|photo|avatar|author)|quote[-_]?(?:image|photo|author|avatar)|author[-_]?(?:image|photo|avatar|bio)|team[-_]?member|artist[-_]?(?:image|photo|quote)|customer[-_]?(?:review|story|photo)|user[-_]?(?:review|avatar)/i; // VendorPage::PEOPLE
+	const RESCAN_MS = 400; // a page's new players are looked for this long after it changes
 	const LIMITS = { picks: 40, boxes: 60, small: 300, thumbs: 120, side: 60, natural: 200, levels: 10, check: 60 };
 	const YT_ID = /(?:youtube(?:-nocookie)?\.com\/(?:watch\?(?:.*&)?v=|embed\/|shorts\/|v\/)|youtu\.be\/)([A-Za-z0-9_-]{11})(?![A-Za-z0-9_-])/;
 	const YT_ATTRS = '[data-video-id], [data-videoid], [data-youtube], [data-youtube-id], [data-yt-id], [data-video-url], [data-video-src]';
@@ -73,6 +74,11 @@
 		videosN: 'YouTube videos on this page (%n)%c',
 		videosChosen: ' · %n ticked',
 		noVideos: 'No YouTube videos found on this page.',
+		through: 'Click the page',
+		throughOn: 'Done clicking the page',
+		throughHelp: 'Your clicks reach the page, so a button that opens a video (Watch the overview, Play) can be pressed. The video it opens is ticked.',
+		throughNote: 'Your clicks reach the page now: press the button that opens the video.',
+		opened: 'The page opened %n video(s): ticked below.',
 		titleVideos: 'Pick videos and audio demos for %t',
 		audioN: 'SoundCloud audio demos on this page (%n)%c',
 		noAudio: 'No SoundCloud players or links found on this page.',
@@ -164,13 +170,15 @@
 		.n { padding: 6px 9px; border-left: 4px solid #dba617; background: #fcf9e8; font-size: 12.5px; }
 		.acts { display: flex; gap: 8px; }
 		button.b { min-height: 30px; padding: 0 12px; border: 1px solid var(--mmi-accent); border-radius: 4px; background: #fff; color: var(--mmi-accent); font: inherit; font-weight: 500; cursor: pointer; }
+		button.b.on { background: var(--mmi-accent); color: #fff; }
+		.scroll > button.b { justify-self: start; }
 		button.b.pr { background: var(--mmi-accent); color: #fff; }
 		button.b:disabled { opacity: .6; cursor: default; }
 		button:focus-visible, input:focus-visible { outline: 2px solid var(--mmi-accent); outline-offset: 1px; }
 	`;
 
 	const pickFor = window.__mmiExtPickFor || {};
-	const state = { picks: [], hover: null, videos: [], chosen: new Set(), note: '', sending: false, galleries: [], gi: 0, kinds: new Map(), tags: [], summary: '', videosOpen: false, hoverGal: null, layout: null, saving: false, audio: [], heard: new Set(), audioOpen: false, owners: new Map(), products: [] };
+	const state = { picks: [], hover: null, videos: [], chosen: new Set(), note: '', sending: false, galleries: [], gi: 0, kinds: new Map(), tags: [], summary: '', videosOpen: false, through: false, hoverGal: null, layout: null, saving: false, audio: [], heard: new Set(), audioOpen: false, owners: new Map(), products: [] };
 
 	/**
 	 * A picture worth offering: drawn at a usable size (or large behind a thumbnail), not in the site's header, menus or
@@ -693,6 +701,18 @@
 		} else {
 			scroll.append( el( 'div', 'muted', MESSAGES.noVideos ) );
 		}
+		// Owner 2026-12-09 (airmusictech.com's Tape Echo: its video loads only when "Watch the overview" is pressed): the
+		// page's own buttons can be pressed while picking, and the players they open are listed and ticked.
+		const through = el( 'button', state.through ? 'b on' : 'b', state.through ? MESSAGES.throughOn : MESSAGES.through );
+		through.type = 'button';
+		through.title = MESSAGES.throughHelp;
+		through.setAttribute( 'aria-pressed', String( state.through ) );
+		through.addEventListener( 'click', () => {
+			state.through = ! state.through;
+			state.note = state.through ? MESSAGES.throughNote : '';
+			render();
+		} );
+		scroll.append( through );
 		if ( state.audio.length ) {
 			const fold = el( 'details' );
 			fold.open = state.audioOpen;
@@ -862,8 +882,8 @@
 	const fromBar = ( e ) => e.composedPath().includes( host );
 
 	function onPointer( e ) {
-		if ( fromBar( e ) || state.sending ) {
-			return;
+		if ( fromBar( e ) || state.sending || state.through ) {
+			return; // clicking the page: its buttons work, nothing is picked
 		}
 		e.preventDefault();
 		e.stopImmediatePropagation();
@@ -908,7 +928,7 @@
 	}
 
 	function onMove( e ) {
-		if ( fromBar( e ) ) {
+		if ( fromBar( e ) || state.through ) {
 			state.hover = null; // the chip and the bar: the gallery stays as it was, so its chip can be clicked
 			return;
 		}
@@ -931,7 +951,30 @@
 
 	const LISTEN = [ [ 'pointerdown', onPointer ], [ 'mousedown', onPointer ], [ 'pointerup', onPointer ], [ 'mouseup', onPointer ], [ 'click', onPointer ], [ 'mousemove', onMove ], [ 'keydown', onKey ] ];
 
+	/** Players the page drew since the picker opened (a pop-up's): listed, and ticked when the person was clicking the page. */
+	let rescan = 0;
+	function rescanVideos() {
+		rescan = 0;
+		const added = videosOnPage().filter( ( id ) => ! state.videos.includes( id ) );
+		if ( ! added.length ) {
+			return;
+		}
+		state.videos.push( ...added );
+		if ( state.through ) {
+			added.forEach( ( id ) => state.chosen.add( id ) );
+			state.through = false;
+			state.note = MESSAGES.opened.replace( '%n', added.length );
+		}
+		state.videosOpen = true;
+		render();
+	}
+	const watch = new MutationObserver( () => {
+		rescan = rescan || window.setTimeout( rescanVideos, RESCAN_MS );
+	} );
+
 	function close( back ) {
+		watch.disconnect();
+		window.clearTimeout( rescan );
 		LISTEN.forEach( ( [ type, fn ] ) => window.removeEventListener( type, fn, true ) );
 		host.remove();
 		delete window.__mmiExtPicker;
@@ -1044,6 +1087,7 @@
 	state.videosOpen = pickFor.part === 'videos';
 	state.audioOpen = pickFor.part === 'audio';
 	LISTEN.forEach( ( [ type, fn ] ) => window.addEventListener( type, fn, true ) );
+	watch.observe( document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: [ 'src', 'data-src', 'href' ] } );
 	render();
 	window.requestAnimationFrame( frame );
 	check();

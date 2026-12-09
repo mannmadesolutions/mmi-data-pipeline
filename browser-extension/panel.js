@@ -147,6 +147,13 @@
 		pickMineHelp: 'Opens the picker: click the part on the page.',
 		tierFix: 'Not right',
 		tierOk: 'OK',
+		hasTitle: 'What it has',
+		hasOn: 'On this page',
+		hasOff: 'Not on this page',
+		hasFind: 'Show it on the page',
+		pickPlayers: 'Pick videos for this product',
+		pickPlayersHelp: 'Opens the video picker for this product only. Its Click the page button lets you press a Watch or Play button first.',
+		hasAway: 'Not on this page as shown. If a button opens it (a video’s Watch or Play), press that, then point here again.',
 		waitPages: '%d of %t pages read',
 		sheetMap: '%l’s map: what committing it does',
 		mapNote: 'Afterwards, Makers → Fill → Last fills lists what it wrote, with Undo.',
@@ -399,6 +406,17 @@
 		.th { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
 		.th img { width: 48px; height: 48px; object-fit: contain; background: #fff; border: 1px solid #dcdcde; border-radius: 3px; }
 		.more { padding: 6px 0 0; color: #50575e; font-size: 12px; }
+		.has { margin: 6px 0 0; padding: 0; list-style: none; display: grid; gap: 3px; }
+		.has li { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 12px; }
+		.has img { flex: none; width: 32px; height: 32px; object-fit: contain; background: #fff; border: 1px solid #dcdcde; border-radius: 3px; }
+		.has .hi { flex: 1; min-width: 0; padding: 2px 4px; border: 0; border-radius: 3px; background: none; color: #1d2327; font: inherit; text-align: left; overflow-wrap: anywhere; cursor: pointer; }
+		.has .hi:hover, .has .hi:focus-visible { background: #fff; outline: 1px solid var(--mmi-accent-line); }
+		.has a { flex: none; color: var(--mmi-accent); text-decoration: none; }
+		.has .on, .has .off { flex: none; font-size: 11px; }
+		.has .on { color: #1e6b34; }
+		.has .off { color: #8a2424; }
+		.has-t { margin-top: 6px; color: #50575e; font-size: 11.5px; font-weight: 600; }
+		.has-away { margin-top: 4px; color: #50575e; font-size: 12px; }
 		.row .cr { margin-top: 2px; color: #646970; font-size: 11.5px; overflow-wrap: anywhere; }
 		.lk { padding: 0; border: 0; background: none; color: var(--mmi-accent); font: inherit; font-size: 12px; cursor: pointer; }
 		.lk:hover { text-decoration: underline; }
@@ -575,6 +593,7 @@
 	pill.hidden = true;
 	const layer = el( 'div', 'peek' );
 	const PEEK = { max: 40, waitMs: 500, words: 50 };
+	const MEDIA = { sel: 'img, source, iframe, video, audio, embed, a[href], [data-src], [data-video-id], [data-videoid], [data-youtube], [data-youtube-id], [data-yt-id], [data-video-url], [data-video-src]', attrs: /^(?:src|srcset|href|poster|data-[\w-]+)$/i, climb: 4 };
 	let peeking = [];
 	let peekFrame = 0;
 	let peekWait = 0;
@@ -1542,10 +1561,40 @@
 			return best ? [ best[ 0 ] ] : [];
 		} );
 	}
-	function peekOn( r ) {
+	/**
+	 * What shows each of a part's items on the page (owner 2026-12-09: "the user needs to be able to view what content makes
+	 * that evaluation"): the pictures, players and links whose address holds the item's key (a video's id, an address's path).
+	 * Looked up each time, so a player a button opened after the panel drew is found. One hidden (a closed pop-up) isn't.
+	 */
+	function mediaBoxes( keys ) {
+		const want = keys.filter( Boolean ).map( ( k ) => k.toLowerCase() );
+		const bare = ( v ) => {
+			try {
+				return decodeURIComponent( v ).toLowerCase();
+			} catch ( e ) {
+				return v.toLowerCase();
+			}
+		};
+		const out = new Set();
+		document.querySelectorAll( MEDIA.sel ).forEach( ( e ) => {
+			const vals = Array.from( e.attributes ).filter( ( a ) => MEDIA.attrs.test( a.name ) ).map( ( a ) => bare( a.value ) );
+			if ( ! vals.some( ( v ) => want.some( ( k ) => v.includes( k ) ) ) ) {
+				return;
+			}
+			let box = e.nodeName === 'SOURCE' ? e.parentElement : e;
+			for ( let up = 0; box && ! box.getClientRects().length && up < MEDIA.climb; up++ ) {
+				box = box.parentElement; // a <picture>'s <source>, a player's wrapper drawn by its parent
+			}
+			if ( box && box.getClientRects().length ) {
+				out.add( box );
+			}
+		} );
+		return [ ...out ];
+	}
+	function peekOn( r, now ) {
 		peekOff();
 		try {
-			const all = r.sel ? Array.from( document.querySelectorAll( r.sel.replace( /:tab\([^)]*\)/g, '' ) ) ) : r.items ? itemBoxes( r.items ) : textBox( r.find );
+			const all = r.sel ? Array.from( document.querySelectorAll( r.sel.replace( /:tab\([^)]*\)/g, '' ) ) ) : r.keys ? mediaBoxes( r.keys ) : r.items ? itemBoxes( r.items ) : textBox( r.find );
 			peeking = all.filter( ( e ) => ! all.some( ( o ) => o !== e && o.contains( e ) ) ).slice( 0, PEEK.max );
 		} catch ( e ) {
 			peeking = [];
@@ -1555,8 +1604,8 @@
 			const r = e.getBoundingClientRect();
 			return r.bottom > 0 && r.top < window.innerHeight;
 		};
-		if ( peeking.length && ! peeking.some( inView ) ) {
-			peekWait = window.setTimeout( () => peeking[ 0 ] && peeking[ 0 ].scrollIntoView( { block: 'center' } ), PEEK.waitMs ); // a pointer passing over rows doesn't move the page
+		if ( peeking.length && ( now || ! peeking.some( inView ) ) ) {
+			peekWait = window.setTimeout( () => peeking[ 0 ] && peeking[ 0 ].scrollIntoView( { block: 'center', behavior: 'smooth' } ), now ? 0 : PEEK.waitMs ); // a pointer passing over rows doesn't move the page
 		}
 	}
 	function peekOff() {
@@ -1568,11 +1617,69 @@
 		} );
 	}
 
+	/**
+	 * An open row's items (owner 2026-12-09): what the product has for the part, each outlined on the page while pointed at
+	 * and brought into view when clicked, with whether the page shows it now. Pictures and links say so item by item; text
+	 * (a description, requirements) is shown by the row's own outline.
+	 */
+	function hasList( r, look ) {
+		const list = el( 'ul', 'has' );
+		let away = false;
+		r.has.forEach( ( h ) => {
+			const li = el( 'li' );
+			const target = h.m ? { keys: [ h.m ] } : r.items && r.items.length ? { items: [ h.t ] } : look;
+			if ( h.i && /^https?:\/\//i.test( h.i ) ) {
+				const img = el( 'img' );
+				img.alt = '';
+				img.referrerPolicy = 'no-referrer';
+				img.loading = 'lazy';
+				img.src = h.i;
+				li.append( img );
+			}
+			const show = el( 'button', 'hi', h.t || '' );
+			show.type = 'button';
+			show.title = MESSAGES.hasFind;
+			li.append( show );
+			const mark = el( 'span' );
+			const seen = () => {
+				const on = mediaBoxes( [ h.m ] ).length > 0;
+				mark.className = on ? 'on' : 'off';
+				mark.textContent = on ? `✓ ${ MESSAGES.hasOn }` : `✗ ${ MESSAGES.hasOff }`;
+				return on;
+			};
+			if ( h.m ) {
+				away = ! seen() || away;
+				li.append( mark );
+			}
+			if ( h.u && /^https?:\/\//i.test( h.u ) ) {
+				const a = link( 'a', '', '↗', h.u );
+				a.title = h.u;
+				li.append( a );
+			}
+			if ( target ) {
+				[ 'mouseenter', 'focusin' ].forEach( ( t ) => li.addEventListener( t, ( e ) => {
+					e.stopPropagation();
+					if ( h.m ) {
+						seen(); // a pop-up's player opened since the row drew
+					}
+					peekOn( target );
+				} ) );
+				li.addEventListener( 'mouseleave', () => look && peekOn( look ) );
+				show.addEventListener( 'click', () => peekOn( target, true ) );
+			}
+			list.append( li );
+		} );
+		const player = /:(?:videos|audio)$/.test( r.key || '' ); // the pictures' own reasons differ: from another page, or uploaded
+		return [ el( 'div', 'has-t', MESSAGES.hasTitle ), list, ...( away && player ? [ el( 'div', 'has-away', MESSAGES.hasAway ) ] : [] ) ];
+	}
+
 	function rowOf( r ) {
 		const row = el( 'div', 'row' );
-		if ( r.sel || r.find || ( r.items && r.items.length ) ) {
+		const keys = ( r.has || [] ).map( ( h ) => h.m ).filter( Boolean );
+		const look = r.sel || r.find || ( r.items && r.items.length ) ? r : keys.length ? { keys } : null;
+		if ( look ) {
 			row.classList.add( 'shows' );
-			[ 'mouseenter', 'focusin' ].forEach( ( t ) => row.addEventListener( t, () => peekOn( r ) ) );
+			[ 'mouseenter', 'focusin' ].forEach( ( t ) => row.addEventListener( t, () => peekOn( look ) ) );
 			[ 'mouseleave', 'focusout' ].forEach( ( t ) => row.addEventListener( t, peekOff ) );
 		}
 		const txt = el( 'div' );
@@ -1673,6 +1780,9 @@
 		}
 		if ( r.criteria && ! sw ) { // with the switch, the criteria are its tooltip
 			txt.append( el( 'div', 'cr', r.criteria ) );
+		}
+		if ( open && r.has && r.has.length ) {
+			txt.append( ...hasList( r, look ) );
 		}
 		if ( open ) {
 			txt.append( fieldControls( r ) );
@@ -2218,6 +2328,9 @@
 		};
 		if ( r.action && ! pickSwitch( r ) ) { // with the switch, My pick opens the picker
 			add( { label: ( r.hint || '' ).split( ' · ' )[ 0 ] || r.label }, 'b pr', ( b ) => act( r.action, b ) );
+		}
+		if ( r.action && r.action.kind === 'map' && /^(?:videos|audio)$/.test( r.action.part ) ) { // a player behind a button isn't in the stored pages a pick is tested on: this product's own picks
+			add( { label: MESSAGES.pickPlayers, help: MESSAGES.pickPlayersHelp }, 'b', ( b ) => act( { kind: 'pictures', part: r.action.part, product: r.action.product, title: r.action.title }, b ) );
 		}
 		const ctl = r.ctl || {};
 		const part = ( r.key || '' ).replace( /^product:/, '' );
