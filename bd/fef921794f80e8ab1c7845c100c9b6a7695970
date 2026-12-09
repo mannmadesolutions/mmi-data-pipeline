@@ -3,3 +3,9 @@ audit pass ship 1 files
 site-rules pass ship 1 files
 shared-lib pass 8 scenarios
 ui-check pass 182
+ui-e2e pass 330 dirty:1
+customer-site fail exit 1 on bdfef92 as installed dirty:1
+page pass 13 features, 15 screenshots; 2 warnings dirty:1
+ajax-timing pass 19 timed, 1 slow, 0 failed dirty:1
+release-audit pass 0 dead, 0 high, 0 new dirty:1
+review fail 2 open, 0 fixed, 0 not real dirty:1
