@@ -1,3 +1,10 @@
 lint pass ship 1 files
 audit pass ship 1 files
 site-rules pass ship 1 files
+shared-lib pass 8 scenarios dirty:1
+ui-check pass 182 dirty:1
+ui-e2e pass 330 dirty:1
+page pass 13 features, 15 screenshots; 2 warnings dirty:1
+ajax-timing pass 20 timed, 2 slow, 0 failed dirty:1
+release-audit pass 0 dead, 0 high, 0 new dirty:1
+review fail 1 open, 1 fixed, 1 not real dirty:1
