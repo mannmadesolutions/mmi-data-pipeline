@@ -1266,7 +1266,10 @@ class ExtBridge {
 		}
 		$from  = (array) get_post_meta( $id, VendorMaps::FILL_SRC, true );
 		$check = self::row_match( $id, $url );
-		$doubt = $check['status']['kind'] === 'missing' || self::open_proposal( $id, $url ) !== ''; // Doubtful, or another page proposed: "No change needed" means nothing then (owner 2026-11-06). Not Worth checking: most of those are right, versions sharing a page
+		// Doubtful, or another page proposed: "No change needed" means nothing then (owner 2026-11-06). Not Worth checking: most
+		// of those are right, versions sharing a page. A page a person confirmed is settled, as in row_match() (2026-12-09: Rhodes
+		// V8 Pro, confirmed, still said "Wrong page?" on every part for a proposal of the same page with a tracking code).
+		$doubt = ! $check['match']['ok'] && ( $check['status']['kind'] === 'missing' || self::open_proposal( $id, $url ) !== '' );
 		foreach ( $sec['rows'] as &$row ) {
 			$part = (string) ( self::ROW_PART[ $row['label'] ] ?? '' );
 			$was  = (string) ( $from[ $part === 'manual' ? 'manual' : $part ] ?? '' );
@@ -3877,6 +3880,11 @@ class ExtBridge {
 		}
 		if ( $op === 'right' ) {
 			update_post_meta( $id, self::PAGE_OK, $addr );
+			$prop = UrlFinder::row( $id );
+			if ( $prop && $prop['status'] === 'candidate' && UrlFinder::same_url( (string) $prop['url'], $addr ) ) { // a proposal of this very page is decided by the person's word
+				global $wpdb;
+				$wpdb->update( UrlFinder::table(), [ 'status' => 'approved' ], [ 'product_id' => $id ] );
+			}
 			$said = 'Marked as its page. It leaves the check until its address changes.';
 		} elseif ( $op === 'unsure' ) {
 			delete_post_meta( $id, self::PAGE_OK );

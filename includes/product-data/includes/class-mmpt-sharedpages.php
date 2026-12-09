@@ -478,6 +478,10 @@ class SharedPages {
 			if ( ! $hit || ! $hit->length ) {
 				return new \WP_Error( 'mmpt_block', 'That part isn’t in the copy of the page the store keeps. Store this page, then mark it again.' );
 			}
+			$other = self::named_for_other( $xp, $hit->item( 0 ), $id, $url );
+			if ( $other ) {
+				return new \WP_Error( 'mmpt_block', sprintf( 'This block’s heading, “%1$s”, names %2$s, not %3$s. Mark the block that names %3$s, or mark this one for %2$s.', $other['heading'], $other['title'], self::member_title( $id, $url ) ) );
+			}
 			update_post_meta( $id, self::BLOCK_META, [ 'url' => $url, 'sel' => $sel, 'by' => get_current_user_id(), 'at' => current_time( 'mysql', true ) ] );
 		}
 		self::$blocks = [];
@@ -491,6 +495,41 @@ class SharedPages {
 			\MMI_Audit_Log::record( 'mmi-admin', 'vendor_page.block', [ 'object_type' => 'product', 'object_id' => (string) $id, 'details' => [ 'host' => VendorMaps::host( $url ), 'marked' => $sel !== '' ] ] );
 		}
 		return true;
+	}
+
+	/**
+	 * Another product sharing the page that block $el's first naming heading names more exactly than product $id (owner
+	 * 2026-12-09: Rhodes V8 was marked with the section headed "THE RHODES V8 PRO", and read V8 Pro's text and pictures as
+	 * its own). null when that heading names $id best, or no heading in the block names any of them.
+	 * @return array{title:string,heading:string}|null
+	 */
+	private static function named_for_other( \DOMXPath $xp, \DOMNode $el, int $id, string $url ): ?array {
+		$m = self::members( $url );
+		foreach ( $xp->query( './/h1|.//h2|.//h3|.//h4|.//h5|.//h6', $el ) as $h ) {
+			$text = self::text_of( $h );
+			$mine = 0;
+			$best = null;
+			foreach ( $m as $x ) {
+				// audit-ok: the products sharing one page, for one person's mark
+				$s = self::covers( (string) $x['name'], (string) $x['brand'], $text );
+				$mine = $x['id'] === $id ? $s : $mine;
+				$best = $s > ( $best['s'] ?? 0 ) ? [ 's' => $s, 'id' => $x['id'], 'title' => (string) $x['title'] ] : $best;
+			}
+			if ( $best && $best['s'] >= self::CARD_MIN ) {
+				return $best['id'] !== $id && $best['s'] > $mine ? [ 'title' => $best['title'], 'heading' => $text ] : null;
+			}
+		}
+		return null;
+	}
+
+	/** Product $id's title as the page's members list it. */
+	private static function member_title( int $id, string $url ): string {
+		foreach ( self::members( $url ) as $x ) {
+			if ( $x['id'] === $id ) {
+				return (string) $x['title'];
+			}
+		}
+		return html_entity_decode( get_the_title( $id ), ENT_QUOTES | ENT_HTML5, 'UTF-8' );
 	}
 
 	/** A picture's name without its size copy ("rhodes-v8-pro-1024x1024.png" → "rhodes-v8-pro.png"). */

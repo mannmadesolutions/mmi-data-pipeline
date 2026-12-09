@@ -435,7 +435,7 @@ class UrlFinder {
 	 * 2026-10-22: a listing card's link `…/rhodes-v8-plugin/?dm_i=…&add-to-cart=19395` was proposed for the product
 	 * whose URL is `…/rhodes-v8-plugin/`, and redirected to the basket).
 	 */
-	const JUNK_PARAMS = '/^(?:utm_[a-z_]+|dm_i|fbclid|gclid|gbraid|wbraid|msclkid|mc_cid|mc_eid|_ga|_gl|srsltid|ref|add-to-cart|add_to_cart|quantity)$/i';
+	const JUNK_PARAMS = '/^(?:utm_[a-z_]+|dm_[it]|mkt_tok|_hsenc|_hsmi|igshid|yclid|ttclid|twclid|fbclid|gclid|gbraid|wbraid|msclkid|mc_cid|mc_eid|_ga|_gl|srsltid|ref|add-to-cart|add_to_cart|quantity)$/i';
 
 	/** A shop's basket, checkout, account, login or error page: never a product's page. */
 	const NOT_PRODUCT_PAGE = '~/(?:cart|basket|checkout|bag|log-?in|sign-?in|auth|account|my-account|regist(?:er|ration)|error|404|(?:page-)?not-found)(?:[/?.#]|$)~i'; // registration: ikmultimedia.com/registration/ (2026-10-27)
