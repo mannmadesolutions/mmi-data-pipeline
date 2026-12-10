@@ -100,7 +100,9 @@ export function SitePanel({ cfg, site, proposals, tab, onTab, onChanged, focus }
     return () => window.clearTimeout(t);
   }, [gaps, reading, cfg, host, load]);
 
+  const lastPost = useRef(0); // the action sent last: an earlier one's saved line never covers a later one's
   const post = async (key: string, path: string, body: Record<string, unknown>, done: (d: Record<string, unknown>) => string) => {
+    const call = ++lastPost.current;
     setBusy(key);
     setNotice(null);
     try {
@@ -108,9 +110,9 @@ export function SitePanel({ cfg, site, proposals, tab, onTab, onChanged, focus }
       // The buttons stay off until the site list and the proposals are back too, and the saved line comes with them:
       // nothing re-renders the panel after it, so the next click never lands while the site list still moves it (WebKit, 2026-12-10).
       await Promise.all([onChanged(), load()]);
-      setNotice((n) => (n?.kind === "error" ? n : { text: done(d), kind: "ok" }));
+      if (call === lastPost.current) setNotice((n) => (n?.kind === "error" ? n : { text: done(d), kind: "ok" }));
       return d;
-    } catch (e) { setNotice({ text: msg(e), kind: "error" }); return null; } finally { setBusy(null); }
+    } catch (e) { if (call === lastPost.current) setNotice({ text: msg(e), kind: "error" }); return null; } finally { if (call === lastPost.current) setBusy(null); }
   };
 
   const fill = async () => {
