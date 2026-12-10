@@ -8,4 +8,4 @@ customer-site fail exit 1 on 589d73a as installed dirty:2
 page pass 13 features, 15 screenshots; 2 warnings dirty:2
 ajax-timing pass 20 timed, 1 slow, 0 failed dirty:2
 release-audit pass 0 dead, 0 high, 0 new dirty:2
-review fail 2 open, 1 fixed, 4 not real dirty:2
+review pass 0 open, 1 fixed, 6 not real dirty:2
