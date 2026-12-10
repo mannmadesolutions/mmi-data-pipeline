@@ -42,6 +42,7 @@ class Rest {
 		$kind = [ 'id' => $id['id'], 'kind' => [ 'validate_callback' => static fn( $v ) => in_array( $v, Enrichment::KINDS, true ) ] ];
 		register_rest_route( self::NS, '/enrich', [ 'methods' => 'GET', 'permission_callback' => $admin, 'callback' => [ __CLASS__, 'enrich_list' ] ] );
 		register_rest_route( self::NS, '/enrich/summary', [ 'methods' => 'GET', 'permission_callback' => $admin, 'callback' => static fn() => rest_ensure_response( Enrichment::summary() ) ] );
+		register_rest_route( self::NS, '/enrich/writer', [ 'methods' => 'GET', 'permission_callback' => $admin, 'callback' => static fn() => rest_ensure_response( Enrichment::writer_status() ) ] );
 		register_rest_route( self::NS, '/enrich/decide', [ 'methods' => 'POST', 'permission_callback' => $admin, 'callback' => [ __CLASS__, 'enrich_decide' ] ] );
 		register_rest_route( self::NS, '/enrich/(?P<id>\d+)/(?P<kind>content|image)/apply', [ 'methods' => 'POST', 'permission_callback' => $admin, 'args' => $kind, 'callback' => static fn( \WP_REST_Request $r ) => rest_ensure_response( Enrichment::apply_one( (int) $r['id'], (string) $r['kind'] ) ) ] );
 		register_rest_route( self::NS, '/enrich/(?P<id>\d+)/image/choose', [ 'methods' => 'POST', 'permission_callback' => $admin, 'args' => $id, 'callback' => static fn( \WP_REST_Request $r ) => rest_ensure_response( Enrichment::choose( (int) $r['id'], (array) $r->get_param( 'images' ) ) ) ] );
@@ -62,6 +63,9 @@ class Rest {
 			$in = [];
 			if ( $r->has_param( 'enabled' ) ) {
 				$in['enabled'] = rest_sanitize_boolean( $r->get_param( 'enabled' ) );
+			}
+			if ( $r->has_param( 'batch_size' ) ) { // 1 to Enrichment::BATCH_MAX, like Title proposals' batch
+				$in['batch_size'] = absint( $r->get_param( 'batch_size' ) );
 			}
 			$s = Enrichment::save_settings( $in );
 			Module::info( 'Enrichment apply settings saved', $s + [ 'user' => get_current_user_id() ] );
@@ -274,7 +278,7 @@ class Rest {
 		$stock = Store::stock_statuses( array_column( $res['rows'], 'product_id' ) );
 		$cats    = Store::row_terms( array_column( $res['rows'], 'product_id' ) );
 		$missing = Store::missing_for( array_column( $res['rows'], 'product_id' ) );
-		$per = max( 10, min( 200, (int) ( $f['per_page'] ?: 50 ) ) );
+		$per = max( 10, min( Store::MAX_PER_PAGE, (int) ( $f['per_page'] ?: 50 ) ) );
 		return rest_ensure_response(
 			[
 				'rows'  => array_map( static fn( $row ) => self::shape( $row, $stock, $cats, $missing ), $res['rows'] ),

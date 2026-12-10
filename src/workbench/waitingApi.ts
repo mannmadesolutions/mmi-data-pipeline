@@ -39,8 +39,8 @@ export interface WaitingPage {
   keys: WaitKey[];
 }
 
-export interface WaitFilter { kind: WaitKind; q: string; page: number; orderby: WaitSort; order: "asc" | "desc" }
-export const EMPTY_WAIT: WaitFilter = { kind: "", q: "", page: 1, orderby: "", order: "desc" };
+export interface WaitFilter { kind: WaitKind; q: string; page: number; per_page: number; orderby: WaitSort; order: "asc" | "desc" }
+export const EMPTY_WAIT: WaitFilter = { kind: "", q: "", page: 1, per_page: 25, orderby: "", order: "desc" };
 
 /**
  * The first pills, in order: every product, then the review queues (owner 2026-11-13: the Review menu's sections are
@@ -79,7 +79,7 @@ export function alertKeys(keys: WaitKey[], active: WaitKind): WaitKey[] {
 
 /** GET /waiting query string. The default order (no orderby) is the server's: errors first, most waiting, newest. */
 export function waitingQuery(f: WaitFilter): string {
-  const p = new URLSearchParams({ page: String(f.page) });
+  const p = new URLSearchParams({ page: String(f.page), per_page: String(f.per_page) });
   if (f.kind) p.set("kind", f.kind);
   if (f.q.trim()) p.set("q", f.q.trim());
   if (f.orderby) { p.set("orderby", f.orderby); p.set("order", f.order); }

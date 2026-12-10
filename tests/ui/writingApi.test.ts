@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { autoGate, checkNumbers, enrichToday, liveSources, runRows, sourceRows, sourcesState, titlesState, type EnrichWriteSummary, type TitleSummary } from "../../src/workbench/writingApi";
+import { autoGate, checkBatch, checkNumbers, enrichToday, enrichWriterLine, inTime, type EnrichWriter, liveSources, runRows, sourceRows, sourcesState, titlesState, type EnrichWriteSummary, type TitleSummary } from "../../src/workbench/writingApi";
 
 const rules = {
   tidy: { label: "Tidy", enabled: true, approved: true },
@@ -40,6 +40,7 @@ describe("writing: descriptions and pictures", () => {
   it("says the state with the sources that write without review", () => {
     expect(sourcesState(e)).toBe("Writing to products On · 1 source writes without review");
     expect(sourcesState({ ...e, settings: { enabled: false }, rules: {} })).toBe("Writing to products Off · 0 sources write without review");
+    expect(sourcesState({ ...e, settings: { enabled: true, batch_size: 20 } })).toBe("Writing to products On · 1 source writes without review · 20 per batch");
   });
   it("shows today's counts only when the state is today's", () => {
     expect(enrichToday(e)).toBe("Today: 3 descriptions, 1 pictures written. Last batch: 2026-11-10 05:00:00");
@@ -67,5 +68,28 @@ describe("Product Data runs", () => {
     expect(rows["Maker page fetch"]).toBe("complete 2026-11-10 03:30: read 40");
     expect(rows["AI picks"]).toBe("last run never, 4 picked, 1 none, waiting 7");
     expect("Last error" in rows).toBe(false);
+  });
+});
+
+describe("writing: batch size and the writer strip", () => {
+  it("keeps a batch at 1 to 50, whole rows", () => {
+    expect(checkBatch("1")).toBe(1);
+    expect(checkBatch("50")).toBe(50);
+    expect(checkBatch("0")).toBeNull();
+    expect(checkBatch("51")).toBeNull();
+    expect(checkBatch("7.5")).toBeNull();
+    expect(checkBatch("")).toBeNull();
+  });
+  it("counts down in seconds, then minutes", () => {
+    expect(inTime(40.4)).toBe("40 s");
+    expect(inTime(65)).toBe("1 min 5 s");
+    expect(inTime(-3)).toBe("0 s");
+  });
+  const w: EnrichWriter = { phase: "idle", enabled: true, batch_size: 20, queue: { content: 3, image: 1 }, written: 0, next_at: null, now: 1000 };
+  it("says what the description and picture writer does", () => {
+    expect(enrichWriterLine({ ...w, enabled: false, phase: "disabled" }, 1000)).toBe("Writing descriptions and pictures to products is off.");
+    expect(enrichWriterLine({ ...w, phase: "waiting", next_at: 1022 }, 1000)).toBe("Next batch of up to 20 of each in 22 s. 3 descriptions and pictures for 1 product waiting to be written.");
+    expect(enrichWriterLine({ ...w, phase: "running", queue: { content: 1, image: 0 } }, 1000)).toBe("Writing… 1 description waiting to be written.");
+    expect(enrichWriterLine({ ...w, queue: { content: 0, image: 0 }, written: 12 }, 1000)).toBe("Nothing waiting to be written. 12 written today.");
   });
 });

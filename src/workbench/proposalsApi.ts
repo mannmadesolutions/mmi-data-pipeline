@@ -6,6 +6,8 @@
  */
 
 import type { Issue } from "./issuesApi";
+import { rest, type TitleRulesConfig } from "./titleRulesApi";
+import { inTime } from "./writingApi";
 
 export type ProposalStatus = "proposed" | "accepted" | "edited" | "rejected" | "applied" | "reverted" | "stale" | "error";
 
@@ -205,8 +207,7 @@ export function applyLine(s: ApplyStatus, nowSec: number): string {
   const waiting = q ? `${q} title${q === 1 ? "" : "s"} waiting to be written.` : "Nothing waiting to be written.";
   if (s.phase === "running") return `Writing… ${s.run ? `${s.run.done} of ${s.run.total} written. ` : ""}${waiting}`;
   if (s.phase === "waiting" && s.next_at) {
-    const sec = Math.max(0, Math.round(s.next_at - nowSec));
-    return `Next batch of up to ${s.batch_size} in ${sec >= 60 ? `${Math.floor(sec / 60)} min ${sec % 60} s` : `${sec} s`}. ${waiting}`;
+    return `Next batch of up to ${s.batch_size} in ${inTime(s.next_at - nowSec)}. ${waiting}`;
   }
   if (s.phase === "interrupted") return `The last batch stopped part-way; it resumes with the next. ${waiting}`;
   return `${waiting}${s.applied_today ? ` ${s.applied_today} written today.` : ""}`;
@@ -218,4 +219,21 @@ export function filterTerms<T extends { id: number; name: string; path: string }
   const hit = s ? terms.filter((t) => t.path.toLowerCase().includes(s)) : terms;
   const first = hit.filter((t) => chosen.includes(t.id));
   return [...first, ...hit.filter((t) => !chosen.includes(t.id))].slice(0, limit);
+}
+
+export interface BulkTermsResult { rows: ProposalRow[]; removed: number[]; errors: Record<string, string> }
+
+/** Products per bulk-terms request: each one is recomposed, so a 500-row page goes in parts the server answers quickly. */
+export const BULK_TERMS_CHUNK = 100;
+
+/** Categories or brands for many products (POST proposals/bulk-terms), sent in parts one after another, results joined. */
+export async function bulkTerms(cfg: TitleRulesConfig, body: { kind: TermKind; mode: "replace" | "add"; ids: number[] }, products: number[]): Promise<BulkTermsResult> {
+  const out: BulkTermsResult = { rows: [], removed: [], errors: {} };
+  for (let i = 0; i < products.length; i += BULK_TERMS_CHUNK) {
+    const d = await rest<BulkTermsResult>(cfg, "POST", "proposals/bulk-terms", { ...body, products: products.slice(i, i + BULK_TERMS_CHUNK) });
+    out.rows.push(...d.rows);
+    out.removed.push(...d.removed);
+    Object.assign(out.errors, d.errors);
+  }
+  return out;
 }

@@ -63,11 +63,9 @@ export interface PageListReply {
   results: Option[];
 }
 
-export interface PageFilter { group: PageGroup | ""; conf: ConfBand | ""; reason: string; result: string; brand: number; q: string; page: number }
+export interface PageFilter { group: PageGroup | ""; conf: ConfBand | ""; reason: string; result: string; brand: number; q: string; page: number; per_page: number }
 
-export const EMPTY_PAGES: PageFilter = { group: "", conf: "", reason: "", result: "", brand: 0, q: "", page: 1 };
-
-export const PER_PAGE = 50;
+export const EMPTY_PAGES: PageFilter = { group: "", conf: "", reason: "", result: "", brand: 0, q: "", page: 1, per_page: 50 };
 
 /** The pills: the four waiting groups (and all of them together), then the decisions taken and every product. */
 export const PAGE_GROUPS: { value: PageGroup | ""; label: string; hint: string }[] = [
@@ -101,7 +99,7 @@ export const groupCount = (r: PageListReply | null, g: PageGroup | ""): number |
   !r ? null : g === "" ? WAITING.reduce((a, k) => a + (r.counts[k] ?? 0), 0) : r.counts[g] ?? 0;
 
 export function pagesQuery(f: PageFilter, extra: Record<string, string> = {}): string {
-  const p = new URLSearchParams({ page: String(f.page), per_page: String(PER_PAGE) });
+  const p = new URLSearchParams({ page: String(f.page), per_page: String(f.per_page) });
   if (f.group) p.set("group", f.group);
   if (f.conf) p.set("conf", f.conf);
   if (f.reason) p.set("reason", f.reason);

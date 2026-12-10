@@ -47,6 +47,7 @@ class Store {
 	/** Settings (MMI_Settings, wp_mmi). */
 	const RULES_KEY    = 'mmi_product_titles_rules';
 	const APPLY_KEY    = 'mmi_product_titles_apply';
+	const MAX_PER_PAGE = 500; // Title proposals' Rows per page goes up to 500 (owner 2026-12-10); 200 before
 	const GEN_STATE    = 'mmi_admin_product_titles_generate_state';
 	const APPLY_STATE  = 'mmi_admin_product_titles_apply_state';
 
@@ -545,7 +546,7 @@ class Store {
 		];
 		$orderby    = $order_cols[ $f['orderby'] ?? '' ] ?? 'confidence';
 		$order      = strtolower( (string) ( $f['order'] ?? '' ) ) === 'asc' ? 'ASC' : 'DESC';
-		$per        = max( 10, min( 200, (int) ( $f['per_page'] ?? 50 ) ) );
+		$per        = max( 10, min( self::MAX_PER_PAGE, (int) ( $f['per_page'] ?? 50 ) ) );
 		$page       = max( 1, (int) ( $f['page'] ?? 1 ) );
 		$sql_where  = implode( ' AND ', $where );
 

@@ -58,6 +58,7 @@ describe("product pages: filters and words", () => {
     expect(pagesQuery(EMPTY_PAGES)).toBe("page=1&per_page=50");
     expect(pagesQuery({ ...EMPTY_PAGES, group: "open", conf: "high", brand: 3, q: " synth ", page: 2 })).toBe("page=2&per_page=50&group=open&conf=high&brand=3&q=synth");
     expect(rowQuery({ ...EMPTY_PAGES, group: "open", page: 4 }, 9)).toBe("page=1&per_page=50&group=open&ids[]=9");
+    expect(pagesQuery({ ...EMPTY_PAGES, per_page: 500 })).toBe("page=1&per_page=500");
   });
   it("rates in the badge's bands", () => {
     expect([confBand(90), confBand(85), confBand(70), confBand(55), confBand(54), confBand(null)]).toEqual(["high", "high", "mid", "low", "bad", "unrated"]);

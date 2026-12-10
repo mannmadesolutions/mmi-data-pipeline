@@ -19,10 +19,14 @@ import {
   type EnrichAction, type EnrichFilter, type EnrichKind, type EnrichPage, type EnrichRow, type EnrichSummary,
 } from "./enrichApi";
 import { rest, type TitleRulesConfig } from "./titleRulesApi";
-import { Dashicon, Section, SortTh, useColumnResize } from "./ui";
+import { pageFor, readRows, saveRows } from "./rows";
+import { Dashicon, Section, SortTh, TablePager, useColumnResize } from "./ui";
 import { usePageRows } from "./pageRows";
 import { EMPTY_PAGES, pagesQuery, type PageAction, type PageRow } from "./pagesApi";
 import { EnrichWriting } from "./WritingSettings";
+import { useSectionVisible } from "./nav";
+import { useWriter } from "./useWriter";
+import { enrichWriterLine, type EnrichWriter } from "./writingApi";
 
 type SortKey = "id" | "title" | "source" | "status" | "value";
 const COLS: { key: SortKey; label: string }[] = [
@@ -34,13 +38,19 @@ const COLS: { key: SortKey; label: string }[] = [
 
 interface Notice { text: string; kind: "ok" | "error" }
 
+/** Each kind keeps its own Rows per page: a picture row is many times a description row's height. */
+const rowsKey = (k: EnrichKind) => (k === "image" ? "pictures" : "descriptions");
+/** A new filter for a kind, at the size that kind was left at. */
+const fresh = (k: EnrichKind): EnrichFilter => ({ ...EMPTY_ENRICH, kind: k, per_page: readRows(rowsKey(k), EMPTY_ENRICH.per_page) });
+
 /**
  * kind: the kind shown, given by the side menu (Descriptions, Pictures to pick); the section's own pills
  * switch it through onKind, so the menu follows. Without them the section keeps its own choice.
  */
 export function EnrichProposals({ cfg, kind, onKind }: { cfg: TitleRulesConfig; kind?: EnrichKind; onKind?: (k: EnrichKind) => void }) {
-  const [filter, setFilter] = useState<EnrichFilter>(() => (kind ? { ...EMPTY_ENRICH, kind } : EMPTY_ENRICH));
-  useEffect(() => { if (kind) setFilter((f) => (f.kind === kind ? f : { ...EMPTY_ENRICH, kind })); }, [kind]);
+  const [filter, setFilter] = useState<EnrichFilter>(() => fresh(kind ?? EMPTY_ENRICH.kind));
+  useEffect(() => { if (kind) setFilter((f) => (f.kind === kind ? f : fresh(kind))); }, [kind]);
+  const setPerPage = (n: number) => { saveRows(rowsKey(filter.kind), n); setFilter((f) => ({ ...f, per_page: n, page: pageFor(f.page, f.per_page, n) })); };
   const [page, setPage] = useState<EnrichPage | null>(null);
   const [loading, setLoading] = useState(false);
   const [summary, setSummary] = useState<EnrichSummary | null>(null);
@@ -74,7 +84,10 @@ export function EnrichProposals({ cfg, kind, onKind }: { cfg: TitleRulesConfig; 
   }, [cfg]);
   useEffect(() => { loadSummary(); }, [loadSummary]);
   useEffect(() => { void load(filter); setSelected([]); setRowNotice(null); setPicks({}); setMakerOpen(null); }, [filter, load]);
-  const refresh = () => { void load(filter); loadSummary(); };
+  // The writer's strip, as Title proposals' (useWriter.ts): rows written or queued since the last look redraw the list.
+  const writer = useWriter(() => rest<EnrichWriter>(cfg, "GET", "enrich/writer"), (s) => `${s.written}/${s.queue.content}/${s.queue.image}`,
+    () => { void load(filter); loadSummary(); }, useSectionVisible());
+  const refresh = () => { void load(filter); loadSummary(); void writer.poll(); };
 
   /* ── The maker page, decided in place (2026-11-12) ────────────────────
    * A picture row's "Maker's page" opens the row Maker pages shows (pageRows.tsx): the page now and any proposed,
@@ -257,7 +270,7 @@ export function EnrichProposals({ cfg, kind, onKind }: { cfg: TitleRulesConfig; 
   // Pictures: each product's tiles take the table's whole width, under its row.
   const pics = filter.kind === "image";
   const cols = pics ? 6 : 7;
-  const setKind = (k: EnrichKind) => { setFilter({ ...EMPTY_ENRICH, kind: k }); onKind?.(k); };
+  const setKind = (k: EnrichKind) => { setFilter(fresh(k)); onKind?.(k); };
 
   const button = (row: EnrichRow, a: EnrichAction) => {
     const none = row.kind === "image" && shown(row).length === 0 && (a === "accept" || a === "apply");
@@ -344,6 +357,7 @@ export function EnrichProposals({ cfg, kind, onKind }: { cfg: TitleRulesConfig; 
   return (
     <Section id="mmi-wb-enrich" icon="format-image" title="Description and picture proposals"
       desc="Descriptions read from a maker's page or a supplier, and pictures for products that have few or none. Accept to have them written, or pick the pictures first; written values can be put back">
+      <div className="mmi-wb-pr-writer" id="mmi-wb-en-writer">{writer.status ? enrichWriterLine(writer.status, writer.now) : "Checking the writer…"}</div>
       <EnrichWriting cfg={cfg} onChange={refresh} />
       {notice && <div className={`notice notice-${notice.kind === "error" ? "error" : "success"} inline`} role="status" id="mmi-wb-en-notice"><p>{notice.text}</p></div>}
       <div className="mmi-filter-pills mmi-wb-pr-views" role="group" aria-label="What">
@@ -472,12 +486,9 @@ export function EnrichProposals({ cfg, kind, onKind }: { cfg: TitleRulesConfig; 
           </tbody>
         </table>
       </div>
-      {page && page.pages > 1 && (
-        <div className="mmi-wb-pr-pager" id="mmi-wb-en-pager">
-          <button type="button" className="button button-small" disabled={filter.page <= 1 || loading} onClick={() => setFilter((f) => ({ ...f, page: f.page - 1 }))}>‹ Previous</button>
-          <span>Page {filter.page} of {page.pages}</span>
-          <button type="button" className="button button-small" disabled={filter.page >= page.pages || loading} onClick={() => setFilter((f) => ({ ...f, page: f.page + 1 }))}>Next ›</button>
-        </div>
+      {page && (
+        <TablePager id="mmi-wb-en-pager" page={filter.page} pages={page.pages} total={page.total} perPage={filter.per_page} loading={loading}
+          onPage={(p) => setFilter((f) => ({ ...f, page: p }))} onRows={setPerPage} />
       )}
     </Section>
   );

@@ -16,14 +16,17 @@ import {
 import { QUEUED_EVENT } from "./ProductPictures";
 import { msg, usePageRows, type Notice } from "./pageRows";
 import { rest, type TermOption, type TitleRulesConfig } from "./titleRulesApi";
-import { Section, useColumnResize } from "./ui";
+import { pageFor, readRows, saveRows } from "./rows";
+import { Section, TablePager, useColumnResize } from "./ui";
 
 /** A decided row that leaves the list: its outcome is shown this long, then it fades (LEAVE_FADE_MS, the CSS transition) and goes. */
+const ROWS_KEY = "pages";
 const LEAVE_SHOW_MS = 900;
 const LEAVE_FADE_MS = 300;
 
 export function MakerPages({ cfg }: { cfg: TitleRulesConfig }) {
-  const [filter, setFilter] = useState<PageFilter>(EMPTY_PAGES);
+  const [filter, setFilter] = useState<PageFilter>(() => ({ ...EMPTY_PAGES, per_page: readRows(ROWS_KEY, EMPTY_PAGES.per_page) }));
+  const setPerPage = (n: number) => { saveRows(ROWS_KEY, n); setFilter((f) => ({ ...f, per_page: n, page: pageFor(f.page, f.per_page, n) })); };
   const [q, setQ] = useState("");
   const [reply, setReply] = useState<PageListReply | null>(null);
   const [rows, setRows] = useState<PageRow[]>([]);
@@ -230,12 +233,9 @@ export function MakerPages({ cfg }: { cfg: TitleRulesConfig }) {
           </tbody>
         </table>
       </div>
-      {reply && reply.pages > 1 && (
-        <div className="mmi-wb-pr-pager" id="mmi-wb-mp-pager">
-          <button type="button" className="button button-small" disabled={filter.page <= 1 || loading} onClick={() => setFilter((f) => ({ ...f, page: f.page - 1 }))}>‹ Previous</button>
-          <span>Page {filter.page} of {reply.pages}</span>
-          <button type="button" className="button button-small" disabled={filter.page >= reply.pages || loading} onClick={() => setFilter((f) => ({ ...f, page: f.page + 1 }))}>Next ›</button>
-        </div>
+      {reply && (
+        <TablePager id="mmi-wb-mp-pager" page={filter.page} pages={reply.pages} total={reply.total} perPage={filter.per_page} loading={loading}
+          onPage={(p) => setFilter((f) => ({ ...f, page: p }))} onRows={setPerPage} />
       )}
     </Section>
   );

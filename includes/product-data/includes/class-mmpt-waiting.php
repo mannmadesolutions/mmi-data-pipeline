@@ -38,6 +38,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 final class Waiting {
 
 	const PER_PAGE = 25;
+	const MAX_PER_PAGE = 500; // the table's Rows per page goes up to 500 (owner 2026-12-10)
 	/** The list's chips → the keys each shows ('' = every product listed). */
 	const KINDS = [
 		''               => [],
@@ -208,7 +209,7 @@ final class Waiting {
 		$kind  = self::kind( (string) $r->get_param( 'kind' ) );
 		$q     = trim( sanitize_text_field( (string) $r->get_param( 'q' ) ) );
 		$page  = max( 1, absint( $r->get_param( 'page' ) ) );
-		$per   = max( 10, min( 100, absint( $r->get_param( 'per_page' ) ) ?: self::PER_PAGE ) );
+		$per   = max( 10, min( self::MAX_PER_PAGE, absint( $r->get_param( 'per_page' ) ) ?: self::PER_PAGE ) );
 		$order = strtolower( (string) $r->get_param( 'order' ) ) === 'asc' ? 'asc' : 'desc';
 		$by    = in_array( (string) $r->get_param( 'orderby' ), [ 'id', 'title', 'brand', 'waiting' ], true ) ? (string) $r->get_param( 'orderby' ) : '';
 

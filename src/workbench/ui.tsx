@@ -7,6 +7,7 @@
 import { useContext, useEffect, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from "react";
 import { page } from "./globals";
 import { SectionEmbedContext } from "./nav";
+import { ROW_OPTIONS } from "./rows";
 import type { Thumb } from "./waitingApi";
 
 export const Dashicon = ({ name }: { name: string }) => <span className={`dashicons dashicons-${name}`} aria-hidden="true" />;
@@ -342,6 +343,30 @@ export function useColumnResize(table: RefObject<HTMLTableElement>, ready: boole
     // The drag and box listeners stay for the table's life: a reload toggles ready, and the table keeps its handles.
     return () => shown?.disconnect();
   }, [table, ready]);
+}
+
+/**
+ * A paged table's footer: ‹ Previous, the page, Next ›, and Rows per page (25 to 500, rows.ts). Shown once there is
+ * more than one page, or more rows than the smallest size, so the size can be raised or lowered.
+ */
+export function TablePager({ id, page: at, pages, total, perPage, loading, note, onPage, onRows }: {
+  id: string; page: number; pages: number; total: number; perPage: number; loading: boolean; note?: string;
+  onPage: (p: number) => void; onRows: (n: number) => void;
+}) {
+  if (pages <= 1 && total <= ROW_OPTIONS[0]) return null;
+  const where = [pages > 1 ? `Page ${at} of ${pages}` : "", note ?? ""].filter(Boolean).join(" · ");
+  return (
+    <div className="mmi-wb-pr-pager" id={id}>
+      {pages > 1 && <button type="button" className="button button-small" disabled={at <= 1 || loading} onClick={() => onPage(at - 1)}>‹ Previous</button>}
+      {where && <span>{where}</span>}
+      {pages > 1 && <button type="button" className="button button-small" disabled={at >= pages || loading} onClick={() => onPage(at + 1)}>Next ›</button>}
+      <label className="mmi-pagination-size-label mmi-wb-rows">Rows per page{" "}
+        <select className="mmi-pagination-size" value={perPage} disabled={loading} onChange={(e) => onRows(Number(e.target.value))}>
+          {ROW_OPTIONS.map((n) => <option key={n} value={n}>{n}</option>)}
+        </select>
+      </label>
+    </div>
+  );
 }
 
 /** The shared prev/next pager (mmi-pagination.js), kept in step with the search. */

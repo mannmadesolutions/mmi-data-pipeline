@@ -4,8 +4,8 @@
  *   TitleWriting    in Title proposals: write titles on or off, auto-apply,
  *                   its confidence floor and the batch size (POST /settings);
  *   EnrichWriting   in Description and picture proposals: write to products,
- *                   and which sources write without review (POST
- *                   /enrich/settings, /enrich/rules);
+ *                   the batch size (1 to 50, as titles'), and which sources
+ *                   write without review (POST /enrich/settings, /enrich/rules);
  *   ProductDataRuns what the background jobs did last (GET /summary).
  * Starting to write asks once, in place; stopping doesn't.
  */
@@ -13,7 +13,7 @@ import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { ApiError } from "./api";
 import { rest, type TitleRulesConfig } from "./titleRulesApi";
 import {
-  autoGate, autoRules, checkNumbers, enrichToday, liveSources, runRows, sourceRows, sourcesState, titlesState,
+  autoGate, autoRules, BATCH_MAX, checkBatch, checkNumbers, enrichToday, liveSources, runRows, sourceRows, sourcesState, titlesState,
   type EnrichWriteSummary, type TitleSummary,
 } from "./writingApi";
 import { Dashicon, Section } from "./ui";
@@ -87,7 +87,7 @@ export function TitleWriting({ cfg, onChange, onShowAuto }: { cfg: TitleRulesCon
   const save = async (patch: Partial<TitleSummary["apply"]>) => {
     if (!s) return;
     const nums = checkNumbers(batch, floor);
-    if (!nums) { setSaid({ text: "Titles per batch is 1 to 50; the confidence floor is 50 to 100.", ok: false }); return; }
+    if (!nums) { setSaid({ text: `Titles per batch is 1 to ${BATCH_MAX}; the confidence floor is 50 to 100.`, ok: false }); return; }
     setBusy(true);
     try {
       take(await rest<TitleSummary>(cfg, "POST", "settings", { enabled: s.apply.enabled, auto: s.apply.auto, ...nums, ...patch }));
@@ -113,7 +113,7 @@ export function TitleWriting({ cfg, onChange, onShowAuto }: { cfg: TitleRulesCon
       {asking && <Ask text="Start writing titles to products?" yes="Start writing" busy={busy} onYes={() => void save({ enabled: true })} onNo={() => setAsking(false)} />}
       <div className="mmi-wb-writing-row">
         <label>Auto-apply confidence floor <input type="number" id="mmi-wb-writing-floor" min={50} max={100} value={floor} onChange={(e) => setFloor(e.target.value)} /></label>
-        <label>Titles per batch <input type="number" id="mmi-wb-writing-batch" min={1} max={50} value={batch} onChange={(e) => setBatch(e.target.value)} /></label>
+        <label>Titles per batch <input type="number" id="mmi-wb-writing-batch" min={1} max={BATCH_MAX} value={batch} onChange={(e) => setBatch(e.target.value)} /></label>
         <button type="button" className="button" id="mmi-wb-writing-save" disabled={busy} onClick={() => void save({})}>Save numbers</button>
       </div>
       <p className="description" id="mmi-wb-writing-gate">
@@ -130,16 +130,21 @@ export function TitleWriting({ cfg, onChange, onShowAuto }: { cfg: TitleRulesCon
 /** Description and picture proposals' writing settings. */
 export function EnrichWriting({ cfg, onChange }: { cfg: TitleRulesConfig; onChange: () => void }) {
   const [e, setE] = useState<EnrichWriteSummary | null>(null);
+  const [batch, setBatch] = useState("");
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
   const [said, setSaid] = useState<{ text: string; ok: boolean } | null>(null);
 
-  useEffect(() => { rest<EnrichWriteSummary>(cfg, "GET", "enrich/summary").then(setE).catch((x) => setSaid({ text: msg(x), ok: false })); }, [cfg]);
+  const take = useCallback((d: EnrichWriteSummary) => {
+    setE(d);
+    setBatch(String(d.settings?.batch_size ?? ""));
+  }, []);
+  useEffect(() => { rest<EnrichWriteSummary>(cfg, "GET", "enrich/summary").then(take).catch((x) => setSaid({ text: msg(x), ok: false })); }, [cfg, take]);
 
   const save = async (path: string, body: Record<string, unknown>) => {
     setBusy(true);
     try {
-      setE(await rest<EnrichWriteSummary>(cfg, "POST", path, body));
+      take(await rest<EnrichWriteSummary>(cfg, "POST", path, body));
       setSaid({ text: "Saved.", ok: true });
       setAsking(false);
       onChange();
@@ -148,9 +153,14 @@ export function EnrichWriting({ cfg, onChange }: { cfg: TitleRulesConfig; onChan
 
   if (!e) return <SettingsBox id="enrich" state={said ? "" : "Loading…"}><Said said={said} /></SettingsBox>;
   const on = !!e.settings?.enabled;
+  const saveBatch = () => {
+    const b = checkBatch(batch);
+    if (b === null) { setSaid({ text: `Rows per batch is 1 to ${BATCH_MAX}.`, ok: false }); return; }
+    void save("enrich/settings", { batch_size: b });
+  };
   return (
     <SettingsBox id="enrich" state={sourcesState(e)}>
-      <p className="description">Products with under 200 characters of description get the maker’s own text, word for word. A source switched on writes without review while “Write to products” is on, and every written description can be put back. Picture picks are offered only where a person’s choice helps.</p>
+      <p className="description">Products with under 200 characters of description get the maker’s own text, word for word. A source switched on writes without review while “Write to products” is on, and every written description can be put back. Picture picks are offered only where a person’s choice helps. Rows are written in batches two minutes apart: up to the batch size of descriptions and of pictures each, and a batch stops early once it has run about 12 seconds, so a slow picture row can’t stall the writer.</p>
       <Said said={said} />
       <div className="mmi-wb-writing-list">
         <Switch id="mmi-wb-writing-enrich" on={on} label="Write to products" disabled={busy}
@@ -162,6 +172,10 @@ export function EnrichWriting({ cfg, onChange }: { cfg: TitleRulesConfig; onChan
             label={`Write without review: ${r.label} (${sourceRows(e, id).toLocaleString("en-US")} rows)`}
             onChange={(yes) => void save("enrich/rules", { rule: id, approved: yes })} />
         ))}
+      </div>
+      <div className="mmi-wb-writing-row">
+        <label>Rows per batch, of each kind <input type="number" id="mmi-wb-writing-enrich-batch" min={1} max={BATCH_MAX} value={batch} onChange={(x) => setBatch(x.target.value)} /></label>
+        <button type="button" className="button" id="mmi-wb-writing-enrich-save" disabled={busy} onClick={saveBatch}>Save</button>
       </div>
       <p className="description" id="mmi-wb-writing-today">{enrichToday(e)}</p>
     </SettingsBox>

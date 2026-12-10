@@ -81,6 +81,26 @@ test("descriptions and pictures: write to products asks first; a source switches
   expect(errors).toEqual([]);
 });
 
+test("descriptions and pictures: the writer strip, and rows per batch are checked before saving", async ({ page }) => {
+  const { api, errors } = await open(page, "descriptions");
+  await expect(page.locator("#mmi-wb-en-writer")).toHaveText("Writing descriptions and pictures to products is off.");
+  const box = page.locator("#mmi-wb-settings-enrich");
+  await expect(box.locator("summary")).toContainText("1 source writes without review · 20 per batch");
+  await box.locator("summary").click();
+  await page.locator("#mmi-wb-writing-enrich-batch").fill("80");
+  await page.locator("#mmi-wb-writing-enrich-save").click();
+  await expect(box).toContainText("Rows per batch is 1 to 50.");
+  expect(api.calls.some((c) => c.path === "enrich/settings")).toBe(false);
+  await page.locator("#mmi-wb-writing-enrich-batch").fill("10");
+  await page.locator("#mmi-wb-writing-enrich-save").click();
+  await expect(box.locator("summary")).toContainText("· 10 per batch");
+  expect(api.calls.find((c) => c.path === "enrich/settings")?.body).toEqual({ batch_size: 10 });
+  await box.locator("label[for=mmi-wb-writing-enrich]").click();
+  await box.getByRole("button", { name: "Start writing" }).click();
+  await expect(page.locator("#mmi-wb-en-writer")).toHaveText("2 descriptions waiting to be written. 2 written today.");
+  expect(errors).toEqual([]);
+});
+
 test("Product Data runs lists what ran", async ({ page }) => {
   await open(page, "writing");
   const t = page.locator("#mmi-wb-pd-runs-table");

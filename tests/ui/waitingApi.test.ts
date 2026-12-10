@@ -3,8 +3,8 @@ import { alertKeys, EMPTY_WAIT, nextSort, step, waitingQuery, type WaitKey } fro
 
 describe("waitingApi", () => {
   it("asks for the server's order unless a heading was clicked", () => {
-    expect(waitingQuery(EMPTY_WAIT)).toBe("page=1");
-    expect(waitingQuery({ ...EMPTY_WAIT, kind: "key:no_picture", q: " freq ", page: 2, orderby: "brand", order: "asc" })).toBe("page=2&kind=key%3Ano_picture&q=freq&orderby=brand&order=asc");
+    expect(waitingQuery(EMPTY_WAIT)).toBe("page=1&per_page=25");
+    expect(waitingQuery({ ...EMPTY_WAIT, kind: "key:no_picture", q: " freq ", page: 2, per_page: 500, orderby: "brand", order: "asc" })).toBe("page=2&per_page=500&kind=key%3Ano_picture&q=freq&orderby=brand&order=asc");
   });
   it("a heading sorts, flips, then goes back to errors first", () => {
     const a = nextSort(EMPTY_WAIT, "title");

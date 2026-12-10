@@ -55,7 +55,9 @@ export class TitleRulesMock {
   applyState = { phase: "idle", enabled: true, queue: 3, applied_today: 0, batch_size: 25, next_at: null as number | null, now: 1000, run: null as unknown };
   /** Store::apply_settings(), and Enrichment's settings and sources (Writing settings). */
   applySettings = { enabled: false, auto: false, batch_size: 25, min_confidence: 85 };
-  enrichSettings = { enabled: false };
+  enrichSettings = { enabled: false, batch_size: 20 };
+  /** Enrichment::writer_status(): what the description and picture writer is doing (the strip above its queue). */
+  enrichWriter = { phase: "idle", batch_size: 20, queue: { content: 2, image: 0 }, written: 2, next_at: null as number | null, now: 1_800_000_000 };
   /** Exclusions: brand 30 is the store's own (fixed). */
   leftBrands = [30, 31];
   leftProducts = [2005];
@@ -173,12 +175,13 @@ export class TitleRulesMock {
     rows = [...rows].sort((a, b) => err(a) - err(b) || a.r.id - b.r.id);
     if (u.searchParams.get("orderby") === "id") rows.sort((a, b) => (a.r.id - b.r.id) * (u.searchParams.get("order") === "asc" ? 1 : -1));
     const page = Number(u.searchParams.get("page") ?? 1);
+    const per = Number(u.searchParams.get("per_page")) || 25;
     return {
-      rows: rows.slice((page - 1) * 25, page * 25).map((x) => ({
+      rows: rows.slice((page - 1) * per, page * per).map((x) => ({
         id: x.r.id, title: x.r.current, status: "publish", sku: x.r.sku, cats: x.r.cats, brands: x.r.brands, waiting: x.w,
         thumb: this.thumbOf(x.r.id), issues: [...this.issuesOf(x.r), ...this.pictureIssues(x.r.id)],
       })),
-      total: rows.length, pages: Math.max(1, Math.ceil(rows.length / 25)), page, counts, keys,
+      total: rows.length, pages: Math.max(1, Math.ceil(rows.length / per)), page, counts, keys,
     };
   }
   /** Other products sending Xchange's "Freqport": a brand fix that maps it gives them the brand too (Issues::fix_terms()). */
@@ -408,7 +411,12 @@ export class TitleRulesMock {
         return this.json(route, this.summary());
       case "enrich/settings":
         if ("enabled" in body) this.enrichSettings.enabled = !!body.enabled;
+        if ("batch_size" in body) this.enrichSettings.batch_size = Math.max(1, Math.min(50, Number(body.batch_size)));
         return this.json(route, this.enrichSummary());
+      case "enrich/writer": {
+        const s = this.enrichSettings;
+        return this.json(route, { ...this.enrichWriter, enabled: s.enabled, batch_size: s.batch_size, phase: s.enabled ? this.enrichWriter.phase : "disabled" });
+      }
       case "enrich/rules":
         this.enrichRules[String(body.rule)]!.approved = !!body.approved;
         return this.json(route, this.enrichSummary());
@@ -428,7 +436,9 @@ export class TitleRulesMock {
         const source = u.searchParams.get("source") ?? "";
         const product = Number(u.searchParams.get("product") ?? 0);
         const rows = this.enrich.filter((r) => r.kind === kind && (status === "all" || r.status === status) && (!source || r.source === source) && (!product || r.id === product));
-        return this.json(route, { rows, total: rows.length, pages: 1 });
+        const per = Number(u.searchParams.get("per_page")) || 25;
+        const p = Number(u.searchParams.get("page")) || 1;
+        return this.json(route, { rows: rows.slice((p - 1) * per, p * per), total: rows.length, pages: Math.max(1, Math.ceil(rows.length / per)) });
       }
       case "enrich/summary": return this.json(route, this.enrichSummary());
       case "pictures": return this.json(route, this.pxSummary());

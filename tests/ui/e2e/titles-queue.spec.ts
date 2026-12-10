@@ -159,3 +159,24 @@ test("a product missing an input says so, what it costs, and is fixed in the row
   expect(api.callsTo("products/2007/fix")[0]!.body).toEqual({ kind: "sku", sku: "FP-1000" });
   await expect(row(page, 2007).locator(".mmi-wb-issue")).toHaveCount(0);
 });
+
+test("Rows per page: 25 to 500, kept for the table in this browser", async ({ page }) => {
+  const { errors } = await open(page);
+  await view(page, "any").click();
+  const pager = page.locator("#mmi-wb-pr-pager");
+  await expect(pager).toContainText("Page 1 of 2");
+  await expect(page.locator("#mmi-wb-pr-rows tr[data-id]")).toHaveCount(25);
+  const size = pager.locator("select");
+  await expect(size.locator("option")).toHaveText(["25", "50", "100", "200", "500"]);
+  const asked = page.waitForRequest((r) => r.url().includes("/proposals?") && r.url().includes("per_page=500"));
+  await size.selectOption("500");
+  await asked;
+  await expect(page.locator("#mmi-wb-pr-rows tr[data-id]")).toHaveCount(30);
+  await expect(pager).not.toContainText("Page"); // one page now; the size stays offered
+  await page.reload();
+  await openSection(page, "titles");
+  await view(page, "any").click();
+  await expect(page.locator("#mmi-wb-pr-pager select")).toHaveValue("500");
+  await expect(page.locator("#mmi-wb-pr-rows tr[data-id]")).toHaveCount(30);
+  expect(errors).toEqual([]);
+});

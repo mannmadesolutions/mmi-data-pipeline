@@ -80,7 +80,7 @@ class PageList {
 		$site  = VendorMaps::host( sanitize_text_field( (string) $r->get_param( 'site' ) ) );
 		$group = in_array( (string) $r->get_param( 'group' ), self::GROUPS, true ) ? (string) $r->get_param( 'group' ) : '';
 		$page  = max( 1, absint( $r->get_param( 'page' ) ) );
-		$per   = max( 25, min( 200, absint( $r->get_param( 'per_page' ) ) ?: self::PER_PAGE ) );
+		$per   = max( 25, min( 500, absint( $r->get_param( 'per_page' ) ) ?: self::PER_PAGE ) ); // Rows per page goes up to 500 (owner 2026-12-10)
 		$only  = array_values( array_filter( array_map( 'absint', (array) $r->get_param( 'ids' ) ) ) );
 		$q     = trim( sanitize_text_field( (string) $r->get_param( 'q' ) ) );
 		$ids   = self::scope( $brand, $site, $q );

@@ -41,9 +41,9 @@ export interface EnrichSummary {
   rules: Record<string, { label: string; approved: boolean; retired?: boolean }>;
 }
 
-export interface EnrichFilter { kind: EnrichKind; status: string; source: string; has_images: "" | "yes" | "no"; page: number }
+export interface EnrichFilter { kind: EnrichKind; status: string; source: string; has_images: "" | "yes" | "no"; page: number; per_page: number }
 
-export const EMPTY_ENRICH: EnrichFilter = { kind: "content", status: "proposed", source: "", has_images: "", page: 1 };
+export const EMPTY_ENRICH: EnrichFilter = { kind: "content", status: "proposed", source: "", has_images: "", page: 1, per_page: 25 };
 
 export const ENRICH_VIEWS: { value: string; label: string }[] = [
   { value: "proposed", label: "To review" },
@@ -85,7 +85,7 @@ export function enrichSources(s: EnrichSummary, kind: EnrichKind): { value: stri
 }
 
 export function enrichQuery(f: EnrichFilter): string {
-  const p = new URLSearchParams({ kind: f.kind, status: f.status, page: String(f.page), per_page: "25" });
+  const p = new URLSearchParams({ kind: f.kind, status: f.status, page: String(f.page), per_page: String(f.per_page) });
   if (f.source) p.set("source", f.source);
   if (f.kind === "image" && f.has_images) p.set("has_images", f.has_images);
   return p.toString();

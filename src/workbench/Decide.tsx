@@ -36,10 +36,11 @@ import { MakerPages } from "./MakerPages";
 import { MapParts } from "./MapParts";
 import { COUNTS_EVENT, PILL_EVENT, openSection, refreshCounts, SectionEmbedContext, SectionVisibleContext, useSectionVisible } from "./nav";
 import { ProductDrawer } from "./ProductDrawer";
-import type { TermKind } from "./proposalsApi";
+import { bulkTerms, type TermKind } from "./proposalsApi";
 import { rest, type TermOption, type TitleRulesConfig } from "./titleRulesApi";
 import { TermPicker, TitleProposals } from "./TitleProposals";
-import { Dashicon, ProductThumb, Section, SortTh, useColumnResize } from "./ui";
+import { pageFor, readRows, saveRows } from "./rows";
+import { Dashicon, ProductThumb, Section, SortTh, TablePager, useColumnResize } from "./ui";
 import {
   alertKeys, announceChanged, EMPTY_WAIT, isQueue, nextSort, PRODUCT_CHANGED, step, waitingQuery, WAIT_KINDS,
   type DrawerProduct, type QueueKind, type WaitFilter, type WaitingPage, type WaitKind, type WaitSort,
@@ -55,11 +56,12 @@ const COLS: { key: Exclude<WaitSort, "">; label: string }[] = [
 interface Notice { text: string; kind: "ok" | "error" }
 interface BulkTerms { kind: TermKind; ids: number[]; mode: "replace" | "add" }
 
+const ROWS_KEY = "decide";
 const msg = (e: unknown) => (e instanceof ApiError ? e.message : String(e));
 const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString("en-US")} ${n === 1 ? one : many}`;
 
 export function Decide({ cfg }: { cfg: TitleRulesConfig }) {
-  const [filter, setFilter] = useState<WaitFilter>(() => ({ ...EMPTY_WAIT, kind: (landing().kind as WaitKind) || "" }));
+  const [filter, setFilter] = useState<WaitFilter>(() => ({ ...EMPTY_WAIT, kind: (landing().kind as WaitKind) || "", per_page: readRows(ROWS_KEY, EMPTY_WAIT.per_page) }));
   const [q, setQ] = useState("");
   const [page, setPage] = useState<WaitingPage | null>(null);
   const [loading, setLoading] = useState(false);
@@ -242,8 +244,7 @@ export function Decide({ cfg }: { cfg: TitleRulesConfig }) {
     const noun = bulk.kind === "cats" ? "Categories" : "Brands";
     setBusy(true);
     try {
-      const d = await rest<{ rows: unknown[]; removed: number[]; errors: Record<string, string> }>(cfg, "POST", "proposals/bulk-terms",
-        { kind: bulk.kind, mode: bulk.mode, products: bulk.ids, ids });
+      const d = await bulkTerms(cfg, { kind: bulk.kind, mode: bulk.mode, ids }, bulk.ids);
       const n = d.rows.length + d.removed.length;
       const failed = Object.keys(d.errors).length;
       setNotice({ text: `${noun} saved on ${plural(n, "product")}, locked against imports; their titles were recomposed.${failed ? ` ${failed} failed: ${Object.values(d.errors)[0]}` : ""}`, kind: failed ? "error" : "ok" });
@@ -256,6 +257,7 @@ export function Decide({ cfg }: { cfg: TitleRulesConfig }) {
 
   const tableRef = useRef<HTMLTableElement>(null);
   useColumnResize(tableRef, rows.length > 0);
+  const setPerPage = (n: number) => { saveRows(ROWS_KEY, n); setFilter((f) => ({ ...f, per_page: n, page: pageFor(f.page, f.per_page, n) })); };
   const sortBy = (col: Exclude<WaitSort, "">) => setFilter((f) => ({ ...f, ...nextSort(f, col), page: 1 }));
   const onRowKey = (e: KeyboardEvent, id: number) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setOpen(id); } };
   const alerts = page ? alertKeys(page.keys, filter.kind) : [];
@@ -356,12 +358,9 @@ export function Decide({ cfg }: { cfg: TitleRulesConfig }) {
                 </tbody>
               </table>
             </div>
-            {page && page.pages > 1 && (
-              <div className="mmi-wb-pr-pager" id="mmi-wb-dc-pager">
-                <button type="button" className="button button-small" disabled={filter.page <= 1 || loading} onClick={() => setFilter((f) => ({ ...f, page: f.page - 1 }))}>‹ Previous</button>
-                <span>Page {filter.page} of {page.pages} · {plural(page.total, "product")}</span>
-                <button type="button" className="button button-small" disabled={filter.page >= page.pages || loading} onClick={() => setFilter((f) => ({ ...f, page: f.page + 1 }))}>Next ›</button>
-              </div>
+            {page && (
+              <TablePager id="mmi-wb-dc-pager" page={filter.page} pages={page.pages} total={page.total} perPage={filter.per_page} loading={loading}
+                note={plural(page.total, "product")} onPage={(p) => setFilter((f) => ({ ...f, page: p }))} onRows={setPerPage} />
             )}
             {open !== null && <p className="description mmi-wb-dc-keys"><Dashicon name="info-outline" /> J and K step through the list; Escape closes the drawer.</p>}
           </div>

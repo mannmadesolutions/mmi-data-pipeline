@@ -19,6 +19,7 @@ describe("description and picture proposals", () => {
   it("asks for has_images only for pictures", () => {
     expect(enrichQuery({ ...EMPTY_ENRICH, has_images: "no" })).toBe("kind=content&status=proposed&page=1&per_page=25");
     expect(enrichQuery({ ...EMPTY_ENRICH, kind: "image", has_images: "no", source: "vendor_page" })).toBe("kind=image&status=proposed&page=1&per_page=25&source=vendor_page&has_images=no");
+    expect(enrichQuery({ ...EMPTY_ENRICH, page: 3, per_page: 200 })).toBe("kind=content&status=proposed&page=3&per_page=200");
   });
   it("offers what each status allows", () => {
     expect(enrichActions("proposed")).toEqual(["accept", "reject"]);

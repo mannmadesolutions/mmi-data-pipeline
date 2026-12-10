@@ -42,7 +42,8 @@
  * Apply: re-checks the product is still thin/imageless, keeps the raw
  * original for revert(), locks post_content (Field Locks) so an import can't
  * undo it. Accepting a row starts the writer at once, like titles (owner
- * 2026-10-04: no daily caps); batches of BATCH, GAP_S apart.
+ * 2026-10-04: no daily caps); batches of batch_size rows of each kind (BATCH
+ * unless the person set 1 to BATCH_MAX, owner 2026-12-10), GAP_S apart.
  *
  * @package MannMade\DataPipeline\ProductData
  */
@@ -80,7 +81,8 @@ class Enrichment {
 	const STATE        = 'mmi_admin_product_enrichment_state';
 	const HOOK         = 'mmpt_enrich_apply_batch';
 	const DAILY_HOOK   = 'mmpt_daily_enrich';
-	const BATCH        = 20;
+	const BATCH        = 20; // rows of each kind a batch writes unless the person set another (settings batch_size)
+	const BATCH_MAX    = 50; // the same limit as Title proposals' batch (Store::apply_settings())
 	const GAP_S        = 120;
 	const BATCH_S      = 12; // 25 until 2026-11-13 (max seen 31 s); mmi_time_budget() trims it further when the cron runner starts a batch late. stop starting rows after this: the cron runner kills a request at ~45 s, and a killed batch never queued the next one (2026-10-08: 13 descriptions, then nothing)
 	const MAX_GALLERY  = 4;
@@ -267,11 +269,15 @@ class Enrichment {
 
 	public static function settings(): array {
 		$s = (array) \MMI_Settings::get( self::APPLY_KEY, [] );
-		return [ 'enabled' => ! empty( $s['enabled'] ) ];
+		return [
+			'enabled'    => ! empty( $s['enabled'] ),
+			'batch_size' => max( 1, min( self::BATCH_MAX, (int) ( $s['batch_size'] ?? self::BATCH ) ) ),
+		];
 	}
 
 	public static function save_settings( array $in ): array {
 		$s = array_merge( self::settings(), array_intersect_key( $in, self::settings() ) );
+		$s['batch_size'] = max( 1, min( self::BATCH_MAX, (int) $s['batch_size'] ) );
 		\MMI_Settings::set( self::APPLY_KEY, $s );
 		return self::settings();
 	}
@@ -750,6 +756,18 @@ class Enrichment {
 
 	public static function next( string $kind, int $limit, int $only = 0 ): array {
 		global $wpdb;
+		return array_map( 'intval', $wpdb->get_col( 'SELECT product_id FROM ' . self::table() . ' WHERE ' . self::ready_where( $kind, $only ) . " ORDER BY FIELD(status,'accepted','proposed'), product_id LIMIT " . max( 0, $limit ) ) ); // phpcs:ignore WordPress.DB.PreparedSQL -- ready_where() is prepared; the limit is an int
+	}
+
+	/** How many rows of a kind the writer would write: the writer strip's "waiting to be written". */
+	public static function ready_count( string $kind ): int {
+		global $wpdb;
+		return (int) $wpdb->get_var( 'SELECT COUNT(*) FROM ' . self::table() . ' WHERE ' . self::ready_where( $kind ) ); // phpcs:ignore WordPress.DB.PreparedSQL -- ready_where() is prepared
+	}
+
+	/** The WHERE clause for the rows next() writes: accepted ones, plus proposals whose source is approved. */
+	private static function ready_where( string $kind, int $only = 0 ): string {
+		global $wpdb;
 		$approved = array_keys( array_filter( self::rules(), static fn( $r ) => $r['approved'] ) );
 		$sources  = array_map( static fn( $k ) => substr( $k, strlen( $kind ) + 1 ), array_filter( $approved, static fn( $k ) => strpos( $k, $kind . ':' ) === 0 ) );
 		$auto     = $sources ? $wpdb->prepare( " OR (status = 'proposed' AND source IN (" . implode( ',', array_fill( 0, count( $sources ), '%s' ) ) . '))', ...$sources ) : '';
@@ -757,7 +775,38 @@ class Enrichment {
 		$skip = " AND NOT ( kind = 'image' AND current_value <> '' AND COALESCE( chosen, '' ) = '' )" . ( ImageConvert::browser_available() ? '' : " AND LOCATE( 'avif_wait', COALESCE( detail, '' ) ) = 0" );
 		$skip .= " AND NOT ( status = 'proposed' AND LOCATE( '\"hold\":1', COALESCE( detail, '' ) ) > 0 )"; // a refresh stored as held for review: a person decides
 		$skip .= $only ? ' AND product_id = ' . (int) $only : '';
-		return array_map( 'intval', $wpdb->get_col( $wpdb->prepare( 'SELECT product_id FROM ' . self::table() . " WHERE kind = %s AND (status = 'accepted'{$auto}){$skip}" . Exclusions::sql_not_excluded() . " ORDER BY FIELD(status,'accepted','proposed'), product_id LIMIT %d", $kind, $limit ) ) ); // phpcs:ignore WordPress.DB.PreparedSQL
+		return $wpdb->prepare( 'kind = %s', $kind ) . " AND (status = 'accepted'{$auto}){$skip}" . Exclusions::sql_not_excluded();
+	}
+
+	/**
+	 * What the writer is doing now, for the strip above Descriptions and Pictures to pick (the same strip as Title
+	 * proposals', Applier::status()). phase: disabled | running (a batch is writing) | waiting (the next batch is
+	 * queued) | idle.
+	 */
+	public static function writer_status(): array {
+		$s    = self::settings();
+		$now  = time();
+		$next = null;
+		$busy = false;
+		if ( function_exists( 'as_get_scheduled_actions' ) ) {
+			foreach ( as_get_scheduled_actions( [ 'hook' => self::HOOK, 'group' => Module::GROUP, 'status' => \ActionScheduler_Store::STATUS_PENDING, 'per_page' => 1, 'orderby' => 'date', 'order' => 'ASC' ] ) as $action ) {
+				$date = $action->get_schedule()->get_date();
+				$next = $date ? $date->getTimestamp() : $now;
+			}
+			$busy = (bool) as_get_scheduled_actions( [ 'hook' => self::HOOK, 'group' => Module::GROUP, 'status' => \ActionScheduler_Store::STATUS_RUNNING, 'per_page' => 1 ], 'ids' );
+		}
+		$phase = ! $s['enabled'] ? 'disabled' : ( $busy ? 'running' : ( $next !== null ? 'waiting' : 'idle' ) );
+		$state = Module::state( self::STATE );
+		$today = ( $state['day'] ?? '' ) === current_time( 'Y-m-d' ) && is_array( $state['today'] ?? null ) ? $state['today'] : [];
+		return [
+			'phase'      => $phase,
+			'enabled'    => $s['enabled'],
+			'batch_size' => $s['batch_size'],
+			'queue'      => [ 'content' => self::ready_count( 'content' ), 'image' => self::ready_count( 'image' ) ],
+			'written'    => (int) ( $today['content'] ?? 0 ) + (int) ( $today['image'] ?? 0 ),
+			'next_at'    => $next,
+			'now'        => $now,
+		];
 	}
 
 	public static function run_batch(): array {
@@ -778,7 +827,7 @@ class Enrichment {
 		$timed          = false;
 		self::$deadline = $stop + 5; // 10 until 2026-11-13; a picture row stops between images, so one slow row can't outlive the ~45 s cron limit (2026-10-08 06:44: a 5-picture row was killed and the chain died)
 		foreach ( self::KINDS as $kind ) {
-			foreach ( self::next( $kind, self::BATCH ) as $id ) {
+			foreach ( self::next( $kind, $s['batch_size'] ) as $id ) {
 				if ( time() >= $stop ) {
 					$timed = true;
 					break 2;
@@ -1116,7 +1165,7 @@ class Enrichment {
 			$where[] = $f['has_images'] === 'yes' ? "current_value <> ''" : "COALESCE( current_value, '' ) = ''";
 		}
 		$w     = implode( ' AND ', $where );
-		$per   = max( 25, min( 200, (int) ( $f['per_page'] ?? 0 ) ?: 25 ) );
+		$per   = max( 25, min( 500, (int) ( $f['per_page'] ?? 0 ) ?: 25 ) ); // Rows per page goes up to 500 (owner 2026-12-10)
 		$page  = max( 1, (int) ( $f['page'] ?? 1 ) );
 		// audit-ok: $w joins prepare() outputs, an intval id list and fixed clauses
 		$total = (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$t} WHERE {$w}" ); // phpcs:ignore WordPress.DB.PreparedSQL

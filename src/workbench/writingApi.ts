@@ -42,7 +42,7 @@ export interface TitleSummary {
 export interface EnrichWriteSummary {
   counts: Record<string, Record<string, number>>;
   rules: Record<string, { label: string; approved: boolean; retired?: boolean }>;
-  settings: { enabled: boolean };
+  settings: { enabled: boolean; batch_size?: number };
   state: { day?: string; today?: Record<string, number> | []; last_batch_at?: string };
   today: string;
 }
@@ -69,11 +69,20 @@ export function autoGate(rules: Record<string, TitleRuleState>): string {
     : "No rule may auto-apply yet, so nothing is written without review.";
 }
 
+/** A writer's batch: 1 to 50, the same limit for titles (Store::apply_settings()) and descriptions and pictures (Enrichment::BATCH_MAX). */
+export const BATCH_MAX = 50;
+
+/** A batch size within the limit; null when it is out of range. */
+export function checkBatch(batch: string): number | null {
+  const b = Number(batch);
+  return Number.isInteger(b) && b >= 1 && b <= BATCH_MAX ? b : null;
+}
+
 /** The number fields within what Store::save_apply_settings() keeps; null when one is out of range. */
 export function checkNumbers(batch: string, floor: string): { batch_size: number; min_confidence: number } | null {
-  const b = Number(batch);
+  const b = checkBatch(batch);
   const f = Number(floor);
-  if (!Number.isInteger(b) || b < 1 || b > 50 || !Number.isInteger(f) || f < 50 || f > 100) return null;
+  if (b === null || !Number.isInteger(f) || f < 50 || f > 100) return null;
   return { batch_size: b, min_confidence: f };
 }
 
@@ -85,10 +94,11 @@ export const liveSources = (e: EnrichWriteSummary): [string, { label: string; ap
 export const sourceRows = (e: EnrichWriteSummary, id: string): number =>
   Object.values(e.counts?.[id] ?? {}).reduce((x, y) => x + y, 0);
 
-/** "Writing to products On · 3 sources write without review" */
+/** "Writing to products On · 3 sources write without review · 20 per batch" */
 export function sourcesState(e: EnrichWriteSummary): string {
   const n = liveSources(e).filter(([, r]) => r.approved).length;
-  return `Writing to products ${onOff(!!e.settings?.enabled)} · ${n} source${n === 1 ? "" : "s"} write${n === 1 ? "s" : ""} without review`;
+  const batch = e.settings?.batch_size ? ` · ${e.settings.batch_size} per batch` : "";
+  return `Writing to products ${onOff(!!e.settings?.enabled)} · ${n} source${n === 1 ? "" : "s"} write${n === 1 ? "s" : ""} without review${batch}`;
 }
 
 /** "Today: 4 descriptions, 0 pictures written. Last batch: …" (today's counts only when the state is today's). */
@@ -131,4 +141,39 @@ export function runRows(s: TitleSummary): [string, string][] {
     ["Maker links found in sitemaps", `${num(u.auto)} used automatically, ${num(u.review)} to review, ${num(u.approved)} approved; last search ${u.last_run || "never"}`],
     ["AI picks", `last run ${p.last_run || "never"}, ${num(p.totals?.picked)} picked, ${num(p.totals?.none)} none, waiting ${num(s.desc?.status?.needs_ai)}`],
   ];
+}
+
+/** "in 1 min 5 s", "in 40 s": how long until a writer's next batch. */
+export function inTime(sec: number): string {
+  const s = Math.max(0, Math.round(sec));
+  return s >= 60 ? `${Math.floor(s / 60)} min ${s % 60} s` : `${s} s`;
+}
+
+/** Enrichment::writer_status(): the description and picture writer, for the strip above its queue. */
+export interface EnrichWriter {
+  phase: "disabled" | "running" | "waiting" | "idle";
+  enabled: boolean;
+  batch_size: number;
+  queue: { content: number; image: number };
+  written: number;
+  next_at: number | null;
+  now: number;
+}
+
+/** "3 descriptions and pictures for 2 products waiting to be written." */
+function enrichWaiting(q: EnrichWriter["queue"]): string {
+  const parts = [
+    q.content ? `${num(q.content)} description${q.content === 1 ? "" : "s"}` : "",
+    q.image ? `pictures for ${num(q.image)} product${q.image === 1 ? "" : "s"}` : "",
+  ].filter(Boolean);
+  return parts.length ? `${parts.join(" and ")} waiting to be written.` : "Nothing waiting to be written.";
+}
+
+/** The writer strip's line, as Title proposals' (applyLine()) says it for titles. */
+export function enrichWriterLine(s: EnrichWriter, nowSec: number): string {
+  if (!s.enabled || s.phase === "disabled") return "Writing descriptions and pictures to products is off.";
+  const waiting = enrichWaiting(s.queue);
+  if (s.phase === "running") return `Writing… ${waiting}`;
+  if (s.phase === "waiting" && s.next_at) return `Next batch of up to ${s.batch_size} of each in ${inTime(s.next_at - nowSec)}. ${waiting}`;
+  return `${waiting}${s.written ? ` ${num(s.written)} written today.` : ""}`;
 }

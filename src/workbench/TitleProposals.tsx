@@ -9,16 +9,18 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { ApiError } from "./api";
 import {
-  actionsFor, applyLine, confKind, EMPTY_FILTER, filterQuery, filterTerms, STATUS_LABEL, STATUS_VIEWS, target, viewCount, wordDiff,
+  actionsFor, applyLine, bulkTerms, confKind, EMPTY_FILTER, filterQuery, filterTerms, STATUS_LABEL, STATUS_VIEWS, target, viewCount, wordDiff,
   type ApplyStatus, type DiffPart, type ProposalPage, type ProposalRow, type QueueFilter, type QueueSort, type QueueSummary, type RowAction, type Suggestion, type TermKind,
 } from "./proposalsApi";
 import { BrandGroupsFix, IssueChips, IssuePanel } from "./IssueFixes";
 import { IssueGroups } from "./IssueGroups";
 import { groupIssues, groupMode, runFix, type Fix, type FixResult, type Issue, type IssueGroup } from "./issuesApi";
 import { rest, type TermOption, type TitleRulesConfig } from "./titleRulesApi";
-import { BusyButton, Dashicon, Section, SortTh, useColumnResize } from "./ui";
+import { pageFor, readRows, saveRows } from "./rows";
+import { BusyButton, Dashicon, Section, SortTh, TablePager, useColumnResize } from "./ui";
 import { TitleWriting } from "./WritingSettings";
 import { landing } from "./landing";
+import { useWriter } from "./useWriter";
 import { refreshCounts, useSectionVisible } from "./nav";
 import { PRODUCT_CHANGED } from "./waitingApi";
 
@@ -32,6 +34,8 @@ const COLS: { key: QueueSort; label: string }[] = [
   { key: "stock", label: "Stock" },
   { key: "status", label: "Status" },
 ];
+
+const ROWS_KEY = "titles";
 
 interface Notice { text: string; kind: "ok" | "error" }
 interface Editing { id: number; text: string; suggestions: Suggestion[] | null; picks: Record<string, "brand" | "all"> }
@@ -96,7 +100,11 @@ export function TermPicker({ terms, chosen, kind, bulk, mode, busy, onMode, onSa
 export function TitleProposals({ cfg }: { cfg: TitleRulesConfig }) {
   // A link to a product's title (wb_sec=titles&wb_q=…) opens the queue on it, any status.
   const landed = landing().kind === "titles" && landing().q ? landing().q : "";
-  const [filter, setFilter] = useState<QueueFilter>(() => (landed ? { ...EMPTY_FILTER, q: landed, status: "any" } : EMPTY_FILTER));
+  const [filter, setFilter] = useState<QueueFilter>(() => {
+    const f = { ...EMPTY_FILTER, per_page: readRows(ROWS_KEY, EMPTY_FILTER.per_page) };
+    return landed ? { ...f, q: landed, status: "any" } : f;
+  });
+  const setPerPage = (n: number) => { saveRows(ROWS_KEY, n); setFilter((f) => ({ ...f, per_page: n, page: pageFor(f.page, f.per_page, n) })); };
   const [q, setQ] = useState(landed);
   const [page, setPage] = useState<ProposalPage | null>(null);
   const [loading, setLoading] = useState(false);
@@ -106,12 +114,8 @@ export function TitleProposals({ cfg }: { cfg: TitleRulesConfig }) {
   const [rowNotice, setRowNotice] = useState<{ id: number } & Notice | null>(null);
   const [busy, setBusy] = useState<number | "bulk" | null>(null);
   const [editing, setEditing] = useState<Editing | null>(null);
-  const [apply, setApply] = useState<ApplyStatus | null>(null);
   const [applyBusy, setApplyBusy] = useState(false);
-  const [now, setNow] = useState(() => Date.now() / 1000);
   const seq = useRef(0);
-  const skew = useRef(0);
-  const lastApply = useRef<ApplyStatus | null>(null);
   const [terms, setTerms] = useState<TermEdit | null>(null);
   /** The products the brand panel is open on (an alert's group or the ticked rows). */
   const [brandFor, setBrandFor] = useState<number[] | null>(null);
@@ -151,33 +155,11 @@ export function TitleProposals({ cfg }: { cfg: TitleRulesConfig }) {
     return () => window.clearTimeout(t);
   }, [q, filter.q]);
 
-  // The writer's status: polled often while it works, rarely otherwise; the countdown ticks every second.
-  const pollApply = useCallback(async () => {
-    try {
-      const s = await rest<ApplyStatus>(cfg, "GET", "apply-status");
-      skew.current = Date.now() / 1000 - s.now;
-      const before = lastApply.current;
-      lastApply.current = s;
-      setApply(s);
-      // Titles were written (or queued) since the last look: the rows on screen changed status.
-      if (before && (before.applied_today !== s.applied_today || before.queue !== s.queue)) { void load(filter); loadSummary(); }
-    } catch { /* the bar keeps its last state */ }
-  }, [cfg, filter, load, loadSummary]);
-  // Both pause while another section is on screen, and look again as soon as this one is back.
+  // The writer's strip (useWriter.ts). Titles written or queued since the last look: the rows on screen changed status.
   const visible = useSectionVisible();
-  useEffect(() => {
-    if (!visible) return;
-    void pollApply();
-    const active = apply && (apply.phase === "running" || apply.phase === "waiting");
-    const t = window.setInterval(() => void pollApply(), active ? 5000 : 30000);
-    return () => window.clearInterval(t);
-  }, [pollApply, apply?.phase, visible]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => {
-    if (apply?.phase !== "waiting" || !visible) return;
-    setNow(Date.now() / 1000 - skew.current);
-    const t = window.setInterval(() => setNow(Date.now() / 1000 - skew.current), 1000);
-    return () => window.clearInterval(t);
-  }, [apply?.phase, visible]);
+  const writer = useWriter(() => rest<ApplyStatus>(cfg, "GET", "apply-status"), (s) => `${s.applied_today}/${s.queue}`,
+    () => { void load(filter); loadSummary(); }, visible);
+  const { status: apply, setStatus: setApply, now, poll: pollApply } = writer;
 
   const refresh = () => { void load(filter); loadSummary(); void pollApply(); };
   // A product decided in the drawer (Needs a decision): this list shows it as it is now.
@@ -298,8 +280,7 @@ export function TitleProposals({ cfg }: { cfg: TitleRulesConfig }) {
     setBusy(terms.target === "bulk" ? "bulk" : terms.target);
     try {
       if (terms.target === "bulk") {
-        const d = await rest<{ rows: ProposalRow[]; removed: number[]; errors: Record<string, string> }>(cfg, "POST", "proposals/bulk-terms",
-          { kind: terms.kind, mode: terms.mode, products: selected, ids });
+        const d = await bulkTerms(cfg, { kind: terms.kind, mode: terms.mode, ids }, selected);
         const n = d.rows.length + d.removed.length;
         const failed = Object.keys(d.errors).length;
         setNotice({ text: `${noun} saved on ${n} product${n === 1 ? "" : "s"}; their titles were recomposed.${failed ? ` ${failed} failed: ${Object.values(d.errors)[0]}` : ""}`, kind: failed ? "error" : "ok" });
@@ -539,12 +520,9 @@ export function TitleProposals({ cfg }: { cfg: TitleRulesConfig }) {
           </tbody>
         </table>
       </div>
-      {page && page.pages > 1 && (
-        <div className="mmi-wb-pr-pager" id="mmi-wb-pr-pager">
-          <button type="button" className="button button-small" disabled={filter.page <= 1 || loading} onClick={() => setFilter((f) => ({ ...f, page: f.page - 1 }))}>‹ Previous</button>
-          <span>Page {filter.page} of {page.pages}</span>
-          <button type="button" className="button button-small" disabled={filter.page >= page.pages || loading} onClick={() => setFilter((f) => ({ ...f, page: f.page + 1 }))}>Next ›</button>
-        </div>
+      {page && (
+        <TablePager id="mmi-wb-pr-pager" page={filter.page} pages={page.pages} total={page.total} perPage={filter.per_page} loading={loading}
+          onPage={(p) => setFilter((f) => ({ ...f, page: p }))} onRows={setPerPage} />
       )}
     </Section>
   );
