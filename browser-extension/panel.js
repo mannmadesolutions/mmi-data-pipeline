@@ -593,6 +593,13 @@
 	pill.hidden = true;
 	const layer = el( 'div', 'peek' );
 	const PEEK = { max: 40, waitMs: 500, words: 50 };
+	/*
+	 * What a player part reads (page-copy.js VIDEO_SRC, AUDIO_PLAYER, AUDIO_FILE): a pick's selector can be broader than the
+	 * player (owner 2026-12-09, airmusictech.com Layout A: Videos' "div.builder-block.builder-has-component iframe" outlined the
+	 * SoundCloud player while the video's pop-up was closed), so only what plays the part is outlined.
+	 */
+	const PLAYS = { videos: /youtube(?:-nocookie)?\.com\/(?:embed|watch|shorts)|youtu\.be\/|vimeo\.com\/|wistia\.|\.(?:mp4|webm|m3u8)(?:[?#]|$)/i, audio: /soundcloud\.com|\.(?:mp3|m4a|wav|ogg|oga|aac|flac|opus)(?:[?#]|$)/i };
+	const PLAY_ATTRS = [ 'src', 'data-src', 'data-lazy-src', 'href' ];
 	const MEDIA = { sel: 'img, source, iframe, video, audio, embed, a[href], [data-src], [data-video-id], [data-videoid], [data-youtube], [data-youtube-id], [data-yt-id], [data-video-url], [data-video-src]', attrs: /^(?:src|srcset|href|poster|data-[\w-]+)$/i, climb: 4 };
 	let peeking = [];
 	let peekFrame = 0;
@@ -1591,10 +1598,15 @@
 		} );
 		return [ ...out ];
 	}
+	/** An element plays what re says: itself or a player, source or link inside it. */
+	function plays( e, re ) {
+		return [ e, ...e.querySelectorAll( 'iframe, video, audio, source, embed, a[href]' ) ].some( ( x ) => PLAY_ATTRS.some( ( a ) => re.test( x.getAttribute( a ) || '' ) ) || re.test( x.currentSrc || '' ) );
+	}
 	function peekOn( r, now ) {
 		peekOff();
 		try {
-			const all = r.sel ? Array.from( document.querySelectorAll( r.sel.replace( /:tab\([^)]*\)/g, '' ) ) ) : r.keys ? mediaBoxes( r.keys ) : r.items ? itemBoxes( r.items ) : textBox( r.find );
+			const re = PLAYS[ ( r.key || '' ).split( ':' ).pop() ];
+			const all = r.sel ? Array.from( document.querySelectorAll( r.sel.replace( /:tab\([^)]*\)/g, '' ) ) ).filter( ( e ) => ! re || plays( e, re ) ) : r.keys ? mediaBoxes( r.keys ) : r.items ? itemBoxes( r.items ) : textBox( r.find );
 			peeking = all.filter( ( e ) => ! all.some( ( o ) => o !== e && o.contains( e ) ) ).slice( 0, PEEK.max );
 		} catch ( e ) {
 			peeking = [];
@@ -1679,7 +1691,12 @@
 		const look = r.sel || r.find || ( r.items && r.items.length ) ? r : keys.length ? { keys } : null;
 		if ( look ) {
 			row.classList.add( 'shows' );
-			[ 'mouseenter', 'focusin' ].forEach( ( t ) => row.addEventListener( t, () => peekOn( look ) ) );
+			[ 'mouseenter', 'focusin' ].forEach( ( t ) => row.addEventListener( t, () => {
+				peekOn( Object.assign( { key: r.key }, look ) );
+				if ( ! peeking.length && PLAYS[ ( r.key || '' ).split( ':' ).pop() ] ) {
+					row.title = MESSAGES.hasAway; // nothing outlined: its player isn't drawn until a button opens it
+				}
+			} ) );
 			[ 'mouseleave', 'focusout' ].forEach( ( t ) => row.addEventListener( t, peekOff ) );
 		}
 		const txt = el( 'div' );
