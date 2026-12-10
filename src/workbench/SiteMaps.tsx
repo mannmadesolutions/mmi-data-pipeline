@@ -105,9 +105,10 @@ export function SitePanel({ cfg, site, proposals, tab, onTab, onChanged, focus }
     setNotice(null);
     try {
       const d = await rest<Record<string, unknown>>(cfg, "POST", path, body);
-      setNotice({ text: done(d), kind: "ok" });
-      // The buttons stay off until the site list and the proposals are back too.
+      // The buttons stay off until the site list and the proposals are back too, and the saved line comes with them:
+      // nothing re-renders the panel after it, so the next click never lands while the site list still moves it (WebKit, 2026-12-10).
       await Promise.all([onChanged(), load()]);
+      setNotice((n) => (n?.kind === "error" ? n : { text: done(d), kind: "ok" }));
       return d;
     } catch (e) { setNotice({ text: msg(e), kind: "error" }); return null; } finally { setBusy(null); }
   };

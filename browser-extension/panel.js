@@ -1697,7 +1697,12 @@
 					row.title = MESSAGES.hasAway; // nothing outlined: its player isn't drawn until a button opens it
 				}
 			} ) );
-			[ 'mouseleave', 'focusout' ].forEach( ( t ) => row.addEventListener( t, peekOff ) );
+			[ 'mouseleave', 'focusout' ].forEach( ( t ) => row.addEventListener( t, () => {
+				peekOff();
+				if ( row.title === MESSAGES.hasAway ) {
+					row.title = ''; // the hint is for this hover only; a field row keeps its own title
+				}
+			} ) );
 		}
 		const txt = el( 'div' );
 		const href = r.href ? ownLink( r.href ) : '';
