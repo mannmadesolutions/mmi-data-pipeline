@@ -405,11 +405,15 @@ function PartRows({ p, rows, open, busy, onToggle, onCell }: {
   onCell: (id: number, field: string, a: CellAction) => void;
 }) {
   const measured = p.tally.applies > 0;
+  const mouse = useRef(false); // the last press was the mouse's, and it opened or shut the part already
   return (
     <>
-      {/* The row opens the part, as Makers' list rows do; its name stays a button for the keys and Tab. A press and a
-          release WebKit puts on different nodes of the row clicks the row, not the button (WebKit, 2026-12-11). */}
-      <tr data-part={p.field} className={`mmi-wb-sm-part${open ? " is-open" : ""}`} onClick={measured ? onToggle : undefined}>
+      {/* The row opens the part, as Makers' list rows do; its name stays a button for the keys and Tab. A mouse opens it
+          on the press: WebKit focused the name on the press and its click never reached the row (WebKit, 2026-12-11).
+          The click after a mouse press is that same press; Enter and Space (and a touch) open it on the click. */}
+      <tr data-part={p.field} className={`mmi-wb-sm-part${open ? " is-open" : ""}`}
+        onPointerDown={measured ? (e) => { mouse.current = e.pointerType === "mouse"; if (mouse.current && e.button === 0) onToggle(); } : undefined}
+        onClick={measured ? (e) => { if (e.detail === 0 || !mouse.current) onToggle(); } : undefined}>
         <td>
           {measured
             ? <button type="button" className="button-link mmi-wb-sm-part-btn" aria-expanded={open} aria-controls={`mmi-wb-sm-drill-${p.field}`}><strong>{p.label}</strong> <span aria-hidden="true">{open ? "▾" : "▸"}</span></button>
