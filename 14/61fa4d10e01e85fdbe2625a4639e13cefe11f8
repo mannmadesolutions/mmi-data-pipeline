@@ -1,3 +1,4 @@
 lint pass ship 1 files
 audit pass ship 1 files
 site-rules pass ship 1 files
+customer-site pass 27 ok on 1461fa4 as installed
