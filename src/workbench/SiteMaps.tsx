@@ -407,10 +407,12 @@ function PartRows({ p, rows, open, busy, onToggle, onCell }: {
   const measured = p.tally.applies > 0;
   return (
     <>
-      <tr data-part={p.field} className={`mmi-wb-sm-part${open ? " is-open" : ""}`}>
+      {/* The row opens the part, as Makers' list rows do; its name stays a button for the keys and Tab. A press and a
+          release WebKit puts on different nodes of the row clicks the row, not the button (WebKit, 2026-12-11). */}
+      <tr data-part={p.field} className={`mmi-wb-sm-part${open ? " is-open" : ""}`} onClick={measured ? onToggle : undefined}>
         <td>
           {measured
-            ? <button type="button" className="button-link mmi-wb-sm-part-btn" aria-expanded={open} aria-controls={`mmi-wb-sm-drill-${p.field}`} onClick={onToggle}><strong>{p.label}</strong> <span aria-hidden="true">{open ? "▾" : "▸"}</span></button>
+            ? <button type="button" className="button-link mmi-wb-sm-part-btn" aria-expanded={open} aria-controls={`mmi-wb-sm-drill-${p.field}`}><strong>{p.label}</strong> <span aria-hidden="true">{open ? "▾" : "▸"}</span></button>
             : <strong>{p.label}</strong>}
         </td>
         <td>
