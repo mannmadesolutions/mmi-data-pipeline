@@ -8,3 +8,4 @@ page pass 13 features, 15 screenshots; 2 warnings
 ajax-timing pass 20 timed, 1 slow, 0 failed
 release-audit pass 0 dead, 0 high, 0 new
 review pass 0 open, 3 fixed, 7 not real
+ui-e2e fail exit 1
