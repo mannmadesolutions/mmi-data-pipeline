@@ -3,3 +3,9 @@ audit pass ship 3 files
 site-rules pass ship 3 files
 shared-lib pass 8 scenarios
 ui-check pass 189
+ui-e2e fail exit 1
+customer-site pass 27 ok on 4f559d0 as installed
+page pass 13 features, 15 screenshots; 2 warnings
+ajax-timing pass 20 timed, 1 slow, 0 failed
+release-audit pass 0 dead, 0 high, 0 new
+review pass 0 open, 3 fixed, 7 not real
