@@ -165,7 +165,8 @@ const SUPPORT_FEATURE = "distributors.brand_support";
 function LockedSupportField() {
   const field = `<label class="mmi-wb-tr-field mmi-wb-tr-grow"><span class="mmi-wb-label">${SUPPORT_LABEL}</span><input type="text" placeholder="https://" disabled /></label>`;
   const gate = (window as unknown as { MMIGate?: { overlayHtml: (id: string, html: string, block?: boolean) => string } }).MMIGate;
-  return gate ? <div dangerouslySetInnerHTML={{ __html: gate.overlayHtml(SUPPORT_FEATURE, field, true) }} /> : null;
+  // Without mmi-gate.js the field still shows, greyed, rather than vanishing.
+  return <div dangerouslySetInnerHTML={{ __html: gate ? gate.overlayHtml(SUPPORT_FEATURE, field, true) : field }} />;
 }
 
 export function BrandFix({ cfg, productId, also = [], startCreating = false, onDone }: {
