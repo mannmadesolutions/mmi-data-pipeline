@@ -46,7 +46,7 @@ test("one chip per issue: a stored No brand flag never doubles the live one", as
   expect(errors).toEqual([]);
 });
 
-test("a missing brand is created in the row: name, logo, website, and mapped for the supplier's other products", async ({ page }) => {
+test("a missing brand is created in the row: name, logo, website, support page, and mapped for the supplier's other products", async ({ page }) => {
   const { api, errors } = await open(page);
   await row(page, 2012).locator(".mmi-wb-issue", { hasText: "No brand" }).click();
   await expect(panel(page)).toContainText("Xchange says “Freqport” (not mapped to any brand). Xchange buys it from FREQPORT AUDIO LTD, the maker.");
@@ -60,16 +60,32 @@ test("a missing brand is created in the row: name, logo, website, and mapped for
   await panel(page).getByRole("button", { name: "Choose or upload…" }).click();
   await expect(panel(page).locator(".mmi-wb-brand-logo-row img")).toHaveAttribute("src", "/wp-includes/images/w-logo-blue.png");
   await page.locator(".mmi-wb-new-brand-site").fill("https://freqport.example");
+  await page.locator(".mmi-wb-new-brand-support").fill("https://freqport.example/support");
   const remember = panel(page).locator(".mmi-wb-issue-remember input");
   await expect(remember).toBeChecked();
   await expect(panel(page).locator(".mmi-wb-issue-remember")).toContainText("2 other products from Xchange sending it get it now");
   await panel(page).getByRole("button", { name: "Create Freqport and set it" }).click();
   await expect(page.locator(".mmi-wb-pr-row-notice")).toHaveText("Created and set brand Freqport. Mapped Xchange “Freqport” to it; 2 other products got it too.");
   expect(api.callsTo("products/2012/fix")[0]!.body).toEqual({
-    kind: "brand", create: { name: "Freqport", slug: "", description: "", logo_id: 99, website: "https://freqport.example" }, remember: ["xchange|brand"],
+    kind: "brand", create: { name: "Freqport", slug: "", description: "", logo_id: 99, website: "https://freqport.example", support: "https://freqport.example/support" }, remember: ["xchange|brand"],
   });
   await expect(row(page, 2012).locator(".mmi-wb-pr-termcell").first()).toContainText("Freqport");
   await expect(row(page, 2012).locator(".mmi-wb-issue")).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test("without MMI Distributors the support page field stays on the form, greyed with its lock", async ({ page }) => {
+  const { api, errors } = await open(page);
+  api.supportPage = false;
+  await page.evaluate(() => {
+    const gate = (window as unknown as { mmiGateData?: { plugins: Record<string, { available: boolean }> } }).mmiGateData;
+    if (gate?.plugins["mmi-distributors"]) gate.plugins["mmi-distributors"].available = false;
+  });
+  await row(page, 2012).locator(".mmi-wb-issue", { hasText: "No brand" }).click();
+  const locked = panel(page).locator('.mmi-gated-feature[data-gate-feature="distributors.brand_support"]');
+  await expect(locked).toBeVisible();
+  await expect(locked).toContainText("Support page");
+  await expect(panel(page).locator(".mmi-wb-new-brand-support")).toHaveCount(0);
   expect(errors).toEqual([]);
 });
 

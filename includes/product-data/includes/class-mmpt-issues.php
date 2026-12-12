@@ -6,7 +6,8 @@
  * SKU) and the title composer's flags (what they mean comes from the rule pack: TitleRules::issue()).
  *
  * A fix is one of:
- *   brand    the brand panel: pick a brand, or create one (name, logo, website, description), and
+ *   brand    the brand panel: pick a brand, or create one (name, logo, website, support page with
+ *            MMI Distributors, description), and
  *            map the supplier's value to it so its other products and future imports get it too
  *   cats     the category panel: pick categories or create one, and map the supplier's value
  *   sku      type a SKU
@@ -236,7 +237,7 @@ final class Issues {
 		switch ( $kind ) {
 			case 'brand':
 				$feed = array_map( static fn( $f ) => $f + self::feed_seller( $f['supplier'], (string) get_post_meta( $id, '_mmi_supplier_sku_' . $f['supplier'], true ) ), self::feed_values( $id, 'product_brand' ) );
-				return rest_ensure_response( $base + [ 'feed' => $feed, 'similar' => self::similar_brands( array_merge( array_column( $feed, 'value' ), array_filter( array_column( $feed, 'maker' ) ) ) ), 'suggested' => self::suggested_brand( $feed ) ] );
+				return rest_ensure_response( $base + [ 'feed' => $feed, 'similar' => self::similar_brands( array_merge( array_column( $feed, 'value' ), array_filter( array_column( $feed, 'maker' ) ) ) ), 'suggested' => self::suggested_brand( $feed ), 'support_page' => self::support_page_on() ] );
 			case 'cats':
 				return rest_ensure_response( $base + [ 'feed' => self::feed_values( $id, 'product_cat' ) ] );
 			case 'describe':
@@ -654,7 +655,15 @@ final class Issues {
 		return $n;
 	}
 
-	/** A new brand: name, optional slug, description, logo (an image from the media library) and website. */
+	/**
+	 * Whether a new brand's support page can be saved: the field belongs to MMI Distributors
+	 * (MMI_Distributors_Brand_Support, feature distributors.brand_support), whose license emails use it.
+	 */
+	private static function support_page_on(): bool {
+		return class_exists( '\MMI_Feature_Gate' ) && \MMI_Feature_Gate::is_available( 'mmi-distributors' ) && class_exists( '\MMI_Distributors_Brand_Support' );
+	}
+
+	/** A new brand: name, optional slug, description, logo (an image from the media library), website and support page. */
 	private static function create_brand( array $in ) {
 		if ( ! current_user_can( 'manage_product_terms' ) ) {
 			return new \WP_Error( 'mmpt_cap', __( 'You can’t create brands.', 'mmi-data-pipeline' ), [ 'status' => 403 ] );
@@ -671,6 +680,10 @@ final class Issues {
 		$site = trim( (string) ( $in['website'] ?? '' ) );
 		if ( $site !== '' && ! wp_http_validate_url( esc_url_raw( $site ) ) ) {
 			return new \WP_Error( 'mmpt_bad', __( 'The website isn’t a valid address (https://…).', 'mmi-data-pipeline' ), [ 'status' => 400 ] );
+		}
+		$support = self::support_page_on() ? trim( sanitize_text_field( (string) ( $in['support'] ?? '' ) ) ) : '';
+		if ( $support !== '' && \MMI_Distributors_Brand_Support::clean( $support ) === '' ) {
+			return new \WP_Error( 'mmpt_bad', __( 'The support page isn’t a web address (https://…) or an email address.', 'mmi-data-pipeline' ), [ 'status' => 400 ] );
 		}
 		$args = [ 'description' => sanitize_textarea_field( (string) ( $in['description'] ?? '' ) ) ];
 		$slug = sanitize_title( (string) ( $in['slug'] ?? '' ) );
@@ -689,7 +702,10 @@ final class Issues {
 		if ( $site !== '' && class_exists( '\MMI_Brand_Website' ) ) {
 			\MMI_Brand_Website::set( $term_id, esc_url_raw( $site ) );
 		}
-		Module::info( 'Brand created from the Workbench', [ 'term' => $term_id, 'name' => $name, 'logo' => $logo, 'website' => $site, 'by' => get_current_user_id() ] );
+		if ( $support !== '' ) {
+			\MMI_Distributors_Brand_Support::set( $term_id, $support );
+		}
+		Module::info( 'Brand created from the Workbench', [ 'term' => $term_id, 'name' => $name, 'logo' => $logo, 'website' => $site, 'support' => $support, 'by' => get_current_user_id() ] );
 		return $term_id;
 	}
 

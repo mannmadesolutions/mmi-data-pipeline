@@ -155,6 +155,19 @@ function FeedSays({ feed, noun, many = false }: { feed: BrandContext["feed"]; no
 
 /* ── Brand ─────────────────────────────────────────────────────────────── */
 
+const SUPPORT_LABEL = "Support page (where customers get installation and activation help; license emails link here)";
+const SUPPORT_FEATURE = "distributors.brand_support";
+
+/**
+ * The support-page field, greyed with a lock when MMI Distributors, which keeps the value and emails it, isn't
+ * here (Gated Feature Disclosure). The markup comes from the shared mmi-gate.js, which owns the lock and tooltip.
+ */
+function LockedSupportField() {
+  const field = `<label class="mmi-wb-tr-field mmi-wb-tr-grow"><span class="mmi-wb-label">${SUPPORT_LABEL}</span><input type="text" placeholder="https://" disabled /></label>`;
+  const gate = (window as unknown as { MMIGate?: { overlayHtml: (id: string, html: string, block?: boolean) => string } }).MMIGate;
+  return gate ? <div dangerouslySetInnerHTML={{ __html: gate.overlayHtml(SUPPORT_FEATURE, field, true) }} /> : null;
+}
+
 export function BrandFix({ cfg, productId, also = [], startCreating = false, onDone }: {
   cfg: TitleRulesConfig;
   productId: number;
@@ -168,7 +181,7 @@ export function BrandFix({ cfg, productId, also = [], startCreating = false, onD
   const [q, setQ] = useState("");
   const [chosen, setChosen] = useState<number | null>(null);
   const [creating, setCreating] = useState(startCreating);
-  const [draft, setDraft] = useState<NewBrand>({ name: "", slug: "", description: "", logo_id: 0, website: "" });
+  const [draft, setDraft] = useState<NewBrand>({ name: "", slug: "", description: "", logo_id: 0, website: "", support: "" });
   const [logo, setLogo] = useState("");
   const [ticked, setTicked] = useState<Record<string, boolean>>({});
   const [busy, setBusy] = useState(false);
@@ -286,6 +299,14 @@ export function BrandFix({ cfg, productId, also = [], startCreating = false, onD
               <input type="url" className="mmi-wb-new-brand-site" placeholder="https://" value={draft.website} onChange={(e) => setDraft({ ...draft, website: e.target.value })} />
             </label>
           </div>
+          {ctx.support_page
+            ? (
+              <label className="mmi-wb-tr-field mmi-wb-tr-grow">
+                <span className="mmi-wb-label">{SUPPORT_LABEL}</span>
+                <input type="text" className="mmi-wb-new-brand-support" placeholder="https://" value={draft.support} onChange={(e) => setDraft({ ...draft, support: e.target.value })} />
+              </label>
+            )
+            : <LockedSupportField />}
           <label className="mmi-wb-tr-field mmi-wb-tr-grow">
             <span className="mmi-wb-label">Description (shown on the brand’s page)</span>
             <textarea rows={2} value={draft.description} onChange={(e) => setDraft({ ...draft, description: e.target.value })} />

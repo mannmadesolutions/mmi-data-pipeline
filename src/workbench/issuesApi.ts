@@ -24,7 +24,9 @@ export interface BrandGroup { key: string; supplier: string; label: string; fiel
 export const brandGroups = (cfg: TitleRulesConfig, products: number[]) =>
   rest<{ groups: BrandGroup[]; can_create: boolean }>(cfg, "POST", "products/brand-groups", { products });
 
-export interface BrandContext { id: number; title: string; can_create: boolean; feed: FeedValue[]; similar: { id: number; name: string; score: number; count: number }[]; suggested: string }
+export interface BrandContext { id: number; title: string; can_create: boolean; feed: FeedValue[]; similar: { id: number; name: string; score: number; count: number }[]; suggested: string;
+  /** MMI Distributors is here to keep a new brand's support page (feature distributors.brand_support). */
+  support_page?: boolean }
 export interface CatsContext { id: number; title: string; can_create: boolean; feed: FeedValue[] }
 export interface CopyBlock { index: number; type: string; label: string; url: string; text: string }
 export interface DescribeContext { id: number; title: string; blocks: CopyBlock[] }
@@ -39,7 +41,7 @@ export interface FixResult {
   others?: { updated: number; locked: number; queued: boolean; ids?: number[] };
 }
 
-export interface NewBrand { name: string; slug: string; description: string; logo_id: number; website: string }
+export interface NewBrand { name: string; slug: string; description: string; logo_id: number; website: string; support: string }
 
 /** The supplier value key the server expects in `remember`. */
 export const feedKey = (f: FeedValue): string => `${f.supplier}|${f.field}`;

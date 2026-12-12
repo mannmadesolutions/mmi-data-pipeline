@@ -51,6 +51,8 @@ export class TitleRulesMock {
   waitingOn = false;
   /** Products with no picture (Waiting's no_picture), and those queued for the picture runner by Find pictures. */
   noPicture = [2003, 2009];
+  /** MMI Distributors keeps a new brand's support page (brand fix-context support_page). */
+  supportPage = true;
   picturesQueued: number[] = [];
   applyState = { phase: "idle", enabled: true, queue: 3, applied_today: 0, batch_size: 25, next_at: null as number | null, now: 1000, run: null as unknown };
   /** Store::apply_settings(), and Enrichment's settings and sources (Writing settings). */
@@ -330,7 +332,7 @@ export class TitleRulesMock {
       if (fx[2] === "fix-context") {
         const kind = new URL(req.url()).searchParams.get("kind");
         const base = { id, title: row?.current ?? "", can_create: true };
-        if (kind === "brand") return this.json(route, { ...base, feed: [{ supplier: "xchange", label: "Xchange", field: "brand", value: "Freqport", mapped: null, others: 2, vendor: "FREQPORT AUDIO LTD", maker: "Freqport Audio" }], similar: [], suggested: "Freqport" });
+        if (kind === "brand") return this.json(route, { ...base, feed: [{ supplier: "xchange", label: "Xchange", field: "brand", value: "Freqport", mapped: null, others: 2, vendor: "FREQPORT AUDIO LTD", maker: "Freqport Audio" }], similar: [], suggested: "Freqport", support_page: this.supportPage });
         if (kind === "cats") return this.json(route, { ...base, feed: [{ supplier: "xchange", label: "Xchange", field: "master_category+sub_category", value: "Software / Effects", mapped: null, others: 4 }] });
         return this.json(route, { ...base, blocks: [{ index: 0, type: "xchange_descript", label: "The XChange description", url: "", text: "True analog tube saturation plugin with optional hardware" }] });
       }
