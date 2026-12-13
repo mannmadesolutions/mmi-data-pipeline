@@ -129,6 +129,7 @@ class ExtBridge {
 	const CHECK_MAX    = 60;                      // page pictures one picker check compares with the product's
 	const SITE_CACHE_S = 600;                     // the site section, per site and map stamp (plan §13 S1)
 	const SITE_POLL_MS = 8000;
+	const RECHECK_STALL_S = 900;                  // recheck_wait(): no page read this long (and not paused for load) is said as a warning
 	const RECHECK_AGAIN_S = 120;                  // a re-read that stopped part-way is queued again once the runner has been idle this long                    // the panel asks again this often while the site's map is started or its layouts grouped
 	const LAYOUT_S     = HOUR_IN_SECONDS;         // a layout part's plan (what writing it does), per pick and stored pages
 	const REVIEW_MAX   = 300;                     // products a review names per outcome
@@ -751,32 +752,52 @@ class ExtBridge {
 
 	/**
 	 * Protocol 14: the re-read a layout's commit waits on, as the panel's progress bar says it (owner 2026-11-15: "Why not?
-	 * What needs to happen …? What's happening in the background? … show me a progress bar"). A re-read that stopped part
-	 * way (the runner's time ran out, or the server was busy and nothing is queued) is queued again here.
+	 * What needs to happen …? What's happening in the background? … show me a progress bar"). Owner 2026-12-13: when it's
+	 * slow, say why and how slow, so a slow read doesn't look frozen: the server's load against the limit it reads under,
+	 * pages read lately and when the last one was, and a warning when none has been read for a while. A re-read that
+	 * stopped part way (the runner gave up on a busy server, or was stopped) is queued again here.
 	 */
 	private static function recheck_wait( string $host, array $re ): array {
 		$rs    = VendorMaps::runner_state();
 		$ended = $rs['finished_at'] !== '' ? time() - (int) strtotime( $rs['finished_at'] . ' UTC' ) : PHP_INT_MAX;
 		$again = ! $rs['running'] && ! $rs['waiting'] && $ended > self::RECHECK_AGAIN_S; // not every poll: a page that won't read fresh would read the site over and over
 		if ( $again ) {
-			VendorMaps::queue( 'refresh', $host );
+			VendorMaps::queue( 'gaps', $host ); // the unread pages only: the refresh before it already measured the site
 		}
 		$note = (string) $rs['note'];
+		$load = function_exists( 'sys_getloadavg' ) ? (float) ( sys_getloadavg()[0] ?? 0 ) : 0.0;
 		$now  = match ( true ) {
-			$again                               => 'It had stopped part-way, so it was started again just now.',
-			str_starts_with( $note, 'waiting' )  => 'Waiting for the server to be less busy: it goes on by itself.',
-			$rs['running'] && $note !== ''       => 'Reading now.',
-			$rs['waiting'] > 0                   => sprintf( 'Queued: %d %s ahead of it.', $rs['waiting'], $rs['waiting'] === 1 ? 'job' : 'jobs' ),
-			default                              => 'Starting.',
+			$again                              => 'It had stopped part-way, so it was started again just now.',
+			str_starts_with( $note, 'waiting' ) => sprintf( 'Paused: the server is busy (load %.1f; pages are read while it’s under %.1f). It carries on by itself when the load drops.', $load, PageStore::MAX_LOAD ),
+			$rs['running'] && $note !== ''      => 'Reading now.',
+			$rs['waiting'] > 0                  => sprintf( 'Queued: %d %s ahead of it.', $rs['waiting'], $rs['waiting'] === 1 ? 'job' : 'jobs' ),
+			default                             => 'Between passes: the next one starts within two minutes.',
 		};
-		$of = max( 1, (int) $re['of'] );
+		$of   = max( 1, (int) $re['of'] );
+		$left = (int) $re['left'];
+		$p    = SiteGaps::pace( $host );
+		$ago  = $p['last'] !== '' ? time() - (int) strtotime( $p['last'] . ' UTC' ) : PHP_INT_MAX;
+		$pace = '';
+		if ( $p['last'] !== '' ) {
+			$pace = sprintf( 'Last page read %s ago; %d in the last %d minutes.', human_time_diff( time() - $ago ), $p['recent'], SiteGaps::PACE_S / MINUTE_IN_SECONDS );
+			if ( $p['recent'] > 0 && $left > 0 ) {
+				$mins  = (int) ceil( $left / $p['recent'] * SiteGaps::PACE_S / MINUTE_IN_SECONDS );
+				$pace .= sprintf( ' At this pace, about %s to go.', human_time_diff( 0, $mins * MINUTE_IN_SECONDS ) );
+			}
+		}
+		$stalled = $ago > self::RECHECK_STALL_S && ! str_starts_with( $note, 'waiting' );
+		if ( $stalled ) {
+			$pace = sprintf( 'No page has been read for %s. ', $p['last'] !== '' ? human_time_diff( time() - $ago ) : 'a while' ) . ( $rs['running'] ? 'The runner is busy with other work first.' : 'It is started again when this panel next asks; if this stays, the reader may be failing on this site.' );
+		}
 		return [
-			'title' => 'Reading the site’s pages again',
-			'why'   => sprintf( 'A pick changed how this site’s pages are read, so its %d stored pages are read again with the map as it is now. Commit opens when that’s done, so its review shows what committing really writes. Nothing for you to do: this panel follows it.', $of ),
-			'done'  => $of - (int) $re['left'],
-			'of'    => $of,
-			'left'  => (int) $re['left'],
-			'now'   => $now,
+			'title'   => 'Reading the site’s pages again',
+			'why'     => sprintf( 'A pick changed how this site’s pages are read, so its %d stored pages are read again with the map as it is now. Commit opens when that’s done, so its review shows what committing really writes. Nothing for you to do: it goes on even if you close this panel.', $of ),
+			'done'    => $of - $left,
+			'of'      => $of,
+			'left'    => $left,
+			'now'     => $now,
+			'pace'    => $pace,
+			'stalled' => $stalled,
 		];
 	}
 

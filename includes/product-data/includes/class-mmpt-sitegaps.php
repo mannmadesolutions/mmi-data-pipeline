@@ -37,6 +37,7 @@ class SiteGaps {
 	const DB_VERSION = '1';
 	const VERSION    = 3;    // the reading's shape: a change re-reads every site (2: seen(), and the Features reader's cards. 3: Features and Version have no map part, VendorMaps::NOT_MAPPED)
 	const BUDGET_S   = 600.0; // seconds one read() may spend (the runner)
+	const PACE_S     = 600;   // pace(): the window "pages read lately" counts over
 	const LAYOUT_SIM = 0.8;  // pages whose main content shares this much structure are one layout
 	const SKEL_DEPTH = 5;
 	const SKEL_MAX   = 400;  // structure tokens kept per page
@@ -143,7 +144,7 @@ class SiteGaps {
 	/**
 	 * Read every page of the site that has no current reading, then group the pages into layouts and keep the
 	 * site's summary for the list. Pages read before the budget runs out stay; the next refresh reads the rest.
-	 * @return array{host:string,read:int,pending:int,layouts:int}
+	 * @return array{host:string,read:int,pending:int,layouts:int,busy:bool} busy: it stopped for a busy server, not its budget
 	 */
 	public static function read( string $host, float $budget = self::BUDGET_S ): array {
 		self::maybe_install();
@@ -166,12 +167,13 @@ class SiteGaps {
 		}
 		$read    = 0;
 		$pending = 0;
+		$busy    = false;
 		foreach ( $units as $key => $u ) {
 			if ( ( $have[ $key ] ?? '' ) === $stamp . '|' . $u['hash'] ) {
 				continue;
 			}
-			if ( microtime( true ) - $start > $budget || PageStore::server_busy() ) {
-				$pending++;
+			if ( $pending || microtime( true ) - $start > $budget || ( $busy = PageStore::server_busy() ) ) {
+				$pending++; // once stopped, stays stopped: the rest are counted, not read
 				continue;
 			}
 			$reading = self::read_unit( $host, $u );
@@ -199,8 +201,21 @@ class SiteGaps {
 		$summary = $pending ? null : self::summary( self::matrix( $host, false ) );
 		$gaps    = [ 'stamp' => $stamp, 'at' => current_time( 'mysql', true ), 'layouts' => $layouts, 'rel' => $rel ] + ( $summary ? [ 'summary' => $summary ] : [ 'summary' => ( VendorMaps::get( $host )['gaps']['summary'] ?? null ) ] );
 		VendorMaps::update( $host, [ 'gaps' => wp_json_encode( $gaps ) ] );
-		Module::info( 'Vendor site gaps read', [ 'host' => $host, 'read' => $read, 'pending' => $pending, 'layouts' => count( $layouts ), 'ms' => (int) round( ( microtime( true ) - $start ) * 1000 ) ] );
-		return [ 'host' => $host, 'read' => $read, 'pending' => $pending, 'layouts' => count( $layouts ) ];
+		Module::info( 'Vendor site gaps read', [ 'host' => $host, 'read' => $read, 'pending' => $pending, 'busy' => $busy, 'layouts' => count( $layouts ), 'ms' => (int) round( ( microtime( true ) - $start ) * 1000 ) ] );
+		return [ 'host' => $host, 'read' => $read, 'pending' => $pending, 'layouts' => count( $layouts ), 'busy' => $busy ];
+	}
+
+	/**
+	 * How fast the site's re-read is going, for the panel's progress (owner 2026-12-13: say what's really happening when
+	 * it's slow): pages read with the map as it is now in the last PACE_S seconds, and when the last one was read.
+	 * @return array{recent:int,last:string}
+	 */
+	public static function pace( string $host ): array {
+		self::maybe_install();
+		global $wpdb;
+		$host = VendorMaps::host( $host );
+		$r    = $wpdb->get_row( $wpdb->prepare( 'SELECT SUM( read_at >= %s ) AS recent, MAX( read_at ) AS last FROM ' . self::table() . ' WHERE host = %s AND stamp = %s', gmdate( 'Y-m-d H:i:s', time() - self::PACE_S ), $host, self::stamp( $host ) ), ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL -- table name only
+		return [ 'recent' => (int) ( $r['recent'] ?? 0 ), 'last' => (string) ( $r['last'] ?? '' ) ];
 	}
 
 	/**

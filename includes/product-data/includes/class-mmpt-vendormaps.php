@@ -145,6 +145,8 @@ class VendorMaps {
 	const HEALTH_MIN  = 3;    // stored pages a field needs before a check can call it broken
 	const HEALTH_DROP = 0.5;  // broken when it now works on under half the share of pages it did when a person saw it
 	const HEALTH_WAIT = 3 * HOUR_IN_SECONDS; // the check waits this long at most for the nightly read to finish
+	const GAPS_IDLE   = 12;                  // a re-read's passes in a row that read nothing before the runner leaves it (Operational Continuity: max retries)
+	const GAPS_REST_S = 15;                  // after such a pass, before the next
 	const REFRESH_BUDGET = 600.0; // seconds refresh() may spend reading pages a map change made stale (runner only)
 	const CHROME_CLASS = '/^(js-|is-|has-|active|current|lazy|loaded|entered|lazyloaded|swiper-slide-(active|next|prev|visible)|slick-(active|current|cloned)|wp-image-|attachment-|size-|aos|animate|fade|show|hidden|visible|selected|first|last|odd|even)|\d{3,}/i';
 
@@ -2107,7 +2109,7 @@ class VendorMaps {
 		}
 		self::update( $row['host'], $cols );
 		$gaps = SiteGaps::read( $row['host'] ); // each product against its page, with the map as it is now (after the pictures plans above)
-		return [ 'gaps' => $gaps['read'] . ' read, ' . $gaps['pending'] . ' left', 'host' => $row['host'], 'reading' => $reading ? ( isset( $reading['_preview'] ) ? 'preview' : 'now' ) : '', 'vendor' => $stats['vendor'] ?? null, 'blocked' => $stats['blocked'] ?? null ];
+		return [ 'gaps' => $gaps['read'] . ' read, ' . $gaps['pending'] . ' left', 'read' => $gaps['read'], 'left' => $gaps['pending'], 'busy' => $gaps['busy'], 'host' => $row['host'], 'reading' => $reading ? ( isset( $reading['_preview'] ) ? 'preview' : 'now' ) : '', 'vendor' => $stats['vendor'] ?? null, 'blocked' => $stats['blocked'] ?? null ];
 	}
 
 	/**
@@ -2886,7 +2888,7 @@ class VendorMaps {
 
 	/* ── The runner (drafts and screenshots queued from the tab) ───────── */
 
-	/** Queue work: [ 'draft', host|'*' ], [ 'shot', host ], [ 'health', host|'*' ] or [ 'refresh', host ]. */
+	/** Queue work: [ 'draft', host|'*' ], [ 'shot', host ], [ 'health', host|'*' ], [ 'refresh', host ] or [ 'gaps', host ] (the pages a refresh left unread). */
 	public static function queue( string $task, string $host ): bool {
 		$s   = Module::state( self::STATE );
 		$q   = (array) ( $s['queue'] ?? [] );
@@ -2944,6 +2946,7 @@ class VendorMaps {
 		Module::set_state( self::STATE, [ 'started_at' => current_time( 'mysql', true ), 'finished_at' => '', 'note' => '' ] );
 		$start = time();
 		$busy  = false;
+		$idle  = []; // host → passes in a row its re-read read nothing
 		while ( $q = (array) ( Module::state( self::STATE )['queue'] ?? [] ) ) {
 			if ( $budget && ( time() - $start >= $budget || PageStore::server_busy() ) ) {
 				$busy = PageStore::server_busy();
@@ -2970,12 +2973,15 @@ class VendorMaps {
 			} elseif ( $task === 'subs' ) {
 				Module::set_state( self::STATE, [ 'note' => "reading {$host}'s product sub-pages", 'beat_at' => current_time( 'mysql', true ) ] );
 				$out['subs'] = ( $out['subs'] ?? 0 ) + self::read_subs( $host );
-				self::refresh( $host ); // what the parts read from them now
+				self::gaps_left( $host, self::refresh( $host ), $idle ); // what the parts read from them now
 				$out['refreshed']++;
 			} elseif ( $task === 'refresh' ) {
 				Module::set_state( self::STATE, [ 'note' => "updating {$host}", 'beat_at' => current_time( 'mysql', true ) ] );
-				self::refresh( $host );
+				self::gaps_left( $host, self::refresh( $host ), $idle );
 				$out['refreshed']++;
+			} elseif ( $task === 'gaps' ) {
+				Module::set_state( self::STATE, [ 'note' => "reading {$host}'s pages again", 'beat_at' => current_time( 'mysql', true ) ] );
+				self::gaps_left( $host, SiteGaps::read( $host ), $idle );
 			} elseif ( $task === 'health' ) {
 				// Check the pages the nightly read just stored, not half-read ones: wait for that read (capped).
 				$until = $budget ? 0 : time() + self::HEALTH_WAIT; // a step doesn't wait
@@ -3006,6 +3012,33 @@ class VendorMaps {
 			self::audit( 'vendor_maps.health', '*', [ 'checked' => $out['checked'], 'broke' => $out['broke'], 'recovered' => $out['recovered'] ] );
 		}
 		return $budget ? $out + [ 'more' => (bool) ( Module::state( self::STATE )['queue'] ?? [] ), 'busy' => $busy ] : $out;
+	}
+
+	/**
+	 * A refresh or re-read that left pages unread (a busy server, or its budget) goes on by itself: only the unread pages,
+	 * queued behind what's waiting, and the runner's busy wait holds it until the server is less busy. Before 2026-12-13
+	 * it stopped there and only an open panel started it again, every two minutes and with the whole refresh each time:
+	 * overloud.com's 345 pages read about 40 every three and a half minutes while the load sat over 2.5.
+	 * @param array $r SiteGaps::read()'s answer, or refresh()'s (its `left` and `busy`)
+	 * @param array<string,int> $idle passes in a row that read nothing, per host (this run)
+	 */
+	private static function gaps_left( string $host, array $r, array &$idle ): void {
+		$left = (int) ( $r['pending'] ?? $r['left'] ?? 0 );
+		if ( ! $left ) {
+			unset( $idle[ $host ] );
+			return;
+		}
+		$idle[ $host ] = (int) ( $r['read'] ?? 1 ) > 0 ? 0 : ( $idle[ $host ] ?? 0 ) + 1;
+		if ( $idle[ $host ] >= self::GAPS_IDLE ) {
+			Module::warn( 'Vendor site re-read left: nothing read in a row', [ 'host' => $host, 'left' => $left, 'passes' => $idle[ $host ] ] );
+			return; // an open panel queues it again (ExtBridge::recheck_wait())
+		}
+		if ( $idle[ $host ] ) {
+			sleep( self::GAPS_REST_S ); // a pass that read nothing doesn't turn straight into the next
+		}
+		$q                    = (array) ( Module::state( self::STATE )['queue'] ?? [] );
+		$q[ 'gaps:' . $host ] = [ 'gaps', $host ];
+		Module::set_state( self::STATE, [ 'queue' => $q ] );
 	}
 
 	/** Every site with a verified product URL and a stored page. @return string[] */

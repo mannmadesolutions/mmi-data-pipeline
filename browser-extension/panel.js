@@ -124,6 +124,10 @@
 		open: 'Product Data',
 		failed: 'Something went wrong.',
 		reloaded: 'The extension was reloaded. Reload this page, then click the button again.',
+		orphaned: 'The MannMade extension was updated or reloaded, so this panel stopped following the store: what it shows may be out of date. Reload this page to carry on (work on the server goes on either way).',
+		reloadPage: 'Reload this page',
+		lostTouch: 'Couldn’t reach the store at %t, so what this panel shows may be out of date. Trying again in %s seconds.',
+		checkedAt: 'Checked %t.',
 		reviewChanges: [ 'Review 1 change to this product', 'Review %n changes to this product' ],
 		noChanges: 'Nothing to commit to this product',
 		commitParts: [ 'Commit 1 part to this product', 'Commit %n parts to this product' ],
@@ -355,6 +359,9 @@
 		.wt .bar { background: #f1e3b0; } .wt .bar i { background: #b58a00; }
 		.wt .v { margin-top: 4px; color: #50575e; }
 		.wt .nw { margin-top: 4px; color: #1d2327; }
+		.wt .pc { margin-top: 2px; color: #50575e; }
+		.wt.is-stalled { border-color: #f0b8b8; border-left-color: #d63638; background: #fcf0f1; }
+		.wt.is-stalled .pc { color: #8a2424; font-weight: 600; }
 		.shb .wt { font-size: 13px; }
 		.frm { margin: 0 0 10px; border-top: 1px solid #f0f0f1; }
 		.row.fld { margin: 0 -6px; padding: 7px 6px; border-radius: 4px; cursor: pointer; }
@@ -613,7 +620,8 @@
 
 	// site: the site overview from the start, for a tab opened from Makers' ↗ (sw.js openOverview())
 	// pick (protocol 11): a map step opened this page for one of its parts, so the mapper opens on it once the panel is drawn.
-	const state = { product: 0, poll: 0, timer: 0, site: !! ( window.__mmiExtStart && window.__mmiExtStart.site ), pick: ( window.__mmiExtStart && window.__mmiExtStart.pick ) || null, allowed: true, href: location.href, productFor: 0, scope: 'product', field: '', steps: false, panel: null, more: false, key: false, shown: '', reviews: {}, out: {}, outFor: 0, stale: false, findQ: '' };
+	const RETRY = { firstMs: 10000, maxMs: 60000 }; // lostTouch(): a failed poll's next try
+	const state = { product: 0, poll: 0, timer: 0, retryMs: 0, site: !! ( window.__mmiExtStart && window.__mmiExtStart.site ), pick: ( window.__mmiExtStart && window.__mmiExtStart.pick ) || null, allowed: true, href: location.href, productFor: 0, scope: 'product', field: '', steps: false, panel: null, more: false, key: false, shown: '', reviews: {}, out: {}, outFor: 0, stale: false, findQ: '' };
 
 	/**
 	 * Owner 2026-12-06 ("there is simply too much for a user to keep an eye on"): which sections and groups a person opened
@@ -731,6 +739,7 @@
 		/** Replaced by a newer build's copy: stops and takes its box away. */
 		dispose() {
 			window.clearInterval( follow );
+			stopPolling();
 			undock();
 			if ( dockMenu ) {
 				dockMenu.stop();
@@ -1487,7 +1496,14 @@
 
 	/* ── Drawing the server's description ──────────────────────────────── */
 
-	const ask = ( msg ) => chrome.runtime.sendMessage( msg ).catch( () => ( { ok: false, data: { message: MESSAGES.reloaded } } ) );
+	const ask = ( msg ) => {
+		const gone = { ok: false, data: { message: MESSAGES.reloaded } };
+		try {
+			return chrome.runtime.sendMessage( msg ).catch( () => gone );
+		} catch ( e ) {
+			return Promise.resolve( gone ); // a copy from before the extension reloaded throws instead of rejecting
+		}
+	};
 
 	function notice( kind, text, button ) {
 		const n = el( 'div', 'n ' + ( kind || '' ), text );
@@ -2288,7 +2304,10 @@
 		return box;
 	}
 
-	/** Protocol 14: the re-read a layout's commit waits on: why, how far, what it's doing now. The panel asks again as it goes. */
+	/**
+	 * Protocol 14: the re-read a layout's commit waits on: why, how far, what it's doing now, how fast it goes (`pace`), and
+	 * when this panel last asked. The panel asks again as it goes; `stalled` (nothing read for a while) draws it as a warning.
+	 */
 	function waitOf( w ) {
 		const box = el( 'div', 'wt' );
 		box.setAttribute( 'role', 'status' );
@@ -2302,7 +2321,11 @@
 		bar.setAttribute( 'aria-valuemin', '0' );
 		bar.setAttribute( 'aria-valuemax', String( w.of || 0 ) );
 		bar.setAttribute( 'aria-valuenow', String( w.done || 0 ) );
-		box.append( head, bar, el( 'div', 'nw', w.now || '' ), el( 'div', 'v', w.why || '' ) );
+		const at = MESSAGES.checkedAt.replace( '%t', new Date().toLocaleTimeString() ); // so a panel that stopped asking shows it
+		box.append( head, bar, el( 'div', 'nw', w.now || '' ), el( 'div', 'pc', `${ w.pace || '' } ${ at }`.trim() ), el( 'div', 'v', w.why || '' ) );
+		if ( w.stalled ) {
+			box.classList.add( 'is-stalled' );
+		}
 		return box;
 	}
 
@@ -2721,15 +2744,36 @@
 			return; // the page moved on while this was asked: follow's own load() draws the new one
 		}
 		if ( res && res.ok ) {
+			state.retryMs = 0;
 			draw( res.data );
 		} else if ( ! quiet ) {
 			failed( res );
+		} else {
+			lostTouch(); // owner 2026-12-13: a poll that fails never leaves the panel showing old progress without a word
 		}
 		if ( state.pick && res && res.ok ) { // the map step that opened this page: its part, picking
 			const p = state.pick;
 			state.pick = null;
 			act( { kind: 'map', part: String( p.part || '' ), scope: p.scope === 'site' ? 'site' : '' }, el( 'button' ) );
 		}
+	}
+
+	/**
+	 * A quiet ask (polling) that failed: the panel keeps what it shows, says it may be out of date, and either asks again
+	 * later (the store didn't answer: each try waits twice as long, up to RETRY.maxMs) or, when the extension updated or
+	 * reloaded under this copy, says to reload the page, since this copy can't reach it again.
+	 */
+	function lostTouch() {
+		body.querySelectorAll( '.n.lost' ).forEach( ( n ) => n.remove() );
+		if ( ! alive() ) {
+			stopPolling();
+			body.prepend( notice( 'warn lost', MESSAGES.orphaned, { label: MESSAGES.reloadPage, run: () => location.reload() } ) );
+			body.scrollTop = 0;
+			return;
+		}
+		state.retryMs = Math.min( RETRY.maxMs, state.retryMs ? state.retryMs * 2 : RETRY.firstMs );
+		body.prepend( notice( 'warn lost', MESSAGES.lostTouch.replace( '%t', new Date().toLocaleTimeString() ).replace( '%s', String( Math.round( state.retryMs / 1000 ) ) ) ) );
+		polling( state.retryMs );
 	}
 
 	function stopPolling() {
