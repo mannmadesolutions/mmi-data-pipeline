@@ -12,9 +12,10 @@
  *   says so. A ruling reopens only when a listing it doesn't name turns up, or by hand (Unlink / Reopen).
  * - Shared keys: two products holding one supplier tracking key; Keep this one settles it.
  *
- * Which listing a ruling opens with follows the keep rule (lowest cost, most earned per sale, or lowest price to
- * customers), the owner's call, set in the section's header; a brand can name its own supplier instead (AIR Music
- * Tech → Plugivery), set while the list is filtered to that brand. The two scans read the supplier feeds (cached 10
+ * Which listing a ruling opens with follows the keep rule (lowest cost, most gross profit per sale, or lowest price to
+ * customers), the owner's call, set in the section's header; a brand can name its own rule or supplier instead (AIR
+ * Music Tech → Plugivery), set while the list is filtered to that brand. The review table picks for a whole brand at
+ * once by any of those (price, gross profit, distributor), and ticked pairs settle together. The two scans read the supplier feeds (cached 10
  * minutes server side) and run when the pill is first opened, never with the page: two requests at once, the
  * auto-fired limit. Decisions that change stock or reopen ask for a second click on the same button (no dialogs).
  */
@@ -22,10 +23,10 @@ import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, 
 import { ApiError } from "./api";
 import { dupesApi, OLDER_BATCH, SETTLE_BATCH, type GroupChange, type Settled, type SettleItem } from "./dupesApi";
 import {
-  asRow, assetMeta, brandKey, brandsOf, catalogKey, catalogUrl, compareKeys, earnings, fieldOptions, fold, formatPrice, isSettled, KEEP_RULES, keepRuleOf,
-  laneOf, LANES, lowestCostId, MATCH_REASONS, matchBasis, MEMBER_AVAILABILITY, memberAvailability, nextSort, olderLinkCount, pickReason, preferredSupplier,
+  asRow, assetMeta, brandKey, brandsOf, catalogKey, catalogUrl, compareKeys, defaultPick, earnings, fieldOptions, fold, formatPrice, isKeepRule, isSettled, KEEP_RULES, keepRuleOf,
+  laneOf, LANES, lowestCostId, MATCH_REASONS, matchBasis, MEMBER_AVAILABILITY, memberAvailability, nextSort, olderLinkCount,
   preselectCanonical, priceCell, reviewable, SETTLED_FILTERS, settledMatches, SUPPLIER_LABELS, supplierName, twoPrices, viewOf, viewParam, visibleAssetFields, visibleRows, winnerDefaults,
-  type AssetField, type BrandSuppliers, type Catalog, type Collision, type Group, type KeepRule, type Lane, type Member, type Row, type Ruling, type SettledFilter, type Sort,
+  type AssetField, type BrandPicks, type Catalog, type Collision, type Group, type KeepRule, type Lane, type Member, type Row, type Ruling, type SettledFilter, type Sort,
   type SortCol, type Source, type Tab, type View,
 } from "./dupesLogic";
 import { page } from "./globals";
@@ -68,13 +69,33 @@ const collisionKey = (c: Collision) => `${c.supplier}:${c.value}`;
 const VERDICT_LABELS: Record<Ruling["verdict"], string> = { one: "One product", different: "Different products", leave: "Left as they are" };
 const verdictOf = (r: Row): Ruling["verdict"] => (r.source === "ruled" ? r.ruling?.verdict ?? "different" : "one");
 
+/** A brand's own pick in words: the default, a keep rule, or a supplier's listing. */
+function pickLabel(pick: string): string {
+  if (isKeepRule(pick)) return `the listing that ${KEEP_RULES.find((k) => k.value === pick)!.label.toLowerCase()}`;
+  return SUPPLIER_LABELS[pick] ? `the ${SUPPLIER_LABELS[pick]} listing when it's on sale` : "the listing your default picks";
+}
+
+/** The filtered brand's own pick: by price or gross profit, or by distributor. */
+function BrandPickSelect({ brandName, value, busy, onPick }: { brandName: string; value: string; busy: boolean; onPick: (pick: string) => void }) {
+  return (
+    <label title="Which listing this brand's groups open with, before you pick. Settled groups don't change">
+      <span>{brandName}: customers see</span>
+      <select id="mmi-wb-du-brand-pick" value={value} disabled={busy} onChange={(e) => onPick(e.target.value)}>
+        <option value="">{pickLabel("")}</option>
+        <optgroup label="By price or gross profit">{KEEP_RULES.map((k) => <option key={k.value} value={k.value}>{pickLabel(k.value)}</option>)}</optgroup>
+        <optgroup label="By distributor">{Object.keys(SUPPLIER_LABELS).map((k) => <option key={k} value={k}>{pickLabel(k)}</option>)}</optgroup>
+      </select>
+    </label>
+  );
+}
+
 export function Duplicates() {
   const cfg = page().mmiWorkbench?.duplicates;
   const catalog: Catalog | null = cfg?.catalog?.url ? cfg.catalog : null;
   const visible = useSectionVisible();
   const [enabled, setEnabled] = useState(!!cfg?.enabled);
   const [keepRule, setKeepRule] = useState<KeepRule>(() => keepRuleOf(cfg?.keepRule));
-  const [brandSuppliers, setBrandSuppliers] = useState<BrandSuppliers>(() => cfg?.brandSuppliers ?? {});
+  const [brandPicks, setBrandPicks] = useState<BrandPicks>(() => cfg?.brandPicks ?? {});
   const [candidates, setCandidates] = useState<Group[] | null>(null);
   const [existing, setExisting] = useState<Group[] | null>(null);
   const [collisions, setCollisions] = useState<Collision[] | null>(null);
@@ -146,6 +167,7 @@ export function Duplicates() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [settledRows, view.settled, brand, reason, q, sort]);
   const reviewRows = visibleRows(decideRows, reviewable, filters, GAP_FIRST);
+  const reviewBrands = useMemo(() => brandsOf(decideRows.filter(reviewable)), [decideRows]);
   const unresolved = collisions ? collisions.filter((c) => !c.resolved).length : null;
 
   const openRow = view.tab !== "keys" && open && rows ? findRow(rows, open) : null;
@@ -304,13 +326,11 @@ export function Duplicates() {
   });
 
   const brandName = brand ? decode(brands.find(([k]) => k === brand)?.[1] ?? "") : "";
-  const brandPref = brandName ? brandSuppliers[brandKey(brandName)] ?? "" : "";
-  const chooseBrandSupplier = (supplier: string) => run(async () => {
-    const d = await dupesApi.brandSupplier(brandName, supplier);
-    setBrandSuppliers(d.brands);
-    setNotice({ text: supplier
-      ? `${brandName} groups now open with the ${SUPPLIER_LABELS[supplier]} listing when it's on sale; otherwise your default picks. Nothing already settled changes.`
-      : `${brandName} groups open with the listing your default picks again. Nothing already settled changes.`, kind: "ok" });
+  const brandPref = brandName ? brandPicks[brandKey(brandName)] ?? "" : "";
+  const chooseBrandPick = (pick: string) => run(async () => {
+    const d = await dupesApi.brandPick(brandName, pick);
+    setBrandPicks(d.brands);
+    setNotice({ text: `${brandName} groups now open with ${pickLabel(pick)}${SUPPLIER_LABELS[pick] ? "; otherwise your default picks" : ""}. Nothing already settled changes.`, kind: "ok" });
   });
 
   /* ── Drawing ──────────────────────────────────────────────────────────── */
@@ -382,13 +402,7 @@ export function Duplicates() {
             )}
             {view.tab === "decide" && brandName && (
               <div className="mmi-wb-split-filters mmi-wb-du-brandpick" id="mmi-wb-du-brandpick">
-                <label title="Which listing this brand's groups open with, before you pick. Settled groups don't change">
-                  <span>{brandName}: customers see</span>
-                  <select id="mmi-wb-du-brand-supplier" value={brandPref} disabled={busy} onChange={(e) => void chooseBrandSupplier(e.target.value)}>
-                    <option value="">the listing your default picks</option>
-                    {Object.entries(SUPPLIER_LABELS).map(([k, label]) => <option key={k} value={k}>the {label} listing, when on sale</option>)}
-                  </select>
-                </label>
+                <BrandPickSelect brandName={brandName} value={brandPref} busy={busy} onPick={(p) => void chooseBrandPick(p)} />
               </div>
             )}
             <div className="mmi-table-scroll-wrapper mmi-wb-split-scroll" id="mmi-wb-du-tabpanel" role="tabpanel" aria-labelledby={`mmi-wb-du-tab-${view.tab}`}>
@@ -468,7 +482,8 @@ export function Duplicates() {
 
           <div className="mmi-wb-split-work" id="mmi-wb-du-work">
             {reviewing ? (
-              <ReviewTable rows={reviewRows} rule={keepRule} prefs={brandSuppliers} busy={busy} onOpenRow={setOpen} onBack={() => setOpen(null)}
+              <ReviewTable rows={reviewRows} rule={keepRule} prefs={brandPicks} busy={busy} brand={brand} brands={reviewBrands} brandName={brandName}
+                onBrand={setBrand} onBrandPick={(p) => void chooseBrandPick(p)} onOpenRow={setOpen} onBack={() => setOpen(null)}
                 onSettle={(items, from) => void settle(items, from, "Settled from the table")} />
             ) : openRow ? (isSettled(openRow)
               ? <SettledPanel key={openRow.group_key} r={openRow} catalog={catalog} busy={busy}
@@ -482,8 +497,7 @@ export function Duplicates() {
                     refreshCounts();
                     scan(true);
                   })} />
-              : <RulingPanel key={`${openRow.group_key}:${keepRule}:${preferredSupplier(openRow, brandSuppliers)}`} r={openRow} rule={keepRule}
-                  prefer={preferredSupplier(openRow, brandSuppliers)} catalog={catalog} busy={busy}
+              : <RulingPanel key={`${openRow.group_key}:${defaultPick(openRow, keepRule, brandPicks).id}`} r={openRow} pick={defaultPick(openRow, keepRule, brandPicks)} catalog={catalog} busy={busy}
                   place={at >= 0 ? { at: at + 1, of: listKeys.length } : null} onStep={step}
                   onSettle={(item) => void settle([item], [openRow], "Settled", after(openRow.group_key))} />)
               : openCollision ? <CollisionPanel key={collisionKey(openCollision)} c={openCollision} busy={busy} onKeep={(id) => void keepCollision(openCollision, id)} />
@@ -615,13 +629,12 @@ function LaneAlert({ r }: { r: Row }) {
 }
 
 /** A group with no ruling yet: its listings side by side, each one's role, and the ruling. */
-function RulingPanel({ r, rule, prefer, catalog, busy, place, onStep, onSettle }: {
-  r: Row; rule: KeepRule; prefer: string; catalog: Catalog | null; busy: boolean; place: { at: number; of: number } | null; onStep: (d: 1 | -1) => void; onSettle: (item: SettleItem) => void;
+function RulingPanel({ r, pick, catalog, busy, place, onStep, onSettle }: {
+  r: Row; pick: { id: number; reason: string }; catalog: Catalog | null; busy: boolean; place: { at: number; of: number } | null; onStep: (d: 1 | -1) => void; onSettle: (item: SettleItem) => void;
 }) {
   const imported = r.members.filter((m) => m.wc_product_id);
   const many = imported.length > 2;
-  const first = preselectCanonical(r, rule, prefer);
-  const reason = pickReason(r, first, rule, prefer);
+  const { id: first, reason } = pick;
   const [roles, setRoles] = useState<Record<number, Role>>(() => Object.fromEntries(imported.map((m) => [m.wc_product_id, m.wc_product_id === first ? "keep" : "hide"])));
   const [winners, setWinners] = useState(() => winnerDefaults(r.members, first));
   const [picked, setPicked] = useState(false);
@@ -807,7 +820,7 @@ function CompareGrid({ r, roles, first, reason, catalog, onRole }: {
           {cols.map((m, i) => cell(m, i, costs[i] ? <>{formatPrice(costs[i])}{m.wc_product_id === lowest && <span className="mmi-wb-du-mark">lowest</span>}</> : <span className="description">unknown</span>))}
         </div>
         <div role="row" className={`mmi-wb-du-grid-row${differs(earn) ? " is-differs" : ""}`} data-row="earnings">
-          <div role="rowheader" className="mmi-wb-du-grid-label" title="The price less the cost, before payment and marketplace fees">Earns per sale</div>
+          <div role="rowheader" className="mmi-wb-du-grid-label" title="The price less the cost, before payment and marketplace fees">Gross profit per sale</div>
           {cols.map((m, i) => {
             const e = earn[i];
             if (e === null || e === undefined) return cell(m, i, <span className="description">unknown</span>);
@@ -849,7 +862,7 @@ function ListingCards({ r, roles, first, reason, catalog, onRole }: {
               <div className="mmi-wb-du-card-figure"><span className="mmi-wb-du-amount">{p.amount}</span><span className="mmi-wb-du-sub">{p.sub}</span></div>
             </div>
             <div className="mmi-wb-du-card-facts">
-              {cost ? `Cost ${formatPrice(cost)}${id === lowest ? " (lowest)" : ""}` : "Cost unknown"} · {e !== null ? `earns ${formatPrice(e)} a sale` : "earnings unknown"} · {assetSummary(m)}
+              {cost ? `Cost ${formatPrice(cost)}${id === lowest ? " (lowest)" : ""}` : "Cost unknown"} · {e !== null ? `gross profit ${formatPrice(e)} a sale` : "gross profit unknown"} · {assetSummary(m)}
             </div>
             {id ? (
               <div role="radiogroup" aria-label={`Listing #${id}`} className="mmi-wb-du-roles">
@@ -1033,7 +1046,7 @@ function SettledPanel({ r, catalog, busy, onWinners, onMakeCanonical, onRemove, 
 
 type ReviewCol = "name" | "a" | "b" | "gap" | "keep";
 
-/** One sale of each product in a set, if customers saw the listing a rule picks: what they pay, what we keep. */
+/** One sale of each product in a set, if customers saw the listing a rule picks: what they pay, the gross profit. */
 function totalsOf(rows: Row[], pick: (r: Row) => number) {
   let pay = 0;
   let earn = 0;
@@ -1048,15 +1061,30 @@ function totalsOf(rows: Row[], pick: (r: Row) => number) {
   return { pay, earn, unknown };
 }
 
-function ReviewTable({ rows, rule, prefs, busy, onOpenRow, onBack, onSettle }: {
-  rows: Row[]; rule: KeepRule; prefs: BrandSuppliers; busy: boolean; onOpenRow: (key: string) => void; onBack: () => void; onSettle: (items: SettleItem[], from: Row[]) => void;
+/** A way to pick in every pair shown: a keep rule (price, cost, gross profit), or one distributor's listing (null: the pair has none). */
+interface Choice { key: string; label: string; pickFor: (r: Row) => number | null }
+
+function choicesFor(rows: Row[]): Choice[] {
+  const suppliers = Object.keys(SUPPLIER_LABELS).filter((s) => rows.some((r) => r.members.some((m) => m.supplier === s)));
+  return [
+    ...KEEP_RULES.map((k) => ({ key: k.value, label: k.label, pickFor: (r: Row) => preselectCanonical(r, k.value) })),
+    ...suppliers.map((s) => ({ key: s, label: `The ${SUPPLIER_LABELS[s]} listing`, pickFor: (r: Row) => r.members.find((m) => m.supplier === s)?.wc_product_id ?? null })),
+  ];
+}
+
+function ReviewTable({ rows, rule, prefs, busy, brand, brands, brandName, onBrand, onBrandPick, onOpenRow, onBack, onSettle }: {
+  rows: Row[]; rule: KeepRule; prefs: BrandPicks; busy: boolean; brand: string; brands: [string, string][]; brandName: string;
+  onBrand: (brand: string) => void; onBrandPick: (pick: string) => void; onOpenRow: (key: string) => void; onBack: () => void; onSettle: (items: SettleItem[], from: Row[]) => void;
 }) {
   const two = rows.filter(twoPrices);
   const same = rows.filter((r) => !twoPrices(r));
   const [which, setWhich] = useState<"two" | "same">(two.length ? "two" : "same");
+  // Another brand may have pairs only at one price, or only at two: open on the side that has some.
+  useEffect(() => { setWhich((w) => (w === "two" ? (two.length || !same.length ? w : "same") : (same.length || !two.length ? w : "two"))); }, [brand]); // eslint-disable-line react-hooks/exhaustive-deps
   const shown = which === "two" ? two : same;
   const [picks, setPicks] = useState<Record<string, number>>({});
-  const pickOf = (r: Row) => picks[r.group_key] ?? preselectCanonical(r, rule, preferredSupplier(r, prefs));
+  const pickOf = (r: Row) => picks[r.group_key] ?? defaultPick(r, rule, prefs).id;
+  const [applied, setApplied] = useState<string | null>(null);
   const [ticked, setTicked] = useState<Set<string>>(() => new Set());
   const [armed, setArmed] = useState(false);
   const [sort, setSort] = useState<{ col: ReviewCol; desc: boolean } | null>(null);
@@ -1076,6 +1104,17 @@ function ReviewTable({ rows, rule, prefs, busy, onOpenRow, onBack, onSettle }: {
   const allTicked = shown.length > 0 && live.length === shown.length;
   const tick = (key: string, on: boolean) => { setArmed(false); setTicked((s) => { const n = new Set(s); if (on) n.add(key); else n.delete(key); return n; }); };
   const tickAll = (on: boolean) => { setArmed(false); setTicked(on ? new Set(shown.map((r) => r.group_key)) : new Set()); };
+  const pickOne = (key: string, id: number) => { setArmed(false); setApplied(null); setPicks((p) => ({ ...p, [key]: id })); };
+  const apply = (c: Choice) => {
+    setArmed(false);
+    setApplied(c.key);
+    setPicks((p) => {
+      const n = { ...p };
+      for (const r of shown) { const id = c.pickFor(r); if (id) n[r.group_key] = id; }
+      return n;
+    });
+  };
+  const showWhich = (w: "two" | "same") => { setWhich(w); setArmed(false); setApplied(null); };
   const settleTicked = () => {
     if (!live.length) return;
     if (!armed) { setArmed(true); return; }
@@ -1089,41 +1128,68 @@ function ReviewTable({ rows, rule, prefs, busy, onOpenRow, onBack, onSettle }: {
     return (
       <>
         <div><span className="mmi-wb-du-amount">{priceFacts(m).amount}</span> <a href={editUrl(m.wc_product_id)} target="_blank" rel="noopener noreferrer">#{m.wc_product_id}</a> {supplierName(m)}</div>
-        <div className="mmi-wb-du-sub">{Number(m.dealer_price) > 0 ? `cost ${formatPrice(m.dealer_price)}` : "cost unknown"}{e !== null ? `, earns ${formatPrice(e)}` : ""}</div>
+        <div className="mmi-wb-du-sub">{Number(m.dealer_price) > 0 ? `cost ${formatPrice(m.dealer_price)}` : "cost unknown"}{e !== null ? `, gross profit ${formatPrice(e)}` : ""}</div>
       </>
     );
   };
+  const choices = choicesFor(shown);
+  const brandOwn = brandName ? prefs[brandKey(brandName)] ?? "" : "";
+  const defaultKey = brandOwn || rule;
   const mine = totalsOf(shown, pickOf);
+  const brandOptions = brand && !brands.some(([k]) => k === brand) ? [[brand, brandName] as [string, string], ...brands] : brands;
   return (
     <div className="mmi-wb-du-review" id="mmi-wb-du-review">
       <div className="mmi-wb-split-head">
         <div className="mmi-wb-split-title">
-          <h4>On sale twice: review and settle</h4>
-          <p className="description">Each pair is on sale twice right now. Pick the listing customers see, tick the pairs that are one product, and settle the ticked ones together. A product's name opens it on its own, side by side.</p>
+          <h4>On sale twice: review and settle{brandName ? `, ${brandName}` : ""}</h4>
+          <p className="description">Each pair is on sale twice right now. Choose a brand, pick the listing customers see in every pair at once (by price, gross profit or distributor) or pair by pair, then tick the pairs that are one product and settle them together. A product's name opens it on its own, side by side.</p>
         </div>
         <button type="button" className="button" id="mmi-wb-du-review-back" onClick={onBack}><Dashicon name="arrow-left-alt2" /> Back to the list</button>
       </div>
-      <div className="mmi-wb-du-segment" role="group" aria-label="Which pairs">
-        <button type="button" className={`button${which === "two" ? " is-active" : ""}`} aria-pressed={which === "two"} data-which="two" onClick={() => { setWhich("two"); setArmed(false); }}>At two prices <span className="mmi-pill-count">{two.length}</span></button>
-        <button type="button" className={`button${which === "same" ? " is-active" : ""}`} aria-pressed={which === "same"} data-which="same" onClick={() => { setWhich("same"); setArmed(false); }}>Same price <span className="mmi-pill-count">{same.length}</span></button>
+      <div className="mmi-wb-du-review-bar">
+        <select id="mmi-wb-du-review-brand" aria-label="Brand" value={brand} onChange={(e) => { setArmed(false); setApplied(null); onBrand(e.target.value); }}>
+          <option value="">Every brand ({brands.length})</option>
+          {brandOptions.map(([k, name]) => <option key={k} value={k}>{decode(name)}</option>)}
+        </select>
+        <div className="mmi-wb-du-segment" role="group" aria-label="Which pairs">
+          <button type="button" className={`button${which === "two" ? " is-active" : ""}`} aria-pressed={which === "two"} data-which="two" onClick={() => showWhich("two")}>At two prices <span className="mmi-pill-count">{two.length}</span></button>
+          <button type="button" className={`button${which === "same" ? " is-active" : ""}`} aria-pressed={which === "same"} data-which="same" onClick={() => showWhich("same")}>Same price <span className="mmi-pill-count">{same.length}</span></button>
+        </div>
       </div>
-      {which === "two" && shown.length > 0 && (
-        <div className="mmi-wb-du-rules" aria-label="What each default would do">
-          <p className="mmi-wb-du-rules-head">One sale of each of these {plural(shown.length, "product")}, if customers see the listing that…</p>
-          {KEEP_RULES.map((k) => {
-            const t = totalsOf(shown, (r) => preselectCanonical(r, k.value, preferredSupplier(r, prefs)));
+      {shown.length > 0 && (
+        <div className="mmi-wb-du-rules" aria-label="Pick in every pair shown">
+          <p className="mmi-wb-du-rules-head">One sale of each of these {plural(shown.length, "product")}, picked each way. “Pick in…” sets the listing customers see in every pair shown; nothing changes until ticked pairs are settled.</p>
+          {choices.map((c) => {
+            const covered = shown.filter((r) => c.pickFor(r)).length;
+            const t = totalsOf(shown, (r) => c.pickFor(r) ?? pickOf(r));
             return (
-              <div key={k.value} className={`mmi-wb-du-rule-card${k.value === rule ? " is-default" : ""}`} data-rule={k.value}>
-                <strong>{k.label}</strong>{k.value === rule && <span className="mmi-badge success inline">Your default</span>}
+              <div key={c.key} className={`mmi-wb-du-rule-card${c.key === defaultKey ? " is-default" : ""}${applied === c.key ? " is-applied" : ""}`} data-rule={c.key}>
+                <strong>{c.label}</strong>
+                {c.key === defaultKey && <span className="mmi-badge success inline">{brandOwn ? `${brandName}'s default` : "Your default"}</span>}
                 <span>Customers pay {formatPrice(t.pay)}</span>
-                <span>We keep {formatPrice(t.earn)}{t.unknown ? ` (${t.unknown} without a cost)` : ""}</span>
+                <span>Gross profit {formatPrice(t.earn)}{t.unknown ? ` (${t.unknown} without a cost)` : ""}</span>
+                {covered < shown.length && <span className="mmi-wb-du-sub">{covered ? `In ${covered} of ${shown.length} pairs; the rest keep their pick` : "No pair shown has one"}</span>}
+                <button type="button" className={`button button-small${applied === c.key ? " is-active" : ""}`} data-apply={c.key} disabled={!covered} onClick={() => apply(c)}>
+                  {applied === c.key ? <><Dashicon name="yes" /> Picked in {plural(covered, "pair")}</> : `Pick in ${plural(covered, "pair")}`}
+                </button>
               </div>
             );
           })}
-          <p className="description">Your picks below: customers pay {formatPrice(mine.pay)}, we keep {formatPrice(mine.earn)}. The default is set in the section's header; changing it changes the picks of groups not yet settled, nothing settled. A brand with its own supplier keeps it under every default.</p>
+          <p className="description">
+            Your picks below: customers pay {formatPrice(mine.pay)}, gross profit {formatPrice(mine.earn)}.{" "}
+            {which === "same" ? "Same price on both: customers pay the same either way, and the listing that costs least earns the most gross profit. " : ""}
+            Pairs not picked by hand follow {brandOwn ? `${brandName}'s own default` : "the default in the section's header"}.
+          </p>
+          {brandName && applied && applied !== brandOwn && (
+            <p className="mmi-wb-du-brand-default">
+              <button type="button" className="button button-small" id="mmi-wb-du-brand-default" disabled={busy} onClick={() => onBrandPick(applied)}>
+                <Dashicon name="admin-generic" /> Open new {brandName} groups this way too
+              </button>
+              <span className="description">Makes {pickLabel(applied)} {brandName}'s default; nothing settled changes.</span>
+            </p>
+          )}
         </div>
       )}
-      {which === "same" && shown.length > 0 && <p className="description">Same price on both: customers pay the same either way, and the listing that costs least earns the most.</p>}
       <div className="mmi-table-scroll-wrapper mmi-wb-du-review-scroll">
         <table ref={tableRef} className="wp-list-table widefat striped mmi-wb-pr-table" id="mmi-wb-du-review-table">
           <thead>
@@ -1133,7 +1199,7 @@ function ReviewTable({ rows, rule, prefs, busy, onOpenRow, onBack, onSettle }: {
               <SortTh col="a" label="Listing A" active={sort?.col === "a"} desc={!!sort?.desc} onSort={sortBy} />
               <SortTh col="b" label="Listing B" active={sort?.col === "b"} desc={!!sort?.desc} onSort={sortBy} />
               <SortTh col="gap" label="Gap" title="How far apart the two prices are" active={sort?.col === "gap"} desc={!!sort?.desc} onSort={sortBy} />
-              <SortTh col="keep" label="Customers see" title="Sorts by what a sale of the picked listing earns" active={sort?.col === "keep"} desc={!!sort?.desc} onSort={sortBy} />
+              <SortTh col="keep" label="Customers see" title="Sorts by the gross profit of a sale of the picked listing" active={sort?.col === "keep"} desc={!!sort?.desc} onSort={sortBy} />
             </tr>
           </thead>
           <tbody>
@@ -1152,11 +1218,11 @@ function ReviewTable({ rows, rule, prefs, busy, onOpenRow, onBack, onSettle }: {
                     <div className="mmi-wb-du-pickbtns" role="radiogroup" aria-label={`Customers see, ${decode(r.name)}`}>
                       {r.members.map((x) => (
                         <button key={x.wc_product_id} type="button" role="radio" aria-checked={x.wc_product_id === kept} data-pick={x.wc_product_id}
-                          className={`button button-small${x.wc_product_id === kept ? " is-active" : ""}`}
-                          onClick={() => { setArmed(false); setPicks((p) => ({ ...p, [r.group_key]: x.wc_product_id })); }}>#{x.wc_product_id}</button>
+                          className={`button button-small${x.wc_product_id === kept ? " is-active" : ""}`} title={supplierName(x)}
+                          onClick={() => pickOne(r.group_key, x.wc_product_id)}>#{x.wc_product_id}</button>
                       ))}
                     </div>
-                    {m && <div className="mmi-wb-du-sub">customers pay {priceFacts(m).amount}</div>}
+                    {m && <div className="mmi-wb-du-sub">{supplierName(m)}, customers pay {priceFacts(m).amount}</div>}
                   </td>
                 </tr>
               );

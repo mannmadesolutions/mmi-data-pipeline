@@ -4086,6 +4086,37 @@ a.mmi-wb-du-title:focus-visible {
     border-color: var(--mmi-wb-accent);
     box-shadow: inset 0 0 0 1px var(--mmi-wb-accent);
 }
+.mmi-wb-du-rule-card > .button {
+    align-self: flex-start;
+    margin-top: 6px;
+}
+.mmi-wb-du-rule-card.is-applied {
+    background: var(--mmi-wb-accent-bg);
+}
+.mmi-wb-du-rule-card > .button.is-active {
+    background: var(--mmi-wb-accent);
+    border-color: var(--mmi-wb-accent);
+    color: #ffffff;
+}
+/* The review table's brand filter beside its two-prices / same-price switch. */
+.mmi-wb-du-review-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 12px;
+}
+.mmi-wb-du-review-bar select {
+    max-width: 18rem;
+}
+/* "Open new <brand> groups this way too": the applied pick becomes the brand's default. */
+.mmi-wb-du-brand-default {
+    grid-column: 1 / -1;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 10px;
+    margin: 0;
+}
 .mmi-wb-du-review-scroll {
     max-height: 60vh;
     overflow: auto;

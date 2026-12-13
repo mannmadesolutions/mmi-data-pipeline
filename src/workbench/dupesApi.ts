@@ -4,7 +4,7 @@
  * mmiWorkbench.duplicates and MMINonces keeps fresh.
  */
 import { post, type FormValue } from "./api";
-import type { BrandSuppliers, Collision, Group, KeepRule, Ruling } from "./dupesLogic";
+import type { BrandPicks, Collision, Group, KeepRule, Ruling } from "./dupesLogic";
 import { page } from "./globals";
 
 export const DUPES_NONCE_ACTION = "mmi_pipeline_canonical_candidates";
@@ -49,7 +49,7 @@ export const dupesApi = {
   /** Which listing customers see when nobody has picked one. */
   keepRule: (rule: KeepRule) => call<{ rule: KeepRule }>("mmi_dupes_keep_rule", { rule }),
   /** The supplier a brand's groups open with ("" clears it); answers every brand's. */
-  brandSupplier: (brand: string, supplier: string) => call<{ brands: BrandSuppliers }>("mmi_dupes_brand_supplier", { brand, supplier }),
+  brandPick: (brand: string, pick: string) => call<{ brands: BrandPicks }>("mmi_dupes_brand_pick", { brand, pick }),
 
   applyWinners: (canonicalId: number, winners: Record<string, number>) =>
     call<GroupChange>("mmi_canonical_apply_field_winners", { canonical_product_id: canonicalId, field_winners: JSON.stringify(winners) }),

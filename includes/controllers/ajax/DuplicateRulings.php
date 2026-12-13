@@ -33,8 +33,11 @@ const MMI_DUPES_BACKFILLED_KEY = 'mmi_duplicate_rulings_backfilled';
 const MMI_DUPES_KEEP_RULE_KEY = 'mmi_duplicates_keep_rule';
 /** cost: the lowest cost (owner rule 2026-09-30, the default); earnings: the most left from the price after cost; price: the lowest price to customers. */
 const MMI_DUPES_KEEP_RULES = [ 'cost', 'earnings', 'price' ];
-/** Brands whose groups open with one supplier's listing, whatever the rule: product_brand term id => supplier (mmi_dupes_brand_suppliers()). */
-const MMI_DUPES_BRAND_SUPPLIER_KEY = 'mmi_duplicates_brand_supplier';
+/**
+ * Brands whose groups open their own way, whatever the default: product_brand term id => a supplier or a keep rule
+ * (mmi_dupes_brand_picks()). The stored name predates rules, when a brand could only name a supplier.
+ */
+const MMI_DUPES_BRAND_PICK_KEY = 'mmi_duplicates_brand_supplier';
 const MMI_DUPES_VERDICTS = [ 'one', 'different', 'leave' ];
 /** Rulings settled in one request: a page's batch, so a long review can't outrun a request. */
 const MMI_DUPES_SETTLE_BATCH = 25;
@@ -310,12 +313,12 @@ add_action( 'wp_ajax_mmi_dupes_keep_rule', function () {
 } );
 
 /**
- * Brands whose groups open with one supplier's listing, by lowercased brand name (the Workbench's key) => supplier.
- * Kept by term id, so a renamed brand keeps its choice. AIR Music Tech → Plugivery (owner 2026-11-30): its
- * promotional pricing is what the market prices AIR by.
+ * Brands whose groups open their own way, by lowercased brand name (the Workbench's key) => a supplier (its listing
+ * wins while on sale) or a keep rule (cost, earnings, price). Kept by term id, so a renamed brand keeps its choice.
+ * AIR Music Tech → Plugivery (owner 2026-11-30): its promotional pricing is what the market prices AIR by.
  */
-function mmi_dupes_brand_suppliers(): array {
-    $by_term = array_filter( (array) MMI_DB::get_setting( MMI_DUPES_BRAND_SUPPLIER_KEY, [] ), 'is_string' );
+function mmi_dupes_brand_picks(): array {
+    $by_term = array_filter( (array) MMI_DB::get_setting( MMI_DUPES_BRAND_PICK_KEY, [] ), 'is_string' );
     if ( ! $by_term ) {
         return [];
     }
@@ -327,37 +330,37 @@ function mmi_dupes_brand_suppliers(): array {
     return $out;
 }
 
-/** Sets (or, with no supplier, clears) the supplier a brand's groups open with. */
-add_action( 'wp_ajax_mmi_dupes_brand_supplier', function () {
+/** Sets (or, with no pick, clears) the supplier or keep rule a brand's groups open with. */
+add_action( 'wp_ajax_mmi_dupes_brand_pick', function () {
     check_ajax_referer( CANONICAL_CANDIDATES_NONCE, 'nonce' );
     if ( ! mmi_data_pipeline_user_can() ) {
         wp_send_json_error( [ 'message' => 'Insufficient permissions' ] );
         return;
     }
-    $brand    = sanitize_text_field( wp_unslash( (string) ( $_POST['brand'] ?? '' ) ) );
-    $supplier = sanitize_key( wp_unslash( (string) ( $_POST['supplier'] ?? '' ) ) );
-    if ( '' !== $supplier && ! isset( mmi_canonical_candidates_feed_configs()[ $supplier ] ) ) {
-        wp_send_json_error( [ 'message' => 'Unknown supplier' ] );
+    $brand = sanitize_text_field( wp_unslash( (string) ( $_POST['brand'] ?? '' ) ) );
+    $pick  = sanitize_key( wp_unslash( (string) ( $_POST['pick'] ?? '' ) ) );
+    if ( '' !== $pick && ! in_array( $pick, MMI_DUPES_KEEP_RULES, true ) && ! isset( mmi_canonical_candidates_feed_configs()[ $pick ] ) ) {
+        wp_send_json_error( [ 'message' => 'Unknown supplier or rule' ] );
         return;
     }
     $term = '' !== $brand ? get_term_by( 'name', $brand, 'product_brand' ) : false;
     if ( ! $term ) {
-        wp_send_json_error( [ 'message' => "{$brand} isn't a brand on the site yet, so it can't have a supplier." ] );
+        wp_send_json_error( [ 'message' => "{$brand} isn't a brand on the site yet, so it can't have its own pick." ] );
         return;
     }
-    $by_term = (array) MMI_DB::get_setting( MMI_DUPES_BRAND_SUPPLIER_KEY, [] );
+    $by_term = (array) MMI_DB::get_setting( MMI_DUPES_BRAND_PICK_KEY, [] );
     $before  = (string) ( $by_term[ $term->term_id ] ?? '' );
-    if ( '' === $supplier ) {
+    if ( '' === $pick ) {
         unset( $by_term[ $term->term_id ] );
     } else {
-        $by_term[ $term->term_id ] = $supplier;
+        $by_term[ $term->term_id ] = $pick;
     }
-    MMI_DB::set_setting( MMI_DUPES_BRAND_SUPPLIER_KEY, $by_term );
+    MMI_DB::set_setting( MMI_DUPES_BRAND_PICK_KEY, $by_term );
     mmi_data_pipeline_audit( 'settings.update', [
         'outcome' => 'success',
-        'details' => [ 'keys' => [ MMI_DUPES_BRAND_SUPPLIER_KEY ], 'brand' => $term->term_id, 'from' => $before, 'to' => $supplier ],
+        'details' => [ 'keys' => [ MMI_DUPES_BRAND_PICK_KEY ], 'brand' => $term->term_id, 'from' => $before, 'to' => $pick ],
     ] );
-    wp_send_json_success( [ 'brands' => mmi_dupes_brand_suppliers() ] );
+    wp_send_json_success( [ 'brands' => mmi_dupes_brand_picks() ] );
 } );
 
 /* ── Settling ──────────────────────────────────────────────────────────────── */

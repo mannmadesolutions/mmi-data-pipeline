@@ -64,7 +64,7 @@ async function open(page: Page, query = "", drawer: TitleRulesMock["duplicatesOf
           ruling: { id: [...it.ids].sort((a, b) => a - b).join(","), verdict: it.verdict, ids: it.ids, kept: it.kept ?? 0, hidden: it.hidden ?? [], apart: it.verdict === "one" ? [] : it.ids, at: 1795994000, by: "Michael Mann", history: [] } })) });
       }
       case "mmi_dupes_keep_rule": return reply({ rule: body.get("rule") });
-      case "mmi_dupes_brand_supplier": return reply({ brands: body.get("supplier") ? { [(body.get("brand") ?? "").toLowerCase()]: body.get("supplier") } : {} });
+      case "mmi_dupes_brand_pick": return reply({ brands: body.get("pick") ? { [(body.get("brand") ?? "").toLowerCase()]: body.get("pick") } : {} });
       case "mmi_canonical_reassign_canonical": {
         const g = structuredClone(existing[1]!) as Record<string, unknown> & { members: Record<string, unknown>[] };
         g.group_key = "legacy-202"; g.canonical_product_id = 202; g.nothing_on_sale = false;
@@ -153,10 +153,10 @@ test("the keep rule is the owner's call: switching it changes which listing an o
   await expect(work(page).locator('input[data-product="104"]')).toBeChecked(); // costs least
   await expect(work(page).locator('[data-row="earnings"] .mmi-wb-du-mark')).toHaveText("most");
   await page.locator("#mmi-wb-du-keep-rule").selectOption("earnings");
-  await expect(page.locator("#mmi-wb-du-notice")).toContainText("earns most per sale preselected");
+  await expect(page.locator("#mmi-wb-du-notice")).toContainText("earns the most gross profit preselected");
   expect(calls.find((c) => c.action === "mmi_dupes_keep_rule")!.body.get("rule")).toBe("earnings");
   await expect(work(page).locator('input[data-product="103"]')).toBeChecked();
-  await expect(work(page).locator(".mmi-wb-du-pickmark")).toHaveText("Default pick: earns most per sale");
+  await expect(work(page).locator(".mmi-wb-du-pickmark")).toHaveText("Default pick: most gross profit per sale");
 });
 
 test("a brand can name its own supplier: its groups open with that supplier's listing, whatever the default", async ({ page }) => {
@@ -164,12 +164,17 @@ test("a brand can name its own supplier: its groups open with that supplier's li
   await expect(work(page).locator('input[data-product="104"]')).toBeChecked(); // the default: costs least
   await expect(page.locator("#mmi-wb-du-brandpick")).toHaveCount(0);
   await page.locator("#mmi-wb-du-brand").selectOption("moog");
-  await page.locator("#mmi-wb-du-brand-supplier").selectOption("plugivery");
+  await page.locator("#mmi-wb-du-brand-pick").selectOption("plugivery");
   await expect(page.locator("#mmi-wb-du-notice")).toContainText("Moog groups now open with the Plugivery listing when it's on sale");
-  const call = calls.find((c) => c.action === "mmi_dupes_brand_supplier")!;
-  expect([call.body.get("brand"), call.body.get("supplier")]).toEqual(["Moog", "plugivery"]);
+  const call = calls.find((c) => c.action === "mmi_dupes_brand_pick")!;
+  expect([call.body.get("brand"), call.body.get("pick")]).toEqual(["Moog", "plugivery"]);
   await expect(work(page).locator('input[data-product="103"]')).toBeChecked();
   await expect(work(page).locator(".mmi-wb-du-pickmark")).toHaveText("Default pick: the Plugivery listing, your choice for this brand");
+  // Or a rule of its own: customers pay least.
+  await page.locator("#mmi-wb-du-brand-pick").selectOption("price");
+  await expect(page.locator("#mmi-wb-du-notice")).toContainText("Moog groups now open with the listing that customers pay least.");
+  await expect(work(page).locator('input[data-product="104"]')).toBeChecked();
+  await expect(work(page).locator(".mmi-wb-du-pickmark")).toHaveText("Default pick: lowest price, your choice for this brand");
 });
 
 test("On sale twice opens as a table: each default's totals, then ticked pairs settle together", async ({ page }) => {
@@ -179,8 +184,8 @@ test("On sale twice opens as a table: each default's totals, then ticked pairs s
   const review = page.locator("#mmi-wb-du-review");
   await expect(review.locator('[data-which="two"] .mmi-pill-count')).toHaveText("1");
   await expect(review.locator('[data-rule="cost"]')).toContainText("Customers pay $599.00");
-  await expect(review.locator('[data-rule="cost"]')).toContainText("We keep $219.00");
-  await expect(review.locator('[data-rule="earnings"]')).toContainText("We keep $399.00");
+  await expect(review.locator('[data-rule="cost"]')).toContainText("Gross profit $219.00");
+  await expect(review.locator('[data-rule="earnings"]')).toContainText("Gross profit $399.00");
   await expect(review.locator('[data-rule="cost"] .mmi-badge')).toHaveText("Your default");
   await review.locator('tr[data-key="moog-dfam"] [data-pick="103"]').click();
   await review.locator('tr[data-key="moog-dfam"] input[type="checkbox"]').check();
@@ -190,6 +195,35 @@ test("On sale twice opens as a table: each default's totals, then ticked pairs s
   await go.click();
   await expect(page.locator("#mmi-wb-du-notice")).toContainText("Settled: customers see #103.");
   expect(settleItems(calls)[0]).toEqual([expect.objectContaining({ verdict: "one", ids: [103, 104], kept: 103, hidden: [104], bulk: true })]);
+});
+
+test("the review table picks for a whole brand at once, by gross profit or distributor, and can make that the brand's default", async ({ page }) => {
+  const { calls } = await open(page, "?wb_sec=duplicates");
+  await openSection(page, "duplicates");
+  await page.locator("#mmi-wb-du-review-open").click();
+  const review = page.locator("#mmi-wb-du-review");
+  await page.locator("#mmi-wb-du-review-brand").selectOption("moog");
+  await expect(review.locator("h4")).toHaveText("On sale twice: review and settle, Moog");
+  await expect(review.locator('[data-pick="104"]')).toHaveAttribute("aria-checked", "true"); // the default: costs least
+  // A distributor card for each supplier in the pairs shown.
+  await expect(review.locator('[data-rule="plugivery"]')).toContainText("Customers pay $799.00");
+  await expect(review.locator('[data-rule="skuport"]')).toHaveCount(0);
+  await review.locator('[data-apply="earnings"]').click();
+  await expect(review.locator('[data-apply="earnings"]')).toHaveText("Picked in 1 pair");
+  await expect(review.locator('[data-pick="103"]')).toHaveAttribute("aria-checked", "true");
+  await review.locator('[data-apply="xchange"]').click();
+  await expect(review.locator('[data-pick="104"]')).toHaveAttribute("aria-checked", "true");
+  await page.locator("#mmi-wb-du-brand-default").click();
+  const call = calls.find((c) => c.action === "mmi_dupes_brand_pick")!;
+  expect([call.body.get("brand"), call.body.get("pick")]).toEqual(["Moog", "xchange"]);
+  await expect(review.locator('[data-rule="xchange"] .mmi-badge')).toHaveText("Moog's default");
+  await expect(page.locator("#mmi-wb-du-brand-default")).toHaveCount(0);
+  // Nothing settles until pairs are ticked and the button is clicked twice.
+  expect(settleItems(calls)).toHaveLength(0);
+  await review.locator('input[aria-label="Tick every pair shown"]').check();
+  await page.locator("#mmi-wb-du-settle-ticked").click();
+  await page.locator("#mmi-wb-du-settle-ticked").click();
+  expect(settleItems(calls)[0]).toEqual([expect.objectContaining({ verdict: "one", ids: [103, 104], kept: 104, hidden: [103], bulk: true })]);
 });
 
 test("a settled link with nothing on sale: its seal says it predates rulings, and the suggested listing replaces it in place", async ({ page }) => {

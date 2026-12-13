@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  brandKey, earnings, fieldOptions, fold, groupAvailability, isSettled, keepRuleOf, laneOf, memberAvailability, nextSort, olderLinkCount, pickReason, preferredSupplier, preselectCanonical, priceCell,
+  brandKey, earnings, fieldOptions, fold, groupAvailability, isSettled, keepRuleOf, laneOf, memberAvailability, nextSort, olderLinkCount, defaultPick, pickReason, preselectCanonical, priceCell,
   reviewable, settledMatches, twoPrices, viewOf, viewParam, visibleRows, winnerDefaults, type Group, type Member, type Ruling,
 } from "../../src/workbench/dupesLogic";
 
@@ -166,7 +166,7 @@ describe("dupesLogic", () => {
     ], { brand: "AIR Music Tech" });
     // Plugivery's regular cost is higher, so the rule alone picks XChange; the brand's choice wins under every rule.
     expect(preselectCanonical(air, "cost")).toBe(214273);
-    expect(preferredSupplier(air, prefs)).toBe("plugivery");
+    expect(defaultPick(air, "cost", prefs)).toEqual({ id: 19604, reason: "the Plugivery listing, your choice for this brand" });
     for (const rule of ["cost", "earnings", "price"] as const) expect(preselectCanonical(air, rule, "plugivery")).toBe(19604);
     expect(pickReason(air, 19604, "cost", "plugivery")).toBe("the Plugivery listing, your choice for this brand");
     expect(pickReason(air, 214273, "cost", "plugivery")).toBe("lowest cost");
@@ -174,9 +174,21 @@ describe("dupesLogic", () => {
     const gone = { ...air, members: [air.members[0]!, { ...air.members[1]!, stock_status: "outofstock" }] };
     expect(preselectCanonical(gone, "cost", "plugivery")).toBe(214273);
     // Brand names stored with an escaped ampersand still find their choice.
-    expect(preferredSupplier({ brand: "A&amp;B " }, prefs)).toBe("skuport");
+    const ab = group("ab", "candidate", [member(1, { supplier: "xchange", dealer_price: 5 }), member(2, { supplier: "skuport", dealer_price: 9 })], { brand: "A&amp;B " });
+    expect(defaultPick(ab, "cost", prefs).id).toBe(2);
     expect(brandKey("A&#038;B")).toBe("a&b");
-    expect(preferredSupplier({ brand: "Moog" }, prefs)).toBe("");
+    expect(defaultPick({ ...air, brand: "Moog" }, "cost", prefs)).toEqual({ id: 214273, reason: "lowest cost" });
+  });
+
+  it("opens a brand's groups by its own rule (price, cost or gross profit), whatever the default", () => {
+    const prefs = { moog: "earnings" };
+    const dfam = group("dfam", "candidate", [
+      member(103, { supplier: "plugivery", dealer_price: 400, list_price: 799 }),
+      member(104, { supplier: "xchange", dealer_price: 380, list_price: 599, is_recommended: true }),
+    ], { brand: "Moog" });
+    expect(defaultPick(dfam, "cost", {})).toEqual({ id: 104, reason: "lowest cost" });
+    expect(defaultPick(dfam, "cost", prefs)).toEqual({ id: 103, reason: "most gross profit per sale, your choice for this brand" });
+    expect(defaultPick(dfam, "earnings", { moog: "price" }).id).toBe(104);
   });
 
   it("offers each field's cards, marks repeats, and defaults to the canonical's value", () => {

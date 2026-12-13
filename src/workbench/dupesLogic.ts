@@ -435,18 +435,31 @@ export function earnings(m: Member): number | null {
 export type KeepRule = "cost" | "earnings" | "price";
 export const KEEP_RULES: { value: KeepRule; label: string; reason: string }[] = [
   { value: "cost", label: "Costs us least", reason: "lowest cost" },
-  { value: "earnings", label: "Earns most per sale", reason: "earns most per sale" },
+  { value: "earnings", label: "Earns the most gross profit", reason: "most gross profit per sale" },
   { value: "price", label: "Customers pay least", reason: "lowest price" },
 ];
 export const keepRuleOf = (raw: unknown): KeepRule => (KEEP_RULES.some((k) => k.value === raw) ? raw as KeepRule : "cost");
 
 /**
- * Brands whose groups open with one supplier's listing, whatever the rule (DuplicateRulings.php mmi_dupes_brand_suppliers()):
- * lowercased brand → supplier. AIR Music Tech → Plugivery (owner 2026-11-30: its promotional pricing is what the market prices by).
+ * Brands whose groups open their own way, whatever the default (DuplicateRulings.php mmi_dupes_brand_picks()): lowercased
+ * brand → a supplier (its listing wins while on sale) or a keep rule. AIR Music Tech → Plugivery (owner 2026-11-30: its
+ * promotional pricing is what the market prices by).
  */
-export type BrandSuppliers = Record<string, string>;
+export type BrandPicks = Record<string, string>;
 export const brandKey = (brand: string): string => brand.replace(/&amp;|&#0?38;/g, "&").trim().toLowerCase();
-export const preferredSupplier = (g: Pick<Group, "brand">, prefs: BrandSuppliers): string => prefs[brandKey(g.brand || "")] ?? "";
+export const brandPickOf = (g: Pick<Group, "brand">, prefs: BrandPicks): string => prefs[brandKey(g.brand || "")] ?? "";
+export const isKeepRule = (v: string): v is KeepRule => KEEP_RULES.some((k) => k.value === v);
+
+/** The listing a group opens with and why: the brand's own supplier or rule, else the default rule. */
+export function defaultPick(g: Group, rule: KeepRule, prefs: BrandPicks): { id: number; reason: string } {
+  const own = brandPickOf(g, prefs);
+  if (isKeepRule(own)) {
+    const id = preselectCanonical(g, own);
+    return { id, reason: `${pickReason(g, id, own, "")}, your choice for this brand` };
+  }
+  const id = preselectCanonical(g, rule, own);
+  return { id, reason: pickReason(g, id, rule, own) };
+}
 
 /** Why a group opens with the listing it does: the brand's supplier, else the rule. */
 export function pickReason(g: Group, first: number, rule: KeepRule, prefer: string): string {
