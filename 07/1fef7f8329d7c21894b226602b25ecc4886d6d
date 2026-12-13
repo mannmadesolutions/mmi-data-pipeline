@@ -1,3 +1,11 @@
 lint pass ship 13 files
 audit pass ship 13 files
 site-rules pass ship 13 files
+shared-lib pass 8 scenarios
+ui-check pass 190
+ui-e2e pass 338
+customer-site pass 27 ok on 071fef7 as installed
+page pass 13 features, 15 screenshots; 4 warnings
+ajax-timing pass 21 timed, 1 slow, 0 failed
+release-audit pass 0 dead, 0 high, 0 new
+review fail 5 open, 0 fixed, 0 not real
