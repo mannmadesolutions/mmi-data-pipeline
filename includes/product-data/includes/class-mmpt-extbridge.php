@@ -364,6 +364,9 @@ class ExtBridge {
 		} elseif ( ! $ids && ! $propos && ( (int) $client['protocol'] < 11 || ! ( $brands || $map ) ) ) { // protocol 11: the site's steps say what to do here
 			$notices[] = [ 'kind' => 'info', 'text' => 'No product uses this page as its vendor URL yet.' ];
 		}
+		if ( $map && ! $brands && $v3 ) { // our products' pages live here, but no brand names the site: Link can't be offered (2026-12-13, plugandmix.com)
+			$notices[] = [ 'kind' => 'warn', 'text' => 'No brand has ' . $host . ' as its maker site, so this page can’t be linked to a product. Add the site under its brand’s Sites tab in the Product Workbench’s Makers; then Link this page to a product shows here.' ];
+		}
 		if ( $stored && in_array( (string) $stored['status'], self::REFUSED, true ) ) {
 			$notices[] = [ 'kind' => 'warn', 'text' => 'This site refuses the server, so the readers have nothing from this page. Store this page gives them the page as you see it.' ];
 		}

@@ -28,7 +28,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 class MapSteps {
 
 	const CACHE_S = 600;
-	const VERSION = 6; // in the cache key: new wording shows at once
+	const VERSION = 7; // in the cache key: new wording shows at once
 	/** The parts the status reads (coverage field => what the step picks). */
 	const WEAK = [
 		'pictures'    => [ 'its pictures', 'a gallery (2 or more pictures)', 'a single picture' ],
@@ -54,8 +54,9 @@ class MapSteps {
 			return [];
 		}
 		$waiting = count( MapProposals::rows( $host, 'proposed' ) );
+		$gone    = count( array_filter( VendorMaps::pages( $host ), static fn( $p ) => in_array( $p['status'] ?? '', [ 'http_404', 'http_410' ], true ) ) );
 		$picks   = array_map( static fn( $f ) => (string) ( $f['sel'] ?? '' ), (array) $map['fields'] );
-		$key     = 'mmpt_map_steps_' . md5( (string) wp_json_encode( [ self::VERSION, $host, $status, $picks, $waiting, $map['coverage']['_at'] ?? '', $map['gaps']['at'] ?? '', SiteGaps::stamp( $host ), ( (array) get_option( LayoutMaps::OPTION, [] ) )[ $host ] ?? null ] ) );
+		$key     = 'mmpt_map_steps_' . md5( (string) wp_json_encode( [ self::VERSION, $host, $status, $picks, $waiting, $gone, $map['coverage']['_at'] ?? '', $map['gaps']['at'] ?? '', SiteGaps::stamp( $host ), ( (array) get_option( LayoutMaps::OPTION, [] ) )[ $host ] ?? null ] ) );
 		$kept    = get_transient( $key );
 		if ( is_array( $kept ) ) {
 			return $kept;
@@ -65,6 +66,9 @@ class MapSteps {
 			return [];
 		}
 		$steps = [];
+		if ( $gone ) { // moved or removed pages: Send this site can't bring them back, a page linked can (2026-12-13, plugandmix.com)
+			$steps[] = [ 'key' => 'moved', 'title' => sprintf( 'Link the new %s of %d %s', $gone === 1 ? 'page' : 'pages', $gone, $gone === 1 ? 'product' : 'products' ), 'why' => 'The site answers 404 (not found) for their stored pages: it moved or removed them, so Send this site can’t help. Open each product’s page on the site and use Link this page to a product, or set the new addresses under Makers → Pages.', 'done' => false, 'where' => 'makers', 'tab' => 'products' ];
+		}
 		if ( $status === 'refused' ) {
 			$steps[] = [ 'key' => 'send', 'title' => 'Send this site from your browser', 'why' => 'It refuses the server, so the readers have little of its pages. Send this site stores them as your browser shows them.', 'done' => false, 'where' => 'send' ];
 		}

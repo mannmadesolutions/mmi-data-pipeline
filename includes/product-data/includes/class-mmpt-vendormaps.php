@@ -2116,10 +2116,14 @@ class VendorMaps {
 		return [ 'gaps' => $gaps['read'] . ' read, ' . $gaps['pending'] . ' left', 'host' => $row['host'], 'reading' => $reading ? ( isset( $reading['_preview'] ) ? 'preview' : 'now' ) : '', 'vendor' => $stats['vendor'] ?? null, 'blocked' => $stats['blocked'] ?? null ];
 	}
 
-	/** Products, pages, read, refused, rendered; products that get vendor pictures and that can't, and why. */
+	/**
+	 * Products, pages, read, refused, gone, rendered; products that get vendor pictures and that can't, and why. A page
+	 * the site answers 404 or 410 for is gone (moved or removed), not refused: Send this site can't bring it back, a new
+	 * page linked can (2026-12-13, plugandmix.com: 10 pages moved to /products/pNNN-Name/ read as "Refuses the server").
+	 */
 	private static function stats( string $h, array $all ): array {
 		$urls = [];
-		$s    = [ 'products' => count( $all ), 'pages' => 0, 'read' => 0, 'refused' => 0, 'rendered' => 0 ];
+		$s    = [ 'products' => count( $all ), 'pages' => 0, 'read' => 0, 'refused' => 0, 'gone' => 0, 'rendered' => 0 ];
 		foreach ( $all as $p ) {
 			if ( ! isset( $urls[ $p['url'] ] ) ) {
 				$urls[ $p['url'] ] = 1;
@@ -2127,6 +2131,8 @@ class VendorMaps {
 				if ( $p['status'] === 'ok' ) {
 					$s['read']++;
 					$s['rendered'] += $p['method'] !== 'http' ? 1 : 0;
+				} elseif ( in_array( $p['status'], [ 'http_404', 'http_410' ], true ) ) {
+					$s['gone']++;
 				} else {
 					$s['refused']++;
 				}

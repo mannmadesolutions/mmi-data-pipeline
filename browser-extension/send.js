@@ -27,7 +27,7 @@
 		page: 'Sending page %i% of %n% (%ok% sent)',
 		none: 'Nothing to send: the store has every product page of %host% it needs.',
 		done: 'Sent %ok% of %n% pages from %host%.',
-		gone: ' Gone (404 or 410): %gone%; their products get new page proposals.',
+		gone: ' Gone (404 or 410): %gone%. The site moved or removed them: link each product’s new page (the site’s steps list them).',
 		failed: ' %failed% couldn’t be read here: the server tries them again.',
 		reread: ' %reread% more products are read again from pages stored earlier.',
 		stopped: 'Stopped after %ok% pages. What was sent is kept.',
