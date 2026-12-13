@@ -6,7 +6,7 @@
  * server can tell which layout an unstored page is (plan §13 S2). After a save, the
  * panel reloads to show what the new part gives the product; closing the mapper opens the panel again. Opened from a
  * panel row (protocol 6), it starts on that row's part alone, picking; for pictures, videos and audio it offers the
- * one-off picker for that product (`single`), which no longer has a button of its own (protocol 9).
+ * one-off picker for that product (`single`). It has no button of its own: the panel row is the way in (protocol 9).
  */
 ( function () {
 	'use strict';

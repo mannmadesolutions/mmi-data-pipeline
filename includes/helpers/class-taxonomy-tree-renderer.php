@@ -64,8 +64,7 @@ class MMI_Taxonomy_Tree_Renderer {
      * Renders one collapsible `.mmi-modal-field` per `show_ui` taxonomy
      * registered to $post_type (product's Brand/Tags/attribute taxonomies,
      * a CPT's custom taxonomies, etc.) — "all available taxonomies should be
-     * available for filtering," not just the one or two the scope form
-     * happened to hardcode. Each gets its own scope key ('tax_{taxonomy}')
+     * available for filtering," not just one or two hardcoded ones. Each gets its own scope key ('tax_{taxonomy}')
      * consumed generically by MMI_Product_Data_Type / MMI_WP_Post_Type_Data_Type's
      * query_records(). Wrapped in native <details> (zero extra JS) so N
      * taxonomies don't turn Step 1 into a wall of checkboxes — only the
@@ -74,8 +73,8 @@ class MMI_Taxonomy_Tree_Renderer {
      * @param string   $post_type   Post type to enumerate taxonomies for.
      * @param string[] $exclude     Taxonomy slugs already given a dedicated
      *                              field elsewhere (e.g. 'product_cat',
-     *                              rendered via the legacy 'category' scope
-     *                              key for backward compatibility).
+     *                              rendered via the 'category' scope key
+     *                              that saved profiles already use).
      * @param array    $scope_saved The full saved scope array (for prefilling).
      */
     public static function render_all_for_post_type( string $post_type, array $exclude, array $scope_saved ): void {

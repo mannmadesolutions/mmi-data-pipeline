@@ -80,10 +80,12 @@ class UrlQueue {
 		'score'    => 'c.score',
 	];
 
+	/** Hooks the REST routes. */
 	public static function register_hooks(): void {
 		add_action( 'rest_api_init', [ __CLASS__, 'routes' ] );
 	}
 
+	/** Registers the vendor-page queue routes (/urls and its decisions); each needs Module::CAP. */
 	public static function routes(): void {
 		$admin = static fn() => current_user_can( Module::CAP );
 		register_rest_route( Module::NS, '/urls', [ 'methods' => 'GET', 'permission_callback' => $admin, 'callback' => [ __CLASS__, 'list' ] ] );
@@ -352,7 +354,7 @@ class UrlQueue {
 	 * product). Its vendor URL goes; a proposal waiting is rejected; what the last read got (the
 	 * result, its errors and the copy it took) is cleared, as are description and picture proposals
 	 * made from that page and a read waiting in the queue. Nothing automatic proposes, adopts or reads
-	 * a URL for it until a person sets or approves one (UrlFinder::NO_PAGE). The old URLs stay in the
+	 * a URL for it until a person sets or approves one (UrlFinder::NO_PAGE). The removed URLs stay in the
 	 * audit log and as the rejected proposal.
 	 */
 	public static function none_url( \WP_REST_Request $r ): \WP_REST_Response {
@@ -377,8 +379,8 @@ class UrlQueue {
 		$wpdb->update( UrlFinder::table(), [ 'status' => 'rejected', 'note' => 'the product has no vendor page (a person)' ], [ 'product_id' => $id ] );
 		Descriptions::upsert( $id, [ 'vendor_url' => '', 'vendor_copy' => '', 'fetch_status' => UrlFinder::NO_PAGE, 'fetched_at' => null ] );
 		UrlFinder::no_page_ids( true );
-		$dropped = PageEvents::page_cleared( $id ); // proposals made from the page it no longer has
-		$wpdb->query( $wpdb->prepare( 'DELETE FROM ' . Scraper::table() . ' WHERE product_id = %d AND done_at IS NULL', $id ) ); // phpcs:ignore WordPress.DB.PreparedSQL
+		$dropped = PageEvents::page_cleared( $id ); // proposals made from the page just cleared
+		$wpdb->query( $wpdb->prepare( 'DELETE FROM ' . Scraper::table() . ' WHERE product_id = %d AND done_at IS NULL', $id ) ); // phpcs:ignore WordPress.DB.PreparedSQL -- table name from Scraper::table(); the id is bound by prepare()
 		$done = [ 'url' => $old, 'read' => $read, 'proposals_dropped' => $dropped ];
 		if ( $audit && class_exists( 'MMI_Audit_Log' ) ) {
 			\MMI_Audit_Log::record( 'mmi-admin', 'vendor_url.none', [ 'object_type' => 'product', 'object_id' => $id, 'details' => $done ] );
@@ -483,6 +485,7 @@ class UrlQueue {
 		return rest_ensure_response( [ 'rows' => self::rows_for( [ $id ] ) ] );
 	}
 
+	/** One queue row as the list sends it: the product, its current and proposed page, and why it was proposed. */
 	private static function row( array $r ): array {
 		$id = (int) $r['product_id'];
 		return [
@@ -534,8 +537,8 @@ class UrlQueue {
 			}
 			// Bulk approve never replaces a verified URL with a different page; that is decided one row at a time
 			// (owner 2026-10-08: 1,000 bulk approvals replaced 69 working URLs with XChange family/listing pages).
-			// Except when the verified URL itself now redirects to exactly this page: it no longer shows its own
-			// page, so nothing is lost — on its own site, or on one a person confirmed as the brand's. And
+			// Except when the verified URL itself redirects to exactly this page: it shows this page anyway,
+			// so nothing is lost — on its own site, or on one a person confirmed as the brand's. And
 			// except a move off a site the brand saved as a reseller, a store or not its own, onto a site a
 			// person confirmed as the brand's own (owner 2026-10-14, a brand's pages on a distributor's site).
 			$stored = (string) get_post_meta( $id, 'vendor_product_url', true );
@@ -672,7 +675,7 @@ class UrlQueue {
 	/**
 	 * Why a bulk approve may not replace the product's verified URL $stored with $url ('' = it may):
 	 * 'moved_offsite' when the stored page moved to a site nobody confirmed, 'verified' otherwise. It may
-	 * when the stored page now redirects to exactly $url (on its own site, or on one a person confirmed as
+	 * when the stored page redirects to exactly $url (on its own site, or on one a person confirmed as
 	 * the brand's), or when it moves off a site the brand saved as a reseller, a store or not its own onto
 	 * a site a person confirmed as the brand's own, or when the ratings say the verified page is wrong and the proposal
 	 * right (REPLACE; never onto another site nobody confirmed), or when the proposal is a page of its own for a product

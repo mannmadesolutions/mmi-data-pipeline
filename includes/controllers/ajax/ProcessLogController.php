@@ -20,6 +20,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 class MMI_Process_Log_Controller {
 
+    /** Hooks the process-log AJAX action. */
     public static function init(): void {
         add_action( 'wp_ajax_mmi_get_process_log', [ __CLASS__, 'handle_get_process_log' ] );
     }
@@ -175,9 +176,9 @@ class MMI_Process_Log_Controller {
         /* ── 3. Read physical log files from MMI_Logger ── */
         // Must agree with wherever MMI_Logger actually writes — that's
         // mmi_shared_lib_log_dir() (ADR-0006), not an independently-guessed
-        // fallback. A mismatched literal here previously caused a real
-        // cross-plugin bug (mmi-cloudflare-integration/mmi-realtime-server-
-        // monitor's incident-flag path, see incident-history.md).
+        // fallback; a literal path here can drift from the logger's, as
+        // mmi-cloudflare-integration/mmi-realtime-server-monitor's
+        // incident-flag path once did (see incident-history.md).
         $log_dir = mmi_shared_lib_log_dir();
 
         // Map of log label → filename

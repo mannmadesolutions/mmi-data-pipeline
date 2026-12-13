@@ -36,6 +36,7 @@ class MMI_Pipeline_Export_Cron {
 
     const AS_GROUP = 'mmi-pipeline-export-profile';
 
+    /** Hooks each export profile's WP-Cron event (re-scheduling it when its saved frequency has no event) and the Action Scheduler batch handler. */
     public static function init(): void {
         $profiles = MMI_DB::get_profiles_by_direction( 'export' );
         foreach ( array_keys( (array) $profiles ) as $profile_id ) {

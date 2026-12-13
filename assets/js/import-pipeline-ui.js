@@ -17,13 +17,16 @@
     // finishes before display is set back to none.
     const PANEL_CLOSE_MS = 300;
 
+    /** Escapes a value for HTML text or a quoted attribute. */
     function escAttr(val) { return $('<div>').text(val || '').html().replace(/"/g, '&quot;').replace(/'/g, '&#39;'); }
 
-    // Plays the slide-down/fade-out close animation (the entrance reversed)
-    // and hides the panel once it completes. No scroll position is read or
-    // changed here — the overlay's CSS overscroll-behavior/touch-action
-    // containment is what keeps the background page from moving while a
-    // panel is open, so there is nothing to restore on close.
+    /**
+     * Plays the slide-down/fade-out close animation (the entrance reversed)
+     * and hides the panel once it completes. No scroll position is read or
+     * changed here — the overlay's CSS overscroll-behavior/touch-action
+     * containment is what keeps the background page from moving while a
+     * panel is open, so there is nothing to restore on close.
+     */
     function closeConfigPanel($panel) {
         if (!$panel.is(':visible')) { return; }
         $panel.stop(true).css('opacity', '').addClass('mmi-panel-closing');
@@ -33,6 +36,10 @@
     }
 
     Object.assign(window.MMIDataPipeline, {
+        /**
+         * Shows a dismissible notice (type 'success', 'error', or anything else for info) that removes itself after
+         * 6 seconds: inside an open config modal's body, else at the top of the visible process section.
+         */
         showNotification: function(message, type) {
             // Remove any existing inline pipeline notifications
             $('.mmi-pipeline-notice').remove();
@@ -82,14 +89,13 @@
             setTimeout(function() { $n.fadeOut(300, function() { $(this).remove(); }); }, 6000);
         },
 
-        // Real implementation lives in import-settings.js (showAutosaveIndicator,
-        // exposed as MMIDataPipeline.showAutosaveIndicator) — the same floating
-        // toast the wizard's field-mapping/attributes autosave already uses.
-        // This wrapper previously called a `window.MMISaveIndicator` global
-        // that was never defined anywhere in the codebase, so every autosave
-        // in the schedule/rules topbar (frequency, time-of-day, "Skip if no
-        // new data", import rules) had been showing nothing on save at all —
-        // see AGENTS.md's changelog for the date this was found and fixed.
+        /**
+         * The schedule/rules topbar's save toast (frequency, time-of-day, "Skip if no new data", import rules).
+         * Hands off to import-settings.js's showAutosaveIndicator (exposed as
+         * MMIDataPipeline.showAutosaveIndicator), the same floating toast the wizard's
+         * field-mapping/attributes autosave uses; does nothing when that script isn't loaded.
+         * type is 'success' (the default), 'saving' or 'error'; message overrides the default text.
+         */
         showSaveIndicator: function(type, message) {
             if (typeof window.MMIDataPipeline.showAutosaveIndicator !== 'function') {
                 return;
@@ -102,14 +108,16 @@
             window.MMIDataPipeline.showAutosaveIndicator(msg, type || 'success');
         },
 
-        // Keeps a Schedules-panel row's Details cell (source type label, or
-        // the per-profile "Skip if no new data" toggle) in sync with its own
-        // Frequency select: greyed out and non-interactive whenever that
-        // select reads "Disabled". Server-render (tab-pipeline.php) sets the
-        // same initial state so there's no flash on page load; this is what
-        // keeps it correct after the user changes the dropdown (including a
-        // revert back to its previous value if a schedule save is declined —
-        // see autosaveSchedule()'s revert() in import-pipeline-csv.js).
+        /**
+         * Keeps a Schedules-panel row's Details cell (source type label, or
+         * the per-profile "Skip if no new data" toggle) in sync with its own
+         * Frequency select: greyed out and non-interactive whenever that
+         * select reads "Disabled". Server-render (tab-pipeline.php) sets the
+         * same initial state so there's no flash on page load; this is what
+         * keeps it correct after the user changes the dropdown (including a
+         * revert back to its previous value if a schedule save is declined —
+         * see autosaveSchedule()'s revert() in import-pipeline-csv.js).
+         */
         updateScheduleRowDisabledState: function($select) {
             const $row = $select.closest('.mmi-tsched-row');
             if (!$row.length) {
@@ -120,16 +128,18 @@
             $row.find('.mmi-tsched-detail :input').prop('disabled', isDisabled);
         },
 
-        // "Every Hour" only has a meaningful MINUTE component (see
-        // tab-pipeline.php's mmi_pipeline_render_schedule_time_control()
-        // docblock) — swaps the row's time control between the minute-only
-        // <select> and the full <input type="time"> whenever the Frequency
-        // select changes to/from 'hourly' without a page reload, mirroring
-        // that same PHP function's markup so server render and live JS never
-        // disagree about which control a given frequency gets. A no-op when
-        // the control already matches (e.g. any non-hourly → non-hourly
-        // change). Returns the (possibly new) time control jQuery object so
-        // the caller can read its current value immediately.
+        /**
+         * "Every Hour" only has a meaningful MINUTE component (see
+         * tab-pipeline.php's mmi_pipeline_render_schedule_time_control()
+         * docblock) — swaps the row's time control between the minute-only
+         * <select> and the full <input type="time"> whenever the Frequency
+         * select changes to/from 'hourly' without a page reload, mirroring
+         * that same PHP function's markup so server render and live JS never
+         * disagree about which control a given frequency gets. A no-op when
+         * the control already matches (e.g. any non-hourly → non-hourly
+         * change). Returns the (possibly new) time control jQuery object so
+         * the caller can read its current value immediately.
+         */
         updateScheduleTimeControlKind: function($select) {
             const $controls = $select.closest('.mmi-schedule-controls');
             const $time     = $controls.find('.mmi-autosave-schedule-time');
@@ -158,23 +168,22 @@
             return $replacement;
         },
 
-        // Patches Fetch → Import Linking state after an AJAX link/unlink of
-        // ONE (profile, source) pair (toggleProfileLink() in import-pipeline-
-        // csv.js) — no page reload. See MMI_Pipeline_Cron's "Fetch → Import
-        // Linking" section. `data` is the AJAX response's `data` object:
-        // { supplier_id, linked, any_linked, next_label, staleness_message }.
-        //
-        // Two effect scopes, deliberately kept separate — collapsing them
-        // into one was the original bug (toggling one source's row hid a
-        // SIBLING source's row, because the old single-link version had one
-        // status block shared by the whole profile instead of one row per
-        // pair):
-        //  - per-pair: only the row named by data.supplier_id — its own
-        //    checked state and which of its three text spans shows.
-        //  - per-profile: every row for this profile shares the Next Run
-        //    cell, the locked/unlocked Frequency+time controls, and the
-        //    staleness note, since those all depend on the profile's FULL
-        //    linked set, not just the one pair that was just toggled.
+        /**
+         * Patches Fetch → Import Linking state after an AJAX link/unlink of
+         * ONE (profile, source) pair (toggleProfileLink() in import-pipeline-
+         * csv.js) — no page reload. See MMI_Pipeline_Cron's "Fetch → Import
+         * Linking" section. `data` is the AJAX response's `data` object:
+         * { supplier_id, linked, any_linked, next_label, staleness_message }.
+         *
+         * Two effect scopes, kept separate so toggling one source's row never
+         * touches a SIBLING source's row (a profile has one row per pair):
+         *  - per-pair: only the row named by data.supplier_id — its own
+         *    checked state and which of its three text spans shows.
+         *  - per-profile: every row for this profile shares the Next Run
+         *    cell, the locked/unlocked Frequency+time controls, and the
+         *    staleness note, since those all depend on the profile's FULL
+         *    linked set, not just the one pair that was just toggled.
+         */
         applyProfileLinkState: function(profileId, data) {
             const $next = $('#sched-profile-' + profileId + '-next');
             const $row  = $next.closest('.mmi-tsched-row');
@@ -211,21 +220,23 @@
             $staleness.prop('hidden', !data.staleness_message);
         },
 
-        // Keeps a not-yet-linked row's Fetch → Import Linking copy in sync
-        // with its own Frequency select the instant it changes — see
-        // MMI_Pipeline_Cron::get_link_rows()'s docblock on why a row is
-        // shown even when it doesn't yet match (New Products at Twice Daily
-        // against an hourly source, Web Assets while Disabled, etc.): each
-        // row already carries its source's frequency in `data-source-
-        // frequency` (tab-pipeline.php), so matching is a pure client-side
-        // comparison against the new value — no AJAX round trip needed just
-        // to tell the user their new frequency now lines up. Mirrors
-        // server-side matching exactly: non-disabled AND equal. Skips any
-        // row that's currently linked — in practice the Frequency select is
-        // disabled the entire time any row for this profile is linked (see
-        // .mmi-schedule-controls-locked), so this can't fire for one, but
-        // the guard makes that assumption explicit rather than relying on
-        // it silently.
+        /**
+         * Keeps a not-yet-linked row's Fetch → Import Linking copy in sync
+         * with its own Frequency select the instant it changes — see
+         * MMI_Pipeline_Cron::get_link_rows()'s docblock on why a row is
+         * shown even when it doesn't yet match (New Products at Twice Daily
+         * against an hourly source, Web Assets while Disabled, etc.): each
+         * row already carries its source's frequency in `data-source-
+         * frequency` (tab-pipeline.php), so matching is a pure client-side
+         * comparison against the new value — no AJAX round trip needed just
+         * to tell the user their new frequency now lines up. Mirrors
+         * server-side matching exactly: non-disabled AND equal. Skips any
+         * row that's currently linked — in practice the Frequency select is
+         * disabled the entire time any row for this profile is linked (see
+         * .mmi-schedule-controls-locked), so this can't fire for one, but
+         * the guard makes that assumption explicit rather than relying on
+         * it silently.
+         */
         updateLinkSuggestionMatches: function($select) {
             const $row    = $select.closest('.mmi-tsched-row');
             const newFreq = $select.val();
@@ -242,6 +253,7 @@
             });
         },
 
+        /** Opens a config panel by id (flex, faded in) and shows the overlay behind it. */
         showPanel: function(panelId) {
             // Use display:flex + opacity animation — jQuery fadeIn() sets display:block
             // which breaks the flexbox layout of .mmi-config-panel. The slide-up
@@ -254,24 +266,28 @@
             $('.mmi-panel-overlay').addClass('active');
         },
 
+        /** Closes one config panel by id and hides the overlay. */
         hidePanel: function(panelId) {
             closeConfigPanel($('#' + panelId));
             $('.mmi-panel-overlay').removeClass('active');
         },
 
+        /** Closes every config panel and hides the overlay. */
         hideAllPanels: function() {
             $('.mmi-config-panel').each(function () { closeConfigPanel($(this)); });
             $('.mmi-panel-overlay').removeClass('active');
         },
 
-        // The Import Profile wizard's "+ Add a Data Source" link hides the
-        // wizard (not close/destroy — slideUp only) and hands off to the
-        // full Add Data Source modal for source types the wizard's own inline
-        // upload can't handle (API/URL/Dropbox/Google Drive). Whichever way
-        // that modal exits — Cancel/close, backdrop click, or a successful
-        // create — the wizard must come back exactly as the user left it,
-        // not strand them on the underlying page. See import-settings.js's
-        // #new-profile-add-source-link handler for where the flag is set.
+        /**
+         * The Import Profile wizard's "+ Add a Data Source" link hides the
+         * wizard (not close/destroy — slideUp only) and hands off to the
+         * full Add Data Source modal for source types the wizard's own inline
+         * upload can't handle (API/URL/Dropbox/Google Drive). Whichever way
+         * that modal exits — Cancel/close, backdrop click, or a successful
+         * create — the wizard must come back exactly as the user left it,
+         * not strand them on the underlying page. See import-settings.js's
+         * #new-profile-add-source-link handler for where the flag is set.
+         */
         reopenWizardIfPending: function() {
             if (!window._mmiWizardPendingSourceHandoff) { return; }
             window._mmiWizardPendingSourceHandoff = false;

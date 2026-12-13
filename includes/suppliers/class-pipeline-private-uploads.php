@@ -34,6 +34,7 @@ class MMI_Pipeline_Private_Uploads {
     const MIGRATION_KEY     = 'mmi_pipeline_private_uploads_migrated';
     const MIGRATION_VERSION = 1;
 
+    /** Hooks the URL blanking, the Media Library exclusions and the one-off migration. */
     public static function register_hooks(): void {
         add_filter( 'wp_get_attachment_url', [ self::class, 'filter_url' ], 99, 2 );
         add_filter( 'ajax_query_attachments_args', [ self::class, 'exclude_from_media_query' ] );
@@ -41,6 +42,7 @@ class MMI_Pipeline_Private_Uploads {
         add_action( 'admin_init', [ self::class, 'maybe_migrate' ] );
     }
 
+    /** Whether an attachment has been moved to private storage. */
     public static function is_private( int $attachment_id ): bool {
         return (bool) get_post_meta( $attachment_id, self::META_FLAG, true );
     }
@@ -122,6 +124,7 @@ class MMI_Pipeline_Private_Uploads {
         return $results;
     }
 
+    /** Runs migrate() once per MIGRATION_VERSION, from admin_init. */
     public static function maybe_migrate(): void {
         if ( (int) MMI_Settings::get( self::MIGRATION_KEY, 0 ) >= self::MIGRATION_VERSION ) {
             return;
@@ -136,12 +139,14 @@ class MMI_Pipeline_Private_Uploads {
         return self::is_private( (int) $attachment_id ) ? '' : $url;
     }
 
+    /** Leaves private feeds out of the media modal (grid view) AJAX query. */
     public static function exclude_from_media_query( array $args ): array {
         $args['meta_query']   = (array) ( $args['meta_query'] ?? [] );
         $args['meta_query'][] = [ 'key' => self::META_FLAG, 'compare' => 'NOT EXISTS' ];
         return $args;
     }
 
+    /** Leaves private feeds out of the Media Library list view (upload.php). */
     public static function exclude_from_media_list( $query ): void {
         if ( ! is_admin() || ! $query->is_main_query() || ( $GLOBALS['pagenow'] ?? '' ) !== 'upload.php' ) {
             return;

@@ -36,11 +36,13 @@ final class Workbench_Change_Log {
     const ROW_UNDONE   = 1;
     const ROW_CONFLICT = 2; // edited again since the job ran — left alone by Undo.
 
+    /** The change-row table name, with the site's prefix. */
     public static function table(): string {
         global $wpdb;
         return $wpdb->prefix . 'mmi_workbench_changes';
     }
 
+    /** Creates or upgrades the change table when the stored schema version is behind SCHEMA_VERSION. */
     public static function ensure_table(): void {
         if ( (int) MMI_DB::get_setting( self::SCHEMA_SETTING, 0 ) >= self::SCHEMA_VERSION ) {
             return;
@@ -76,10 +78,12 @@ final class Workbench_Change_Log {
         return is_array( $jobs ) ? $jobs : [];
     }
 
+    /** One job's header, or null when it is unknown or aged out. */
     public static function job( string $job_id ): ?array {
         return self::jobs()[ $job_id ] ?? null;
     }
 
+    /** Saves a job header, newest first, and ages out the oldest jobs past MAX_JOBS (Applies) or MAX_WRITE_JOBS (writers' daily jobs). */
     public static function save_job( array $job ): void {
         $jobs = self::jobs();
         $jobs[ $job['id'] ] = $job;
@@ -103,10 +107,12 @@ final class Workbench_Change_Log {
         return is_array( $ids ) ? array_map( 'intval', $ids ) : [];
     }
 
+    /** Stores the product IDs a job was started on, in processing order. */
     public static function save_job_ids( string $job_id, array $ids ): void {
         MMI_DB::set_setting( self::JOB_IDS_PREFIX . $job_id, array_values( array_map( 'intval', $ids ) ) );
     }
 
+    /** Deletes a job's product list and change rows; the caller drops its header. */
     private static function purge_job( string $job_id ): void {
         global $wpdb;
         MMI_DB::delete_setting( self::JOB_IDS_PREFIX . $job_id );
@@ -144,16 +150,19 @@ final class Workbench_Change_Log {
         return $r ? [ 'id' => (int) $r['id'], 'before' => (array) json_decode( $r['before_state'], true ) ] : null;
     }
 
+    /** Replaces a change row's after-state (a writer changing the same field again within its daily job). */
     public static function update_after( int $row_id, array $after ): void {
         global $wpdb;
         $wpdb->update( self::table(), [ 'after_state' => wp_json_encode( $after ) ], [ 'id' => $row_id ], [ '%s' ], [ '%d' ] );
     }
 
+    /** Deletes one change row. */
     public static function delete_row( int $row_id ): void {
         global $wpdb;
         $wpdb->delete( self::table(), [ 'id' => $row_id ], [ '%d' ] );
     }
 
+    /** How many change rows a job recorded, in any state. */
     public static function count_rows( string $job_id ): int {
         global $wpdb;
         return (int) $wpdb->get_var( $wpdb->prepare( 'SELECT COUNT(*) FROM ' . self::table() . ' WHERE job_id = %s', $job_id ) );
@@ -179,6 +188,7 @@ final class Workbench_Change_Log {
         ], $rows ?: [] );
     }
 
+    /** Sets a change row's state (ROW_APPLIED, ROW_UNDONE or ROW_CONFLICT). */
     public static function mark( int $row_id, int $state ): void {
         global $wpdb;
         $wpdb->update( self::table(), [ 'state' => $state ], [ 'id' => $row_id ], [ '%d' ], [ '%d' ] );

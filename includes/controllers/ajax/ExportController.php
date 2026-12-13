@@ -21,6 +21,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 class ExportController {
 
+    /** Hooks the export run, status and profile-editing AJAX actions. */
     public function __construct() {
         add_action( 'wp_ajax_mmi_pipeline_run_manual_export',     [ $this, 'run_manual_export' ] );
         add_action( 'wp_ajax_mmi_pipeline_process_export_batch',  [ $this, 'handle_process_export_batch' ] );
@@ -197,6 +198,7 @@ class ExportController {
         return $clean;
     }
 
+    /** AJAX: creates an empty export profile with a name and data type, and returns its new ID. */
     public function create_export_profile(): void {
         check_ajax_referer( 'mmi_pipeline_nonce', 'nonce' );
         if ( ! mmi_data_pipeline_user_can( 'manage_options' ) ) {
@@ -349,6 +351,7 @@ class ExportController {
         wp_send_json_success( [ 'profile_id' => $new_id ] );
     }
 
+    /** AJAX: deletes an export profile. Refuses an ID that is not an export profile. */
     public function delete_export_profile(): void {
         check_ajax_referer( 'mmi_pipeline_nonce', 'nonce' );
         if ( ! mmi_data_pipeline_user_can( 'manage_options' ) ) {
@@ -456,6 +459,7 @@ class ExportController {
         wp_send_json_success( [ 'enabled' => $enabled ] );
     }
 
+    /** AJAX: starts a batched export of a profile's records. Checks the data type's own capability, refuses when an export is running or nothing matches the scope, then takes the lock and queues the run. */
     public function run_manual_export(): void {
         check_ajax_referer( 'mmi_pipeline_nonce', 'nonce' );
 
@@ -535,6 +539,7 @@ class ExportController {
         wp_send_json_success( [ 'run_id' => $run_id, 'total' => $total, 'queued' => true ] );
     }
 
+    /** AJAX: exports the next batch of the running export and returns its progress (the screen calls this in a loop). */
     public function handle_process_export_batch(): void {
         check_ajax_referer( 'mmi_pipeline_nonce', 'nonce' );
         if ( ! mmi_data_pipeline_user_can( 'manage_options' ) ) {
@@ -549,6 +554,7 @@ class ExportController {
         wp_send_json_success( $progress );
     }
 
+    /** AJAX: the running export's progress, or status 'idle'. */
     public function get_export_status(): void {
         check_ajax_referer( 'mmi_pipeline_nonce', 'nonce' );
         if ( ! mmi_data_pipeline_user_can( 'manage_options' ) ) {
@@ -560,6 +566,7 @@ class ExportController {
         wp_send_json_success( $progress ?? [ 'status' => 'idle' ] );
     }
 
+    /** AJAX: stops the running export, marks it aborted and releases the lock. */
     public function handle_abort_export(): void {
         check_ajax_referer( 'mmi_pipeline_nonce', 'nonce' );
         if ( ! mmi_data_pipeline_user_can( 'manage_options' ) ) {

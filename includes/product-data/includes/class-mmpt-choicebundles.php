@@ -75,6 +75,7 @@ final class ChoiceBundles {
 		return ( $row && $row['kind'] === self::KIND ) || self::title_n( (string) get_the_title( $id ) ) ? 'proposed' : '';
 	}
 
+	/** True only when a person has said the product is a choice bundle. */
 	public static function is( int $id ): bool {
 		return self::state( $id ) === 'yes';
 	}
@@ -99,7 +100,7 @@ final class ChoiceBundles {
 		$wpdb->query(
 			$wpdb->prepare(
 				'INSERT INTO ' . \MMI_Pipeline_Bundles::table() . " (bundle_id, kind, kind_by, computed_at) VALUES (%d, %s, 'owner', %s)
-				 ON DUPLICATE KEY UPDATE kind = VALUES(kind), kind_by = 'owner'", // phpcs:ignore WordPress.DB.PreparedSQL
+				 ON DUPLICATE KEY UPDATE kind = VALUES(kind), kind_by = 'owner'", // phpcs:ignore WordPress.DB.PreparedSQL -- the table name comes from MMI_Pipeline_Bundles; every value is prepared
 				$id,
 				$yes ? self::KIND : '',
 				current_time( 'mysql', true )
@@ -118,7 +119,7 @@ final class ChoiceBundles {
 	/** Proposed members leave a choice bundle; a person's own decisions on members stay. */
 	public static function drop_proposals( int $id ): void {
 		global $wpdb;
-		$wpdb->query( $wpdb->prepare( 'DELETE FROM ' . \MMI_Pipeline_Bundles::members_table() . " WHERE bundle_id = %d AND status = 'proposed' AND by_owner = 0", $id ) ); // phpcs:ignore WordPress.DB.PreparedSQL
+		$wpdb->query( $wpdb->prepare( 'DELETE FROM ' . \MMI_Pipeline_Bundles::members_table() . " WHERE bundle_id = %d AND status = 'proposed' AND by_owner = 0", $id ) ); // phpcs:ignore WordPress.DB.PreparedSQL -- the table name comes from MMI_Pipeline_Bundles; the bundle id is prepared
 	}
 
 	/* ── What can be chosen ─────────────────────────────────────────────── */
@@ -294,6 +295,7 @@ final class ChoiceBundles {
 		return '';
 	}
 
+	/** An element's tag and normalized class list, so repeated siblings of one kind group together. */
 	private static function signature( \DOMElement $n ): string {
 		return $n->nodeName . '.' . preg_replace( '/\s+/', ' ', trim( $n->getAttribute( 'class' ) ) );
 	}
@@ -408,6 +410,7 @@ final class ChoiceBundles {
 		return '';
 	}
 
+	/** A choice's dedupe key: its URL path in lower case, else its lower-cased name. */
 	private static function key( array $c ): string {
 		$path = rtrim( strtolower( (string) wp_parse_url( (string) ( $c['url'] ?? '' ), PHP_URL_PATH ) ), '/' );
 		return $path !== '' ? $path : mb_strtolower( (string) ( $c['name'] ?? '' ) );

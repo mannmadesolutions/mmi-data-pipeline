@@ -29,6 +29,7 @@ final class MMI_Pipeline_SEO_Campaigns {
 	const SEEN     = '_mmi_campaign_seo_hidden'; // '1' while this campaign was last seen as ended
 	const HOOK     = 'mmi_pipeline_seo_campaigns_check';
 
+	/** Hooks the mmi_seo_hidden filter, the hourly check, its scheduling, and campaign end-date meta changes. */
 	public static function register_hooks(): void {
 		add_filter( 'mmi_seo_hidden', array( __CLASS__, 'hidden' ), 10, 2 );
 		add_action( self::HOOK, array( __CLASS__, 'check' ) );
@@ -59,6 +60,7 @@ final class MMI_Pipeline_SEO_Campaigns {
 		return $end !== '' && $end < current_time( 'Y-m-d' );
 	}
 
+	/** Schedule the hourly ended-campaign check if it is not already scheduled. */
 	public static function schedule(): void {
 		if ( ! wp_next_scheduled( self::HOOK ) ) {
 			wp_schedule_event( time() + 300, 'hourly', self::HOOK );
@@ -81,6 +83,7 @@ final class MMI_Pipeline_SEO_Campaigns {
 		return $changed;
 	}
 
+	/** Re-measure one campaign in mmi-seo if its ended state changed since last seen; true when it did. */
 	private static function check_one( int $term_id ): bool {
 		$now  = self::ended( $term_id ) ? '1' : '';
 		$seen = (string) get_term_meta( $term_id, self::SEEN, true );

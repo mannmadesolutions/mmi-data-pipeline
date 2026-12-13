@@ -270,6 +270,7 @@ class MMI_Pipeline_Field_Conflicts {
 
     /* ── Helpers ─────────────────────────────────────────────────────────── */
 
+    /** Whether a field mapping is on for this supplier: a per-supplier enabled map, or one flag for every supplier. */
     private static function is_enabled_for( array $config, string $supplier ): bool {
         $enabled = $config['enabled'] ?? false;
         return is_array( $enabled ) ? ! empty( $enabled[ $supplier ] ) : (bool) $enabled;
@@ -300,6 +301,7 @@ class MMI_Pipeline_Field_Conflicts {
         return [ $signature, sprintf( 'the feed column “%s”', $source ) . ( $conditions ? ' (with conditions)' : '' ) ];
     }
 
+    /** Whether a rule's supplier scope (empty or 'all' means every supplier) covers this supplier. */
     private static function suppliers_overlap( string $rule_supplier, string $supplier ): bool {
         return $rule_supplier === '' || $rule_supplier === 'all' || $rule_supplier === $supplier;
     }

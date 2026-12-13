@@ -3,17 +3,12 @@
  * Upload Source Fetcher
  *
  * Builds a data source's cached {supplier_id}-products.json directly from its
- * uploaded file, for source_type === 'upload' sources only. Every non-legacy
- * (Xchange/SkuPort/Plugivery) source's cache is otherwise built by
- * MannMade\Integrations\Acquisition\Data_Source_Manager — a class referenced
- * across this plugin (ImportSettingsController, QuickImportController,
- * SourceFetchController, RunSupplierFetchController, class-pipeline-cron.php)
- * as the mechanism for exactly this, but which does not exist anywhere in the
- * codebase, so no upload/URL/Dropbox/Google Drive source has ever been able
- * to build its cache. Upload is the one type that needs no network access at
- * all — the file is already on disk via its WP attachment — so it doesn't
- * need to wait on that missing class. URL/Dropbox/Google Drive/API sources
- * still do; this class does not attempt to cover them.
+ * uploaded file, for source_type === 'upload' sources only. Upload needs no
+ * network access — the file is already on disk via its WP attachment.
+ * URL/Dropbox/Google Drive/API sources are fetched by
+ * MannMade\Integrations\Acquisition\Data_Source_Manager, which reuses this
+ * class's parsing and cache writing; the built-in suppliers
+ * (Xchange/SkuPort/Plugivery) have their own updater classes.
  *
  * Parses the full file using the same format-detection approach already used
  * for the "Add Data Source" upload preview (mmi_analyze_uploaded_file() in
@@ -210,6 +205,7 @@ class MMI_Pipeline_Upload_Source_Fetcher {
         return $first ? 'heading' : 'blank';
     }
 
+    /** Parses a file into records by format: CSV/TSV, XML, or JSON (the default). */
     private static function parse_file( string $file_path, string $format, string $delimiter, bool $has_header ): array {
         switch ( $format ) {
             case 'csv':
@@ -225,6 +221,7 @@ class MMI_Pipeline_Upload_Source_Fetcher {
         }
     }
 
+    /** Records from a JSON file; a single top-level object becomes one record. */
     private static function parse_json( string $file_path ): array {
         $content = file_get_contents( $file_path );
         if ( $content === false ) {
@@ -240,6 +237,10 @@ class MMI_Pipeline_Upload_Source_Fetcher {
         return ( is_array( $data ) && array_is_list( $data ) ) ? $data : [ $data ];
     }
 
+    /**
+     * Rows of a delimited file as records, keyed by the header row (each row padded or cut
+     * to its length), or by col0, col1… when there is no header.
+     */
     private static function parse_csv( string $file_path, string $delimiter, bool $has_header ): array {
         $handle = fopen( $file_path, 'r' );
         if ( ! $handle ) {
@@ -268,6 +269,7 @@ class MMI_Pipeline_Upload_Source_Fetcher {
         return $records;
     }
 
+    /** One record per child of the XML root, with its child elements as string fields. */
     private static function parse_xml( string $file_path ): array {
         libxml_use_internal_errors( true );
         $xml = simplexml_load_file( $file_path, 'SimpleXMLElement', LIBXML_NONET );

@@ -56,7 +56,7 @@ function mmi_workbench_post_array( string $key ): array {
 
 /** Action + params from the request, validated, or a JSON error. */
 function mmi_workbench_request_action(): array {
-    // phpcs:ignore WordPress.Security.NonceVerification.Missing
+    // phpcs:ignore WordPress.Security.NonceVerification.Missing -- nonce checked by mmi_workbench_ajax_guard() first
     $action = sanitize_key( wp_unslash( $_POST['wb_action'] ?? '' ) );
     $valid  = Product_Workbench::sanitize_action( $action, mmi_workbench_post_array( 'params' ) );
     if ( is_wp_error( $valid ) ) {
@@ -76,7 +76,7 @@ function mmi_workbench_request_ids(): array {
 
 add_action( 'wp_ajax_mmi_workbench_search', function () {
     mmi_workbench_ajax_guard();
-    // phpcs:disable WordPress.Security.NonceVerification.Missing
+    // phpcs:disable WordPress.Security.NonceVerification.Missing -- nonce checked by mmi_workbench_ajax_guard() first
     $result = Product_Workbench::search(
         Product_Workbench::sanitize_filter( mmi_workbench_post_array( 'filter' ) ),
         absint( $_POST['page'] ?? 1 ),
@@ -101,10 +101,10 @@ add_action( 'wp_ajax_mmi_workbench_start', function () {
     mmi_workbench_ajax_guard();
     $valid = mmi_workbench_request_action();
     $ids   = mmi_workbench_request_ids();
-    // phpcs:ignore WordPress.Security.NonceVerification.Missing
+    // phpcs:ignore WordPress.Security.NonceVerification.Missing -- nonce checked by mmi_workbench_ajax_guard() first
     $label = sanitize_text_field( wp_unslash( $_POST['filter_label'] ?? '' ) );
     $options = [
-        // phpcs:disable WordPress.Security.NonceVerification.Missing
+        // phpcs:disable WordPress.Security.NonceVerification.Missing -- nonce checked by mmi_workbench_ajax_guard() first
         'skip_locked' => ! empty( $_POST['skip_locked'] ),
         'add_lock'    => ! empty( $_POST['add_lock'] ),
         // phpcs:enable
@@ -114,14 +114,14 @@ add_action( 'wp_ajax_mmi_workbench_start', function () {
 
 add_action( 'wp_ajax_mmi_workbench_run', function () {
     mmi_workbench_ajax_guard();
-    // phpcs:ignore WordPress.Security.NonceVerification.Missing
+    // phpcs:ignore WordPress.Security.NonceVerification.Missing -- nonce checked by mmi_workbench_ajax_guard() first
     $result = Product_Workbench::run_batch( sanitize_text_field( wp_unslash( $_POST['job_id'] ?? '' ) ), ! empty( $_POST['resume'] ) );
     isset( $result['error'] ) ? wp_send_json_error( [ 'message' => $result['error'] ] ) : wp_send_json_success( $result );
 } );
 
 add_action( 'wp_ajax_mmi_workbench_stop', function () {
     mmi_workbench_ajax_guard();
-    // phpcs:ignore WordPress.Security.NonceVerification.Missing
+    // phpcs:ignore WordPress.Security.NonceVerification.Missing -- nonce checked by mmi_workbench_ajax_guard() first
     $job = Product_Workbench::stop_job( sanitize_text_field( wp_unslash( $_POST['job_id'] ?? '' ) ) );
     if ( $job ) {
         mmi_data_pipeline_audit( 'workbench.stop', [
@@ -135,7 +135,7 @@ add_action( 'wp_ajax_mmi_workbench_stop', function () {
 
 add_action( 'wp_ajax_mmi_workbench_undo', function () {
     mmi_workbench_ajax_guard();
-    // phpcs:ignore WordPress.Security.NonceVerification.Missing
+    // phpcs:ignore WordPress.Security.NonceVerification.Missing -- nonce checked by mmi_workbench_ajax_guard() first
     $result = Product_Workbench::undo_batch( sanitize_text_field( wp_unslash( $_POST['job_id'] ?? '' ) ) );
     isset( $result['error'] ) ? wp_send_json_error( [ 'message' => $result['error'] ] ) : wp_send_json_success( $result );
 } );
@@ -147,7 +147,7 @@ add_action( 'wp_ajax_mmi_workbench_jobs', function () {
 
 add_action( 'wp_ajax_mmi_workbench_save_search', function () {
     mmi_workbench_ajax_guard();
-    // phpcs:disable WordPress.Security.NonceVerification.Missing
+    // phpcs:disable WordPress.Security.NonceVerification.Missing -- nonce checked by mmi_workbench_ajax_guard() first
     $label = (string) wp_unslash( $_POST['label'] ?? '' );
     $logic = sanitize_key( wp_unslash( $_POST['match_logic'] ?? 'all' ) );
     // phpcs:enable
@@ -165,7 +165,7 @@ add_action( 'wp_ajax_mmi_workbench_save_search', function () {
 
 add_action( 'wp_ajax_' . Product_Workbench::SAVED_SEARCH_DELETE, function () {
     mmi_workbench_ajax_guard();
-    // phpcs:ignore WordPress.Security.NonceVerification.Missing
+    // phpcs:ignore WordPress.Security.NonceVerification.Missing -- nonce checked by mmi_workbench_ajax_guard() first
     $id = sanitize_text_field( wp_unslash( $_POST['id'] ?? '' ) );
     if ( ! Product_Workbench::delete_search( $id ) ) {
         wp_send_json_error( [ 'message' => 'That saved search no longer exists.' ] );
@@ -180,7 +180,7 @@ add_action( 'wp_ajax_' . Product_Workbench::SAVED_SEARCH_DELETE, function () {
 
 add_action( 'wp_ajax_mmi_workbench_set_terms', function () {
     mmi_workbench_ajax_guard();
-    // phpcs:disable WordPress.Security.NonceVerification.Missing
+    // phpcs:disable WordPress.Security.NonceVerification.Missing -- nonce checked by mmi_workbench_ajax_guard() first
     $row = Product_Workbench::set_product_terms(
         absint( $_POST['product_id'] ?? 0 ),
         sanitize_key( wp_unslash( $_POST['taxonomy'] ?? '' ) ),
@@ -195,7 +195,7 @@ add_action( 'wp_ajax_mmi_workbench_set_terms', function () {
 // issue fixes write through the mmpt/v1 REST routes; 2026-11-12).
 add_action( 'wp_ajax_mmi_workbench_row', function () {
     mmi_workbench_ajax_guard();
-    // phpcs:disable WordPress.Security.NonceVerification.Missing
+    // phpcs:disable WordPress.Security.NonceVerification.Missing -- nonce checked by mmi_workbench_ajax_guard() first
     $id = absint( $_POST['product_id'] ?? 0 );
     $row = get_post_type( $id ) === 'product'
         ? ( Product_Workbench::rows( [ $id ], Product_Workbench::sanitize_meta_columns( mmi_workbench_post_array( 'meta_cols' ) ) )[0] ?? null )
@@ -206,7 +206,7 @@ add_action( 'wp_ajax_mmi_workbench_row', function () {
 
 add_action( 'wp_ajax_mmi_workbench_set_field', function () {
     mmi_workbench_ajax_guard();
-    // phpcs:disable WordPress.Security.NonceVerification.Missing
+    // phpcs:disable WordPress.Security.NonceVerification.Missing -- nonce checked by mmi_workbench_ajax_guard() first
     $row = Product_Workbench::set_product_field(
         absint( $_POST['product_id'] ?? 0 ),
         Stock_Override_Resolver::sanitize_field_name( wp_unslash( $_POST['field'] ?? '' ) ),

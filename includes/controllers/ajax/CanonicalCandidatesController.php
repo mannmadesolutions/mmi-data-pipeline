@@ -5,9 +5,9 @@
  * Detects products from supplier feeds that appear to be the same physical
  * item listed more than once (e.g. via different vendors/distributors at
  * different dealer costs) and lets the user review and link them using the
- * existing `canonical` / `associated_product_ids` postmeta that
- * CatalogUpdater already consumes — see class-product-meta-boxes.php and
- * mmi-hub/includes/updaters/CLI/CatalogUpdater.php. This controller only
+ * existing `canonical` / `associated_product_ids` postmeta that the catalog
+ * updater already consumes (MMI_Pipeline_Catalog_Updater::enforce_canonical_stock_rules()
+ * in includes/catalog/class-pipeline-catalog-updater.php). This controller only
  * automates the *discovery* of candidates; it does not change how they're
  * consumed downstream.
  */
@@ -122,7 +122,7 @@ function mmi_canonical_candidates_listing_map(): array {
         }
     }
     $brands = [];
-    foreach ( $wpdb->get_results( "SELECT tr.object_id id, t.name FROM {$wpdb->term_relationships} tr JOIN {$wpdb->term_taxonomy} tt ON tt.term_taxonomy_id = tr.term_taxonomy_id AND tt.taxonomy = 'product_brand' JOIN {$wpdb->terms} t ON t.term_id = tt.term_id", ARRAY_A ) as $r ) { // phpcs:ignore WordPress.DB.PreparedSQL
+    foreach ( $wpdb->get_results( "SELECT tr.object_id id, t.name FROM {$wpdb->term_relationships} tr JOIN {$wpdb->term_taxonomy} tt ON tt.term_taxonomy_id = tr.term_taxonomy_id AND tt.taxonomy = 'product_brand' JOIN {$wpdb->terms} t ON t.term_id = tt.term_id", ARRAY_A ) as $r ) { // phpcs:ignore WordPress.DB.PreparedSQL -- fixed query: $wpdb table names and a literal taxonomy, no input
         $brands[ (int) $r['id'] ] = (string) $r['name'];
     }
     return [ 'ids' => $ids, 'brands' => $brands ];
@@ -221,6 +221,7 @@ function mmi_canonical_candidates_plain_text( string $html ): string {
     return trim( (string) preg_replace( '/(\s·\s?)+/u', ' · ', $text ), " ·" );
 }
 
+/** Number of whitespace-separated words; 0 for an empty string. */
 function mmi_canonical_candidates_word_count( string $text ): int {
     return $text === '' ? 0 : count( preg_split( '/\s+/u', $text ) );
 }
@@ -567,7 +568,7 @@ function mmi_canonical_candidates_scan( bool $force_refresh = false ): array {
             }
 
             $key = mmi_canonical_candidates_maker_key( $maker, $name );
-            // A group dismissed under the old key (the feed's raw brand + name) stays dismissed.
+            // A group dismissed under its brand-and-name key (the feed's raw brand + name) stays dismissed.
             if ( isset( $dismissed[ $key ] ) || ( $brand !== '' && isset( $dismissed[ mmi_canonical_candidates_group_key( $brand, $name ) ] ) ) ) {
                 continue;
             }
@@ -614,7 +615,7 @@ function mmi_canonical_candidates_scan( bool $force_refresh = false ): array {
                 $resolved_ids[]         = $product_id;
                 $member['is_canonical'] = get_post_meta( $product_id, 'canonical', true ) === 'TRUE';
                 $member['assets']       = mmi_canonical_candidates_asset_snapshot( $product_id );
-                // Matches the legacy member builder's own field so the review
+                // Same field mmi_canonical_candidates_build_existing_member() sets, so the review
                 // table's Status column reads the same way for either source.
                 $member['stock_status'] = (string) get_post_meta( $product_id, '_stock_status', true );
                 $member['held_by']      = mmi_canonical_candidates_held_by_rule( (int) $product_id, $member['_raw'], $supplier );
@@ -964,6 +965,7 @@ function mmi_canonical_candidates_nothing_on_sale_label( int $count ): string {
     return sprintf( _n( '%d product has nothing on sale', '%d products have nothing on sale', $count, 'mmi-data-pipeline' ), $count );
 }
 
+/** The Duplicates queue address, opened on its "nothing on sale" chip. */
 function mmi_canonical_candidates_nothing_on_sale_url(): string {
     return mmi_canonical_candidates_queue_url( [ 'chip' => 'no_sale' ] );
 }
@@ -1121,7 +1123,7 @@ function mmi_canonical_candidates_link_group( int $canonical_id, array $associat
 }
 
 /**
- * Apply per-field winners to an already-linked (legacy) group's CURRENT
+ * Apply per-field winners to an already-linked group's (source 'legacy') CURRENT
  * canonical product, independent of reassigning who's canonical — see
  * mmi_canonical_candidates_asset_field_defs()/apply_field_winners() above.
  * Donor IDs are restricted to the canonical itself or a product actually
@@ -1270,9 +1272,9 @@ add_action( 'wp_ajax_mmi_scan_pk_collisions', function () {
             $resolved     = false;
             foreach ( $product_ids as $candidate_id ) {
                 // associated_product_ids is stored as either a delimited string
-                // or (some legacy rows) an already-serialized array — see the
-                // identical duality class-pipeline-catalog-updater.php's own
-                // enforce_canonical_stock_rules() already handles. A bare
+                // or (some rows) an already-serialized array, the same two shapes
+                // MMI_Pipeline_Catalog_Updater::enforce_canonical_stock_rules() handles.
+                // A bare
                 // (string) cast on the array case would silently produce the
                 // literal string "Array", not an empty/no-op value.
                 $assoc = get_post_meta( $candidate_id, 'associated_product_ids', true );
@@ -1430,7 +1432,7 @@ function mmi_canonical_candidates_build_feed_index(): array {
  * wc_product_id/is_canonical) plus the extra display fields a DB-sourced
  * member needs and a feed member gets for free from the review UI's existing
  * per-supplier text (product_name/stock_status/visibility) — see
- * changelog.md 1.72.0 for the original design rationale.
+ * changelog.md 1.72.0 for the design rationale.
  *
  * Supplier is detected by whichever configured supplier's own SKU-tracking
  * postmeta (`_mmi_supplier_sku_{supplier}`, the same convention
@@ -1514,7 +1516,7 @@ function mmi_canonical_candidates_build_existing_member( int $product_id, bool $
  *
  *     add_filter( 'mmi_duplicate_mpn_formats', fn( $f ) => $f + [ 'avid' => '/^9\d{3}-\d{5}-\d{2}$/' ] );
  *
- * A database scan like the legacy-groups one (listings outside every live feed
+ * A database scan like the linked-groups scan (listings outside every live feed
  * count too). Only groups that aren't already one fully linked group are returned;
  * a group with more than one canonical member is flagged.
  *
@@ -1728,10 +1730,10 @@ function mmi_canonical_candidates_refresh_legacy_group( int $canonical_id ): ?ar
 }
 
 /**
- * Existing canonical/associated_product_ids groups — the real, pre-existing
- * links the legacy JetEngine-adjacent workflow (and earlier sessions' own
- * manual/scripted fixes) already created, most never surfaced anywhere in
- * this admin UI. See changelog.md 1.72.0 for the full background — this is
+ * Existing canonical/associated_product_ids groups: links made outside the
+ * Duplicates queue (by hand, by script, or by the JetEngine workflow), most
+ * shown nowhere else in this admin UI. See changelog.md 1.72.0 for the
+ * background. This is
  * a DATABASE scan (mirrors enforce_canonical_stock_
  * rules()'s own two-query shape in class-pipeline-catalog-updater.php),
  * never a feed scan: it finds every canonical=TRUE product whose

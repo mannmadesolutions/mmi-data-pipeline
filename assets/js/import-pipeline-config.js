@@ -21,9 +21,12 @@
     // file runs synchronously and the reference would otherwise be undefined.
     var preconfiguredNames = (window.MMIDataPipeline && window.MMIDataPipeline._preconfiguredNames) || {};
 
+    /** HTML-escapes a value for element text. */
     function escHtml(str) { return window.MMIEscapeHtml(str); }
-    // Attribute-safe escaping for the Taxonomies tab row builder (same helper
-    // import-pipeline.js / import-pipeline-sources.js each keep locally).
+    /**
+     * Attribute-safe escaping for the Taxonomies tab row builder (same helper
+     * import-pipeline.js / import-pipeline-sources.js each keep locally).
+     */
     function escAttr(val) { return $("<div>").text(val == null ? "" : String(val)).html().replace(/"/g, "&quot;").replace(/'/g, "&#39;"); }
 
     if (!window.MMIDataPipeline) {
@@ -32,6 +35,13 @@
     }
 
     Object.assign(window.MMIDataPipeline, {
+        /**
+         * Loads one data source and fills the Configure modal's tabs from it. A
+         * preconfigured integration shows only its Authentication and Taxonomies
+         * tabs. Autosave stays off until the auth fields finish loading.
+         *
+         * @param {string} supplierId
+         */
         openConfigModal: function(supplierId) {
             const self = this;
 
@@ -48,6 +58,7 @@
                 url: ajaxUrl,
                 method: 'POST',
                 data: { action: 'mmi_get_data_source', supplier_id: supplierId, nonce: nonce },
+                /** Fills every tab from the saved row and opens the modal. */
                 success: function(response) {
                     if (!response.success) {
                         self.showNotification(response.data?.message || 'Failed to load configuration', 'error');
@@ -125,7 +136,7 @@
                     $('.mmi-source-type-lock-note').show();
 
                     $('#cfg-base-url').val(config.base_url || '');
-                    // JS-side safety: if base_url still missing, migrate legacy api_url from timed_token auth_config
+                    // A timed_token row can hold its API URL only in auth_config.api_url; show it as the Base URL.
                     if (!$('#cfg-base-url').val() && auth.api_url) {
                         $('#cfg-base-url').val(auth.api_url);
                     }
@@ -264,6 +275,7 @@
                         });
                     }
                 },
+                /** Reports that the configuration could not be loaded. */
                 error: function() {
                     self.showNotification('Failed to load data source configuration', 'error');
                 }
@@ -272,6 +284,15 @@
 
         // ─── Load Auth Fields Dynamically ───────────────────────────────
 
+        /**
+         * Loads the auth-type's field markup and fills it with the saved values,
+         * masking passwords. Fields the integration fixes are hidden, and all
+         * fields are disabled when another plugin manages the credentials.
+         *
+         * @param {string}  authType
+         * @param {Object}  existingValues Field key → saved value (may be a bullet mask).
+         * @param {boolean} readOnly
+         */
         loadAuthFields: function(authType, existingValues, readOnly) {
             const self = this;
             existingValues = existingValues || {};
@@ -280,6 +301,7 @@
                 url: ajaxUrl,
                 method: 'POST',
                 data: { action: 'mmi_get_auth_fields', auth_type: authType, nonce: nonce },
+                /** Renders the auth fields and fills in the saved values. */
                 success: function(response) {
                     if (response.success) {
                         $('#mmi-auth-fields-container').html(response.data.html || '');
@@ -297,7 +319,7 @@
                                     } else {
                                         $input.val(val);
                                         if (/^[\u2022]+$/.test(val)) {
-                                            // Legacy vault-mask path (server sent pre-masked bullets).
+                                            // The server sent a bullet mask: remember it so blur can restore it.
                                             $input.attr('data-vault-mask', val);
                                         }
                                     }
@@ -321,6 +343,7 @@
                         });
                     }
                 },
+                /** Turns autosave back on and re-checks the Test Connection button. */
                 complete: function() {
                     // Modal is now fully populated — allow auto-save
                     self._loadingConfig = false;
@@ -332,6 +355,14 @@
 
         // ─── Save Configuration ─────────────────────────────────────────
 
+        /**
+         * Saves every tab of the Configure modal for the open source, then updates
+         * its table row, badges and in-page taxonomy consumers. Only one save runs
+         * at a time. A bullet-masked credential is sent only when it was typed this
+         * session; otherwise the stored one is kept.
+         *
+         * @param {Function} [onComplete] Called with true when saved, false otherwise.
+         */
         saveConfig: function(onComplete) {
             const self = this;
             const supplierId = $('#mmi-config-supplier-id').val();
@@ -460,6 +491,7 @@
                     config:      JSON.stringify(configPayload),
                     nonce:       nonce,
                 },
+                /** Updates the source's row, badges and taxonomy consumers, or shows the error. */
                 success: function(response) {
                     if (response.success) {
                         // Update the row in the table
@@ -491,16 +523,16 @@
                         const bm = (mmiImportSettings && mmiImportSettings.badgeMap) || {};
                         const bmEntry = bm[cfgStatus] || bm['unconfigured'] || { class: 'warning', label: cfgStatus };
                         self.updateBadge(supplierId, bmEntry.class, bmEntry.label);
-                        // Configure/Preview Data/Delete moved to the toolbar (2026-08-31) —
-                        // only relabel the toolbar's button when this row is the active one.
+                        // Configure/Preview Data/Delete live in the toolbar: relabel its
+                        // button only when this row is the active one.
                         if ($row.hasClass('is-active')) {
                             $('#mmi-configure-source-btn').html('<span class="dashicons dashicons-admin-generic"></span> ' + (cfgStatus === 'unconfigured' ? 'Set Up' : 'Configure'));
                         }
                         $row.attr('data-config-status', cfgStatus);
 
-                        // A source is enabled the moment it's validated — no
-                        // separate manual toggle step anymore (see AGENTS.md's
-                        // "Enabled Toggle Eliminated" entry). Never treat a row
+                        // A source is enabled the moment it's validated; there is no
+                        // separate toggle (incident-history.md, "Enabled Toggle
+                        // Eliminated"). Never treat a row
                         // that was already validated by a successful Test
                         // Connection run as un-validated here; the save response
                         // may carry a stale 'configured' status if the save raced
@@ -558,6 +590,7 @@
                         if (typeof onComplete === 'function') onComplete(false);
                     }
                 },
+                /** Shows the save failure and calls onComplete(false). */
                 error: function() {
                     self._isSaving = false;
                     self.showNotification('Server error while saving configuration', 'error');
@@ -565,6 +598,7 @@
                     setTimeout(function() { $status.html(''); }, 3000);
                     if (typeof onComplete === 'function') onComplete(false);
                 },
+                /** Nothing to do: success and error already updated the status. */
                 complete: function() {
                     // Status already updated in success/error handlers
                 }
@@ -581,6 +615,10 @@
         // modal, so the modal's existing delegated input/change listener
         // autosaves edits here exactly like any other field.
 
+        /**
+         * One Taxonomies tab row: a WooCommerce taxonomy select and the source field.
+         * A saved taxonomy that isn't registered now stays selectable.
+         */
         taxonomyFieldRowHtml: function(wcTaxonomy, sourceField) {
             const taxonomies = (window.mmiImportSettings && window.mmiImportSettings.productTaxonomies) || [];
             let opts = '<option value="">— WooCommerce taxonomy —</option>';
@@ -591,8 +629,8 @@
                 opts += `<option value="${escAttr(t.slug)}"${sel}>${escHtml(t.label)} (${escHtml(t.slug)})</option>`;
             });
             if (wcTaxonomy && !seen) {
-                // A taxonomy no longer registered (plugin off?) — keep the
-                // saved value visible rather than silently dropping it.
+                // A saved taxonomy that isn't registered now (its plugin is
+                // off?): keep it visible rather than silently dropping it.
                 opts += `<option value="${escAttr(wcTaxonomy)}" selected>${escHtml(wcTaxonomy)}</option>`;
             }
             return `<div class="mmi-kv-row mmi-taxonomy-field-row">
@@ -602,6 +640,7 @@
             </div>`;
         },
 
+        /** Replaces the Taxonomies tab rows with one row per declared field. */
         renderTaxonomyFieldRows: function(fields) {
             const self  = this;
             const $list = $('#mmi-taxonomy-fields-list');
@@ -689,12 +728,14 @@
 
         // ─── Schedule Auto-Save (debounced) ─────────────────────────────
 
+        /**
+         * Marks the config dirty and saves it 800 ms after the last edit.
+         * jQuery .val(x) never fires input/change, so filling the modal on
+         * load can't reach here; keystrokes typed before the auth fields
+         * finish loading are saved like any other.
+         */
         scheduleAutoSave: function() {
             const self = this;
-            // Note: jQuery .val(x) never fires input/change events, so programmatic
-            // population during load cannot reach here. The _loadingConfig guard that
-            // was previously here blocked legitimate user keystrokes typed before the
-            // auth-fields AJAX completed. It has been removed.
             self._configDirty = true;
             if (self._autoSaveTimer) {
                 clearTimeout(self._autoSaveTimer);
@@ -707,20 +748,6 @@
             }, 800);
         },
 
-        // ─── Validate Test Connection Button ────────────────────────────
-
-        /**
-         * Enable or disable the Test Connection button based on whether the
-         * minimum required fields are present for the current source type and
-         * authentication type.
-         *
-         * Rules:
-         *  • Non-HTTP source types (upload, dropbox, gdrive): always disabled.
-         *  • HTTP types (api, url): need a Base URL on the Connection tab OR at
-         *    least one endpoint URL on the Endpoints tab.
-         *  • Additionally, every [required] auth input must have a non-empty value
-         *    (masked placeholder ••••••••  counts as filled).
-         */
         // ─── Shared badge updater (keeps table row + status card in sync) ────
 
         /**
@@ -784,6 +811,22 @@
             }
         },
 
+        // ─── Validate Test Connection Button ────────────────────────────
+
+        /**
+         * Enable or disable the Test Connection button based on whether the
+         * minimum required fields are present for the current source type and
+         * authentication type.
+         *
+         * Rules:
+         *  • upload: needs a chosen file; dropbox: file path and access token;
+         *    gdrive: a file ID.
+         *  • HTTP types (api, url): need a Base URL on the Connection tab OR at
+         *    least one endpoint URL on the Endpoints tab (skipped for
+         *    preconfigured integrations, whose URLs live on the server).
+         *  • Additionally, every [required] auth input must have a non-empty value
+         *    (masked placeholder ••••••••  counts as filled).
+         */
         validateTestConnectionBtn: function() {
             const $btn = $('#mmi-test-connection-btn');
             if (!$btn.length) return;

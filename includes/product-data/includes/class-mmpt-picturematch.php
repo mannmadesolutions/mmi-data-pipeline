@@ -19,7 +19,7 @@
  *               the product's own pictures.
  *
  * merge() then decides each picture: Kept (a current picture; stays as it is unless
- * a Sharper copy takes its place), New (added; no cap since 2026-10-30, owner: "There should be no cap"), Duplicate (a second copy in the current set, by
+ * a Sharper copy takes its place), New (added, with no cap: owner 2026-10-30, "There should be no cap"), Duplicate (a second copy in the current set, by
  * fingerprint or a sure answer; the better copy stays) and Have (a page picture
  * the product already has, or may have). Owner 2026-10-21: "do not replace
  * existing valid images, but do not duplicate them, either"; owner 2026-11-02: "We should strive to obtain the best
@@ -88,11 +88,13 @@ class PictureMatch {
 		'required'   => [ 'pairs' ],
 	];
 
+	/** The table of Claude's kept answers, one row per pair of fingerprints. */
 	public static function table(): string {
 		global $wpdb;
 		return $wpdb->prefix . 'mmpt_picture_pairs';
 	}
 
+	/** Creates or updates the answers table when DB_VERSION changes. */
 	public static function maybe_install(): void {
 		if ( get_option( self::DB_OPTION ) === self::DB_VERSION ) {
 			return;
@@ -130,7 +132,7 @@ class PictureMatch {
 		if ( ! $info || $info[0] * $info[1] > self::MAX_PIXELS ) {
 			return null;
 		}
-		$im = @imagecreatefromstring( (string) file_get_contents( $file ) ); // phpcs:ignore WordPress.PHP.NoSilencedErrors,WordPress.WP.AlternativeFunctions
+		$im = @imagecreatefromstring( (string) file_get_contents( $file ) ); // phpcs:ignore WordPress.PHP.NoSilencedErrors,WordPress.WP.AlternativeFunctions -- a local file; GD warns on corrupt images, which return null here
 		if ( ! $im ) {
 			return null;
 		}
@@ -312,6 +314,7 @@ class PictureMatch {
 		return [ $bits <= $same && $hue <= self::MAX_HUE ? 'same' : 'doubt', $bits ];
 	}
 
+	/** The same key for a pair whichever way round it comes: md5 of the two sorted fingerprint keys. */
 	private static function pair_key( array $a, array $b ): string {
 		$k = [ $a['key'], $b['key'] ];
 		sort( $k );
@@ -326,7 +329,7 @@ class PictureMatch {
 		self::maybe_install();
 		global $wpdb;
 		$in   = implode( ',', array_fill( 0, count( $keys ), '%s' ) );
-		$rows = $wpdb->get_results( $wpdb->prepare( 'SELECT pair_key, same, sure, why FROM ' . self::table() . " WHERE pair_key IN ({$in})", $keys ), ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL
+		$rows = $wpdb->get_results( $wpdb->prepare( 'SELECT pair_key, same, sure, why FROM ' . self::table() . " WHERE pair_key IN ({$in})", $keys ), ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL -- the table name is ours and the IN list is %s placeholders
 		$out  = [];
 		foreach ( $rows as $r ) {
 			$out[ $r['pair_key'] ] = [ 'same' => (int) $r['same'], 'sure' => (int) $r['sure'], 'why' => (string) $r['why'] ];
@@ -341,6 +344,7 @@ class PictureMatch {
 		return ( $c['day'] ?? '' ) === gmdate( 'Y-m-d' ) ? max( 0, $max - (int) $c['n'] ) : $max;
 	}
 
+	/** Counts one Claude call against today's limit (the count starts again each UTC day). */
 	private static function count_call(): void {
 		$c = (array) get_option( self::CALLS_KEY, [] );
 		$n = ( $c['day'] ?? '' ) === gmdate( 'Y-m-d' ) ? (int) $c['n'] + 1 : 1;
@@ -404,7 +408,7 @@ class PictureMatch {
 
 	/** A picture as a base64 JPEG block on white, at most SEND_EDGE px. */
 	private static function block( string $file ): ?array {
-		$im = is_readable( $file ) ? @imagecreatefromstring( (string) file_get_contents( $file ) ) : false; // phpcs:ignore WordPress.PHP.NoSilencedErrors,WordPress.WP.AlternativeFunctions
+		$im = is_readable( $file ) ? @imagecreatefromstring( (string) file_get_contents( $file ) ) : false; // phpcs:ignore WordPress.PHP.NoSilencedErrors,WordPress.WP.AlternativeFunctions -- a local file; GD warns on corrupt images, which return null here
 		if ( ! $im ) {
 			return null;
 		}

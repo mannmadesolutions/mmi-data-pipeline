@@ -6,10 +6,10 @@
  * of that may be written to the product (fill_product(): only empty fields,
  * never a locked one, platforms only added to).
  *
- * Part of the Product Data module that moves to mmi-data-pipeline (phase 5a,
- * PRODUCT_DATA_MIGRATION_SCOPE.md). Moved here verbatim from Product Variants'
- * Requirements (2026-11-09), which keeps the per-family parts (capture, apply)
- * and extends this class, so Requirements::extract() and the rest still work.
+ * Part of the Product Data module in mmi-data-pipeline (where the code runs:
+ * mmi-admin/docs/PRODUCT_DATA_PROGRAM.md §3.10). Product Variants' Requirements
+ * extends this class and keeps the per-family parts (capture, apply), so
+ * Requirements::extract() and the rest work through it.
  *
  * @package MannMade\DataPipeline\ProductData
  */
@@ -84,7 +84,7 @@ class PageRequirements {
 		return $best;
 	}
 
-	/** A sampler or player a library runs in (owner 2026-11-03: "Full Kontakt 5.5 or later" was read and dropped). */
+	/** A sampler or player a library runs in (owner 2026-11-03: a line like "Full Kontakt 5.5 or later" is read, not dropped). */
 	const PLAYER = '(?:kontakt(?: player)?|kontakt \\d+ player|uvi (?:workstation|falcon)|sine player|opus|play \\d|halion(?: sonic)?|sforzando|decent ?sampler|engine ?2|spitfire (?:audio )?app|omnisphere|mach ?five)';
 
 	/**
@@ -132,6 +132,7 @@ class PageRequirements {
 		return $out;
 	}
 
+	/** How much these lines look like a requirements section: a point for each of an OS, GB, a plug-in format, a processor, 64-bit. */
 	protected static function score( array $lines ): int {
 		$text = implode( "\n", $lines );
 		$n    = 0;
@@ -228,6 +229,10 @@ class PageRequirements {
 		return $out;
 	}
 
+	/**
+	 * One OS's requirements from its own part of the section ($text) and the part every OS shares ($shared):
+	 * version, CPU, RAM, disk, plug-in formats, 32/64-bit, internet, the player it needs and the hosts. Empty fields left out.
+	 */
 	protected static function read_os( string $os, string $text, string $shared, array $shared_formats, string $hosts ): array {
 		$all = $text . "\n" . $shared;
 		// The OS line itself, not later notes ("a known issue exists on macOS Mojave").
@@ -307,7 +312,7 @@ class PageRequirements {
 		return trim( $best, " .;" );
 	}
 
-	/** Formats a text names, minus the ones it says are no longer supported. @return string[] */
+	/** Formats a text names, minus the ones its sentence says aren't supported. @return string[] */
 	protected static function formats( string $text ): array {
 		$out = [];
 		foreach ( preg_split( '/(?<=[.;])\s+|\n/', $text ) as $sentence ) {
@@ -356,6 +361,7 @@ class PageRequirements {
 		return (int) $parts[0] === 10 ? '10.' . ( $parts[1] ?? '0' ) : (string) (int) $parts[0];
 	}
 
+	/** "Windows 10", "Windows 10 or later" when open-ended, else the list "Windows 10 or 11"; '' when it names none. */
 	public static function windows_version( string $text ): string {
 		$found = [];
 		if ( preg_match_all( '/\b(?:windows|win)\s*((?:\d+(?:\.\d)?|xp|vista)(?:\s*(?:\/|,|or|and|&)\s*(?:\d+(?:\.\d)?))*)/i', $text, $m ) ) {
@@ -455,6 +461,11 @@ class PageRequirements {
 		return array_diff( array_intersect( array_keys( \MMI_Product_Content_Registry::PLATFORM_LABELS ), array_map( 'strtolower', $platforms ) ), $current ) ? 'fill' : 'same';
 	}
 
+	/**
+	 * Writes what plan() marks fill: empty requirement fields (then locked), platforms (added to, never locked), and a
+	 * player note on a platform under review. What it replaced is backed up to a file and the audit log.
+	 * @return array<string,string> field => fill | same | locked | kept | note
+	 */
 	public static function fill_product( int $pid, array $req ): array {
 		$out    = [];
 		$backup = [];
@@ -505,7 +516,7 @@ class PageRequirements {
 			// What the fill replaced, kept in the plugin's private folder (outside the web root where the host allows).
 			$dir = mmi_shared_lib_private_subdir( 'mmpt-requirements-backups' );
 			if ( $dir !== '' ) {
-				file_put_contents( $dir . gmdate( 'Ymd-His' ) . '-product-' . $pid . '.json', wp_json_encode( [ $pid => $backup ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions
+				file_put_contents( $dir . gmdate( 'Ymd-His' ) . '-product-' . $pid . '.json', wp_json_encode( [ $pid => $backup ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions -- a local backup file in the plugin's private folder; WP_Filesystem adds nothing for a direct local write
 			}
 			if ( class_exists( 'MMI_Audit_Log' ) ) {
 				\MMI_Audit_Log::record( 'mmi-admin', 'product_requirements.fill', [ 'object_type' => 'product', 'object_id' => (string) $pid, 'details' => $out + ( $locked ? [ 'locked' => $locked ] : [] ) ] );
@@ -523,6 +534,7 @@ class PageRequirements {
 		return array_values( array_filter( explode( "\n", (string) ( $page['additional_requirements'] ?? '' ) ), [ self::class, 'player_line' ] ) );
 	}
 
+	/** One field's decision: unavailable, locked, same, fill (nothing stored), replace (stored is clearly outdated) or review. */
 	protected static function decide( int $pid, string $concept, $value, string $os ): string {
 		// The requirement fields live in MMI Data Pipeline's product-spec store. Without it there is
 		// nothing to read or write; every caller writes only on fill/replace, so this also keeps
@@ -559,6 +571,7 @@ class PageRequirements {
 		return false;
 	}
 
+	/** The text cut at a word to at most $max characters, with "…" when it was cut. */
 	protected static function clip( string $text, int $max ): string {
 		$text = trim( $text );
 		return mb_strlen( $text ) <= $max ? $text : rtrim( (string) preg_replace( '/\s+\S*$/u', '', mb_substr( $text, 0, $max ) ), ' ,;' ) . '…';

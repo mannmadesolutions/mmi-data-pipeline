@@ -67,6 +67,7 @@ final class ProductPreview {
 	const WRITE_WAIT  = 300; // seconds a write may take before it counts as not finished: the writer can die before it can say so
 	const WRITE_META  = '_mmpt_map_write'; // the product's last write from the editor (write()): what changed, for undo_write()
 
+	/** Hooks the preview of a product page, early on wp. */
 	public static function register_hooks(): void {
 		add_action( 'wp', [ __CLASS__, 'maybe_preview' ], 1 );
 	}
@@ -348,6 +349,7 @@ final class ProductPreview {
 		return $html === '' ? '' : md5( trim( (string) preg_replace( '/\s+/u', ' ', wp_strip_all_tags( $html ) ) ) );
 	}
 
+	/** The transient key holding a product's last Scrape state for one maker site. */
 	private static function scraped_key( string $host, int $id ): string {
 		return 'mmpt_scraped_' . md5( VendorMaps::host( $host ) . '|' . $id );
 	}
@@ -909,6 +911,7 @@ final class ProductPreview {
 
 	/* ── The product now ────────────────────────────────────────────────── */
 
+	/** The product's description now: its HTML through wp_kses_post() and its length in plain characters. */
 	private static function text_now( ?\WP_Post $post ): array {
 		$html = $post ? (string) $post->post_content : '';
 		return [ 'html' => wp_kses_post( $html ), 'chars' => mb_strlen( Descriptions::plain( $html ) ) ];
@@ -919,6 +922,7 @@ final class ProductPreview {
 		return array_map( static fn( $a ) => [ 'id' => $a, 'url' => (string) wp_get_attachment_image_url( $a, 'medium' ) ], Pictures::current( $id ) );
 	}
 
+	/** The product's system requirements now, per OS (mac, windows, linux), from the content registry. */
 	private static function requirements_now( int $id ): array {
 		$out = [];
 		if ( class_exists( '\MMI_Product_Content_Registry' ) ) {

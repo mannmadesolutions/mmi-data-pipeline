@@ -28,8 +28,8 @@ add_action( 'wp_ajax_mmi_render_field_mapping_panel', function () {
 
     // Reproduce the exact variable setup tab-pipeline.php performs before
     // including panel-field-mapping.php (directly, via section-profile-wizard.php)
-    // so this AJAX-rendered copy is byte-for-byte what the old inline render
-    // would have produced for the same profile.
+    // so this AJAX-rendered copy is byte-for-byte what the inline render
+    // produces for the same profile.
     $profiles        = MMI_DB::get_profiles_by_direction( 'import' );
     $current_profile = isset( $_POST['profile'] ) ? sanitize_text_field( wp_unslash( $_POST['profile'] ) ) : 'default';
 
@@ -74,8 +74,7 @@ add_action( 'wp_ajax_mmi_render_field_mapping_panel', function () {
 
     // Non-Product data types get a separate, much simpler template — see
     // panel-field-mapping-generic.php's own docblock for why this is a
-    // distinct file rather than a branch inside panel-field-mapping.php
-    // (Milestone 2, DATA_PIPELINE_PHASE2_SCOPING.md).
+    // distinct file rather than a branch inside panel-field-mapping.php.
     if ( 'product' !== $data_type ) {
         $handler = MMI_Data_Type_Registry::get( $data_type );
         if ( ! $handler ) {

@@ -245,7 +245,7 @@ class MMI_Dynamic_Product_Importer {
         $this->primary_key_wc = \MMI_DB::get_primary_key( $this->supplier_name, 'wc', '_sku' );
         
         // Load import rules - derive allow_create from the profile's import_mode.
-        // Legacy per-profile option is honoured as a fallback if mode is unset.
+        // A profile with no import_mode falls back to its allow_create option.
         $allow_create = false;
         $profiles     = \MMI_DB::get_profiles();
         $profile_meta = ( is_array( $profiles ) ? ( $profiles[ $this->profile ] ?? [] ) : [] );
@@ -256,7 +256,7 @@ class MMI_Dynamic_Product_Importer {
         } elseif ( $import_mode === 'availability-sync' || $import_mode === 'update-only' ) {
             $allow_create = false;
         } else {
-            // Legacy fallback.
+            // No import_mode set: the profile's allow_create option decides.
             $allow_create_option_key = $this->profile === 'default'
                 ? 'mmi_pipeline_import_allow_create_products'
                 : 'mmi_pipeline_import_allow_create_products_' . $this->profile;
@@ -325,13 +325,6 @@ class MMI_Dynamic_Product_Importer {
     }
     
     /**
-     * Promotions loading/indexing now lives in
-     * MMI_Pipeline_Field_Resolver::load_and_index_promotions(), called once
-     * from run(). get_promotions_file_path()/extract_promotions() removed —
-     * no longer called.
-     */
-
-    /**
      * Run the import.
      *
      * @param int        $offset               Index to start processing from (for batched/resumable
@@ -379,8 +372,8 @@ class MMI_Dynamic_Product_Importer {
             return $this->get_results();
         }
         
-        // Load and index promotions data if available — O(1) lookup per item via
-        // $this->promotions_index instead of the old O(n) linear scan in find_promotion().
+        // Load and index promotions data if available — an O(1) lookup per item
+        // via $this->promotions_index (see find_promotion()).
         // Canonical loader: MMI_Pipeline_Field_Resolver::load_and_index_promotions()
         // (same logic used by the preview generator and ProductImportController).
         $json_dir = mmi_shared_lib_json_dir();
@@ -391,10 +384,9 @@ class MMI_Dynamic_Product_Importer {
             $this->log("Loaded " . count($this->promotions_index) . " promotions for {$this->supplier_name}");
         }
 
-        // Xchange web-assets enrichment. Previously also gated behind a 'vip'
-        // feature tier — removed along with the tier/feature-license system;
-        // available to any valid mmi-data-pipeline license. Loader itself
-        // already no-ops for non-xchange suppliers / missing file.
+        // Xchange web-assets enrichment, available to any valid
+        // mmi-data-pipeline license. The loader no-ops for non-xchange
+        // suppliers / missing file.
         if ( $this->supplier_name === 'xchange' ) {
             $this->web_assets_index = \MMI_Pipeline_Field_Resolver::load_web_assets_index( $this->supplier_name, $json_dir );
             if ( ! empty( $this->web_assets_index ) ) {
@@ -564,18 +556,18 @@ class MMI_Dynamic_Product_Importer {
             return;
         }
 
-        // Check if product exists by primary key — moved up front, before any
+        // Check if product exists by primary key up front, before any
         // field-mapping/promo/stock-override/hash work, so a scope/mode that's
         // guaranteed to skip an existing product (new_only, by_identifier,
         // create-only, duplicate_strategy=skip) does so before doing ANY of
         // that wasted per-item work. This matters most in exactly the steady
         // state a 'New Products' (new_only) profile settles into once its
-        // scheduled run has caught up: most feed items already exist, so most
-        // calls into this function used to do a full field-mapping pass
-        // (including any per-item taxonomy/alias lookups) and a stock-override
-        // resolution just to immediately discard the result. The lookup itself
-        // is already O(1) against this batch's pre-resolved map — see
-        // $resolved_product_ids and find_product_by_primary_key().
+        // scheduled run has caught up: most feed items already exist, and each
+        // would otherwise get a full field-mapping pass (including any
+        // per-item taxonomy/alias lookups) and a stock-override resolution
+        // just to discard the result. The lookup itself is O(1) against this
+        // batch's pre-resolved map — see $resolved_product_ids and
+        // find_product_by_primary_key().
         $product_id = $this->find_product_by_primary_key($primary_value);
 
         if ( $product_id ) {
@@ -711,21 +703,20 @@ class MMI_Dynamic_Product_Importer {
         // unchanged" approach: WC_Product's own dirty-tracking is unreliable for
         // this (e.g. set_date_on_sale_from() always reports a change in
         // get_changes() even when given the exact same timestamp already stored),
-        // which is why every prior run was re-saving every single product.
+        // so a per-field approach would still re-save every single product.
         //
         // The hash is NOT computed from $product_data alone. A hash of the source
         // data only answers "has the feed changed since we last looked" — it has
         // no idea whether the value this importer last wrote is still what's
         // actually stored. Any other writer of a mapped field (a manual admin
         // edit, a different plugin's sync, a bulk tool) that touches the product
-        // after this importer's last successful save silently and permanently
-        // desyncs it: the feed hasn't moved, so the old hash keeps matching
-        // forever, and this importer never notices its own last write was
-        // overwritten by something else. Confirmed live: SKU 1035-2238's stored
-        // hash exactly matched a source-only hash of its correct, current $549
-        // price, yet the product's actual _regular_price had been silently reset
-        // to a stale $55 by a process outside this importer — the gate had no way
-        // to detect the drift because it never looked at the destination.
+        // after this importer's last successful save would silently and
+        // permanently desync it: the feed hasn't moved, so a source-only hash
+        // keeps matching forever, and this importer never notices its own last
+        // write was overwritten by something else (a price reset by another
+        // process stays wrong while the hash says nothing changed). A
+        // source-only gate can't see the drift because it never looks at the
+        // destination.
         //
         // Folding a cheap raw-postmeta snapshot of the mapped meta-backed fields'
         // CURRENT stored values into the hash closes this: if nothing else has
@@ -1071,6 +1062,11 @@ class MMI_Dynamic_Product_Importer {
         return [ $crud_data, $written ];
     }
 
+    /**
+     * One feed item turned into product data keyed by WooCommerce field: each enabled mapping's
+     * constant, or its source value after transform, conditions and default. The two image
+     * fields are merged into one 'images' list for Product_CRUD_Manager::set_product_images().
+     */
     protected function map_product_data($item) {
         $product_data = [];
         
@@ -1256,7 +1252,7 @@ class MMI_Dynamic_Product_Importer {
      * Find promotion for a product — O(1) lookup against the index built once
      * in run() via MMI_Pipeline_Field_Resolver::load_and_index_promotions().
      * The $promotions param is accepted for call-site compatibility with the
-     * variable-product runners but is no longer consulted directly.
+     * variable-product runners but isn't read.
      */
     protected function find_promotion($primary_value, $promotions) {
         if ($primary_value === null || $primary_value === '') {
@@ -1294,8 +1290,8 @@ class MMI_Dynamic_Product_Importer {
         // Use the source key configured for _sale_price (e.g. xchange's "street_price",
         // skuport's "promoPrice"). A profile that doesn't map _sale_price for this
         // supplier leaves sale prices alone. There is no guessed key: xchange's
-        // "promo_price" is the dealer's net cost, and the old guess put 93 products on
-        // sale at cost whenever Web Assets or New Products ran (changelog 2026-11-10.4).
+        // "promo_price" is the dealer's net cost, and guessing it would put products
+        // on sale at cost (changelog 2026-11-10.4).
         $price_key = $this->get_promo_source_key('_sale_price');
         if ( $price_key === null ) {
             return $product_data;
@@ -1627,10 +1623,9 @@ class MMI_Dynamic_Product_Importer {
             $this->variable_product_manager->ensure_wc_global_attribute( $slug, $label );
 
             // Auto-detects ID vs. slug vs. name per value — see
-            // MMI_Pipeline_Field_Resolver::resolve_term_ids_smart(). Previously
-            // this only ever matched by exact name, creating a new term on
-            // any miss (including a value that was actually meant as an ID
-            // or slug from a re-imported export).
+            // MMI_Pipeline_Field_Resolver::resolve_term_ids_smart() — so a
+            // value meant as an ID or slug (from a re-imported export)
+            // matches its term instead of creating a new one.
             $term_ids = \MMI_Pipeline_Field_Resolver::resolve_term_ids_smart( $slug, $collected_values[ $slug ] );
 
             $attr = new \WC_Product_Attribute();

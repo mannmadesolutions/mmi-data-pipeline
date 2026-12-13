@@ -2596,10 +2596,10 @@ tr.mmi-wb-mp-gone.is-leaving {
 /* The menu card has the page section's look (.mmi-process-section); its
    active item has the suite's nav-tab active wash; badges are .mmi-badge. */
 
-/* Items stretch to the row (2026-11-12): the main column is never shorter
-   than the menu beside it, and the open section's card grows to the bottom
-   of it (below) — short sections (Standing rules, Left alone, Maker pages)
-   used to end hundreds of pixels above the menu. The menu itself keeps
+/* Items stretch to the row: the main column is never shorter than the menu
+   beside it, and the open section's card grows to the bottom of it (below),
+   so short sections (Standing rules, Left alone, Maker pages) don't end
+   hundreds of pixels above the menu. The menu itself keeps
    align-self: start, which position: sticky needs. */
 .mmi-wb-shell {
     display: grid;
@@ -4147,7 +4147,7 @@ a.mmi-wb-du-title:focus-visible {
     background: var(--mmi-wb-accent-bg);
 }
 
-/* ── Category & brand mapping (TaxonomyMapping.tsx, TermField.tsx; moved from the Import tab 2026-11-25) ── */
+/* ── Category & brand mapping (TaxonomyMapping.tsx, TermField.tsx) ── */
 .mmi-wb-split.mmi-wb-tm-split {
     grid-template-columns: minmax(220px, 270px) minmax(0, 1fr);
 }

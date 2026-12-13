@@ -85,7 +85,7 @@ $_mmi_next_schedule_url = $_mmi_next_schedule
         <?php if ( $_mmi_compact ) { $_mmi_render_tabs(); } ?>
         <?php if ( class_exists( 'MMI_License_UI' ) ) : ?>
             <div class="mmi-header-actions">
-                <?php echo MMI_License_UI::render_header_badge( 'mmi-data-pipeline' ); // phpcs:ignore -- already escaped ?>
+                <?php echo MMI_License_UI::render_header_badge( 'mmi-data-pipeline' ); // phpcs:ignore WordPress.Security.EscapeOutput -- render_header_badge() escapes the badge HTML it builds ?>
                 <?php if ( $_mmi_next_schedule ) : ?>
                     <a href="<?php echo esc_url( $_mmi_next_schedule_url ); ?>" class="button mmi-action-btn" id="mmi-next-schedule-link">
                         <span class="dashicons dashicons-clock"></span>

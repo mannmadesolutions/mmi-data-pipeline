@@ -14,6 +14,7 @@ class MMI_Import_Preview {
     
     private static $instance = null;
     
+    /** The shared instance, created (and its hooks registered) on first call. */
     public static function instance() {
         if (is_null(self::$instance)) {
             self::$instance = new self();
@@ -21,6 +22,7 @@ class MMI_Import_Preview {
         return self::$instance;
     }
     
+    /** Hooks the preview, single-item import, SKU-conflict, inspect and pending-stats AJAX handlers and the warm-up action. */
     private function __construct() {
         add_action('wp_ajax_mmi_generate_import_preview', [$this, 'handle_generate_preview']);
         add_action('wp_ajax_mmi_import_single_item', [$this, 'handle_import_single_item']);
@@ -708,7 +710,7 @@ class MMI_Import_Preview {
 
         // Every show_ui taxonomy registered for 'product' — Category, Tags, Brand,
         // Product Line, Product Level, any ACF-registered custom taxonomy, etc.
-        // Used to attach each existing product's REAL assigned terms below so the
+        // Used below to attach each existing product's REAL assigned terms so the
         // Review filter bar's taxonomy checkboxes can filter by ANY of these, not
         // just ones this profile happens to map as an import field.
         $filterable_taxonomies = [];
@@ -728,8 +730,8 @@ class MMI_Import_Preview {
         $dismissed_sku_conflicts = array_flip( self::get_dismissed_sku_conflicts( $profile ) );
         
         // Get import mode for the profile — this is authoritative.
-        // The legacy per-profile setting is only consulted when import_mode was never stored,
-        // meaning the profile pre-dates the new mode system. An explicit import_mode always wins.
+        // The per-profile allow-create setting is only consulted when import_mode was never
+        // stored for the profile. An explicit import_mode always wins.
         $profiles      = MMI_DB::get_profiles();
         $profile_meta  = $profiles[ $profile ?? 'default' ] ?? [];
         $import_mode   = $profile_meta['import_mode'] ?? null;
@@ -740,7 +742,7 @@ class MMI_Import_Preview {
         // matching the real importer's own precedence — see
         // Product_Import_Worker::import_single_product() ("new_only scope
         // always creates — that is its entire purpose") and
-        // Dynamic_Product_Importer::update_product_from_source() ("new_only
+        // MMI_Dynamic_Product_Importer::process_item() ("new_only
         // scope: never modify a product that already exists in the store").
         // Preview must mirror this precedence or its stats/table lie about
         // what a real run will actually do — see the 2026-08-30 Incident
@@ -755,10 +757,10 @@ class MMI_Import_Preview {
         } elseif ( MMI_Pipeline_Field_Mapping_Defaults::is_create_capable_mode( $import_mode ) ) {
             $allow_create_products = true;
         } elseif ( $import_mode === 'update-only' || $import_mode === 'availability-sync' ) {
-            // Explicit mode — never overridden by legacy settings.
+            // Explicit mode — never overridden by the allow-create setting.
             $allow_create_products = false;
         } else {
-            // No import_mode stored (legacy/unset profile) — fall back to old flag.
+            // No import_mode stored — fall back to the per-profile allow-create setting.
             $allow_create_option_key = $profile === 'default'
                 ? 'mmi_pipeline_import_allow_create_products'
                 : 'mmi_pipeline_import_allow_create_products_' . $profile;
@@ -782,7 +784,7 @@ class MMI_Import_Preview {
             if ( ! empty( $has_active ) ) {
                 $sql     = MMI_WC_Product_Filter_Handler::count_query( $wc_filters );
                 $ids_sql = str_replace( 'SELECT COUNT(DISTINCT p.ID)', 'SELECT DISTINCT p.ID', $sql );
-                // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+                // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- count_query() prepares every filter value; only the SELECT clause is swapped
                 $wc_allowed_ids = array_flip( array_map( 'intval', $wpdb->get_col( $ids_sql ) ) );
             }
         }
@@ -797,11 +799,10 @@ class MMI_Import_Preview {
         $promo_namespace   = $promo_result['namespace'];
 
         /* ── Batch pre-resolve + cache prime ───────────────────────────────
-         * preview_single_item() used to do four DB round trips per row
-         * (primary-key lookup, get_post(), a raw postmeta SELECT, and
-         * wp_get_object_terms()). Across a full feed scan that was ~4.4
-         * queries × thousands of rows — measured at ~55,000 queries and ~46s
-         * of worker time for one preview load across three sources.
+         * Per row, preview_single_item() needs a primary-key lookup, the post,
+         * its postmeta and its terms. Done row by row that is ~4 queries ×
+         * thousands of rows (~55,000 queries, ~46s for one preview load
+         * across three sources).
          *
          * Resolving every primary key up front (chunked WHERE IN) and priming
          * WP's post/meta/term caches for the matched IDs collapses all of that
@@ -870,7 +871,7 @@ class MMI_Import_Preview {
             // Order status/date — HPOS-only. This store runs HPOS (see
             // MMI_Order_Data_Type's own docblock, mmi-data-pipeline's
             // existing HPOS-aware order handler) so there is no live case
-            // needing a legacy postmeta fallback; adding one speculatively
+            // needing a postmeta (non-HPOS) fallback; adding one speculatively
             // would be exactly the unstated-requirement abstraction AGENTS.md
             // warns against. If HPOS is ever disabled, this map is simply
             // empty and the Orders filter group has nothing to show.
@@ -1187,10 +1188,9 @@ class MMI_Import_Preview {
         $current_terms = [];
         if ( $product_id && ! empty( $filterable_taxonomies ) ) {
             // get_the_terms() reads through the object term cache that
-            // generate_preview() primes per chunk; wp_get_object_terms() (used
-            // here previously) always goes straight to the database, so it
-            // stayed a per-row query no matter what was primed — the single
-            // largest remaining N+1 in this loop.
+            // generate_preview() primes per chunk; wp_get_object_terms() always
+            // goes straight to the database, so it would be a per-row query no
+            // matter what was primed.
             foreach ( $filterable_taxonomies as $taxonomy ) {
                 $terms = get_the_terms( $product_id, $taxonomy );
                 if ( is_wp_error( $terms ) || empty( $terms ) ) {
@@ -1517,9 +1517,8 @@ class MMI_Import_Preview {
         // The mapping table itself is identical for every row, so the caller
         // reads it once and passes the taxonomy column in; only the
         // $mapped_data-dependent filter below is genuinely per-row. Read
-        // inline previously, this was one full SELECT against
-        // wp_mmi_vip_tax_mappings per item — 6,489 queries on a 6,482-row
-        // feed, the single biggest remaining N+1 in the preview.
+        // here, it would be one full SELECT against wp_mmi_vip_tax_mappings
+        // per item (thousands of queries on a full feed).
         $mapping_taxonomies = is_array( $alias_taxonomy_pool )
             ? $alias_taxonomy_pool
             : array_column( MMI_DB::get_tax_mappings( $supplier, '' ), 'wc_taxonomy' );
@@ -1859,6 +1858,7 @@ class MMI_Import_Preview {
     /** Concurrency-guard lock TTL — long enough to cover a real compute, short enough that a fataled worker doesn't wedge this profile forever. */
     const PENDING_STATS_LOCK_TTL_SECONDS = 300;
 
+    /** Setting name holding one profile's cached pending-stats snapshot. */
     public static function pending_stats_setting_key( string $profile_id ): string {
         return 'mmi_pipeline_profile_pending_stats_' . $profile_id;
     }
@@ -1887,6 +1887,7 @@ class MMI_Import_Preview {
         return 'both';
     }
 
+    /** relevant_pending_type_for() for a profile by id: 'create', 'update' or 'both'. */
     public static function get_relevant_pending_type( string $profile_id ): string {
         $profile_data = MMI_DB::get_profiles()[ $profile_id ] ?? [];
         return self::relevant_pending_type_for( $profile_data );

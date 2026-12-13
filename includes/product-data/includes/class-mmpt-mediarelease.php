@@ -1,9 +1,9 @@
 <?php
 /**
- * Removing the media the new product pictures replace (owner 2026-10-08,
- * PRODUCT_IMAGE_REPLACEMENT_HANDOFF.md §4.4), in three steps that each wait:
+ * Removing the media the new product pictures replace (owner 2026-10-08),
+ * in three steps that each wait:
  *
- *   released    — no longer one of the product's pictures. Nothing moves for
+ *   released    — taken off the product's pictures. Nothing moves for
  *                 RELEASE_AFTER (pages cached at the edge for an hour, the
  *                 Google feed and a person's revert all still see the files).
  *   quarantined — after a reference check finds nothing else using it, every
@@ -36,11 +36,13 @@ class MediaRelease {
 	const GRACE_DAYS    = 14;
 	const DIR_PREFIX    = 'media-replaced-';
 
+	/** The table that tracks each replaced attachment (or its dropped sizes) through release, quarantine and delete. */
 	public static function table(): string {
 		global $wpdb;
 		return $wpdb->prefix . 'mmpt_media_release';
 	}
 
+	/** Creates or updates the table; the version is saved only once the table exists. */
 	public static function maybe_install(): void {
 		if ( get_option( self::DB_OPTION ) === self::DB_VERSION ) {
 			return;
@@ -70,6 +72,7 @@ class MediaRelease {
 		}
 	}
 
+	/** The folder quarantine folders go in: ~/quarantine beside the site, unless the mmpt_media_quarantine_base filter says otherwise. */
 	public static function base_dir(): string {
 		return (string) apply_filters( 'mmpt_media_quarantine_base', trailingslashit( dirname( untrailingslashit( ABSPATH ), 2 ) ) . 'quarantine' );
 	}
@@ -77,7 +80,7 @@ class MediaRelease {
 	/* ── Step 1: release ───────────────────────────────────────────────── */
 
 	/**
-	 * Mark an attachment (or, kind `sizes`, some of its files) as no longer
+	 * Mark an attachment (or, kind `sizes`, some of its files) as not
 	 * needed. A row already quarantined or deleted is left alone.
 	 *
 	 * @param array $files kind `sizes`: [ 'rel' => [...], 'sizes' => [ name => metadata entry ] ]
@@ -115,7 +118,7 @@ class MediaRelease {
 	public static function unrelease( int $att, string $why ): void {
 		self::maybe_install();
 		global $wpdb;
-		$wpdb->query( $wpdb->prepare( 'UPDATE ' . self::table() . " SET state = 'kept', reason = %s WHERE attachment_id = %d AND kind = 'attachment' AND state = 'released'", mb_substr( $why, 0, 120 ), $att ) ); // phpcs:ignore WordPress.DB.PreparedSQL
+		$wpdb->query( $wpdb->prepare( 'UPDATE ' . self::table() . " SET state = 'kept', reason = %s WHERE attachment_id = %d AND kind = 'attachment' AND state = 'released'", mb_substr( $why, 0, 120 ), $att ) ); // phpcs:ignore WordPress.DB.PreparedSQL -- the table name is ours; every value is a placeholder
 	}
 
 	/** Every file of an attachment, relative to uploads: original, generated sizes, original_image, Image Trim backups. @return string[] */
@@ -144,6 +147,7 @@ class MediaRelease {
 		return array_values( array_filter( array_unique( $out ), static fn( $f ) => is_file( $up . $f ) ) );
 	}
 
+	/** Total size of these files (paths relative to uploads); a missing file counts 0. */
 	public static function sum_bytes( array $rel ): int {
 		$up = trailingslashit( wp_get_upload_dir()['basedir'] );
 		$n  = 0;
@@ -157,7 +161,7 @@ class MediaRelease {
 
 	/**
 	 * What still uses each attachment, besides the products it was released
-	 * from (which no longer list it). Empty = nothing; safe to quarantine.
+	 * from (they don't list it). Empty = nothing; safe to quarantine.
 	 *
 	 * @param int[] $atts
 	 * @return array<int,string[]>
@@ -258,7 +262,7 @@ class MediaRelease {
 		self::maybe_install();
 		global $wpdb;
 		$t    = self::table();
-		$rows = $wpdb->get_results( $wpdb->prepare( "SELECT * FROM {$t} WHERE state = 'released' AND release_after <= UTC_TIMESTAMP() ORDER BY release_after LIMIT %d", $max ), ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL
+		$rows = $wpdb->get_results( $wpdb->prepare( "SELECT * FROM {$t} WHERE state = 'released' AND release_after <= UTC_TIMESTAMP() ORDER BY release_after LIMIT %d", $max ), ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL -- the table name is ours; every value is a placeholder
 		if ( ! $rows ) {
 			return $out;
 		}
@@ -301,15 +305,15 @@ class MediaRelease {
 					'trim'     => $wpdb->get_row( $wpdb->prepare( "SELECT * FROM {$wpdb->prefix}mmi_image_trim WHERE attachment_id = %d", $att ), ARRAY_A ),
 					'products' => json_decode( (string) $r['products'], true ),
 				];
-				file_put_contents( $dir . '/attachments.jsonl', wp_json_encode( $record ) . "\n", FILE_APPEND ); // phpcs:ignore WordPress.WP.AlternativeFunctions
+				file_put_contents( $dir . '/attachments.jsonl', wp_json_encode( $record ) . "\n", FILE_APPEND ); // phpcs:ignore WordPress.WP.AlternativeFunctions -- WP-CLI only: a direct move into ~/quarantine, outside what WP_Filesystem manages
 			}
 			$moved = [];
 			foreach ( $files as $f ) {
 				$to = $dir . '/files/' . $f;
 				wp_mkdir_p( dirname( $to ) );
-				if ( is_file( $up . $f ) && rename( $up . $f, $to ) ) { // phpcs:ignore WordPress.WP.AlternativeFunctions
+				if ( is_file( $up . $f ) && rename( $up . $f, $to ) ) { // phpcs:ignore WordPress.WP.AlternativeFunctions -- WP-CLI only: a direct move into ~/quarantine, outside what WP_Filesystem manages
 					$moved[] = $f;
-					file_put_contents( $dir . '/manifest.tsv', "{$att}\t{$r['kind']}\t" . (int) filesize( $to ) . "\t{$f}\n", FILE_APPEND ); // phpcs:ignore WordPress.WP.AlternativeFunctions
+					file_put_contents( $dir . '/manifest.tsv', "{$att}\t{$r['kind']}\t" . (int) filesize( $to ) . "\t{$f}\n", FILE_APPEND ); // phpcs:ignore WordPress.WP.AlternativeFunctions -- WP-CLI only: a direct move into ~/quarantine, outside what WP_Filesystem manages
 				}
 			}
 			if ( $r['kind'] === 'attachment' ) {
@@ -328,12 +332,13 @@ class MediaRelease {
 		return $out;
 	}
 
+	/** Writes a quarantine folder's README.txt (what the files are, how to restore, when it may be deleted), once. */
 	private static function write_readme( string $dir ): void {
 		$f = $dir . '/README.txt';
 		if ( is_file( $f ) ) {
 			return;
 		}
-		file_put_contents( // phpcs:ignore WordPress.WP.AlternativeFunctions
+		file_put_contents( // phpcs:ignore WordPress.WP.AlternativeFunctions -- WP-CLI only: a direct move into ~/quarantine, outside what WP_Filesystem manages
 			$f,
 			"Product pictures replaced by mmi-admin's picture runner (PRODUCT_IMAGE_REPLACEMENT_HANDOFF.md).\n"
 			. "manifest.tsv: attachment ID, kind, bytes, path under wp-content/uploads.\n"
@@ -359,17 +364,17 @@ class MediaRelease {
 			return [ 'deleted' => false, 'message' => 'No such quarantine folder.', 'rows' => 0, 'bytes' => 0 ];
 		}
 		$t     = self::table();
-		$young = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$t} WHERE quarantine_dir = %s AND state = 'quarantined' AND quarantined_at > UTC_TIMESTAMP() - INTERVAL %d DAY", $dir, self::GRACE_DAYS ) ); // phpcs:ignore WordPress.DB.PreparedSQL
+		$young = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$t} WHERE quarantine_dir = %s AND state = 'quarantined' AND quarantined_at > UTC_TIMESTAMP() - INTERVAL %d DAY", $dir, self::GRACE_DAYS ) ); // phpcs:ignore WordPress.DB.PreparedSQL -- the table name is ours; every value is a placeholder
 		if ( $young ) {
 			return [ 'deleted' => false, 'message' => "{$young} items in it are younger than " . self::GRACE_DAYS . ' days.', 'rows' => 0, 'bytes' => 0 ];
 		}
-		$c = $wpdb->get_row( $wpdb->prepare( "SELECT COUNT(*) n, COALESCE(SUM(bytes),0) b FROM {$t} WHERE quarantine_dir = %s AND state = 'quarantined'", $dir ), ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL
+		$c = $wpdb->get_row( $wpdb->prepare( "SELECT COUNT(*) n, COALESCE(SUM(bytes),0) b FROM {$t} WHERE quarantine_dir = %s AND state = 'quarantined'", $dir ), ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL -- the table name is ours; every value is a placeholder
 		$it = new \RecursiveIteratorIterator( new \RecursiveDirectoryIterator( $dir, \FilesystemIterator::SKIP_DOTS ), \RecursiveIteratorIterator::CHILD_FIRST );
 		foreach ( $it as $f ) {
-			$f->isDir() ? rmdir( $f->getPathname() ) : unlink( $f->getPathname() ); // phpcs:ignore WordPress.WP.AlternativeFunctions
+			$f->isDir() ? rmdir( $f->getPathname() ) : unlink( $f->getPathname() ); // phpcs:ignore WordPress.WP.AlternativeFunctions -- WP-CLI only: deletes inside one checked media-replaced-* folder under ~/quarantine
 		}
-		rmdir( $dir ); // phpcs:ignore WordPress.WP.AlternativeFunctions
-		$wpdb->query( $wpdb->prepare( "UPDATE {$t} SET state = 'deleted', deleted_at = UTC_TIMESTAMP() WHERE quarantine_dir = %s AND state = 'quarantined'", $dir ) ); // phpcs:ignore WordPress.DB.PreparedSQL
+		rmdir( $dir ); // phpcs:ignore WordPress.WP.AlternativeFunctions -- WP-CLI only: the emptied quarantine folder itself
+		$wpdb->query( $wpdb->prepare( "UPDATE {$t} SET state = 'deleted', deleted_at = UTC_TIMESTAMP() WHERE quarantine_dir = %s AND state = 'quarantined'", $dir ) ); // phpcs:ignore WordPress.DB.PreparedSQL -- the table name is ours; every value is a placeholder
 		$out = [ 'deleted' => true, 'message' => '', 'rows' => (int) $c['n'], 'bytes' => (int) $c['b'] ];
 		Module::info( 'Quarantined product pictures deleted', $out + [ 'dir' => $dir ] );
 		if ( class_exists( 'MMI_Audit_Log' ) ) {
@@ -388,7 +393,7 @@ class MediaRelease {
 		self::maybe_install();
 		global $wpdb;
 		$t   = self::table();
-		$row = $wpdb->get_row( $wpdb->prepare( "SELECT * FROM {$t} WHERE attachment_id = %d AND kind = %s", $att, $kind ), ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL
+		$row = $wpdb->get_row( $wpdb->prepare( "SELECT * FROM {$t} WHERE attachment_id = %d AND kind = %s", $att, $kind ), ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL -- the table name is ours; every value is a placeholder
 		if ( ! $row ) {
 			return new \WP_Error( 'mmpt_restore', 'Nothing recorded for this attachment.' );
 		}
@@ -444,7 +449,7 @@ class MediaRelease {
 		foreach ( $files as $f ) {
 			if ( is_file( $dir . '/files/' . $f ) ) {
 				wp_mkdir_p( dirname( $up . $f ) );
-				rename( $dir . '/files/' . $f, $up . $f ); // phpcs:ignore WordPress.WP.AlternativeFunctions
+				rename( $dir . '/files/' . $f, $up . $f ); // phpcs:ignore WordPress.WP.AlternativeFunctions -- WP-CLI only: a direct move back from ~/quarantine, outside what WP_Filesystem manages
 			}
 		}
 		$wpdb->update( $t, [ 'state' => 'restored', 'quarantine_dir' => '' ], [ 'attachment_id' => $att, 'kind' => $kind ] );
@@ -459,7 +464,7 @@ class MediaRelease {
 		self::maybe_install();
 		global $wpdb;
 		$out = [];
-		foreach ( $wpdb->get_results( 'SELECT state, COUNT(*) n, COALESCE(SUM(bytes),0) b FROM ' . self::table() . ' GROUP BY state', ARRAY_A ) as $r ) { // phpcs:ignore WordPress.DB.PreparedSQL
+		foreach ( $wpdb->get_results( 'SELECT state, COUNT(*) n, COALESCE(SUM(bytes),0) b FROM ' . self::table() . ' GROUP BY state', ARRAY_A ) as $r ) { // phpcs:ignore WordPress.DB.PreparedSQL -- a fixed query on our own table; nothing from input
 			$out[ $r['state'] ] = [ 'n' => (int) $r['n'], 'bytes' => (int) $r['b'] ];
 		}
 		return $out;
@@ -470,7 +475,7 @@ class MediaRelease {
 		self::maybe_install();
 		global $wpdb;
 		$out = [];
-		foreach ( $wpdb->get_results( "SELECT quarantine_dir d, COUNT(*) n, COALESCE(SUM(bytes),0) b, MIN(quarantined_at) o, MAX(quarantined_at) w FROM " . self::table() . " WHERE state = 'quarantined' GROUP BY quarantine_dir ORDER BY o", ARRAY_A ) as $r ) { // phpcs:ignore WordPress.DB.PreparedSQL
+		foreach ( $wpdb->get_results( "SELECT quarantine_dir d, COUNT(*) n, COALESCE(SUM(bytes),0) b, MIN(quarantined_at) o, MAX(quarantined_at) w FROM " . self::table() . " WHERE state = 'quarantined' GROUP BY quarantine_dir ORDER BY o", ARRAY_A ) as $r ) { // phpcs:ignore WordPress.DB.PreparedSQL -- a fixed query on our own table; nothing from input
 			$out[] = [ 'dir' => basename( (string) $r['d'] ), 'n' => (int) $r['n'], 'bytes' => (int) $r['b'], 'oldest' => (string) $r['o'], 'newest' => (string) $r['w'], 'purge_from' => gmdate( 'Y-m-d H:i', strtotime( $r['w'] . ' UTC' ) + self::GRACE_DAYS * DAY_IN_SECONDS ) ];
 		}
 		return $out;

@@ -51,14 +51,17 @@ class MMI_Pipeline_Taxmap_Exclusions {
         return self::$cache;
     }
 
+    /** Storage key for one excluded value: "supplier|source field|taxonomy|value". */
     public static function key( string $supplier, string $source_field, string $wc_taxonomy, string $source_value ): string {
         return $supplier . '|' . $source_field . '|' . $wc_taxonomy . '|' . $source_value;
     }
 
+    /** The stored exclusion for a value, or null when it is not excluded. */
     public static function get( string $supplier, string $source_field, string $wc_taxonomy, string $source_value ): ?array {
         return self::all()[ self::key( $supplier, $source_field, $wc_taxonomy, $source_value ) ] ?? null;
     }
 
+    /** Whether this value is excluded for this supplier, field and taxonomy. */
     public static function is_excluded( string $supplier, string $source_field, string $wc_taxonomy, string $source_value ): bool {
         return self::get( $supplier, $source_field, $wc_taxonomy, $source_value ) !== null;
     }
@@ -140,6 +143,7 @@ class MMI_Pipeline_Taxmap_Exclusions {
         ];
     }
 
+    /** Saves the whole list as JSON and refreshes the in-request cache. */
     private static function save( array $list ): void {
         MMI_Settings::set( self::SETTING_KEY, (string) wp_json_encode( $list ) );
         self::$cache = $list;

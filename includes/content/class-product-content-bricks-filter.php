@@ -32,6 +32,7 @@ class Field_Mmi {
 	/** @var int[] Products whose `_mmi_*` meta was first added this request; Bricks reindexes only updates and deletes. */
 	private $pending = [];
 
+	/** Hooks Bricks' filter index and query filters, and the meta-add hook that queues reindexing. */
 	public function __construct() {
 		add_filter( 'bricks/query_filters/index_args', [ $this, 'index_args' ], 10, 3 );
 		add_filter( 'bricks/query_filters/index_post/meta_exists', [ $this, 'meta_exists' ], 10, 4 );
@@ -40,10 +41,12 @@ class Field_Mmi {
 		add_action( 'added_post_meta', [ $this, 'queue_reindex' ], 10, 3 );
 	}
 
+	/** The provider's name in Bricks' filter settings. */
 	public function get_name() {
 		return 'MMI Product Content';
 	}
 
+	/** Active while the Product Content Registry is loaded. */
 	public static function is_active() { // audit-ok(dead-function): Bricks calls is_active() on every registered query-filter provider (Query_Filters\Fields::get_active_provider_list()).
 		return class_exists( '\MMI_Product_Content_Registry' );
 	}
@@ -75,6 +78,7 @@ class Field_Mmi {
 		return $args;
 	}
 
+	/** Whether a product has any rows for the concept, so Bricks indexes it under this provider. */
 	public function meta_exists( $exists, $post_id, $meta_key, $provider ) {
 		if ( $provider !== self::KEY ) {
 			return $exists;
@@ -144,6 +148,7 @@ class Field_Mmi {
 		$this->pending[ (int) $post_id ] = true;
 	}
 
+	/** On shutdown: reindexes the products queued this request in Bricks' filter index. */
 	public function reindex() {
 		if ( ! class_exists( '\Bricks\Query_Filters' ) ) {
 			return;

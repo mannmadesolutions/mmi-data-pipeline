@@ -39,13 +39,8 @@ class VendorFetcher {
 	const REFETCH_DAYS  = 30;
 
 	/**
-	 * Fetch outcomes that won't change on a retry soon. A refusal (403) or a
-	 * bot challenge (202) used to be retried every night with the same
-	 * result; those pages now wait REFETCH_DAYS, or the browser render tier.
-	 */
-	/**
 	 * Results checked again sooner: makers often publish a new product's page after we list it (XLN), and a
-	 * robots.txt refusal stood from before robots were ignored by default (one distributor's 43, 2026-10-16).
+	 * robots.txt refusal may no longer apply, since robots are ignored by default.
 	 */
 	const GONE_STATUSES      = [ 'http_404', 'http_410', 'robots_disallow' ];
 	const GONE_REFETCH_DAYS  = 2;
@@ -54,8 +49,13 @@ class VendorFetcher {
 	// and scraping can see them. Read only: nothing is written to the product.
 	const NEVER_STORED_PER_NIGHT = 1000;
 
+	/**
+	 * Fetch outcomes that won't change on a retry soon. A refusal (403) or a bot challenge (202) gives the
+	 * same result every night, so those pages wait REFETCH_DAYS, or the browser render tier.
+	 */
 	const FINAL_STATUSES = [ 'ok', 'no_copy', 'robots_disallow', 'http_404', 'http_410', 'http_403', 'http_202', 'moved', 'moved_offsite', 'redirect_loop' ]; // moved*: the page's new address is decided on the product (Scraper::follow_move())
 
+	/** Hooks the batch tick and its watchdog. */
 	public static function register_hooks(): void {
 		add_action( self::TICK_HOOK, [ __CLASS__, 'batch_tick_dispatch' ], 10, 3 );
 		add_action( self::WATCHDOG_HOOK, [ __CLASS__, 'batch_watchdog_dispatch' ], 10, 1 );
@@ -143,19 +143,28 @@ class VendorFetcher {
 
 	/* ── MMI_Batch_Watchdog_Trait contract ──────────────────────────────── */
 
+	/** The Action Scheduler group the batch runs in. */
 	protected static function batch_hook_group( string $batch_key ): string {
 		return Module::GROUP;
 	}
 
+	/** The run's counters before the first item. */
 	protected static function batch_empty_totals( string $batch_key ): array {
 		return [ 'ok' => 0, 'no_copy' => 0, 'skipped' => 0, 'failed' => 0 ];
 	}
 
+	/** Marks the fetch run complete with its totals. */
 	protected static function batch_on_complete( string $batch_key, array $totals ): void {
 		Module::set_state( 'mmi_admin_product_titles_fetch_state', [ 'status' => 'complete', 'completed_at' => current_time( 'mysql' ), 'totals' => $totals ] );
 		Module::info( 'Vendor page fetch complete', $totals );
 	}
 
+	/**
+	 * Fetches one product's page and stores its copy. Skips manual copy, products marked as having no page,
+	 * products with no address, and (as deferred_load) any item while the server is over LOAD_LIMIT.
+	 *
+	 * @return array<string,int> the counter to add one to
+	 */
 	protected static function batch_process_item( string $batch_key, $item, int $cursor ): array {
 		$id  = (int) $item;
 		if ( in_array( Descriptions::get_many( [ $id ] )[ $id ]['fetch_status'] ?? '', [ 'manual', UrlFinder::NO_PAGE ], true ) ) {
@@ -205,13 +214,13 @@ class VendorFetcher {
 		return [ 'status' => $copy === '' ? 'no_copy' : 'ok', 'copy' => $copy ];
 	}
 
+	/** Separates the page's meta/summary copy from its body copy inside vendor_copy. */
+	const BODY_MARK = ' ¶¶ ';
+
 	/**
 	 * The page's own descriptive copy, most descriptive first: meta/og/twitter
 	 * description, JSON-LD Product description, h1/h2, then opening paragraphs.
 	 */
-	/** Separates the page's meta/summary copy from its body copy inside vendor_copy. */
-	const BODY_MARK = ' ¶¶ ';
-
 	public static function extract_copy( string $html ): string {
 		$blocks = [];
 		$seen   = [];
@@ -291,6 +300,7 @@ class VendorFetcher {
 		return true;
 	}
 
+	/** The MMI_API_Throttler key for one host, so each host is paced on its own. */
 	public static function throttle_key( string $host ): string {
 		return 'vendor_page_' . substr( preg_replace( '/[^a-z0-9]+/', '_', $host ), 0, 60 );
 	}

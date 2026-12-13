@@ -78,6 +78,7 @@ function &mmi_dupes_rulings_state( ?array $set = null ): array {
     return $state;
 }
 
+/** Every saved ruling, keyed by ruling id, including changes not yet flushed. */
 function mmi_dupes_rulings(): array {
     return mmi_dupes_rulings_state()['rulings'];
 }
@@ -187,6 +188,7 @@ function mmi_dupes_ruling_public( array $r ): array {
     ];
 }
 
+/** A user's display name, cached per request; '' for user 0 or a deleted user. */
 function mmi_dupes_user_name( int $user_id ): string {
     static $names = [];
     if ( ! isset( $names[ $user_id ] ) ) {
@@ -289,6 +291,7 @@ function mmi_dupes_forget_link( int $canonical_id ): void {
 
 /* ── Which listing customers see by default ─────────────────────────────────── */
 
+/** The saved rule for which listing customers see by default (one of MMI_DUPES_KEEP_RULES), 'cost' when unset or unknown. */
 function mmi_dupes_keep_rule(): string {
     $rule = (string) MMI_DB::get_setting( MMI_DUPES_KEEP_RULE_KEY, 'cost' );
     return in_array( $rule, MMI_DUPES_KEEP_RULES, true ) ? $rule : 'cost';

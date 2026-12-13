@@ -34,9 +34,10 @@ class MMI_Export_File_Manager {
 
     /**
      * Returns the absolute path to the exports directory (no trailing
-     * slash), creating it if absent. Private since the public-repo security
-     * pass: the old public uploads/mmi-data-pipeline/exports/ folder is moved
-     * in by mmi_shared_lib_private_subdir() on first call and removed.
+     * slash), creating it if absent. The directory is private, outside the
+     * public uploads folder; an existing uploads/mmi-data-pipeline/exports/
+     * folder is moved in by mmi_shared_lib_private_subdir() on first call and
+     * removed.
      */
     public static function get_exports_dir(): string {
         $legacy = wp_upload_dir()['basedir'] . '/mmi-data-pipeline/exports';
@@ -173,7 +174,7 @@ class MMI_Export_File_Manager {
         ];
         $mime = $mime_map[ $extension ] ?? 'application/octet-stream';
 
-        // Send both the legacy filename="..." (ASCII fallback) and the RFC
+        // Send both the plain filename="..." (ASCII fallback) and the RFC
         // 6266 filename*=UTF-8''... form — some browsers, Safari included,
         // are more reliable at using the intended name (rather than a
         // "Unnamed file" placeholder) when both are present.
@@ -194,7 +195,7 @@ class MMI_Export_File_Manager {
         );
         header( 'Content-Length: ' . filesize( $path ) );
 
-        readfile( $path ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_read_readfile
+        readfile( $path ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_read_readfile -- streams a file already confirmed to sit inside the exports directory
         exit;
     }
 }

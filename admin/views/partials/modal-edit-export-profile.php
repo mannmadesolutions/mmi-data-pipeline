@@ -2,19 +2,15 @@
 /**
  * Edit Export Profile Modal
  *
- * Same single-panel edit-modal chrome as the Import side's
- * modal-edit-profile.php (mmi-modal-box / mmi-ep-section / mmi-ep-section-title
- * classes, all already defined in import-settings.css) — but with far fewer
- * sections, since an export profile's scope/field-mapping configuration
- * lives in the Export tab's own Step 1/2, not in this modal (the Import
- * side's edit modal embeds scope/identifier/mode because THAT profile has
- * no equivalent "Step 1" to configure it separately). Name + Data Type are
- * the only properties an export profile carries independent of the tab's
- * step sections.
+ * Uses the suite's edit-modal chrome (mmi-modal-box / mmi-ep-section /
+ * mmi-ep-section-title classes, defined in import-settings.css). An export
+ * profile's scope/field-mapping configuration lives in the Export tab's own
+ * Step 1/2, not in this modal, so Name + Data Type are the only properties
+ * it edits.
  *
- * All form IDs are prefixed "eep-" (edit-export-profile) so they never
- * collide with the Import side's "ep-" prefixed edit modal, which can be
- * open in the same DOM (both tabs' partials render into the same page).
+ * All form IDs are prefixed "eep-" (edit-export-profile) so they can't
+ * collide with the Import tab's IDs; both tabs' partials can render into the
+ * same page.
  *
  * Opened by #edit-export-profile-btn; submitted via
  * mmi_pipeline_update_export_profile AJAX.

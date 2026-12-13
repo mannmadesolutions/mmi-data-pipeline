@@ -25,6 +25,7 @@ final class MMI_Pipeline_SEO_Canonical {
 	const CACHE = 'mmi_pipeline_duplicate_canonical_map';
 	const TTL   = 12 * HOUR_IN_SECONDS;
 
+	/** Hooks the mmi_seo_canonical filter and the cache reset on duplicate-group changes. */
 	public static function register_hooks(): void {
 		add_filter( 'mmi_seo_canonical', array( __CLASS__, 'canonical' ), 10, 2 );
 		add_action( 'mmi_duplicate_groups_changed', array( __CLASS__, 'forget' ) );
@@ -94,6 +95,7 @@ final class MMI_Pipeline_SEO_Canonical {
 		return array_filter( array_map( 'intval', (array) preg_split( '/[,|\s]+/', trim( (string) $value ) ) ) );
 	}
 
+	/** Drops the cached duplicate-to-canonical map, so the next page view rebuilds it. */
 	public static function forget(): void {
 		delete_transient( self::CACHE );
 	}

@@ -140,7 +140,7 @@ class MMI_Pipeline_Migration {
 
     /**
      * Add distribution_term_slug to wp_mmi_data_sources and backfill the
-     * suppliers previously hardcoded in assign_distribution_term().
+     * built-in suppliers' slugs (xchange → x, skuport → s, plugivery → p).
      */
     public static function maybe_run_v2_distribution_term(): void {
         if ( get_option( self::FLAG_V2_DISTRIBUTION_TERM ) ) {
@@ -161,10 +161,10 @@ class MMI_Pipeline_Migration {
             $wpdb->query( "ALTER TABLE {$table} ADD COLUMN distribution_term_slug varchar(20) DEFAULT NULL AFTER supplier_name" );
         }
 
-        // Backfill the suppliers previously hardcoded in assign_distribution_term().
+        // Backfill the built-in suppliers' distribution term slugs.
         $legacy_map = [ 'xchange' => 'x', 'skuport' => 's', 'plugivery' => 'p' ];
         foreach ( $legacy_map as $supplier_id => $slug ) {
-            // audit-ok: one-time migration, one prepared UPDATE per the 3 fixed legacy suppliers
+            // audit-ok: one-time migration, one prepared UPDATE per the 3 built-in suppliers
             $wpdb->query(
                 $wpdb->prepare(
                     "UPDATE {$table} SET distribution_term_slug = %s
@@ -220,6 +220,7 @@ class MMI_Pipeline_Migration {
         ];
     }
 
+    /** Moves each mmi_vip_* option, per-profile ones included, to its mmi_pipeline_* key without overwriting a key already set. */
     private static function migrate_options(): void {
         foreach ( self::option_map() as $old => $new ) {
             // Only migrate if the old key exists AND the new key doesn't yet.
@@ -263,6 +264,7 @@ class MMI_Pipeline_Migration {
         ];
     }
 
+    /** Re-registers the mmi_vip_* cron events, fixed and per-profile, under their mmi_pipeline_* hook names. */
     private static function migrate_cron_hooks(): void {
         $crons = _get_cron_array();
         if ( ! is_array( $crons ) ) {

@@ -150,7 +150,7 @@ add_action( 'wp_ajax_mmi_get_custom_rule_source_fields', function () {
             continue;
         }
 
-        $data = json_decode( file_get_contents( $json_file ), true );  // phpcs:ignore WordPress.WP.AlternativeFunctions
+        $data = json_decode( file_get_contents( $json_file ), true );  // phpcs:ignore WordPress.WP.AlternativeFunctions -- local feed file in this site's JSON cache directory, not a remote URL
         if ( json_last_error() !== JSON_ERROR_NONE ) {
             continue;
         }
@@ -227,7 +227,7 @@ add_action( 'wp_ajax_mmi_get_condition_meta_values', function () {
     global $wpdb;
     $cap = 50;
 
-    // phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+    // phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- only $wpdb's own table names are interpolated; the values go through prepare()
     $values = $wpdb->get_col( $wpdb->prepare(
         "SELECT DISTINCT pm.meta_value
          FROM {$wpdb->postmeta} pm

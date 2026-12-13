@@ -64,11 +64,13 @@ class UrlFinder {
 	/** URL segments that are never a product page. */
 	const NOT_PRODUCT = '#/(blog|news|press|support|kb|faq|forum|forums|community|tag|tags|category|categories|author|manual|manuals|docs|documentation|help|learn|tutorials?|artists?|jobs|careers|legal|privacy|terms|cart|checkout|account|login|search|events?|videos?)(/|$)#i';
 
+	/** The proposals table: one row per product, the page proposed for it and how that stands. */
 	public static function table(): string {
 		global $wpdb;
 		return $wpdb->prefix . 'mmpt_url_candidates';
 	}
 
+	/** Creates or updates the table when DB_VERSION changes. */
 	public static function maybe_install(): void {
 		if ( get_option( self::DB_OPTION ) === self::DB_VERSION ) {
 			return;
@@ -373,15 +375,20 @@ class UrlFinder {
 		static $memo = null;
 		if ( $memo === null || $fresh ) {
 			global $wpdb;
-			$memo = array_fill_keys( array_map( 'intval', $wpdb->get_col( 'SELECT product_id FROM ' . Descriptions::table() . " WHERE fetch_status = '" . self::NO_PAGE . "'" ) ), true ); // phpcs:ignore WordPress.DB.PreparedSQL
+			$memo = array_fill_keys( array_map( 'intval', $wpdb->get_col( 'SELECT product_id FROM ' . Descriptions::table() . " WHERE fetch_status = '" . self::NO_PAGE . "'" ) ), true ); // phpcs:ignore WordPress.DB.PreparedSQL -- no input: the table name and the NO_PAGE constant only
 		}
 		return $memo;
 	}
 
+	/** Did a person say this product has no vendor page? */
 	public static function is_no_page( int $id ): bool {
 		return isset( self::no_page_ids()[ $id ] );
 	}
 
+	/**
+	 * Stores a proposal, cleaned of tracking codes and shop actions. False (nothing stored) when it is already the
+	 * product's URL, the brand blocked the site, or a person said the product has no vendor page.
+	 */
 	private static function store( int $id, string $url, string $host, int $score, string $status = 'candidate', string $reason = 'sitemap_slug', string $note = '' ): bool {
 		$url = self::clean_url( $url ); // every proposal is stored without tracking codes or shop actions
 		if ( $status === 'candidate' && self::same_url( $url, (string) get_post_meta( $id, 'vendor_product_url', true ) ) ) {
@@ -483,6 +490,7 @@ class UrlFinder {
 		return (bool) preg_match( self::NOT_PRODUCT_PAGE, (string) wp_parse_url( $url, PHP_URL_PATH ) . '?' . (string) wp_parse_url( $url, PHP_URL_QUERY ) );
 	}
 
+	/** Do two addresses name the same page, ignoring scheme, "www.", case of the host, a trailing slash and tracking codes? */
 	public static function same_url( string $a, string $b ): bool {
 		$norm = static function ( string $u ): string {
 			$p = wp_parse_url( self::clean_url( $u ) ); // tracking codes and shop actions don't make another page
@@ -662,7 +670,7 @@ class UrlFinder {
 		global $wpdb;
 		self::maybe_install();
 		$file   = mmi_shared_lib_json_dir() . 'plugivery-product-details.json';
-		$detail = is_readable( $file ) ? (array) ( json_decode( (string) file_get_contents( $file ), true )['products'] ?? [] ) : []; // phpcs:ignore WordPress.WP.AlternativeFunctions
+		$detail = is_readable( $file ) ? (array) ( json_decode( (string) file_get_contents( $file ), true )['products'] ?? [] ) : []; // phpcs:ignore WordPress.WP.AlternativeFunctions -- a local JSON file in the shared lib's data folder, not a remote URL
 		$c      = self::table();
 		$d      = Descriptions::table();
 		$rows   = $wpdb->get_results(
@@ -850,15 +858,15 @@ class UrlFinder {
 		return true;
 	}
 
-	/** XChange SKU → vendor product URL from the feed's `info` field. @return array<string,string> */
 	/** A feed URL as one page whatever its scheme, "www.", case or trailing slash ("/marketing", "/MARKETING/"). */
 	private static function feed_key( string $url ): string {
 		return strtolower( rtrim( (string) preg_replace( '#^https?://(www\.)?#i', '', $url ), '/' ) );
 	}
 
+	/** XChange SKU → vendor product URL from the feed's `info` field. @return array<string,string> */
 	private static function xchange_info_urls(): array {
 		$file = mmi_shared_lib_json_dir() . 'xchange-products.json';
-		$data = is_readable( $file ) ? json_decode( (string) file_get_contents( $file ), true ) : null; // phpcs:ignore WordPress.WP.AlternativeFunctions
+		$data = is_readable( $file ) ? json_decode( (string) file_get_contents( $file ), true ) : null; // phpcs:ignore WordPress.WP.AlternativeFunctions -- a local JSON file in the shared lib's data folder, not a remote URL
 		$out  = [];
 		foreach ( (array) ( $data['products'] ?? [] ) as $r ) {
 			$sku = trim( (string) ( $r['sku'] ?? '' ) );
@@ -973,8 +981,11 @@ class UrlFinder {
 		return $h !== '' && ( $h === $host || $h === $root || str_ends_with( $h, '.' . $root ) );
 	}
 
+	/**
+	 * Order in which a sitemap index's child sitemaps are read, lowest first. Multi-locale indexes (Sennheiser has
+	 * dozens): English/US first, product-like sitemaps next, posts and media late, other locales last.
+	 */
 	private static function sitemap_rank( string $url ): int {
-		// Multi-locale indexes (Sennheiser has dozens): English/US first, other locales last.
 		if ( preg_match( '/[-_\/]en[-_]us[-_\/.]/i', $url ) ) {
 			return -1;
 		}
@@ -1070,6 +1081,10 @@ class UrlFinder {
 		return $out;
 	}
 
+	/**
+	 * A site's product-like addresses with the matching tokens of their path segments (locale segments and
+	 * NOT_PRODUCT sections skipped). @param string[] $urls @return array<string,string[]>
+	 */
 	public static function index_urls( array $urls ): array {
 		$out = [];
 		foreach ( $urls as $u ) {

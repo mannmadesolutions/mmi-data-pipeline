@@ -92,10 +92,12 @@ class MMI_Data_Type_Registry {
         }
     }
 
+    /** Add a handler under its type key, replacing any handler already registered for that key. */
     public static function register( MMI_Data_Type_Handler $handler ): void {
         self::$handlers[ $handler->get_type_key() ] = $handler;
     }
 
+    /** The handler for a type key (booting the registry first if needed), or null when none is registered. */
     public static function get( string $type_key ): ?MMI_Data_Type_Handler {
         if ( ! self::$booted ) {
             self::boot();

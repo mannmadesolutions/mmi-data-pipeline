@@ -330,7 +330,7 @@ class CustomRules {
 			$before = $open ? (string) $r['proposed'] : PageName::clean( (string) $r['title'] );
 			$res    = self::apply( $before, [ $rule ], $id );
 			if ( ! $res['applied'] ) {
-				if ( $rule['kind'] === 'pattern' && self::in_scope( $rule, $id ) && ( $once = @preg_replace( self::user_pattern( $rule ), (string) $rule['to'], $before ) ) !== $before ) { // phpcs:ignore WordPress.PHP.NoSilencedErrors
+				if ( $rule['kind'] === 'pattern' && self::in_scope( $rule, $id ) && ( $once = @preg_replace( self::user_pattern( $rule ), (string) $rule['to'], $before ) ) !== $before ) { // phpcs:ignore WordPress.PHP.NoSilencedErrors -- the person's pattern was checked when saved; a failure gives null, which counts as a change
 					$out['unstable']++; // it would change the title again on every run: skipped (see apply())
 				}
 				continue;
@@ -472,7 +472,7 @@ class CustomRules {
 				$next = @preg_replace( self::user_pattern( $r ), (string) $r['to'], $title ); // phpcs:ignore WordPress.PHP.NoSilencedErrors -- checked when saved
 				// Only a pattern that is done after one pass applies: one that would change its own result again
 				// ("Pro" → "Pro Edition") would grow the title on every run.
-				if ( ! is_string( $next ) || @preg_replace( self::user_pattern( $r ), (string) $r['to'], $next ) !== $next ) { // phpcs:ignore WordPress.PHP.NoSilencedErrors
+				if ( ! is_string( $next ) || @preg_replace( self::user_pattern( $r ), (string) $r['to'], $next ) !== $next ) { // phpcs:ignore WordPress.PHP.NoSilencedErrors -- checked when saved; a failure gives null and the rule is skipped
 					continue;
 				}
 			} elseif ( $r['kind'] === 'qualifier' ) {
@@ -601,6 +601,7 @@ class CustomRules {
 		return array_values( array_unique( array_map( 'intval', $ids ) ) );
 	}
 
+	/** Removes the saved rule with this id. False when no rule has it. */
 	public static function delete( string $id ): bool {
 		$rules = self::all();
 		$keep  = array_values( array_filter( $rules, static fn( $r ) => $r['id'] !== $id ) );
@@ -612,6 +613,7 @@ class CustomRules {
 		return true;
 	}
 
+	/** The rule in words, as the screen lists it: 'Remove "x"', '"a" → "b"', and so on per kind. */
 	public static function label( array $r ): string {
 		if ( $r['kind'] === 'remove' ) {
 			return sprintf( 'Remove "%s"', $r['from'] );
@@ -682,6 +684,10 @@ class CustomRules {
 		return $hunks;
 	}
 
+	/**
+	 * One diff hunk as a remove, replace or insert rule. A pure insertion is anchored to the word before it
+	 * (or, at the very start, the word after). Null when there is nothing to anchor it to.
+	 */
 	private static function rule_from_hunk( array $h ): ?array {
 		$from = implode( ' ', $h['del'] );
 		$to   = implode( ' ', $h['ins'] );
@@ -772,6 +778,7 @@ class CustomRules {
 		return $memo[ $key ];
 	}
 
+	/** The rule's "to" text with backslashes and $ escaped, so preg_replace() inserts it literally. */
 	private static function replacement( array $r ): string {
 		return str_replace( [ '\\', '$' ], [ '\\\\', '\\$' ], $r['to'] );
 	}

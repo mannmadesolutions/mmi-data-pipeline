@@ -1,7 +1,7 @@
 <?php
 /**
- * Product Data's columns in the Product Workbench's results table (owner 2026-11-09: the Workbench's own columns
- * replace the old Product Data page's product grid). Offered in the Columns menu through
+ * Product Data's columns in the Product Workbench's results table (owner 2026-11-09: product data shows in the
+ * Workbench's own columns, not in a grid of its own). Offered in the Columns menu through
  * `mmi_pipeline_workbench_columns`, and filled through `mmi_pipeline_workbench_column_values` only for the rows on
  * screen, only when a person chose them:
  *
@@ -30,6 +30,7 @@ class WorkbenchColumns {
 	/** Coverage parts that count as missing content (Coverage's keys). */
 	const CORE = [ 'images' => 'pictures', 'description' => 'description', 'features' => 'features', 'os' => 'requirements' ];
 
+	/** Adds the columns to the Workbench's Columns menu and fills their values. */
 	public static function register_hooks(): void {
 		add_filter( 'mmi_pipeline_workbench_columns', [ __CLASS__, 'columns' ] );
 		add_filter( 'mmi_pipeline_workbench_column_values', [ __CLASS__, 'values' ], 10, 3 );

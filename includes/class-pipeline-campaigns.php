@@ -68,6 +68,7 @@ class Campaigns {
 	const PRODUCT_META_END = '_mmi_campaign_end';
 	const LAST_DAY_HOUR    = 18; // a sale ending before this hour, store time, isn't promised for that day
 
+	/** Hooks the taxonomy, the hourly and event-driven syncs, the term screen fields and the Bricks tags. */
 	public static function init(): void {
 		add_action( 'init', [ __CLASS__, 'register_taxonomy' ], 5 );
 		add_action( 'init', [ __CLASS__, 'schedule' ], 20 );
@@ -90,6 +91,7 @@ class Campaigns {
 
 	/* ── Taxonomy ──────────────────────────────────────────────────────── */
 
+	/** Registers the public Campaigns taxonomy on products and its term meta. */
 	public static function register_taxonomy(): void {
 		register_taxonomy(
 			self::TAXONOMY,
@@ -129,6 +131,7 @@ class Campaigns {
 		register_term_meta( self::TAXONOMY, self::META_HERO, [ 'type' => 'integer', 'single' => true, 'show_in_rest' => true ] );
 	}
 
+	/** XChange webhook: a promotion started, is ending soon or changed, so queue a sync. */
 	public static function on_supplier_event( string $event, array $data = [] ): void {
 		if ( in_array( $event, [ 'promotion_started', 'promotion_ending_soon', 'promotion_updates' ], true ) ) {
 			self::queue_sync();
@@ -146,6 +149,7 @@ class Campaigns {
 		as_schedule_single_action( time() + 60, self::HOOK_SYNC, [ 'event' ], self::GROUP );
 	}
 
+	/** Queues the hourly sync in Action Scheduler once. */
 	public static function schedule(): void {
 		if ( function_exists( 'as_has_scheduled_action' ) && ! as_has_scheduled_action( self::HOOK_SYNC, [], self::GROUP ) ) {
 			as_schedule_recurring_action( time() + 600, HOUR_IN_SECONDS, self::HOOK_SYNC, [], self::GROUP );
@@ -236,6 +240,7 @@ class Campaigns {
 		return (array) apply_filters( 'mmi_pipeline_campaign_suppliers', [ 'xchange', 'skuport', 'plugivery' ] );
 	}
 
+	/** Display name for a supplier id ("xchange" → "XChange"). */
 	public static function supplier_label( string $supplier ): string {
 		$labels = [ 'xchange' => 'XChange', 'skuport' => 'SkuPort', 'plugivery' => 'Plugivery' ];
 		return $labels[ $supplier ] ?? ucfirst( $supplier );
@@ -317,7 +322,7 @@ class Campaigns {
 		}
 		// Hand-made campaigns get the same labels (their names stay the owner's).
 		if ( ! $dry ) {
-			$hand = get_terms( [ 'taxonomy' => self::TAXONOMY, 'hide_empty' => false, 'fields' => 'ids', 'meta_query' => [ [ 'key' => self::META_KEY, 'compare' => 'NOT EXISTS' ] ] ] ); // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_query
+			$hand = get_terms( [ 'taxonomy' => self::TAXONOMY, 'hide_empty' => false, 'fields' => 'ids', 'meta_query' => [ [ 'key' => self::META_KEY, 'compare' => 'NOT EXISTS' ] ] ] ); // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_query -- campaign terms number in the dozens and this runs in the background sync, so the term-meta query is cheap
 			foreach ( is_array( $hand ) ? $hand : [] as $term_id ) {
 				self::refresh_display( (int) $term_id );
 			}
@@ -329,14 +334,15 @@ class Campaigns {
 		return $stats;
 	}
 
+	/** The feed term id for a promotion key, or 0 when the sync has not made one. */
 	private static function term_for_key( string $key ): int {
 		$terms = get_terms( [
 			'taxonomy'   => self::TAXONOMY,
 			'hide_empty' => false,
 			'number'     => 1,
 			'fields'     => 'ids',
-			'meta_key'   => self::META_KEY, // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_key
-			'meta_value' => $key, // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_value
+			'meta_key'   => self::META_KEY, // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_key -- campaign terms number in the dozens and this runs in the background sync, so the term-meta query is cheap
+			'meta_value' => $key, // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_value -- campaign terms number in the dozens and this runs in the background sync, so the term-meta query is cheap
 		] );
 		return is_array( $terms ) && $terms ? (int) $terms[0] : 0;
 	}
@@ -347,11 +353,15 @@ class Campaigns {
 			'taxonomy'   => self::TAXONOMY,
 			'hide_empty' => false,
 			'fields'     => 'ids',
-			'meta_query' => [ [ 'key' => self::META_KEY, 'compare' => 'EXISTS' ] ], // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_query
+			'meta_query' => [ [ 'key' => self::META_KEY, 'compare' => 'EXISTS' ] ], // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_query -- campaign terms number in the dozens and this runs in the background sync, so the term-meta query is cheap
 		] );
 		return is_array( $terms ) ? array_map( 'intval', $terms ) : [];
 	}
 
+	/**
+	 * Makes the term for a feed campaign and stores its key, supplier, code and dates.
+	 * Returns the new term id, or 0 when WordPress refused it.
+	 */
 	private static function create_term( array $g ): int {
 		$slug   = sanitize_title( $g['name'] );
 		$exists = term_exists( $slug, self::TAXONOMY );
@@ -378,6 +388,7 @@ class Campaigns {
 		return $term_id;
 	}
 
+	/** Writes the feed's start and end dates; the code only when the term has none. */
 	private static function update_term_dates( int $term_id, array $g ): void {
 		if ( $g['start'] !== '' ) {
 			update_term_meta( $term_id, self::META_START, $g['start'] );
@@ -701,6 +712,10 @@ class Campaigns {
 		return $out;
 	}
 
+	/**
+	 * A campaign term as an array: dates, supplier, code, product count, whether the
+	 * sync owns it, and its state (active, upcoming or ended by store date).
+	 */
 	public static function describe( \WP_Term $t ): array {
 		$start = (string) get_term_meta( $t->term_id, self::META_START, true );
 		$end   = (string) get_term_meta( $t->term_id, self::META_END, true );
@@ -746,6 +761,7 @@ class Campaigns {
 		'mmi_sale_valid_thru' => 'Sale: last day ("Valid thru Nov 3")',
 	];
 
+	/** Adds the sale tags to Bricks when Bricks is the theme. */
 	public static function maybe_register_bricks(): void {
 		if ( ! defined( 'BRICKS_VERSION' ) ) {
 			return;
@@ -756,6 +772,7 @@ class Campaigns {
 		add_filter( 'bricks/frontend/render_data', [ __CLASS__, 'bricks_render_content' ], 20, 2 );
 	}
 
+	/** Lists the sale tags in the Bricks dynamic data picker. */
 	public static function bricks_tags( array $tags ): array {
 		foreach ( self::BRICKS_TAGS as $name => $label ) {
 			$tags[] = [ 'name' => '{' . $name . '}', 'label' => $label, 'group' => 'MMI Campaigns' ];
@@ -805,6 +822,10 @@ class Campaigns {
 		return preg_match( '/^\d{4}-\d{2}-\d{2}$/', $end ) ? $end : '';
 	}
 
+	/**
+	 * The text for one sale tag on a product: null when the tag isn't ours,
+	 * empty when the product isn't on sale.
+	 */
 	private static function bricks_value( string $tag, $post ): ?string {
 		if ( ! isset( self::BRICKS_TAGS[ $tag ] ) ) {
 			return null;
@@ -834,6 +855,7 @@ class Campaigns {
 		return sprintf( __( 'Valid thru %s', 'mmi-data-pipeline' ), date_i18n( $fmt, $ts ) );
 	}
 
+	/** Bricks render_tag filter: a single sale tag, escaped. */
 	public static function bricks_render_tag( $tag, $post, $context = 'text' ) {
 		if ( ! is_string( $tag ) ) {
 			return $tag;
@@ -842,6 +864,7 @@ class Campaigns {
 		return $value === null ? $tag : esc_html( $value );
 	}
 
+	/** Bricks content filters: replaces every sale tag in a block of text. */
 	public static function bricks_render_content( $content, $post, $context = 'text' ) {
 		if ( ! is_string( $content ) || strpos( $content, '{mmi_sale_' ) === false ) {
 			return $content;
@@ -858,6 +881,7 @@ class Campaigns {
 
 	/* ── Term screen fields ────────────────────────────────────────────── */
 
+	/** Term meta shown on the Campaigns screens: meta key → [label, input type, help]. */
 	private static function fields(): array {
 		return [
 			self::META_START    => [ __( 'Starts', 'mmi-data-pipeline' ), 'date', __( 'First day of the promotion (store time).', 'mmi-data-pipeline' ) ],
@@ -870,6 +894,7 @@ class Campaigns {
 		];
 	}
 
+	/** Fields on the Add campaign form. */
 	public static function add_form_fields(): void {
 		wp_nonce_field( 'mmi_campaign_fields', 'mmi_campaign_nonce' );
 		foreach ( self::fields() as $key => [ $label, $type, $help ] ) {
@@ -879,6 +904,7 @@ class Campaigns {
 		}
 	}
 
+	/** Fields on the Edit campaign screen, with a note when the term comes from a supplier feed. */
 	public static function edit_form_fields( \WP_Term $term ): void {
 		wp_nonce_field( 'mmi_campaign_fields', 'mmi_campaign_nonce' );
 		$key = get_term_meta( $term->term_id, self::META_KEY, true );
@@ -894,6 +920,7 @@ class Campaigns {
 		}
 	}
 
+	/** Saves the term screen fields after the nonce and capability check; an empty value deletes the meta. */
 	public static function save_term_fields( int $term_id ): void {
 		if ( ! isset( $_POST['mmi_campaign_nonce'] ) || ! wp_verify_nonce( sanitize_text_field( wp_unslash( $_POST['mmi_campaign_nonce'] ) ), 'mmi_campaign_fields' ) ) {
 			return;
@@ -924,6 +951,7 @@ class Campaigns {
 		}
 	}
 
+	/** Adds Dates and Supplier columns after Name on the Campaigns list. */
 	public static function columns( array $columns ): array {
 		$out = [];
 		foreach ( $columns as $k => $v ) {
@@ -936,6 +964,7 @@ class Campaigns {
 		return $out;
 	}
 
+	/** Content for the Dates and Supplier columns. */
 	public static function column( string $content, string $column, int $term_id ): string {
 		if ( $column === 'mmi_dates' ) {
 			$start = (string) get_term_meta( $term_id, self::META_START, true );

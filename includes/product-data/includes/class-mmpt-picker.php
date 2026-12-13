@@ -76,8 +76,8 @@ class Picker {
 		'additionalProperties' => false,
 	];
 
+	/** Answers a leftover OLD_POLL_HOOK event with nothing, so a still-scheduled one can't fail (the picker runs on the Claude Code CLI). */
 	public static function register_hooks(): void {
-		// The Batches-API poll chain is gone; a leftover action would only fail.
 		add_action( self::OLD_POLL_HOOK, '__return_null' );
 	}
 

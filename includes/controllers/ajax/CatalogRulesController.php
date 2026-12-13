@@ -4,10 +4,9 @@
  *
  * AJAX handler for saving the mmi_catalog_rules configuration
  * — the toggle-only settings for the Catalog Updater's Maintenance phases.
- * Brand-level out-of-stock rules (formerly this controller's own
- * brand_oos_rules concept) were retired 2026-09-02 in favor of an
- * override_stock condition with source='wp_taxonomy' — see
- * StockOverrideController.php and Stock_Override_Resolver::TAXONOMY_SOURCE.
+ * Brand-level out-of-stock rules are override_stock conditions with
+ * source='wp_taxonomy' (2026-09-02) — see StockOverrideController.php and
+ * Stock_Override_Resolver::TAXONOMY_SOURCE.
  *
  * @package MannMade\DataPipeline
  */
@@ -34,12 +33,11 @@ add_action( 'wp_ajax_mmi_save_catalog_rules', function () {
         $raw_toggles = [];
     }
 
-    // 'apply_stock_overrides' was removed as a toggle — the override_stock
-    // phase now always runs whenever mmi_stock_override_rules has any rules,
-    // the same way the other bulk stock-writing phases (feed_sync) always
-    // run. It used to be possible to leave this toggle off and have
-    // feed_sync silently undo bulk overrides on every catalog update — see
-    // Catalog_Phase_Runner's phase-order docblock.
+    // There is no 'apply_stock_overrides' toggle: the override_stock phase
+    // always runs whenever mmi_stock_override_rules has any rules, the same
+    // way the other bulk stock-writing phases (feed_sync) always run, so
+    // feed_sync can never silently undo bulk overrides on a catalog update —
+    // see Catalog_Phase_Runner's phase-order docblock.
     $toggles = [
         'cleanup_stock_meta'      => ! empty( $raw_toggles['cleanup_stock_meta'] ),
         'enforce_canonical_rules' => ! empty( $raw_toggles['enforce_canonical_rules'] ),
@@ -59,9 +57,9 @@ add_action( 'wp_ajax_mmi_save_catalog_rules', function () {
     wp_send_json_success( [
         'message' => 'Catalog rules saved.',
         'rules'   => $catalog_rules,
-        // Single shared formula (Catalog_Phase_Runner::get_active_rule_count())
-        // — previously this endpoint and tab-pipeline.php's server render used
-        // two independently-maintained counts that disagreed by one key.
+        // Single shared formula (Catalog_Phase_Runner::get_active_rule_count()),
+        // the same one tab-pipeline.php's server render uses, so the two counts
+        // can't disagree.
         'count'   => Catalog_Phase_Runner::get_active_rule_count(),
     ] );
 } );

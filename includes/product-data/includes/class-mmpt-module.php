@@ -27,12 +27,14 @@ final class Module {
 		return is_array( $s ) ? $s : [];
 	}
 
+	/** Merges $patch into a saved state array and returns the result. */
 	public static function set_state( string $key, array $patch ): array {
 		$s = array_merge( self::state( $key ), $patch );
 		\MMI_Settings::set( $key, $s );
 		return $s;
 	}
 
+	/** Logs an info line to the MMI log. */
 	public static function info( string $msg, array $ctx = [] ): void {
 		self::log( 'info', $msg, $ctx );
 	}
@@ -46,10 +48,12 @@ final class Module {
 		return $home !== '' ? $home : untrailingslashit( get_temp_dir() );
 	}
 
+	/** Logs a warning to the MMI log. */
 	public static function warn( string $msg, array $ctx = [] ): void {
 		self::log( 'warn', $msg, $ctx );
 	}
 
+	/** Logs an error to the MMI log. */
 	public static function error( string $msg, array $ctx = [] ): void {
 		self::log( 'error', $msg, $ctx );
 	}
@@ -81,6 +85,7 @@ final class Module {
 		return add_query_arg( array_map( 'rawurlencode', $out ), admin_url( 'admin.php' ) );
 	}
 
+	/** Writes one line to the MMI log under the ProductTitles source; nothing when MMI_Logger isn't loaded. */
 	private static function log( string $level, string $msg, array $ctx ): void {
 		if ( class_exists( 'MMI_Logger' ) ) {
 			\MMI_Logger::$level( '[ProductTitles] ' . $msg, $ctx, 'sync', 'ProductTitles' );

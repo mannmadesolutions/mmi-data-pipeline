@@ -357,11 +357,13 @@ class LayoutMaps {
 		return true;
 	}
 
+	/** The user's display name, or '' when the id is 0 or the user is gone. */
 	private static function who( int $id ): string {
 		$u = $id ? get_userdata( $id ) : null;
 		return $u ? (string) $u->display_name : '';
 	}
 
+	/** The address without scheme and www., for messages: host plus path. */
 	private static function short( string $url ): string {
 		$p = wp_parse_url( $url );
 		return preg_replace( '/^www\./', '', (string) ( $p['host'] ?? '' ) ) . ( $p['path'] ?? '' );
@@ -372,6 +374,7 @@ class LayoutMaps {
 		return $i < 26 ? chr( 65 + $i ) : (string) ( $i + 1 );
 	}
 
+	/** Records a map change in the MMI audit log, when mmi-admin's log is loaded. */
 	private static function audit( string $action, string $host, array $details ): void {
 		if ( class_exists( 'MMI_Audit_Log' ) ) {
 			\MMI_Audit_Log::record( 'mmi-admin', $action, [ 'object_type' => 'vendor_map', 'object_id' => VendorMaps::host( $host ), 'details' => $details ] );

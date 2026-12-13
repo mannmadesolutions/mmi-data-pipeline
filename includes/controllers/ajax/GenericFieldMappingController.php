@@ -1,13 +1,12 @@
 <?php
 /**
- * Generic Field Mapping AJAX Controller (Phase 2, Milestone 2)
+ * Generic Field Mapping AJAX Controller
  *
  * Save endpoint for panel-field-mapping-generic.php — the non-Product Field
  * Mapping step's simple {enabled, source, transform} shape, distinct from
  * Product's per-supplier autosave endpoints in ImportSettingsController.php.
- * See DATA_PIPELINE_PHASE2_SCOPING.md Milestone 2 for why this is a
- * separate, deliberately smaller controller rather than another branch
- * inside that file's already-large set of Product-specific handlers.
+ * It is a separate, deliberately small controller so non-Product profiles
+ * never run through that file's Product-specific handlers.
  *
  *   mmi_pipeline_save_generic_field_mapping — save one field's config for a
  *   non-Product import profile.
@@ -35,14 +34,14 @@ add_action( 'wp_ajax_mmi_pipeline_save_generic_field_mapping', function () {
     $transform = sanitize_text_field( wp_unslash( $_POST['transform'] ?? 'none' ) );
     $required  = ! empty( $_POST['required'] );
 
-    // Enabled is no longer a manual toggle (2026-09-12, matching the same
-    // change on the Product Field Mapping table) — a field is mapped, and
-    // therefore enabled, purely by having a real source path. $required
-    // covers a schema field the caller has marked always-mapped even before
-    // a source is filled in (panel-field-mapping-generic.php's own
-    // "(always mapped)" fields), read from a data attribute rather than
-    // re-deriving the schema here, since this controller has no cheap way
-    // to reconstruct the data-type handler for an arbitrary profile.
+    // Enabled is not a manual toggle (owner 2026-09-12, as on the Product
+    // Field Mapping table): a field is mapped, and therefore enabled, purely
+    // by having a real source path. $required covers a schema field the
+    // caller has marked always-mapped even before a source is filled in
+    // (panel-field-mapping-generic.php's own "(always mapped)" fields), read
+    // from a data attribute rather than re-deriving the schema here, since
+    // this controller has no cheap way to reconstruct the data-type handler
+    // for an arbitrary profile.
     $enabled = $required || '' !== $source;
 
     // update_field_mappings() (mmi-hub/includes/class-mmi-db.php) does the

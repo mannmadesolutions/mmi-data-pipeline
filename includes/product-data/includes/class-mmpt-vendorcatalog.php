@@ -76,11 +76,13 @@ class VendorCatalog {
 	/** Candidate reasons a vendor-catalog match may replace (none of them confirms the page). */
 	const WEAK = [ 'sitemap_slug', 'xchange_feed_unverified', 'xchange_feed_unconfirmed', 'xchange_feed_reseller', 'plugivery_link_unverified', 'plugivery_link_doubtful', 'vendor_catalog' ];
 
+	/** The vendor-catalog table: one row per page a maker's own list names. */
 	public static function table(): string {
 		global $wpdb;
 		return $wpdb->prefix . 'mmpt_vendor_catalog';
 	}
 
+	/** Creates or updates the table when DB_VERSION changes. */
 	public static function maybe_install(): void {
 		if ( get_option( self::DB_OPTION ) === self::DB_VERSION ) {
 			return;
@@ -291,7 +293,7 @@ class VendorCatalog {
 		if ( ! $m || $m['score'] < self::MIN_SCORE ) {
 			$totals['no_match']++;
 			if ( ! $dry ) {
-				global $wpdb; // an earlier run's match this run no longer makes leaves the queue
+				global $wpdb; // a vendor_catalog candidate this run doesn't match leaves the queue
 				$wpdb->delete( UrlFinder::table(), [ 'product_id' => $id, 'status' => 'candidate', 'reason' => 'vendor_catalog' ] );
 			}
 			return;
@@ -398,7 +400,7 @@ class VendorCatalog {
 			return self::listed( $host );
 		}
 		$wpdb->delete( self::table(), [ 'host' => $host ] );
-		// The read list replaces the old one in one statement; a row a unique key refuses is dropped.
+		// The read list replaces the host's stored rows in one statement; a row a unique key refuses is dropped.
 		$wpdb->query( $wpdb->prepare( 'UPDATE IGNORE ' . self::table() . ' SET host = %s, url_hash = MD5(url) WHERE host = %s', $host, self::STAGE . $host ) );
 		$wpdb->delete( self::table(), [ 'host' => self::STAGE . $host ] );
 		Module::set_state( self::STATE . '_hosts', [ $host => [ 'at' => current_time( 'mysql' ), 'count' => (int) $cur['n'], 'source' => $list, 'v' => self::LIST_VERSION, 'sm' => ! empty( $cur['sm'] ), 'blocked' => ! $cur['n'] && ! empty( $cur['blocked'] ) ] ] );
@@ -493,6 +495,7 @@ class VendorCatalog {
 		Module::set_state( self::STATE . '_reading', [ $host => $cur ] );
 	}
 
+	/** Forgets the read in progress for a host and deletes its staged rows. */
 	private static function drop_read( string $host ): void {
 		global $wpdb;
 		Module::set_state( self::STATE . '_reading', [ $host => null ] );

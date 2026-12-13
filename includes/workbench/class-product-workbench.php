@@ -220,6 +220,7 @@ final class Product_Workbench {
         return 'mmi_wb_s_' . md5( wp_json_encode( $parts ) . '|' . get_current_user_id() . '|' . $generation );
     }
 
+    /** Makes every cached search stale by bumping the generation number cache_key() includes. */
     public static function invalidate_search_cache(): void {
         set_transient( 'mmi_wb_generation', (int) get_transient( 'mmi_wb_generation' ) + 1, DAY_IN_SECONDS );
     }
@@ -981,6 +982,12 @@ final class Product_Workbench {
 
     /* ── Undo ──────────────────────────────────────────────────────────── */
 
+    /**
+     * Undoes a finished Workbench run, UNDO_BATCH_SIZE rows per call: puts
+     * back each product's logged value, unless the product has changed since,
+     * and releases the locks the run added. Refuses a running job; a call
+     * while another undo batch holds the lock gets busy.
+     */
     public static function undo_batch( string $job_id ): array {
         $job = Workbench_Change_Log::job( $job_id );
         if ( ! $job ) {
@@ -1123,15 +1130,15 @@ final class Product_Workbench {
                         Custom_Rule_Actions::set_wc_field_value( $product, $params['wc_field'], (string) $state['value'] );
                         $product->save();
                     } catch ( \WC_Data_Exception $e ) {
-                        // The old value is no longer valid (e.g. a GTIN now taken): leave it.
+                        // The value being restored isn't valid now (e.g. a GTIN another product took): leave it.
                     }
                 }
                 break;
         }
 
-        // Release the locks the change added. Rows logged before 2.58.6
-        // mark a taxonomy lock as `lock_added` (bulk) or `locked_here`
-        // (row edit, job-wide).
+        // Release the locks the change added (`locks_added`). Rows logged
+        // before 2.58.6 record a taxonomy lock as `lock_added` (bulk) or
+        // `locked_here` (row edit, job-wide) instead, and are still read.
         $release = (array) ( $state['locks_added'] ?? [] );
         if ( $action === 'set_taxonomy_term' && ( ! empty( $params['locked_here'] ) || ! empty( $state['lock_added'] ) ) ) {
             $release[] = $params['taxonomy'];

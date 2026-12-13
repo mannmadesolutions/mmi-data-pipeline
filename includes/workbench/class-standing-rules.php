@@ -3,20 +3,20 @@
  * Standing rules — Product Workbench changes that keep applying
  *
  * A standing rule is a Workbench search plus one change, re-applied by every
- * catalog run (the override_stock phase). They are stored where Custom Rules
- * always were (MMI setting `mmi_stock_override_rules`), so import-time stock
- * resolution and every existing reader keep working.
+ * catalog run (the override_stock phase). They are stored in the MMI setting
+ * `mmi_stock_override_rules`, which import-time stock resolution and the
+ * other readers of Custom Rules also read.
  *
  * Matching is the Workbench's own: Product_Workbench::find_ids() on the rule's
  * search. The run therefore changes exactly the products the rule's preview
  * listed, instead of re-evaluating every published product one at a time.
  *
- * Force In / Out of Stock rules don't write stock status directly any more:
- * they set the product's own `_mmi_stock_override` and mark it as theirs
- * (OWNER_META = rule id). Feed sync and imports already respect that
- * override, so a rule no longer flips products back out of stock after feed
- * sync puts them in, every run. A product whose override a person or Embargo
- * set is left alone, and a rule only ever removes overrides it owns.
+ * Force In / Out of Stock rules don't write stock status directly: they set
+ * the product's own `_mmi_stock_override` and mark it as theirs (OWNER_META =
+ * rule id). Feed sync and imports respect that override, so a rule and feed
+ * sync never flip a product back and forth every run. A product whose
+ * override a person or Embargo set is left alone, and a rule only ever
+ * removes overrides it owns.
  *
  * @package MannMade\DataPipeline\Workbench
  */
@@ -78,6 +78,7 @@ final class Standing_Rules {
         return Stock_Override_Resolver::normalize_rules( array_filter( $raw, 'is_array' ) );
     }
 
+    /** A new rule id: "r" plus 12 hex characters (the form sanitize_id() accepts). */
     public static function new_id(): string {
         return 'r' . substr( str_replace( '-', '', wp_generate_uuid4() ), 0, 12 );
     }
@@ -97,6 +98,7 @@ final class Standing_Rules {
         return is_array( $raw ) ? array_values( array_filter( $raw, 'is_array' ) ) : [];
     }
 
+    /** Index of the rule with this id in the list, or null. */
     private static function position( array $rules, string $id ): ?int {
         foreach ( $rules as $i => $rule ) {
             if ( ( $rule['id'] ?? '' ) === $id ) {
@@ -176,6 +178,7 @@ final class Standing_Rules {
         return true;
     }
 
+    /** Deletes a rule and releases the overrides it owned. False when no rule has that id. */
     public static function delete( string $id ): bool {
         $rules = self::stored();
         $at    = self::position( $rules, $id );
@@ -307,6 +310,7 @@ final class Standing_Rules {
         return implode( ' · ', $parts );
     }
 
+    /** Plain name of a condition's field for the rule summary: the taxonomy name, the post field name, or supplier plus field. */
     private static function field_label( array $c, array $suppliers ): string {
         $field  = (string) ( $c['field'] ?? '' );
         $source = (string) ( $c['source'] ?? '' );
@@ -321,6 +325,7 @@ final class Standing_Rules {
         return trim( ( $suppliers[ $source ] ?? $source ) . ' ' . $field );
     }
 
+    /** Operator and value of a condition for the rule summary, with the symbol prefix dropped and pattern keys shown by name. */
     private static function operator_label( array $c ): string {
         $op    = (string) ( $c['operator'] ?? 'equals' );
         $label = class_exists( 'MMI_Condition_Builder' ) ? ( \MMI_Condition_Builder::OPERATOR_LABELS[ $op ] ?? $op ) : $op;
@@ -388,7 +393,7 @@ final class Standing_Rules {
      * Apply every standing rule, in order. Stock rules: first match wins
      * (a product an earlier stock rule took isn't offered to a later one).
      * Every other rule applies to all it matches. Releases the overrides of
-     * stock rules that are off, deleted, or no longer match a product.
+     * stock rules that are off, deleted, or don't match the product now.
      *
      * @return array{changed:int,deferred:int,rules:array<string,array>}
      */
@@ -543,7 +548,7 @@ final class Standing_Rules {
         return count( $drop );
     }
 
-    /** Release overrides whose rule is gone or no longer a live stock rule. */
+    /** Release overrides whose rule is deleted or isn't a live stock rule. */
     private static function release_orphans( array $live_ids ): void {
         global $wpdb;
         $owners = $wpdb->get_col( $wpdb->prepare(
@@ -555,6 +560,7 @@ final class Standing_Rules {
         }
     }
 
+    /** Removes a rule's override from one product. When Embargo holds the product, only the override Embargo would restore is cleared. */
     private static function drop_override( int $pid ): void {
         delete_post_meta( $pid, self::OWNER_META );
         if ( metadata_exists( 'post', $pid, Embargo::META_UNTIL ) ) {
@@ -607,6 +613,7 @@ final class Standing_Rules {
         return is_array( $h ) ? $h : [];
     }
 
+    /** Adds this run's stats to each rule's history (newest first, HISTORY_KEEP runs) and drops the history of deleted rules. */
     private static function record_run( array $stats ): void {
         $history = self::history();
         $now     = time();
@@ -615,7 +622,7 @@ final class Standing_Rules {
             array_unshift( $runs, [ 'at' => $now ] + $s );
             $history[ $id ] = array_slice( $runs, 0, self::HISTORY_KEEP );
         }
-        // Rules that no longer exist drop their history.
+        // Deleted rules drop their history.
         $ids     = array_column( self::all(), 'id' );
         $history = array_intersect_key( $history, array_flip( $ids ) );
         MMI_DB::set_setting( self::HISTORY_SETTING, $history );

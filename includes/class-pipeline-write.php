@@ -3,10 +3,9 @@
  * MMI_Pipeline_Write — one door for every automated or reviewed write to a
  * product field, whichever plugin makes it.
  *
- * Before this, each writer (imports, Custom Rules, the Product Workbench, and
- * a site's own tools) wrote with its own WordPress calls, checked Field Locks
- * its own way or not at all, and kept its own history if any. Now a writer
- * calls field() and gets, in one place:
+ * Each writer (imports, Custom Rules, the Product Workbench, and a site's own
+ * tools) calls field() rather than its own WordPress calls, and gets, in one
+ * place:
  *
  *   - the lock check, by mode:
  *       'set'   write unless the field is locked (automated writers);
@@ -250,6 +249,7 @@ final class MMI_Pipeline_Write {
 
     /* ── Internals ─────────────────────────────────────────────────────── */
 
+    /** The value in the form put() writes and same() compares: a string for post fields, a non-negative id for the featured picture, sorted unique term ids for tax:, meta as given. */
     private static function normalize( string $field, $value ) {
         if ( in_array( $field, self::POST_FIELDS, true ) ) {
             return (string) $value;
@@ -265,6 +265,7 @@ final class MMI_Pipeline_Write {
         return $value; // meta: as given; null deletes
     }
 
+    /** Whether the field already holds $want (null: whether it is already absent). */
     private static function same( array $before, $want ): bool {
         if ( $want === null ) {
             return ! $before['exists'];
@@ -278,6 +279,7 @@ final class MMI_Pipeline_Write {
         return (string) $before['value'] === (string) $want;
     }
 
+    /** Whether a field state counts as empty for 'fill' mode: absent, an empty array, a blank string, or an empty() value. */
     private static function is_empty( array $state ): bool {
         if ( ! $state['exists'] ) {
             return true;

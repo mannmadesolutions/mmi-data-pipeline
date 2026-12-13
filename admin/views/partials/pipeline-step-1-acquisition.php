@@ -32,12 +32,12 @@ foreach ($all_sources as &$src) {
 }
 unset($src);
 
-// Fallback: if table is empty/missing, show empty state (no ghost legacy rows)
+// Fallback: an empty or missing table shows the empty state.
 if (empty($all_sources)) {
     $all_sources = [];
 }
 
-// Count products from JSON feed files for known legacy suppliers
+// Count products from each source's JSON feed file
 $json_dir = mmi_shared_lib_json_dir();
 $feed_counts = [];
 
@@ -89,9 +89,7 @@ $status_dot_classes = [
     'unconfigured' => 'mmi-dot-gray',
 ];
 
-// Shared by both this row loop's own status badge (below) and, previously,
-// the now-removed Feed Status Cards' matching badge — kept here rather than
-// re-declared inline, since the row loop is the only consumer left.
+// Status badge per config_status, used by the row loop below.
 $status_badge_map = [
     'validated'    => ['class' => 'info',    'label' => 'Ready'],
     'configured'   => ['class' => 'warning', 'label' => 'Needs Test'],
@@ -134,15 +132,15 @@ $status_badge_map = [
         $mmi_stale_sources = [];
         foreach ( $all_sources as $mmi_src ) {
             // A source is "enabled" the moment it's validated — no separate
-            // manual step (see AGENTS.md's "Enabled Toggle Eliminated" entry).
+            // manual step.
             if ( empty( $mmi_src['last_fetch_at'] ) || ( $mmi_src['config_status'] ?? '' ) !== 'validated' ) {
                 continue;
             }
             // Upload sources are excluded from age-based staleness for the same
             // reason MMI_Pipeline_Config_Validator skips them: the file is static
             // by design and only changes when the user uploads a new one, so its
-            // age is not a defect. Keeping the two in step matters — this banner
-            // exists precisely because they previously disagreed.
+            // age is not a defect. Keep the two in step: this banner and the
+            // validator must agree on which sources are stale.
             if ( ( $mmi_src['source_type'] ?? 'api' ) === 'upload' ) {
                 continue;
             }
@@ -232,14 +230,11 @@ $status_badge_map = [
         <div class="mmi-flat-card">
             <div class="mmi-supplier-toolbar">
                 <?php /* Buttons styled identically to .mmi-profile-section-bar's
-                     .mmi-btn-profile family (2026-08-31), for visual
-                     uniformity between the two toolbars — see
-                     import-settings.css. "Configure"/"Preview Data"/"Delete"
-                     used to be per-row buttons inside #mmi-supplier-table;
-                     they're here now instead, acting on whichever row is
-                     currently selected (.is-active), mirroring exactly how
-                     Edit/Duplicate/Delete in .mmi-profile-section-bar act on
-                     whichever profile card is active — see
+                     .mmi-btn-profile family, for visual uniformity between
+                     the two toolbars — see import-settings.css. They act on
+                     whichever row is currently selected (.is-active), the same
+                     way Edit/Duplicate/Delete in .mmi-profile-section-bar act
+                     on whichever profile card is active — see
                      import-pipeline-sources.js's activateSupplierRow() and
                      the click handlers below it. */ ?>
                 <div class="mmi-process-actions">
@@ -289,11 +284,8 @@ $status_badge_map = [
                 </div>
 
                 <?php /* Fetch Data picker panel — collapsed by default, toggled
-                     by #mmi-fetch-sources-toggle above. Replaces the old
-                     select-all-suppliers table column + per-row checkboxes:
-                     batch source selection for fetching now lives entirely
-                     inside this element instead of being a second selection
-                     concept spread across the table. */ ?>
+                     by #mmi-fetch-sources-toggle above. Batch source selection
+                     for fetching lives entirely inside this element. */ ?>
                 <div class="mmi-fetch-sources-panel" id="mmi-fetch-sources-panel">
                     <label class="mmi-fetch-source-option mmi-fetch-source-all">
                         <input type="checkbox" id="mmi-fetch-select-all">
@@ -419,9 +411,7 @@ $status_badge_map = [
                     }
                     if (!empty($src['last_fetch_at'])) {
                         $ago = human_time_diff(strtotime($src['last_fetch_at']), current_time('timestamp'));
-                        // Record count used to be appended here too ("· N
-                        // products") — now shown once, in its own Records
-                        // column, rather than duplicated in this cell as well.
+                        // The record count is shown once, in its own Records column.
                         if ($src_type === 'upload') {
                             // 'upload' sources have no live remote endpoint that gets
                             // periodically "fetched" — last_fetch_at here only records
@@ -449,12 +439,9 @@ $status_badge_map = [
                         <td class="mmi-supplier-name-cell">
                             <strong><?php echo esc_html($name); ?></strong>
                             <?php
-                            // Xchange-only Web Assets toggle — moved here from a
-                            // standalone banner above the stats grid (2026-08-31),
-                            // since it's a per-source setting, not a page-wide one.
-                            // Previously also gated behind a 'vip' feature tier —
-                            // removed along with the tier/feature-license system;
-                            // shown to any site with Xchange configured.
+                            // Xchange-only Web Assets toggle, here because it's a
+                            // per-source setting, not a page-wide one; shown to
+                            // any site with Xchange configured.
                             if ( $sid === 'xchange' && class_exists('MMI_DB') ) :
                                 $web_assets_enabled = (bool) MMI_DB::get_setting('mmi_xchange_web_assets_enabled', false);
                                 // The toggle posts to a handler MMI Xchange registers, and the

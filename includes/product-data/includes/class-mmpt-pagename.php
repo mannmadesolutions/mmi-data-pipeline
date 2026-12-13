@@ -2,8 +2,8 @@
 /**
  * A product's own name, read from its title, for matching it to a maker's page.
  *
- * Part of the maker-page block that moves to mmi-data-pipeline (Product Data
- * migration phase 5a, PRODUCT_DATA_MIGRATION_SCOPE.md §5c). It must not call
+ * Part of the maker-page block in mmi-data-pipeline (where the code runs:
+ * mmi-admin/docs/PRODUCT_DATA_PROGRAM.md §3.10). It must not call
  * this site's title rules directly, so it asks filter `mmi_pipeline_product_name`
  * ( $name, $title, $brand, $fallback ); this site answers with the title
  * composer's parsed name (product-titles.php). With nothing attached, the
@@ -21,6 +21,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 final class PageName {
 
+	/** The product's own name: filter mmi_pipeline_product_name's answer, or generic() when nothing answers. */
 	public static function of( string $title, string $brand, string $fallback = '' ): string {
 		$name = apply_filters( 'mmi_pipeline_product_name', null, $title, $brand, $fallback );
 		return is_string( $name ) ? $name : self::generic( $title, $brand, $fallback );

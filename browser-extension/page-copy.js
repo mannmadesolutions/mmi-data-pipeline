@@ -14,7 +14,7 @@
 		return;
 	}
 
-	/** Bot checks and challenge pages (send-runner.js WALL_RE): never stored. */
+	/** Bot checks and challenge pages (the same list as send.js WALL_RE): never stored. */
 	const WALL_RE = /_Incapsula_Resource|Incapsula incident ID|px-captcha|captcha-delivery\.com|DataDome|challenge-platform|cf-chl-|<title>Just a moment/i;
 	const WALL_BYTES = 200000; // a real product page is larger
 

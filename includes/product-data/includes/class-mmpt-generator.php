@@ -57,6 +57,7 @@ class Generator {
 	 */
 	const LATE_QUEUE = 'mmpt_recompose_late';
 
+	/** Hooks the run and daily jobs, the term-change recomposition and its queue. */
 	public static function register_hooks(): void {
 		add_action( self::HOOK, [ __CLASS__, 'run_detached' ] );
 		add_action( self::DAILY_HOOK, [ __CLASS__, 'dispatch' ] );
@@ -128,10 +129,10 @@ class Generator {
 	/**
 	 * A product's brand or category changed (an import, the Taxonomy Mapper,
 	 * the Workbench): its proposal was composed from the old terms, so its
-	 * title, "No brand" flag and rules are out of date until the next daily
-	 * run. Before this, the Review table showed "No brand assigned" for a
-	 * product that had one (#195230, 2026-10-02). Ids are collected for the
-	 * request and queued once at shutdown, so a bulk import costs one job.
+	 * title, "No brand" flag and rules would be out of date until the next
+	 * daily run (the Review table would say "No brand assigned" for a product
+	 * that has one). Ids are collected for the request and queued once at
+	 * shutdown, so a bulk import costs one job.
 	 */
 	public static function on_terms_set( $object_id, $terms, $tt_ids, $taxonomy, $append, $old_tt_ids ): void {
 		if ( $taxonomy !== 'product_brand' && $taxonomy !== 'product_cat' ) {
@@ -278,6 +279,7 @@ class Generator {
 		return $stats;
 	}
 
+	/** Schedules the daily composition at 04:50 site time, if it isn't scheduled yet. */
 	public static function schedule_daily(): void {
 		if ( ! wp_next_scheduled( self::DAILY_HOOK ) ) {
 			// 04:50 site time — after Product Paths' 04:20 rebuild and the 03:xx feed fetches.
@@ -431,8 +433,8 @@ class Generator {
 				$wpdb->delete( $t, [ 'product_id' => $id ] );
 				$stats['removed']++;
 			} elseif ( $row ) {
-				// A decided row whose title no longer changes still takes today's flags and brand: before
-				// this, Written rows kept a "No brand" flag from October after the brand was set (2026-11-12).
+				// A decided row whose title doesn't change still takes today's flags and brand, so a Written
+				// row doesn't keep a "No brand" flag once the brand is set (2026-11-12).
 				$wpdb->update( $t, [ 'run_id' => $run_id, 'feed_title' => $keep_feed, 'flags' => mb_substr( implode( ',', $c['flags'] ), 0, 500 ), 'brand' => mb_substr( (string) ( $ctx['brand'] ?? '' ), 0, 150 ) ], [ 'product_id' => $id ] );
 			}
 			return;
@@ -498,6 +500,10 @@ class Generator {
 		$wpdb->update( $t, $fields, [ 'product_id' => $id ] );
 	}
 
+	/**
+	 * A full composition run: every title product, then the ones a person recomposed meanwhile; drops open rows
+	 * this run didn't reach and marks duplicate proposed titles. Returns the run's counts.
+	 */
 	private static function generate( string $run_id ): array {
 		global $wpdb;
 		$t     = Store::table();
@@ -523,12 +529,12 @@ class Generator {
 			}
 		}
 
-		// Products no longer eligible (trashed, deleted, excluded on the Rules tab): drop open rows.
+		// Products this run didn't compose (trashed, deleted, excluded on the Rules tab): drop open rows.
 		$stats['removed'] += (int) $wpdb->query(
 			$wpdb->prepare( "DELETE FROM {$t} WHERE run_id <> %s AND status IN ('proposed','accepted','rejected','stale','error')", $run_id )
 		);
 
-		// Two products proposed the same title → neither auto-applies (usually a legacy duplicate listing).
+		// Two products proposed the same title → neither auto-applies (usually a duplicate listing of one product).
 		// Known non-canonical duplicates are left out: they're expected to share their canonical's title.
 		$nc = array_values( array_filter( array_map( 'intval', TitleRules::pack()->duplicate_exempt_ids() ) ) );
 		$nc = $nc ? ' AND product_id NOT IN (' . implode( ',', $nc ) . ')' : '';

@@ -15,28 +15,34 @@
     const AJAX_URL = (window.mmiGlobal && window.mmiGlobal.ajaxUrl) || window.ajaxurl || '/wp-admin/admin-ajax.php';
     const NONCE = (window.mmiImportSettings && window.mmiImportSettings.nonce) || '';
 
+    /** Escapes a value (null and undefined as '') for HTML text or a quoted attribute. */
     function escapeHtml(text) {
         return $('<div>').text(text == null ? '' : String(text)).html().replace(/"/g, '&quot;').replace(/'/g, '&#39;');
     }
 
-    // The panel is always the next .mmi-pk-quality-panel found within the
-    // trigger's nearest recognized container — .mmi-source-pk-editor for the
-    // wizard (one panel per source row) or .mmi-config-field for the
-    // Configure modal (one panel, shared across whichever source is open).
+    /**
+     * The panel is always the next .mmi-pk-quality-panel found within the
+     * trigger's nearest recognized container — .mmi-source-pk-editor for the
+     * wizard (one panel per source row) or .mmi-config-field for the
+     * Configure modal (one panel, shared across whichever source is open).
+     */
     function resolvePanel($btn) {
         return $btn.closest('.mmi-config-field, .mmi-source-pk-editor').find('.mmi-pk-quality-panel').first();
     }
 
+    /** True when the trigger sits in a wizard source row's PK editor, not the Configure modal. */
     function isWizardTrigger($btn) {
         return $btn.closest('.mmi-source-pk-editor').length > 0;
     }
 
-    // Live field selection for the wizard's own row — data-supplier lives on
-    // the button itself there. The Configure-modal button carries neither
-    // (its markup is shared across every source the modal ever opens for),
-    // so it falls back to the modal's own hidden supplier field and leaves
-    // pkField blank, which the report endpoint resolves to whatever's
-    // actually saved for that source.
+    /**
+     * The { supplier, pkField } a trigger checks. The wizard's own row gives its
+     * live field selection, and data-supplier lives on the button itself there.
+     * The Configure-modal button carries neither (its markup is shared across
+     * every source the modal ever opens for), so it falls back to the modal's
+     * own hidden supplier field and leaves pkField blank, which the report
+     * endpoint resolves to whatever's actually saved for that source.
+     */
     function resolveContext($btn) {
         if (isWizardTrigger($btn)) {
             const $group = $btn.closest('.mmi-source-pk-editor');
@@ -50,6 +56,7 @@
         return { supplier: $('#mmi-config-supplier-id').val(), pkField: '' };
     }
 
+    /** Shows a short save status in the panel (red when isError) that clears itself after 2.5 seconds. */
     function showStatus($panel, text, isError) {
         const $status = $panel.find('.mmi-pk-quality-save-status');
         $status.text(text).toggleClass('mmi-pk-quality-status-error', !!isError);
@@ -58,6 +65,7 @@
         }
     }
 
+    /** Updates a section's selected count, shows Dismiss selected only when something is ticked, and syncs Select all. */
     function updateSelectedCount($section) {
         const $rowCbs = $section.find('.mmi-pk-quality-row-cb');
         const $checked = $rowCbs.filter(':checked');
@@ -68,6 +76,7 @@
         );
     }
 
+    /** Fills the panel from a report: the blank-key rows and duplicate-key groups, each with its own Dismiss, or the all-clear. */
     function renderReport($panel, data) {
         $panel.data('supplier', data.supplier);
         $panel.data('pkField', data.pk_field);
@@ -129,6 +138,7 @@
         $panel.find('.mmi-pk-quality-content').removeClass('mmi-is-hidden');
     }
 
+    /** Loads a source's primary-key report into the panel, showing loading and then the report or the error. */
     function loadReport($panel, supplier, pkField) {
         $panel.find('.mmi-pk-quality-loading').removeClass('mmi-is-hidden');
         $panel.find('.mmi-pk-quality-content').addClass('mmi-is-hidden');
@@ -157,6 +167,7 @@
         });
     }
 
+    /** Resolves to the number of outstanding blank and duplicate issues (0 on any failure), for a badge. */
     function fetchIssueCount(supplier, pkField) {
         return $.ajax({
             url: AJAX_URL,
@@ -177,6 +188,7 @@
         });
     }
 
+    /** Shows the trigger's ⚠ badge with count, or hides it at 0. */
     function setBadge($btn, count) {
         const $badge = $btn.find('.mmi-pk-quality-alert-badge');
         if (count > 0) {
@@ -186,6 +198,7 @@
         }
     }
 
+    /** Refreshes a wizard source row's badge for its chosen key field; no field chosen clears it. */
     function checkWizardRowBadge($group) {
         const $btn = $group.find('.mmi-pk-quality-check-btn');
         const supplier = $btn.data('supplier');
@@ -202,14 +215,17 @@
     }
 
     window.MMIPkQualityModal = {
-        // Called directly by import-pipeline-config.js right after it sets
-        // #mmi-config-supplier-id — .val() doesn't fire 'change', so this is
-        // a real function call, not an event listener that would never run.
+        /**
+         * Collapses the Configure modal's panel and refreshes its badge for the
+         * source being opened. Called directly by import-pipeline-config.js
+         * right after it sets #mmi-config-supplier-id — .val() doesn't fire
+         * 'change', so this is a real function call, not an event listener.
+         */
         onConfigModalOpen: function (supplierId) {
             const $panel = $('#mmi-config-modal .mmi-pk-quality-panel');
-            // Collapse and blank out whatever the panel showed for a
-            // previously-configured source — reopening Configure for a
-            // different supplier must never leave stale content visible.
+            // Collapse and blank out whatever the panel last showed —
+            // Configure opened for a different supplier must never show
+            // another source's report.
             $panel.addClass('mmi-is-hidden');
             $panel.find('.mmi-pk-quality-content, .mmi-pk-quality-loading, .mmi-pk-quality-error').addClass('mmi-is-hidden');
 
@@ -395,8 +411,8 @@
     // changed" moments, not just page-load-once.
     //
     // The checkbox (Step 1, wizard-sources-checklist.php) and its PK editor
-    // (Step 2, wizard-sources-pk-editor.php) no longer share a common
-    // ancestor — matched up by data-supplier instead, which every
+    // (Step 2, wizard-sources-pk-editor.php) sit in different steps with no
+    // common ancestor — matched up by data-supplier instead, which every
     // .mmi-source-pk-editor carries directly (see that partial).
     $(document).on('change', '.np-source-check', function () {
         if (!this.checked) {

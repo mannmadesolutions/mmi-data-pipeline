@@ -13,12 +13,12 @@
  * BUDGET seconds of pages and returns the rest `pending`, which url-review.js asks for again.
  *
  * Vendor pages' review list and focus review, and the proposals in the Brands & sites drawer, show it
- * (url-review.js). Every decision goes through UrlQueue's routes, as before.
+ * (url-review.js). Every decision goes through UrlQueue's routes.
  *
  * serve(): admin-ajax `mmpt_url_page`: the stored copy of a product's proposed (or current) page, sent as Vendor maps
  * sends a stored page (VendorMaps::send_stored(): no scripts, a CSP), with its own stylesheets as kept
  * (PageStore::styles()). Only the product's own proposal or URL can be shown, and only its stylesheets are fetched;
- * a copy whose stylesheets the site no longer has is read again once (the site was rebuilt since).
+ * a copy whose stylesheets are gone from the site is read again once (the site has been rebuilt).
  *
  * @package MannMade\DataPipeline\ProductData
  */
@@ -57,12 +57,14 @@ final class UrlReview {
 	const RATE_HOOK   = 'mmpt_url_rate';    // the background job rating what a request had no time for
 	const RATE_JOB_S  = 20.0;               // seconds of rating per background run
 
+	/** Hooks the REST routes, the stored-page AJAX view and the background rating job. */
 	public static function register_hooks(): void {
 		add_action( 'rest_api_init', [ __CLASS__, 'routes' ] );
 		add_action( 'wp_ajax_mmpt_url_page', [ __CLASS__, 'serve' ] );
 		add_action( self::RATE_HOOK, [ __CLASS__, 'rate_job' ] );
 	}
 
+	/** Registers the review routes: urls/preview (pages by address) and urls/evidence (proposals by product). */
 	public static function routes(): void {
 		register_rest_route(
 			Module::NS,
@@ -176,11 +178,13 @@ final class UrlReview {
 
 	/* ── Stored ratings (the confidence filter, owner 2026-10-23) ─────────── */
 
+	/** The table of each product's stored rating. */
 	public static function rates_table(): string {
 		global $wpdb;
 		return $wpdb->prefix . self::RATES_TABLE;
 	}
 
+	/** Creates the ratings table once (schema version in RATES_DB). */
 	private static function rates_install(): void {
 		if ( get_option( self::RATES_DB ) === '1' ) {
 			return;
@@ -303,6 +307,7 @@ final class UrlReview {
 		}
 	}
 
+	/** The background rating run: rates what fits in RATE_JOB_S and schedules itself again for the rest. */
 	public static function rate_job( $ids ): void {
 		$r = self::rates( (array) $ids, self::RATE_JOB_S );
 		if ( $r['unrated'] ) {
@@ -361,6 +366,11 @@ final class UrlReview {
 
 	/* ── One product ────────────────────────────────────────────────────── */
 
+	/**
+	 * One proposal's evidence: our product, the proposed page as stored, the notes and confidence, how the current
+	 * page stands and the action that fits (`primary`: none, reject, read, use_new or use). $read false leaves an
+	 * unread page part `pending`.
+	 */
 	private static function one( int $id, array $row, bool $read ): array {
 		$title = html_entity_decode( get_the_title( $id ), ENT_QUOTES | ENT_HTML5, 'UTF-8' );
 		$brand = wp_get_post_terms( $id, 'product_brand', [ 'fields' => 'names' ] );
@@ -486,6 +496,7 @@ final class UrlReview {
 		return $words;
 	}
 
+	/** The transient key of a stored copy's page part, per URL, content hash and VERSION. */
 	private static function key( string $url, string $hash ): string {
 		return 'mmpt_ur_' . md5( $url . '|' . $hash . '|' . self::VERSION );
 	}

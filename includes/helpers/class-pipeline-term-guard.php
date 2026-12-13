@@ -33,6 +33,7 @@ final class MMI_Pipeline_Term_Guard {
 	/** "taxonomy|name" already logged this request, so a loop logs once. */
 	private static array $logged = [];
 
+	/** Hooks the guard into pre_insert_term. */
 	public static function init(): void {
 		add_filter( 'pre_insert_term', [ __CLASS__, 'filter' ], 10, 2 );
 	}
@@ -87,11 +88,12 @@ final class MMI_Pipeline_Term_Guard {
 	private static function is_core_term_screen(): bool {
 		if ( wp_doing_ajax() ) {
 			// Read-only: core's own add-tag handler checks the nonce.
-			return sanitize_key( wp_unslash( $_POST['action'] ?? '' ) ) === 'add-tag'; // phpcs:ignore WordPress.Security.NonceVerification
+			return sanitize_key( wp_unslash( $_POST['action'] ?? '' ) ) === 'add-tag'; // phpcs:ignore WordPress.Security.NonceVerification -- only reads the action name to tell core's add-tag request apart; core's handler checks its own nonce
 		}
 		return is_admin() && in_array( $GLOBALS['pagenow'] ?? '', [ 'edit-tags.php', 'term.php' ], true );
 	}
 
+	/** Whether a name is a value a supplier sends: a Taxonomy Mapping source value for this taxonomy, or a stored _mmi_src_* value on any product. */
 	private static function is_supplier_value( string $name, string $taxonomy ): bool {
 		global $wpdb;
 
@@ -110,6 +112,7 @@ final class MMI_Pipeline_Term_Guard {
 		) );
 	}
 
+	/** Logs a refused term once per request, with the request, user and calling code, so the caller can be found. */
 	private static function log_block( string $name, string $taxonomy ): void {
 		$key = $taxonomy . '|' . strtolower( $name );
 		if ( isset( self::$logged[ $key ] ) || ! class_exists( 'MMI_Logger' ) ) {

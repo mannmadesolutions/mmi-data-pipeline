@@ -1,7 +1,7 @@
 <?php
 /**
- * Product Data Acquisition Phase 1 (PRODUCT_CONTENT_HANDOFF.md §9): the
- * page evidence store and the per-host fetch policy.
+ * The page evidence store and the per-host fetch policy (Product Data
+ * acquisition: mmi-admin/docs/PRODUCT_DATA_PROGRAM.md §3.1).
  *
  * Every vendor page fetched is kept once per URL — status, page title and
  * the raw HTML (gzipped, in the private uploads dir) — so a page that
@@ -15,21 +15,21 @@
  * edition comparisons in accordions. WP-CLI only (one Chromium is ~300 MB);
  * it waits when the server is busy.
  *
- * Host policy (owner, 2026-10-06, "take the gloves off"): robots.txt no
- * longer gates manufacturer product pages; per-host pacing stays because
+ * Host policy (owner, 2026-10-06, "take the gloves off"): robots.txt doesn't
+ * gate manufacturer product pages; per-host pacing stays because
  * this server's IP is allowlisted by suppliers for ordering. Per host:
  * `robots` honor|ignore (default ignore), `gap_ms` (default 4000).
  *
- * Redirects (2026-10-11): get() follows them itself, up to MAX_REDIRECTS, and
- * keeps where the page now lives (`final_url`). Old vendor addresses often take
- * 4 hops (http → https → www → the new path); following only 3 failed 48 of 52
- * pages in one night with "Too many redirects". A page that now lives at
+ * Redirects: get() follows them itself, up to MAX_REDIRECTS, and keeps where
+ * the page now lives (`final_url`). Old vendor addresses often take 4 hops
+ * (http → https → www → the new path), so a low limit fails them with "Too many
+ * redirects". A page that now lives at
  * another path on the same site is stored under its new address (`ok`) and the
  * old one is marked `moved`, so its product's URL can follow it (Scraper). A
  * redirect to another site is never fetched (`moved_offsite`; a lapsed domain
  * can send a vendor address to a casino), and a failure keeps its reason (`note`).
  *
- * Keep the better copy (owner 2026-11-01, VENDOR_BROWSER_EXTENSION_PLAN.md §6 and §12): a page sent from the owner's
+ * Keep the better copy (owner 2026-11-01; the Chrome extension: mmi-admin/docs/PRODUCT_DATA_PROGRAM.md §3.9): a page sent from the owner's
  * browser replaces the stored copy only when it reads at least as much (reads_less(): the reader's text and pictures),
  * and a copy stored from the browser is replaced by a server read (get(), render()) only on the same terms. A copy a
  * script drew in Chrome is never swapped for a bare one by the nightly re-read.
@@ -62,17 +62,19 @@ class PageStore {
 	const KEEP_ON   = [ 202, 401, 403, 405, 429 ]; // a refused re-read (and any 5xx) never replaces a good stored copy
 	const WALL_RE   = '/_Incapsula_Resource|Incapsula incident ID|incap_ses_|px-captcha|captcha-delivery\.com|DataDome/i';
 	const WALL_NOTE = 'Bot check from the site\'s firewall instead of the page: send it from your browser with the MannMade Chrome extension';
-	const READS_SLACK    = 0.98; // a new copy "reads as much" with 98% of the old one's text: pages carry dates and counters
+	const READS_SLACK    = 0.98; // a new copy "reads as much" with 98% of the stored one's text: pages carry dates and counters
 	const RENDER_TIMEOUT = 100; // seconds; the script stops itself at 75
 	const MAX_LOAD       = 2.5;  // AGENTS.md bail-out thresholds
 	const MAX_RAM_PCT    = 90;
 
 
+	/** The stored-pages table: one row per URL. */
 	public static function table(): string {
 		global $wpdb;
 		return $wpdb->prefix . 'mmpt_pages';
 	}
 
+	/** Creates or upgrades the table when its schema version is behind. */
 	public static function maybe_install(): void {
 		if ( get_option( self::DB_OPTION ) === self::DB_VERSION ) {
 			return;
@@ -196,7 +198,7 @@ class PageStore {
 		}
 		$html = $code === 200 ? (string) wp_remote_retrieve_body( $res ) : '';
 		if ( $code === 200 && ! UrlFinder::same_url( $url, $cur ) ) {
-			// The page lives at another address on the same site now: stored there, and the old address says where.
+			// The page lives at another address on the same site: stored there, and the address asked for is marked `moved` with where.
 			self::save( $cur, strtolower( (string) wp_parse_url( $cur, PHP_URL_HOST ) ), 200, 'ok', $html );
 			return self::save( $url, $host, 200, 'moved', $html, 'http', $cur, 'Now at ' . $cur );
 		}
@@ -435,12 +437,12 @@ class PageStore {
 		}
 		$stdout = (string) stream_get_contents( $pipes[1] );
 		stream_get_contents( $pipes[2] );
-		fclose( $pipes[1] ); // phpcs:ignore WordPress.WP.AlternativeFunctions
-		fclose( $pipes[2] ); // phpcs:ignore WordPress.WP.AlternativeFunctions
+		fclose( $pipes[1] ); // phpcs:ignore WordPress.WP.AlternativeFunctions -- a proc_open() pipe, not a file; WP_Filesystem has nothing for it
+		fclose( $pipes[2] ); // phpcs:ignore WordPress.WP.AlternativeFunctions -- a proc_open() pipe, not a file; WP_Filesystem has nothing for it
 		proc_close( $proc );
 		$lines = array_filter( explode( "\n", trim( $stdout ) ) );
 		$res   = (array) json_decode( (string) end( $lines ), true );
-		$html  = ( $res['status'] ?? '' ) === 'ok' && is_readable( $tmp ) ? (string) file_get_contents( $tmp ) : ''; // phpcs:ignore WordPress.WP.AlternativeFunctions
+		$html  = ( $res['status'] ?? '' ) === 'ok' && is_readable( $tmp ) ? (string) file_get_contents( $tmp ) : ''; // phpcs:ignore WordPress.WP.AlternativeFunctions -- the render script's temporary file on this server's disk; WP_Filesystem adds nothing here
 		wp_delete_file( $tmp );
 		$status = (string) ( $res['status'] ?? '' );
 		return [ $status !== '' ? $status : 'render_error', $html, (int) ( $res['code'] ?? 0 ) ];
@@ -486,7 +488,7 @@ class PageStore {
 	}
 
 	/**
-	 * The new copy gives the reader less than the old one: less text (READS_SLACK), fewer pictures, or a Magento gallery's
+	 * The new copy gives the reader less than the stored one: less text (READS_SLACK), fewer pictures, or a Magento gallery's
 	 * data lost (a browser's copy has none: Magento removes it, leaving small thumbnails where it held the full pictures).
 	 */
 	public static function reads_less( string $new, string $old, string $url ): bool {
@@ -535,7 +537,7 @@ class PageStore {
 			$dir = mmi_shared_lib_private_subdir( self::SUBDIR );
 			if ( $dir !== '' ) {
 				$file = sanitize_file_name( preg_replace( '/^www\./', '', $host ) ) . '-' . md5( $url ) . '.html.gz';
-				file_put_contents( $dir . $file, gzencode( $html, 6 ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions
+				file_put_contents( $dir . $file, gzencode( $html, 6 ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions -- a direct read or write of a file on this server's disk (the private folder); WP_Filesystem adds nothing here
 			}
 		}
 		$wpdb->replace(
@@ -558,7 +560,7 @@ class PageStore {
 		return [ 'status' => $status, 'code' => $code, 'html' => $html, 'title' => $title, 'from_store' => false, 'final_url' => $final, 'note' => $note ];
 	}
 
-	/** Chromium's net-error page ("This site can't be reached"), which a blocked navigation used to leave behind. */
+	/** Chromium's net-error page ("This site can't be reached"): what a blocked navigation leaves instead of the page, so never a good copy. */
 	public static function is_browser_error( string $html ): bool {
 		return $html !== '' && ( strpos( $html, 'id="main-frame-error"' ) !== false || strpos( $html, 'chrome-error://' ) !== false );
 	}
@@ -569,7 +571,7 @@ class PageStore {
 			return '';
 		}
 		$path = mmi_shared_lib_private_subdir( self::SUBDIR ) . $file;
-		$gz   = is_readable( $path ) ? file_get_contents( $path ) : false; // phpcs:ignore WordPress.WP.AlternativeFunctions
+		$gz   = is_readable( $path ) ? file_get_contents( $path ) : false; // phpcs:ignore WordPress.WP.AlternativeFunctions -- a direct read or write of a file on this server's disk (the private folder); WP_Filesystem adds nothing here
 		return $gz === false ? '' : (string) gzdecode( $gz );
 	}
 
@@ -578,8 +580,8 @@ class PageStore {
 	/**
 	 * A stored page with its own stylesheets (same site) in place of their <link>s, each kept the first time the
 	 * page is shown: a site's next build renames them, and a copy without them is unstyled (2026-10-27: duy.com's
-	 * Next.js chunk was gone and every "fill" picture covered the whole frame). `gone` counts the sheets the site no
-	 * longer has and nobody kept: the copy is older than the site's build. A sheet that can't be had now still
+	 * Next.js chunk was gone and every "fill" picture covered the whole frame). `gone` counts the sheets the site doesn't
+	 * serve and nobody kept: the copy is older than the site's build. A sheet that can't be had now still
 	 * loads from the site.
 	 *
 	 * @return array{html:string,gone:int}
@@ -613,12 +615,11 @@ class PageStore {
 		return [ 'html' => $swap ? strtr( $html, $swap ) : $html, 'gone' => $gone ];
 	}
 
-	/** A stylesheet as kept, else fetched and kept; '' when it can't be had now, null when the site no longer has it. */
-	// audit-ok: one-off fetch per sheet, kept on disk after; <= CSS_MAX (8) per page a person opens
-	private static function sheet( string $dir, string $href ): ?string {
+	/** A stylesheet as kept, else fetched and kept; '' when it can't be had now, null when the site doesn't have it (404, 410, or a page instead). */
+	private static function sheet( string $dir, string $href ): ?string { // audit-ok: one-off fetch per sheet, kept on disk after; <= CSS_MAX (8) per page a person opens
 		$path = $dir . md5( $href ) . '.css.gz';
 		if ( is_readable( $path ) ) {
-			$gz = file_get_contents( $path ); // phpcs:ignore WordPress.WP.AlternativeFunctions
+			$gz = file_get_contents( $path ); // phpcs:ignore WordPress.WP.AlternativeFunctions -- a direct read or write of a file on this server's disk (the private folder); WP_Filesystem adds nothing here
 			return $gz === false ? '' : (string) gzdecode( $gz );
 		}
 		$res = wp_safe_remote_get( // safe: an address from a stored page never reaches a private or local host
@@ -642,7 +643,7 @@ class PageStore {
 		if ( $css === '' ) {
 			return '';
 		}
-		file_put_contents( $path, gzencode( $css, 6 ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions
+		file_put_contents( $path, gzencode( $css, 6 ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions -- a direct read or write of a file on this server's disk (the private folder); WP_Filesystem adds nothing here
 		return $css;
 	}
 

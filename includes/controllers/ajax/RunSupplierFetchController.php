@@ -41,21 +41,21 @@ add_action('wp_ajax_mmi_run_supplier_fetch', function () {
         MMI_DB::set_setting( 'mmi_supplier_fetch_last_run', current_time( 'mysql' ) );
         MMI_DB::increment_setting( 'mmi_supplier_fetch_runs' );
 
-        // Legacy suppliers that have dedicated updater classes
+        // Built-in suppliers with dedicated updater classes ($legacy_* below)
         $legacy_suppliers = ['xchange', 'skuport', 'plugivery'];
         $results = [];
         $output = '';
 
-        // Split selected suppliers into legacy and dynamic
+        // Split selected suppliers into built-in and dynamic
         $legacy_selected = [];
         $dynamic_selected = [];
 
         if (empty($selected_suppliers)) {
-            // No specific selection = run all via legacy runner (backward compatible)
+            // No specific selection = run every built-in supplier's updater
             $legacy_selected = $legacy_suppliers;
         } else {
             foreach ($selected_suppliers as $sid) {
-                // audit-ok: haystack is the 3 fixed legacy supplier IDs
+                // audit-ok: haystack is the 3 built-in supplier IDs
                 if (in_array($sid, $legacy_suppliers)) {
                     $legacy_selected[] = $sid;
                 } else {
@@ -64,7 +64,7 @@ add_action('wp_ajax_mmi_run_supplier_fetch', function () {
             }
         }
 
-        // Run legacy fetch for built-in suppliers
+        // Run the built-in suppliers' updaters
         if (!empty($legacy_selected)) {
             if (class_exists(MMI_Pipeline_Supplier_Fetch_Runner::class)) {
                 $runner = new MMI_Pipeline_Supplier_Fetch_Runner();
@@ -73,7 +73,7 @@ add_action('wp_ajax_mmi_run_supplier_fetch', function () {
                 $output .= ob_get_clean();
                 $results['legacy'] = 'completed';
 
-                // Update fetch metadata for legacy suppliers in wp_mmi_data_sources
+                // Update fetch metadata for built-in suppliers in wp_mmi_data_sources
                 global $wpdb;
                 $ds_table = $wpdb->prefix . 'mmi_data_sources';
                 if ($wpdb->get_var("SHOW TABLES LIKE '{$ds_table}'") === $ds_table) {
@@ -123,11 +123,10 @@ add_action('wp_ajax_mmi_run_supplier_fetch', function () {
             }
         }
 
-        // Run dynamic fetch for non-legacy suppliers. Upload sources need no
-        // network fetch at all — the file is already on disk via its WP
-        // attachment — so they don't wait on Data_Source_Manager (see
-        // MMI_Pipeline_Upload_Source_Fetcher's docblock for why that class
-        // can't be relied on for the other dynamic source types below).
+        // Run dynamic fetch for every other supplier. Upload sources need no
+        // network fetch — the file is already on disk via its WP attachment —
+        // so MMI_Pipeline_Upload_Source_Fetcher builds them; the other source
+        // types go through Data_Source_Manager.
         if (!empty($dynamic_selected)) {
             $dsm_available = class_exists('MannMade\\Integrations\\Acquisition\\Data_Source_Manager');
             $upload_available = class_exists('MMI_Pipeline_Upload_Source_Fetcher');

@@ -25,6 +25,7 @@ const [ , , input, out ] = process.argv;
 const started = Date.now();
 const result = { status: 'error', width: 0, height: 0, bytes: 0, ms: 0 };
 
+/** Prints the result as one JSON line for the PHP caller and exits with code. */
 function finish( code ) {
 	result.ms = Date.now() - started;
 	process.stdout.write( JSON.stringify( result ) + '\n' );

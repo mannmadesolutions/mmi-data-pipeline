@@ -19,26 +19,30 @@
     const LABEL_RUN_NOW_IDLE = '<span class="dashicons dashicons-controls-play"></span> Run Now';
 
     // Suppliers with dedicated CLI updater classes (SupplierFetchRunner) — these
-    // are the only ones the legacy 'mmi_run_process' AJAX handler recognizes.
+    // are the only ones the 'mmi_run_process' AJAX handler recognizes.
     // Every other data source (url/upload/dropbox/gdrive, or any newly-added API
     // source) is 'dynamic' and must be routed through 'mmi_run_supplier_fetch'
     // (Data_Source_Manager), which is the only handler that understands those
     // source types. See RunSupplierFetchController.php's own $legacy_suppliers list.
     const LEGACY_FETCH_SUPPLIERS = ['xchange', 'skuport'];
 
+    /** Escapes a value for HTML; null and undefined give an empty string. */
     function escHtml(s){ return String(s == null ? '' : s).replace(/[&<>"']/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
 
     const MMIProductImport = {
+        /** Binds the tab's controls and opens the Schedules panel when the URL asks for it. */
         init: function() {
             console.log('MMI Product Import: Initializing');
             this.bindEvents();
             this.maybeOpenScheduleFromUrl();
         },
 
-        // Deep-link support for the header's "Next scheduled run" link (main.php) —
-        // ?open_schedule=1 opens the Schedules panel and scrolls it into view so a
-        // user arriving from another tab lands directly on it instead of having to
-        // find the button in this tab's topbar themselves.
+        /**
+         * Deep-link support for the header's "Next scheduled run" link (main.php) —
+         * ?open_schedule=1 opens the Schedules panel and scrolls it into view so a
+         * user arriving from another tab lands directly on it instead of having to
+         * find the button in this tab's topbar themselves.
+         */
         maybeOpenScheduleFromUrl: function() {
             if (new URLSearchParams(window.location.search).get('open_schedule') !== '1') {
                 return;
@@ -50,6 +54,7 @@
             });
         },
 
+        /** Binds the tab's buttons, source checkboxes and schedule controls through delegated handlers on document. */
         bindEvents: function() {
             // Fetch Data toggle + its picker panel (2026-08-31) — replaces the
             // old select-all-suppliers table column + per-row .supplier-checkbox
@@ -120,6 +125,7 @@
             });
         },
 
+        /** Checks or unchecks every source in the Fetch Data panel to match Select All. */
         handleSelectAll: function(e) {
             const $checkbox = $(e.currentTarget);
             const isChecked = $checkbox.is(':checked');
@@ -128,6 +134,7 @@
             this.updateActionButtons();
         },
 
+        /** Keeps Select All checked only while every source is, and updates the buttons. */
         handleCheckboxChange: function(e) {
             const totalCheckboxes = $('.mmi-fetch-source-checkbox').length;
             const checkedCheckboxes = $('.mmi-fetch-source-checkbox:checked').length;
@@ -136,6 +143,7 @@
             this.updateActionButtons();
         },
 
+        /** Enables Fetch and Import only while a source is checked, and relabels Fetch. */
         updateActionButtons: function() {
             const checkedCount = $('.mmi-fetch-source-checkbox:checked').length;
             $('#run-selected-fetch').prop('disabled', checkedCount === 0);
@@ -143,13 +151,15 @@
             this.updateFetchButtonLabel();
         },
 
-        // 'upload' sources have no live remote endpoint to poll — "fetching" them
-        // just re-parses the same file already on disk (see
-        // Data_Source_Manager::fetch_from_upload()); no new data is retrieved.
-        // Relabel the button to "Refresh" when every checked row is an upload
-        // source so the action reads accurately. Any other/mixed selection keeps
-        // the "Fetch" wording since those source types do pull fresh data over
-        // the network (API/URL/Dropbox/Google Drive).
+        /**
+         * 'upload' sources have no live remote endpoint to poll — "fetching" them
+         * just re-parses the same file already on disk (see
+         * MMI_Pipeline_Upload_Source_Fetcher::fetch()); no new data is retrieved.
+         * Relabel the button to "Refresh" when every checked row is an upload
+         * source so the action reads accurately. Any other/mixed selection keeps
+         * the "Fetch" wording since those source types do pull fresh data over
+         * the network (API/URL/Dropbox/Google Drive).
+         */
         updateFetchButtonLabel: function() {
             const $button = $('#run-selected-fetch');
             if ($button.prop('disabled')) {
@@ -160,6 +170,7 @@
             $button.html(this.isUploadOnlySelection() ? LABEL_REFRESH_IDLE : LABEL_FETCH_IDLE);
         },
 
+        /** Whether every checked source is an upload (true when none is checked). */
         isUploadOnlySelection: function() {
             let allUpload = true;
             $('.mmi-fetch-source-checkbox:checked').each(function() {
@@ -170,6 +181,11 @@
             return allUpload;
         },
         
+        /**
+         * Fetch Selected: warns about checked sources that aren't enabled or
+         * configured, asks to confirm, then fetches (or re-parses uploads) one
+         * source at a time.
+         */
         runSelectedFetch: function(e) {
             const $button = $(e.currentTarget);
             const selectedSuppliers = this.getSelectedSuppliers();
@@ -198,6 +214,7 @@
             this.runProcessesSequentially(processes, 0, 'fetch', $button);
         },
         
+        /** Import Selected: asks to confirm, then imports each checked, usable source in turn. */
         runSelectedImport: function(e) {
             const $button = $(e.currentTarget);
             const selectedSuppliers = this.getSelectedSuppliers();
@@ -216,6 +233,7 @@
             this.runProcessesSequentially(processes, 0, 'import', $button);
         },
         
+        /** The checked sources that are enabled and configured: the ones a run can use. */
         getSelectedSuppliers: function() {
             const suppliers = [];
             $('.mmi-fetch-source-checkbox:checked').each(function() {
@@ -229,6 +247,7 @@
             return suppliers;
         },
 
+        /** Names of the checked sources that are disabled or unconfigured, for the warning. */
         getInvalidSelectedSuppliers: function() {
             const invalid = [];
             $('.mmi-fetch-source-checkbox:checked').each(function() {
@@ -242,6 +261,11 @@
             return invalid;
         },
         
+        /**
+         * Runs processes[index] ("<supplier>_fetch" or "<supplier>_import"),
+         * then the next one a second after it finishes, highlighting its row and
+         * updating its Last Fetch cell. Puts the button back after the last one.
+         */
         runProcessesSequentially: function(processes, index, type, $button) {
             if (index >= processes.length) {
                 let buttonText = LABEL_IMPORT_IDLE;
@@ -257,9 +281,9 @@
             const supplier = processKey.replace('_fetch', '').replace('_import', '');
             const $row = $(`tr[data-supplier="${supplier}"]`);
 
-            // Non-legacy sources (url/upload/dropbox/gdrive, or any newly-added API
-            // source) aren't recognized by the legacy 'mmi_run_process' handler —
-            // route them through 'mmi_run_supplier_fetch' (Data_Source_Manager) instead.
+            // Sources outside LEGACY_FETCH_SUPPLIERS (url/upload/dropbox/gdrive, or any
+            // newly-added API source) aren't recognized by the 'mmi_run_process' handler —
+            // route them through 'mmi_run_supplier_fetch' instead.
             if (type === 'fetch' && LEGACY_FETCH_SUPPLIERS.indexOf(supplier) === -1) {
                 this.runDynamicSupplierFetch(processes, index, $row, supplier, $button);
                 return;
@@ -324,11 +348,14 @@
             });
         },
 
-        // Fetch/refresh a single non-legacy (dynamic) data source via
-        // Data_Source_Manager::fetch_from_supplier(), which supports the
-        // api/url/upload/dropbox/gdrive source types. Mirrors the row
-        // highlighting, notifications, and sequencing of the legacy path above
-        // so the two routes are visually indistinguishable to the user.
+        /**
+         * Fetch/refresh a single dynamic data source (one outside
+         * LEGACY_FETCH_SUPPLIERS) through 'mmi_run_supplier_fetch', which reads
+         * api/url/dropbox/gdrive sources with Data_Source_Manager and re-parses
+         * uploads with MMI_Pipeline_Upload_Source_Fetcher. Mirrors the row
+         * highlighting, notifications, and sequencing of the 'mmi_run_process'
+         * path above so the two routes look the same to the user.
+         */
         runDynamicSupplierFetch: function(processes, index, $row, supplier, $button) {
             const isRefresh = $row.attr('data-source-type') === 'upload';
 
@@ -384,6 +411,7 @@
             });
         },
         
+        /** Opens the logs section, loads every supplier's log, and binds its filter and buttons once. */
         viewLogs: function(e) {
             e.preventDefault();
             
@@ -418,6 +446,7 @@
             }
         },
         
+        /** Loads the process log for one supplier, or 'all', into the log box. */
         loadLogs: function(supplier) {
             $('#log-content').text('Loading logs' + (supplier !== 'all' ? ' for ' + supplier : '') + '...');
             
@@ -429,6 +458,7 @@
                     supplier: supplier,
                     nonce: mmiProductImportData?.nonce || ''
                 },
+                /** Shows the log, or the server's error. */
                 success: function(response) {
                     if (response.success) {
                         const logContent = response.data.log || 'No log entries found.';
@@ -437,6 +467,7 @@
                         $('#log-content').text('Error: ' + (response.data?.message || 'Failed to load log'));
                     }
                 },
+                /** Shows that the request itself failed. */
                 error: function(xhr, status, error) {
                     console.error('AJAX Error:', status, error, xhr.responseText);
                     $('#log-content').text('Error: Failed to communicate with server.\n' + 
@@ -446,14 +477,14 @@
             });
         },
         
+        /** Opens or closes the Schedules panel, closing the pipeline's other panels first. */
         toggleSchedulePanel: function() {
             const $panel  = $('#mmi-topbar-schedule-panel');
             const $toggle = $('#mmi-schedule-toggle');
-            // Stock Overrides / Catalog Rules panels no longer exist as separate
-            // topbar panels — merged into the Catalog Maintenance section, which
-            // isn't a toggle-panel at all (it's always visible when its own
-            // collapsible section is expanded), so there's nothing left to
-            // mutually exclude here except the Attributes modal.
+            // Stock Overrides and Catalog Rules are part of the Catalog Maintenance
+            // section, which isn't a toggle panel (it shows whenever its own
+            // collapsible section is expanded), so the only thing to mutually
+            // exclude here is the Attributes modal.
             if (window.MMIDataPipeline) {
                 window.MMIDataPipeline.hideAllPanels();
             }
@@ -462,6 +493,7 @@
             });
         },
 
+        /** Saves one import's schedule from its row's select and flashes the row on success. */
         saveIndividualSchedule: function(e) {
             const $select = $(e.currentTarget);
             const processKey = $select.data('process');
@@ -486,6 +518,7 @@
             });
         },
         
+        /** Shows a success or error message at the top of $container for five seconds. */
         showFlashMessage: function(message, type, $container) {
             const $flash = $('<div>', {
                 class: `mmi-flash-message mmi-flash-${type}`,
@@ -501,6 +534,7 @@
             }, 5000);
         },
 
+        /** Runs a supplier card's process (the Run Now button's data-process) and shows the result on the card. */
         runProcess: function(e) {
             e.preventDefault();
             console.log('MMI Product Import: Run button clicked');
@@ -537,9 +571,11 @@
                     process: process,
                     nonce: window.mmiProductImportData.nonce
                 },
+                /** Logs the request's start. */
                 beforeSend: function() {
                     console.log('MMI Product Import: AJAX request starting...');
                 },
+                /** Shows the result on the card and updates its last run time. */
                 success: function(response) {
                     console.log('MMI Product Import: AJAX response:', response);
                     
@@ -575,6 +611,7 @@
                         );
                     }
                 },
+                /** Shows the request's failure on the card. */
                 error: function(xhr, status, error) {
                     console.error('MMI Product Import: AJAX error:', error);
                     console.error('MMI Product Import: Status:', status);
@@ -586,12 +623,14 @@
                         $card
                     );
                 },
+                /** Puts the Run Now button back. */
                 complete: function() {
                     $button.prop('disabled', false).removeClass('mmi-is-loading').html(LABEL_RUN_NOW_IDLE).css('min-width', '');
                 }
             });
         },
 
+        /** Saves one unified schedule select as soon as it changes. */
         autoSaveSchedule: function(e) {
             const $select = $(e.currentTarget);
             const name = $select.attr('name').match(/schedule\[(.*?)\]/)[1];
@@ -616,12 +655,14 @@
                     schedules: schedules,
                     nonce: window.mmiProductImportData.nonce
                 },
+                /** Clears the select's loading state; logs a refusal. */
                 success: function(response) {
                     $select.removeClass('mmi-opacity-loading');
                     if (!response.success) {
                         console.error('Error saving schedule:', response);
                     }
                 },
+                /** Clears the select's loading state and logs the failure. */
                 error: function() {
                     $select.removeClass('mmi-opacity-loading');
                     console.error('Failed to save schedule');
@@ -629,6 +670,10 @@
             });
         },
         
+        /**
+         * A notice appended to the page body for four seconds. The second
+         * showNotification below has the same key and replaces this one.
+         */
         showNotification: function(message, type) {
             // Remove existing notifications
             $('.mmi-notification').remove();
@@ -648,6 +693,7 @@
             }, 4000);
         },
 
+        /** Shows a dismissible notice above the data sources table for six seconds. */
         showNotification: function(message, type) {
             // Always render inside .mmi-supplier-section — the data sources table container.
             // Do NOT delegate to MMIDataPipeline.showNotification (which targets

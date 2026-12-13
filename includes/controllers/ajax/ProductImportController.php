@@ -27,7 +27,9 @@ class ProductImportController {
      * Constructor - Register AJAX hooks
      */
     public function __construct() {
-        // Legacy handlers (keep for backwards compatibility)
+        // Import, schedule, fetch and supplier-stats actions. No screen here
+        // posts mmi_run_product_import or the two schedule actions; they stay
+        // registered for outside callers.
         add_action('wp_ajax_mmi_run_product_import', [$this, 'handle_product_import']);
         add_action('wp_ajax_mmi_save_import_schedule', [$this, 'handle_save_schedule']);
         add_action('wp_ajax_mmi_save_fetch_schedule', [$this, 'handle_save_fetch_schedule']);
@@ -325,15 +327,14 @@ class ProductImportController {
     }
 
     /**
-     * Manually run a legacy supplier's fetch — the "Fetch Selected" button's
-     * path for xchange/skuport (the two suppliers with dedicated CLI updater
-     * classes; every other source type routes through the separate
+     * Manually run a CLI-updater supplier's fetch: the "Fetch Selected"
+     * button's path for xchange/skuport (the two suppliers with dedicated CLI
+     * updater classes; every other source type routes through the separate
      * mmi_run_supplier_fetch action instead). Runs
-     * MMI_Pipeline_Supplier_Fetch_Runner::runOne() in-process — the same call
-     * the scheduled-cron fetch path already uses
-     * (MMI_Pipeline_Cron::run_scheduled_source_fetch()) — rather than the
-     * retired MMI_Product_Importer_UI's exec()-based shell-out (hardcoded
-     * `sudo -u <server-user>` prefix, three guessed `wp` binary paths).
+     * MMI_Pipeline_Supplier_Fetch_Runner::runOne() in-process, the same call
+     * the scheduled-cron fetch path uses
+     * (MMI_Pipeline_Cron::run_scheduled_source_fetch()), so no shell command
+     * or guessed `wp` binary path is involved.
      *
      * Nonce: mmi_product_importer_nonce (matches mmiProductImportData.nonce
      * in product-import.js's runProcessesSequentially()).
@@ -472,14 +473,10 @@ class ProductImportController {
      * "Last Fetch" column (product-import.js's refreshSupplierStats()).
      *
      * Nonce: mmi_product_importer_nonce (matches mmiProductImportData.nonce
-     * in JS — this was previously mismatched against a dead sibling
-     * registration checking mmi_pipeline_nonce that never actually ran,
-     * since MMI_Product_Importer_UI's own mmi_product_importer_nonce-checked
-     * handler for this action registered first and always won).
+     * in JS).
      *
-     * Response shape (last_run/duration/file_exists/file_size/fetch_count)
-     * ported from the retired MMI_Product_Importer_UI, generalized: any
-     * supplier row (not just the two legacy CLI-updater suppliers) gets its
+     * Response shape: last_run/duration/file_exists/file_size/fetch_count.
+     * Any supplier row (not just the two CLI-updater suppliers) gets its
      * last_fetch_at/last_fetch_count from wp_mmi_data_sources.
      */
     public function handle_get_supplier_stats() {
@@ -497,14 +494,14 @@ class ProductImportController {
             return;
         }
 
-        // Legacy per-process config — only populated for suppliers with a
+        // Per-process fetch config: only populated for suppliers with a
         // dedicated CLI updater class (xchange/skuport).
         $processes     = class_exists('MMI_Pipeline_Cron') ? MMI_Pipeline_Cron::get_supplier_configs() : [];
         $fetch_key     = $supplier . '_fetch';
         $fetch_process = $processes[$fetch_key] ?? null;
 
-        // wp_mmi_data_sources covers both legacy and dynamic (url/upload/
-        // dropbox/gdrive) sources — the fallback source of truth whenever
+        // wp_mmi_data_sources covers both CLI-updater and dynamic (url/upload/
+        // dropbox/gdrive) sources: the fallback source of truth whenever
         // $fetch_process is unavailable.
         $fetch_count_db = null;
         $last_fetch_at  = null;
@@ -824,15 +821,11 @@ class ProductImportController {
 
         // Everything below this point (field mapping, promo injection,
         // primary-key batch resolution, Product_Import_Worker::import_single_product())
-        // is entirely WooCommerce-product-shaped and has no generic
-        // equivalent — a non-Product profile is delegated to
-        // MMI_Dynamic_Record_Importer instead, in its own separate method,
-        // rather than threading a data_type branch through this ~250-line
-        // Product-specific block. See DATA_PIPELINE_PHASE2_SCOPING.md
-        // Milestone 4 — this mirrors the same reasoning Milestone 2 already
-        // used for panel-field-mapping.php: a parallel path carries zero
-        // regression risk to the real, financially-consequential Product
-        // import path, where branching this method internally would not.
+        // is WooCommerce-product-shaped and has no generic equivalent, so a
+        // non-Product profile is delegated to MMI_Dynamic_Record_Importer in
+        // its own method rather than threading a data_type branch through this
+        // Product-specific block. A parallel path carries no regression risk
+        // to the Product import, where prices and stock are at stake.
         $profile_meta_for_type = MMI_DB::get_profiles()[ $profile ] ?? [];
         $data_type              = $profile_meta_for_type['data_type'] ?? 'product';
         if ( 'product' !== $data_type ) {
@@ -857,20 +850,17 @@ class ProductImportController {
         $acc_field_change_counts = is_array($progress['field_change_counts'] ?? null) ? $progress['field_change_counts'] : [];
 
         try {
-            // Effective mappings = saved overrides merged onto field-mapping defaults —
-            // matches what the Field Mapping UI displays. Using raw
-            // MMI_DB::get_field_mappings() here previously caused fields like
-            // post_title/_sku/_regular_price (which rely on un-persisted defaults)
-            // to be silently skipped, producing empty placeholder products.
+            // Effective mappings = saved overrides merged onto field-mapping defaults,
+            // matching what the Field Mapping UI displays. Raw
+            // MMI_DB::get_field_mappings() would miss fields like
+            // post_title/_sku/_regular_price that rely on un-persisted defaults,
+            // and they'd be skipped, producing empty placeholder products.
             $field_mappings     = \MMI_Pipeline_Field_Mapping_Defaults::get_effective($profile);
 
-            // Informational product attributes (Attributes wizard step) — this is the
-            // "Path A" fix: previously only the legacy MMI_Dynamic_Product_Importer
-            // (wired to the old mmi_run_product_import handler and the WP-Cron
-            // scheduled path) read attribute config at all, so a profile's Attributes
-            // configuration silently did nothing when "Run Import Now" (this path)
-            // was clicked. Built once per batch, reused across every item in the
-            // loop below — not re-instantiated per product.
+            // Informational product attributes (Attributes wizard step), so a
+            // profile's Attributes configuration applies to "Run Import Now" (this
+            // path) as well as the scheduled import. Built once per batch, reused
+            // across every item in the loop below — not re-instantiated per product.
             $attribute_config   = function_exists( 'mmi_get_attribute_config' )
                 ? mmi_get_attribute_config( $profile )
                 : [];
@@ -904,12 +894,8 @@ class ProductImportController {
             $import_mode_str     = $profile_meta['import_mode']   ?? null;
             $product_scope       = $profile_meta['product_scope'] ?? 'all_products';
 
-            // Scope to the profile's own assigned sources when it has any — this
-            // array was previously display-only, so every profile silently pulled
-            // from every currently-enabled supplier regardless of what was actually
-            // assigned to it. Profiles with an empty sources array (all pre-existing
-            // profiles as of this change) fall through to the prior all-enabled
-            // behavior unchanged.
+            // Scope to the profile's own assigned sources when it has any. A
+            // profile with an empty sources array pulls from every enabled supplier.
             $profile_sources = $profile_meta['sources'] ?? [];
             if ( ! empty( $profile_sources ) ) {
                 $enabled_suppliers = array_values( array_intersect( $enabled_suppliers, $profile_sources ) );
@@ -918,7 +904,7 @@ class ProductImportController {
             // is never called for them — calling it on thousands of existing products exhausts the
             // 256MB PHP memory limit (confirmed OOM crash, fatal-errors log 2026-06-09).
             // create-and-update / update-only: use the global duplicate_strategy setting.
-            // null: legacy fallback (import_single_product reads the per-setting key).
+            // null (no import_mode saved): import_single_product reads the per-setting key.
             if ( $import_mode_str === 'create-only' ) {
                 $allow_create_opt   = true;
                 $duplicate_strategy = 'skip';
@@ -994,16 +980,13 @@ class ProductImportController {
             }
 
             // Batch-resolve every item's existing product ID up front, one chunked
-            // WHERE-IN query per supplier, instead of the one-query-per-product
-            // find_product_id_by_primary_key() call the loop below used to make
-            // directly (Product_Import_Worker::import_single_product() still falls
-            // back to that singular call for any caller that doesn't pass a
-            // resolved_product_id — e.g. Import Preview's single-item spot-check).
-            // For a 5,000+ item feed that was 5,000+ individual, largely-unindexed
-            // postmeta lookups per run — see AGENTS.md's "Never re-query the
-            // database inside a loop" rule and find_product_ids_by_primary_keys()'s
-            // own docblock, which fixed the identical N+1 shape for Import Preview's
-            // full-feed scan; this batch importer never received the same fix.
+            // WHERE-IN query per supplier, instead of one
+            // find_product_id_by_primary_key() query per product: a 5,000+ item
+            // feed would make 5,000+ largely-unindexed postmeta lookups per run
+            // (see AGENTS.md's "Never re-query the database inside a loop" rule).
+            // Product_Import_Worker::import_single_product() still falls back to
+            // that singular call for any caller that doesn't pass a
+            // resolved_product_id, e.g. Import Preview's single-item spot-check.
             $resolved_ids_by_supplier = [];
             foreach ($pk_values_by_supplier as $supplier => $values) {
                 $resolved_ids_by_supplier[$supplier] = MMI_Pipeline_Field_Resolver::find_product_ids_by_primary_keys(
@@ -1030,7 +1013,7 @@ class ProductImportController {
                     'supplier'           => $item['supplier'],
                     'profile'            => $profile,
                     'product_scope'      => $product_scope,
-                    // null means: fall back to legacy allow_create setting inside import_single_product
+                    // null means: import_single_product reads the allow_create setting
                     'allow_create'       => $allow_create_opt,
                     'attribute_manager'      => $attribute_manager,
                     'attribute_config_slugs' => $attribute_config_slugs,
@@ -1410,13 +1393,11 @@ class ProductImportController {
     /**
      * Return the list of validated supplier IDs.
      *
-     * A source counts here the moment it's validated — there is no separate
-     * manual "enabled" step (see AGENTS.md's "Enabled Toggle Eliminated"
-     * entry; the `enabled` column is no longer read for this decision
-     * anywhere in the plugin). Reads directly from wp_mmi_data_sources (the
-     * authoritative source for the UI) and falls back to the legacy
-     * mmi_pipeline_enabled_suppliers option when the table doesn't exist
-     * (e.g. fresh install before migration).
+     * A source counts here the moment it's validated; there is no separate
+     * manual "enabled" step, and the `enabled` column is not read for this.
+     * Reads directly from wp_mmi_data_sources (the authoritative source for
+     * the UI) and falls back to the mmi_pipeline_enabled_suppliers option
+     * when the table doesn't exist (e.g. fresh install before migration).
      */
     private function get_enabled_suppliers(): array {
         global $wpdb;
@@ -1427,7 +1408,7 @@ class ProductImportController {
                 return $ids;
             }
         }
-        // Fallback: legacy option (kept in sync by mmi_ds_sync_enabled_suppliers()).
+        // Fallback: the mmi_pipeline_enabled_suppliers option (kept in sync by mmi_ds_sync_enabled_suppliers()).
         return MMI_DB::get_setting( 'mmi_pipeline_enabled_suppliers', [] );
     }
 
@@ -1436,11 +1417,11 @@ class ProductImportController {
      *
      * @param string|null $profile_id When given and the profile has a non-empty
      *                    'sources' array, the enabled-suppliers list is scoped to
-     *                    just those — otherwise (legacy profiles with no sources
-     *                    assigned) every enabled supplier is counted, unchanged
-     *                    from prior behavior. Without this, a profile whose
-     *                    pre-flight check runs here would report totals belonging
-     *                    to unrelated suppliers whenever more than one is enabled.
+     *                    just those; otherwise (a profile with no sources
+     *                    assigned) every enabled supplier is counted. Without
+     *                    this, a profile whose pre-flight check runs here would
+     *                    report totals belonging to unrelated suppliers whenever
+     *                    more than one is enabled.
      */
     private function count_all_products( ?string $profile_id = null ): int {
         $json_path        = mmi_shared_lib_json_dir();

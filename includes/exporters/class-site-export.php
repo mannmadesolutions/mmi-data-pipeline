@@ -42,6 +42,7 @@ class MMI_Site_Export {
     /** wp-content folders that are rebuilt by the site itself or are other backups. */
     const SKIP_DIRS = [ 'cache', 'upgrade', 'upgrade-temp-backup', 'backups', 'backup', 'updraft', 'ai1wm-backups', 'node_modules', '.git' ];
 
+    /** Hooks the admin AJAX actions, the signed download, cleanup and worker cron events, and the WP-CLI command. */
     public static function init(): void {
         add_action( 'wp_ajax_mmi_pipeline_site_export_start', [ self::class, 'ajax_start' ] );
         add_action( 'wp_ajax_mmi_pipeline_site_export_rows', [ self::class, 'ajax_rows' ] );
@@ -58,6 +59,7 @@ class MMI_Site_Export {
         }
     }
 
+    /** Schedules the daily cleanup once, an hour from the first run. */
     public static function schedule_cleanup(): void {
         if ( ! wp_next_scheduled( self::CLEANUP_HOOK ) ) {
             wp_schedule_event( time() + HOUR_IN_SECONDS, 'daily', self::CLEANUP_HOOK );
@@ -137,11 +139,13 @@ class MMI_Site_Export {
         return $jobs;
     }
 
+    /** One job by ID, or null when its setting is missing. */
     private static function job( string $id ): ?array {
         $job = MMI_Settings::get( self::JOB_PREFIX . $id, null );
         return is_array( $job ) ? $job : null;
     }
 
+    /** Saves a job to its own setting (JOB_PREFIX . id). */
     private static function save_job( array $job ): void {
         MMI_Settings::set( self::JOB_PREFIX . $job['id'], $job );
     }
@@ -153,17 +157,19 @@ class MMI_Site_Export {
         foreach ( array_slice( $ids, self::MAX_JOBS ) as $old ) {
             $old_job = self::job( $old );
             if ( $old_job ) {
-                @unlink( self::package_path( $old_job ) ); // phpcs:ignore WordPress.PHP.NoSilencedErrors
+                @unlink( self::package_path( $old_job ) ); // phpcs:ignore WordPress.PHP.NoSilencedErrors -- the package may already be gone; a missing file needs no warning
             }
             MMI_Settings::delete( self::JOB_PREFIX . $old );
         }
         MMI_Settings::set( self::JOBS_KEY, array_slice( $ids, 0, self::MAX_JOBS ) );
     }
 
+    /** Whether an ID has the form ajax_start() makes (date-time, optional label slug, 6-character suffix), so it is safe in a file path. */
     private static function valid_id( string $id ): bool {
         return (bool) preg_match( '/^\d{8}-\d{6}(-[a-z0-9-]{1,40})?-[a-z0-9]{6}$/', $id );
     }
 
+    /** Folder the packages and worker logs live in: the suite's private site-exports folder, or one under the exports folder when the shared lib has none. */
     private static function dir(): string {
         $dir = function_exists( 'mmi_shared_lib_private_subdir' ) ? mmi_shared_lib_private_subdir( 'site-exports' ) : '';
         if ( $dir === '' ) {
@@ -173,12 +179,14 @@ class MMI_Site_Export {
         return trailingslashit( $dir );
     }
 
+    /** Full path of a job's ZIP. */
     private static function package_path( array $job ): string {
         return self::dir() . $job['id'] . '.zip';
     }
 
     /* ── Admin actions ───────────────────────────────────────────────────── */
 
+    /** Stops the AJAX request unless the user can manage options and the nonce is good; a refused user is audited. */
     private static function check_ajax(): void {
         if ( ! current_user_can( 'manage_options' ) ) {
             self::audit( 'site_export.denied', [ 'outcome' => 'denied' ] );
@@ -187,6 +195,7 @@ class MMI_Site_Export {
         check_ajax_referer( 'mmi_pipeline_site_export', 'nonce' );
     }
 
+    /** AJAX: queues an export of the chosen target and starts its worker. Refuses a target that already has a live job. */
     public static function ajax_start(): void {
         self::check_ajax();
         $key     = sanitize_key( wp_unslash( $_POST['target'] ?? '' ) );
@@ -228,11 +237,13 @@ class MMI_Site_Export {
         wp_send_json_success( [ 'html' => self::render_rows() ] );
     }
 
+    /** AJAX: the job table rows, and whether any job is still queued or running (the page keeps polling while it is). */
     public static function ajax_rows(): void {
         self::check_ajax();
         wp_send_json_success( [ 'html' => self::render_rows(), 'busy' => self::any_busy() ] );
     }
 
+    /** AJAX: makes a signed download link for a finished package, valid for 1 to MAX_LINK_DAYS days. The new expiry replaces the old, so earlier links stop working. */
     public static function ajax_link(): void {
         self::check_ajax();
         $id   = sanitize_text_field( wp_unslash( $_POST['job'] ?? '' ) );
@@ -252,6 +263,7 @@ class MMI_Site_Export {
         ] );
     }
 
+    /** AJAX: deletes a package and its log. Refused while the job is live, unless it's stale. */
     public static function ajax_delete(): void {
         self::check_ajax();
         $id  = sanitize_text_field( wp_unslash( $_POST['job'] ?? '' ) );
@@ -373,7 +385,7 @@ class MMI_Site_Export {
             $job['error']    = $e->getMessage();
             $job['finished'] = time();
             self::save_job( $job );
-            @unlink( self::package_path( $job ) ); // phpcs:ignore WordPress.PHP.NoSilencedErrors
+            @unlink( self::package_path( $job ) ); // phpcs:ignore WordPress.PHP.NoSilencedErrors -- a failed build may not have made the ZIP; a missing file needs no warning
             self::audit( 'site_export.finish', [ 'outcome' => 'failure', 'details' => [ 'job' => $id, 'error' => $e->getMessage() ] ] );
             \WP_CLI::warning( $e->getMessage() );
         } finally {
@@ -381,6 +393,12 @@ class MMI_Site_Export {
         }
     }
 
+    /**
+     * Builds the ZIP for a job: database dump, WXR content export, wp-content (less SKIP_DIRS, links, logs and this plugin's own exports), SHA256SUMS.txt and README.txt.
+     * Throws RuntimeException when WP-CLI, the install, the database dump or the ZIP fails. A failed WXR export only adds a warning.
+     *
+     * @return array The job with size, sha256 and files filled in.
+     */
     private static function build( array $job, string $work ): array {
         $bin  = self::wp_bin();
         $path = $job['path'];
@@ -482,12 +500,14 @@ class MMI_Site_Export {
         return $job;
     }
 
+    /** Saves a new progress step on the job, so the admin page can show it. */
     private static function step( array $job, string $step ): array {
         $job['step'] = $step;
         self::save_job( $job );
         return $job;
     }
 
+    /** README.txt for the package: what is inside, and the steps to move the site to a new host. */
     private static function readme( array $job, string $prefix, string $site_url, string $wp_version, int $files, array $warnings ): string {
         $lines = [
             'Website export: ' . $job['label'],
@@ -526,21 +546,24 @@ class MMI_Site_Export {
         return implode( "\n", $lines ) . "\n";
     }
 
+    /** Deletes a folder and everything in it, quietly. */
     private static function remove_dir( string $dir ): void {
         if ( ! is_dir( $dir ) ) {
             return;
         }
         $iter = new \RecursiveIteratorIterator( new \RecursiveDirectoryIterator( $dir, \FilesystemIterator::SKIP_DOTS ), \RecursiveIteratorIterator::CHILD_FIRST );
         foreach ( $iter as $f ) {
-            $f->isDir() ? @rmdir( $f->getPathname() ) : @unlink( $f->getPathname() ); // phpcs:ignore WordPress.PHP.NoSilencedErrors
+            $f->isDir() ? @rmdir( $f->getPathname() ) : @unlink( $f->getPathname() ); // phpcs:ignore WordPress.PHP.NoSilencedErrors -- a temp file the worker made; one already gone needs no warning
         }
-        @rmdir( $dir ); // phpcs:ignore WordPress.PHP.NoSilencedErrors
+        @rmdir( $dir ); // phpcs:ignore WordPress.PHP.NoSilencedErrors -- the temp folder may already be gone; that needs no warning
     }
 
+    /** Whether a queued or running job is older than STALE_AFTER, so its worker must have died. */
     private static function is_stale( array $job ): bool {
         return in_array( $job['status'], [ 'queued', 'running' ], true ) && time() - (int) $job['created'] > self::STALE_AFTER;
     }
 
+    /** Whether any job is queued or running and not stale. */
     private static function any_busy(): bool {
         foreach ( self::jobs() as $job ) {
             if ( in_array( $job['status'], [ 'queued', 'running' ], true ) && ! self::is_stale( $job ) ) {
@@ -552,10 +575,12 @@ class MMI_Site_Export {
 
     /* ── Links and downloads ─────────────────────────────────────────────── */
 
+    /** HMAC of the job ID and expiry, keyed by the job's own secret plus the site's auth salt. Clearing the secret kills every link to that package. */
     private static function signature( array $job, int $expires ): string {
         return hash_hmac( 'sha256', $job['id'] . '|' . $expires, $job['secret'] . wp_salt( 'auth' ) );
     }
 
+    /** Signed admin-post.php download link for a package, valid until $expires. */
     private static function link_url( array $job, int $expires ): string {
         return add_query_arg( [
             'action' => self::DOWNLOAD_ACTION,
@@ -595,22 +620,23 @@ class MMI_Site_Export {
         header( 'Content-Length: ' . filesize( $real ) );
         header( 'X-Robots-Tag: noindex' );
         // Chunked: hosts often disable fpassthru()/readfile(), and a package can be large.
-        $fh = fopen( $real, 'rb' ); // phpcs:ignore WordPress.WP.AlternativeFunctions
+        $fh = fopen( $real, 'rb' ); // phpcs:ignore WordPress.WP.AlternativeFunctions -- WP_Filesystem cannot stream a large file in chunks
         while ( $fh && ! feof( $fh ) ) {
-            echo fread( $fh, MB_IN_BYTES ); // phpcs:ignore WordPress.Security.EscapeOutput, WordPress.WP.AlternativeFunctions -- binary file.
+            echo fread( $fh, MB_IN_BYTES ); // phpcs:ignore WordPress.Security.EscapeOutput, WordPress.WP.AlternativeFunctions -- raw ZIP bytes sent as a download, not HTML; WP_Filesystem cannot read in chunks
             flush();
         }
         if ( $fh ) {
-            fclose( $fh ); // phpcs:ignore WordPress.WP.AlternativeFunctions
+            fclose( $fh ); // phpcs:ignore WordPress.WP.AlternativeFunctions -- closes the handle opened above for chunked streaming
         }
         exit;
     }
 
     /* ── Cleanup ─────────────────────────────────────────────────────────── */
 
+    /** Deletes the ZIP and log, marks the job with $status (deleted or expired) and clears its secret so no old link works. */
     private static function delete_package( array $job, string $status ): void {
-        @unlink( self::package_path( $job ) ); // phpcs:ignore WordPress.PHP.NoSilencedErrors
-        @unlink( self::dir() . $job['id'] . '.log' ); // phpcs:ignore WordPress.PHP.NoSilencedErrors
+        @unlink( self::package_path( $job ) ); // phpcs:ignore WordPress.PHP.NoSilencedErrors -- the package may already be gone; a missing file needs no warning
+        @unlink( self::dir() . $job['id'] . '.log' ); // phpcs:ignore WordPress.PHP.NoSilencedErrors -- the worker log may not exist; a missing file needs no warning
         $job['status']       = $status;
         $job['link_expires'] = 0;
         $job['secret']       = '';
@@ -639,6 +665,7 @@ class MMI_Site_Export {
 
     /* ── View ────────────────────────────────────────────────────────────── */
 
+    /** Table rows for every job, newest first, with status badge, size, link expiry and actions. Used by the admin page and every AJAX reply. */
     public static function render_rows(): string {
         $jobs = self::jobs();
         if ( ! $jobs ) {
@@ -685,6 +712,7 @@ class MMI_Site_Export {
         return (string) ob_get_clean();
     }
 
+    /** Records an action in the suite audit log when MMI_Audit_Log is there. */
     private static function audit( string $action, array $args ): void {
         if ( class_exists( 'MMI_Audit_Log' ) ) {
             MMI_Audit_Log::record( 'mmi-data-pipeline', $action, $args );

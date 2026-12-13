@@ -21,10 +21,12 @@ class Rest {
 	/** Review decisions a person can make on an open row. */
 	const DECISIONS = [ 'accept' => 'accepted', 'reject' => 'rejected', 'reset' => 'proposed' ];
 
+	/** Registers the REST routes. */
 	public static function register_hooks(): void {
 		add_action( 'rest_api_init', [ __CLASS__, 'routes' ] );
 	}
 
+	/** The mmpt/v1 routes, every one for manage_woocommerce. */
 	public static function routes(): void {
 		$admin = static fn() => current_user_can( self::CAP );
 		$id    = [ 'id' => [ 'validate_callback' => static fn( $v ) => is_numeric( $v ) && (int) $v > 0 ] ];
@@ -306,6 +308,7 @@ class Rest {
 		return rest_ensure_response( [ 'rows' => array_values( array_map( static fn( $row ) => self::shape( $row, $stock, $cats, $missing ), $got ) ) ] );
 	}
 
+	/** POST /decide: accept, reject or reset up to 500 open title proposals; an accept starts the applier. */
 	public static function decide( \WP_REST_Request $r ) {
 		$action = sanitize_key( (string) $r->get_param( 'action' ) );
 		$ids    = array_slice( array_filter( array_map( 'absint', (array) $r->get_param( 'ids' ) ) ), 0, 500 );
@@ -335,6 +338,10 @@ class Rest {
 		return rest_ensure_response( [ 'updated' => (int) $n ] );
 	}
 
+	/**
+	 * POST /proposals/{id}/edit: the person's own title (status `edited`, written by the applier), and the rules they
+	 * ticked, saved and carried to every matching product now.
+	 */
 	public static function edit( \WP_REST_Request $r ) {
 		$id    = (int) $r['id'];
 		$title = self::clean_title( $r->get_param( 'title' ) );
@@ -358,8 +365,8 @@ class Rest {
 		$saved      = $picked ? CustomRules::save_from_edit( $id, $title, $picked ) : [];
 		$recomposed = null;
 		if ( $saved ) {
-			// Carry the new rules to every matching product now, in this request (2026-10-03:
-			// left to a background job, the Review table kept showing the old titles).
+			// Carry the new rules to every matching product now, in this request: left to a
+			// background job, the Review table would show stale titles until the job ran.
 			$recomposed = Generator::recompose_now( array_diff( CustomRules::candidate_ids( $saved ), [ $id ] ) );
 			Generator::dispatch(); // a full run still refreshes duplicates and advisories
 		}
@@ -368,7 +375,7 @@ class Rest {
 
 	/**
 	 * Set a product's categories, lock them against imports (Data Pipeline Field Locks, so the
-	 * next supplier import can't put the old category back), and recompose its title now.
+	 * next supplier import can't overwrite them), and recompose its title now.
 	 */
 	public static function set_categories( \WP_REST_Request $r ) {
 		return self::set_terms( $r, 'product_cat' );
@@ -379,6 +386,7 @@ class Rest {
 		return self::set_terms( $r, 'product_brand' );
 	}
 
+	/** One product's terms of $taxonomy checked, written, locked, and its title recomposed; `removed` when nothing is left to review. */
 	private static function set_terms( \WP_REST_Request $r, string $taxonomy ) {
 		$id  = (int) $r['id'];
 		$ids = self::term_ids( $r );
@@ -435,6 +443,7 @@ class Rest {
 		);
 	}
 
+	/** POST /rules: a title rule put in use or out of use (every proposal recomposed now), or approved or unapproved. */
 	public static function rule( \WP_REST_Request $r ) {
 		$id = sanitize_key( (string) $r->get_param( 'rule' ) );
 		if ( ! isset( TitleRules::pack()->all_rules()[ $id ] ) ) { // the attached pack's rules (house style here, Basic elsewhere) and the store's own
@@ -462,6 +471,7 @@ class Rest {
 		return rest_ensure_response( Store::summary() );
 	}
 
+	/** POST /settings: the applier's settings (enabled, auto, batch size, minimum confidence); saved with writing on, it starts the applier. */
 	public static function settings( \WP_REST_Request $r ) {
 		$in = [];
 		if ( $r->has_param( 'enabled' ) ) {
@@ -483,6 +493,7 @@ class Rest {
 		return rest_ensure_response( Store::summary() );
 	}
 
+	/** GET /enrich: description and picture proposals, filtered and in the request's scope, shaped for the Workbench's tables. */
 	public static function enrich_list( \WP_REST_Request $r ) {
 		$f   = [
 			'kind'   => sanitize_key( (string) $r->get_param( 'kind' ) ),
@@ -545,6 +556,7 @@ class Rest {
 		return [ 'host' => $host, 'map' => $status[ $host ], 'pictures' => trim( (string) ( $fields['pictures']['sel'] ?? '' ) ) !== '' ];
 	}
 
+	/** POST /enrich/decide: accept, reject or reset up to 500 description or picture proposals of one kind; an accept starts writing. */
 	public static function enrich_decide( \WP_REST_Request $r ) {
 		global $wpdb;
 		$map    = [ 'accept' => 'accepted', 'reject' => 'rejected', 'reset' => 'proposed' ];

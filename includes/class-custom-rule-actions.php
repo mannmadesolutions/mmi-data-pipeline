@@ -2,15 +2,14 @@
 /**
  * Custom Rule Actions
  *
- * The action registry and executor for the Catalog Maintenance "Custom Rule"
- * builder (Product Workbench) — every action a rule's condition
- * cascade can trigger once matched, beyond the two original stock actions
- * (force_instock/force_outofstock, still owned by Stock_Override_Resolver's
- * tiered real-time resolution). Everything here is bulk-apply only: it runs
- * from Stock_Override_Resolver::apply_catalog_page()'s
- * second, additive per-product pass (see that class), never from the
- * real-time import path — these are post-import catalog-maintenance actions,
- * not import-time stock resolution.
+ * The action registry and executor for the Product Workbench's standing rules
+ * and bulk edits — every action a rule can trigger once matched, beside the
+ * two stock actions (force_instock/force_outofstock, owned by
+ * Stock_Override_Resolver's tiered real-time resolution). Everything here is
+ * bulk-apply only: it runs from Workbench\Standing_Rules::apply_all() and
+ * Workbench\Product_Workbench's bulk edits, never from the real-time import
+ * path — these are post-import catalog-maintenance actions, not import-time
+ * stock resolution.
  *
  * ACTION_GROUPS is the single source of truth for the action <select>'s
  * <optgroup>s (Rule_Builder_View, Product Workbench) and for validating/sanitizing
@@ -251,6 +250,7 @@ class Custom_Rule_Actions {
 
     /* ── Registry lookups ────────────────────────────────────────────────── */
 
+    /** Whether the action is listed in ACTION_GROUPS. */
     public static function is_valid( string $action ): bool {
         foreach ( self::ACTION_GROUPS as $actions ) {
             if ( array_key_exists( $action, $actions ) ) {
@@ -260,10 +260,12 @@ class Custom_Rule_Actions {
         return false;
     }
 
+    /** Whether the action is a stock override, which Stock_Override_Resolver applies rather than apply(). */
     public static function is_stock_action( string $action ): bool {
         return in_array( $action, Stock_Override_Resolver::VALID_OVERRIDES, true );
     }
 
+    /** The action's label for the rule builder, or the key itself when it is unknown. */
     public static function label_for( string $action ): string {
         foreach ( self::ACTION_GROUPS as $actions ) {
             if ( isset( $actions[ $action ] ) ) {
@@ -273,6 +275,7 @@ class Custom_Rule_Actions {
         return $action;
     }
 
+    /** Whether the action needs action_params to be saved with it. */
     public static function needs_params( string $action ): bool {
         foreach ( self::ACTION_GROUPS as $actions ) {
             if ( isset( $actions[ $action ] ) ) {
@@ -282,6 +285,7 @@ class Custom_Rule_Actions {
         return false;
     }
 
+    /** The kind of params form an action needs ('' when it needs none). */
     public static function param_type( string $action ): string {
         foreach ( self::ACTION_GROUPS as $actions ) {
             if ( isset( $actions[ $action ] ) ) {
@@ -405,6 +409,7 @@ class Custom_Rule_Actions {
         return in_array( strtolower( $meta_key ), self::RESERVED_META_KEYS, true );
     }
 
+    /** A valid Y-m-d date, or '' for anything else. */
     private static function sanitize_date( string $value ): string {
         $value = sanitize_text_field( $value );
         if ( $value === '' ) {
@@ -596,6 +601,7 @@ class Custom_Rule_Actions {
         return null;
     }
 
+    /** Adds, removes or replaces one term on the product (mode add|remove|replace); false when nothing changed or the taxonomy is locked and $force is off. */
     private static function apply_taxonomy_term( int $product_id, array $params, bool $force = false ): bool {
         $taxonomy = $params['taxonomy'] ?? '';
         $term_id  = (int) ( $params['term_id'] ?? 0 );
@@ -649,8 +655,8 @@ class Custom_Rule_Actions {
      * admin-typed constant. Works regardless of whether $params['source_field']
      * is part of the profile's normal Field Mapping config; $raw_item is
      * already scoped to the matched product's own feed record by the caller
-     * (apply_catalog_page(), the same per-product raw item
-     * condition-matching already uses).
+     * (Standing_Rules::apply_all() reads it with
+     * Stock_Override_Resolver::raw_feed_item()).
      */
     private static function apply_copy_source_field_to_meta( int $product_id, array $params, array $raw_item ): bool {
         $source_field = $params['source_field'] ?? '';
@@ -684,6 +690,7 @@ class Custom_Rule_Actions {
         return true;
     }
 
+    /** Sets one WC_FIELDS field on the product; false when it doesn't apply to this product type, already holds the value, or WooCommerce rejects it. */
     private static function apply_wc_field( int $product_id, array $params ): bool {
         $field   = (string) ( $params['wc_field'] ?? '' );
         $value   = (string) ( $params['wc_value'] ?? '' );
@@ -702,6 +709,7 @@ class Custom_Rule_Actions {
         return true;
     }
 
+    /** Sets the product's sale start and end dates (Y-m-d, '' clears one); false when both already match. */
     private static function apply_sale_dates( int $product_id, array $params ): bool {
         $product = wc_get_product( $product_id );
         if ( ! $product ) {

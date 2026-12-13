@@ -66,6 +66,7 @@ class Embargo {
 	];
 	const DEFAULT_ZONE = 'America/Los_Angeles';
 
+	/** Hooks the release, sweep and new-product checks, the Products list badge, and the `wp mmi embargo` command. */
 	public static function init(): void {
 		add_action( self::HOOK_RELEASE, [ __CLASS__, 'release' ] );
 		add_action( self::HOOK_SWEEP, [ __CLASS__, 'sweep' ] );
@@ -78,6 +79,7 @@ class Embargo {
 		}
 	}
 
+	/** Schedules the hourly sweep in Action Scheduler when it isn't already. */
 	public static function schedule(): void {
 		if ( function_exists( 'as_has_scheduled_action' ) && ! as_has_scheduled_action( self::HOOK_SWEEP, [], self::GROUP ) ) {
 			as_schedule_recurring_action( time() + 300, HOUR_IN_SECONDS, self::HOOK_SWEEP, [], self::GROUP );
@@ -160,6 +162,7 @@ class Embargo {
 		return self::hold( $id, $found['until'], $found['note'] );
 	}
 
+	/** Holds a product out of stock until $until (0: no date), saving the stock and override it replaces and scheduling the release. Returns 'held' for a new or unchanged hold, 'updated' when an existing hold changed. */
 	public static function hold( int $id, int $until, string $note ): string {
 		$held = metadata_exists( 'post', $id, self::META_UNTIL );
 		if ( ! $held ) {
@@ -221,6 +224,7 @@ class Embargo {
 		return true;
 	}
 
+	/** Drops the product's hold meta and its pending release, without touching stock. */
 	private static function forget( int $id ): void {
 		foreach ( [ self::META_UNTIL, self::META_NOTE, self::META_PREV ] as $k ) {
 			delete_post_meta( $id, $k );
@@ -228,6 +232,7 @@ class Embargo {
 		self::unschedule( $id );
 	}
 
+	/** Cancels the product's pending release action. */
 	private static function unschedule( int $id ): void {
 		if ( function_exists( 'as_unschedule_all_actions' ) ) {
 			as_unschedule_all_actions( self::HOOK_RELEASE, [ $id ], self::GROUP );
@@ -282,7 +287,7 @@ class Embargo {
 		$memo = [];
 		$dir  = function_exists( 'mmi_shared_lib_json_dir' ) ? mmi_shared_lib_json_dir() : '';
 		foreach ( self::FEEDS as $meta => [ $file, $field, $list, $name ] ) {
-			$raw = $dir !== '' && is_readable( $dir . $file ) ? (string) file_get_contents( $dir . $file ) : ''; // phpcs:ignore WordPress.WP.AlternativeFunctions
+			$raw = $dir !== '' && is_readable( $dir . $file ) ? (string) file_get_contents( $dir . $file ) : ''; // phpcs:ignore WordPress.WP.AlternativeFunctions -- a local feed file in our own JSON folder, not a URL
 			if ( stripos( $raw, 'embargo' ) === false ) {
 				continue;
 			}
@@ -305,6 +310,7 @@ class Embargo {
 		}
 	}
 
+	/** Action Scheduler: puts one new product's hold in line with its words. */
 	public static function check( $id ): void {
 		self::apply( (int) $id, self::text( (int) $id ) );
 	}
@@ -322,6 +328,7 @@ class Embargo {
 			: __( 'Embargoed — date unknown', 'mmi-data-pipeline' );
 	}
 
+	/** Adds the embargo badge (the supplier's words as its tooltip) under a held product's stock status in the Products list. */
 	public static function stock_column( $html, $product ) {
 		$label = $product ? self::label( (int) $product->get_id() ) : '';
 		if ( $label === '' ) {

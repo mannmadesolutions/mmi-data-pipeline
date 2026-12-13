@@ -2,17 +2,12 @@
 /**
  * Data_Source_Manager — fetch mechanism for url/dropbox/gdrive data sources.
  *
- * Rebuilt 2026-09-18. The original lived only in mmi-hub (deleted 2026-09-17)
- * and was never vendored anywhere before that — every call site across this
- * plugin (RunSupplierFetchController, SourceFetchController,
- * ImportSettingsController, class-pipeline-cron.php) referenced it by fully
- * qualified name and silently no-op'd via class_exists() when it was missing,
- * so no url/dropbox/gdrive source has ever actually been fetchable. This
- * rebuild is inferred from those call sites' usage (fetch_from_supplier()
- * returning the parsed records array) and from mmi_test_data_source() in
- * DataSourceController.php, which already implements real connectivity
- * checks for every source type this class covers — no original source
- * survived to copy from.
+ * Called by fully qualified name from RunSupplierFetchController,
+ * SourceFetchController, ImportSettingsController and
+ * class-pipeline-cron.php, which each guard with class_exists().
+ * fetch_from_supplier() returns the parsed records array; connectivity and
+ * auth follow mmi_test_data_source() in DataSourceController.php, which
+ * checks every source type this class covers.
  *
  * Covers exactly the 3 source types that have no dedicated fetcher already:
  * - 'url' / 'api' (non-legacy): generic HTTP endpoint + configurable auth
@@ -21,7 +16,7 @@
  *
  * Legacy suppliers (xchange/skuport/plugivery) use their own dedicated
  * updater classes and never reach this class. 'upload' sources use
- * MMI_Pipeline_Upload_Source_Fetcher, which also needed no network access —
+ * MMI_Pipeline_Upload_Source_Fetcher, which needs no network access —
  * this class reuses its parsing/cache-write logic (see parse_file_with_config()
  * and write_cache()) rather than duplicating it.
  *
@@ -39,6 +34,7 @@ class Data_Source_Manager {
     /** @var self|null */
     private static $instance = null;
 
+    /** The shared instance. */
     public static function instance(): self {
         if ( self::$instance === null ) {
             self::$instance = new self();
@@ -119,6 +115,7 @@ class Data_Source_Manager {
 
     /* ── Download ─────────────────────────────────────────────────────────── */
 
+    /** Raw feed body for a source, by source type: Dropbox, Google Drive, or plain HTTP for 'url'/'api'. */
     private function download_body( string $supplier_id, array $source, string $source_type ): string {
         switch ( $source_type ) {
             case 'dropbox':
@@ -179,6 +176,7 @@ class Data_Source_Manager {
         return (string) wp_remote_retrieve_body( $response );
     }
 
+    /** The source's primary endpoint URL (else its first enabled one) from the endpoints table, falling back to configuration['base_url']; '' when none is set. */
     private function resolve_endpoint_url( array $source, array $configuration ): string {
         global $wpdb;
         $endpoints_table = $wpdb->prefix . 'mmi_data_source_endpoints';
@@ -290,6 +288,7 @@ class Data_Source_Manager {
         return $body;
     }
 
+    /** A credential from the "Credentials & API Keys" vault rows, decrypted when MMI_Credentials is loaded; '' when missing. */
     private function resolve_vault_credential( string $field_name ): string {
         global $wpdb;
         $mmi_table = class_exists( 'MMI_Settings' ) ? \MMI_Settings::ensure_table() : $wpdb->prefix . 'mmi';
@@ -326,6 +325,7 @@ class Data_Source_Manager {
         }
     }
 
+    /** Stamp a fetch attempt on the source row: time, status, duration, error, fetch and consecutive-failure counts, and the record count on success. */
     private function record_result( string $supplier_id, bool $success, int $count, int $duration_ms, string $error ): void {
         global $wpdb;
         $table = $wpdb->prefix . 'mmi_data_sources';

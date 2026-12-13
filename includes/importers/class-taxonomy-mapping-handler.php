@@ -53,6 +53,7 @@ class Taxonomy_Mapping_Handler {
      */
     protected $taxonomy_mapping_enabled;
 
+    /** Set up for one profile's field mappings, supplier and product scope; reads whether this supplier has Taxonomy Mapping turned on (on unless switched off). */
     public function __construct( array $field_mappings, string $supplier_name, string $product_scope, ?array $product_identifier, string $profile_id = '' ) {
         $this->field_mappings      = $field_mappings;
         $this->supplier_name       = $supplier_name;
@@ -209,9 +210,9 @@ class Taxonomy_Mapping_Handler {
 
             // This single-value resolver (one source value → one term) can't handle a
             // source field that maps to an array (e.g. a feed's multi-category list).
-            // Casting an array to string previously produced the literal text "Array",
-            // which got written into postmeta and fed into resolve_tax_mapping() as
-            // garbage — skip cleanly instead until multi-value taxonomy mapping exists.
+            // Casting an array to string would produce the literal text "Array",
+            // written into postmeta and fed into resolve_tax_mapping() as garbage —
+            // skip cleanly instead until multi-value taxonomy mapping exists.
             if ( is_array( $mapped_value ) ) {
                 continue;
             }
@@ -660,6 +661,7 @@ class Taxonomy_Mapping_Handler {
         return array_values( array_unique( $own ) );
     }
 
+    /** Log a background apply run, and record an audit entry when it updated any product. */
     private static function log_heal( string $mode, array $out, array $context ): void {
         \MMI_Logger::info(
             "Taxonomy Mapping background apply ({$mode}): {$out['updated']} updated, {$out['already']} already set, {$out['locked']} locked",
@@ -683,8 +685,8 @@ class Taxonomy_Mapping_Handler {
      * taxonomy select, used when a supplier puts a value in the wrong field
      * (Xchange "BUNDLES" in brand, sent to Product categories). The row is
      * stored under (source_field = brand, wc_taxonomy = product_cat), a
-     * pair that resolve_tax_mapping() never asks about, so before this an
-     * import silently ignored every redirect.
+     * pair that resolve_tax_mapping() never asks about, so without this an
+     * import would silently ignore every redirect.
      *
      * Uses resolve_tax_mapping()'s tiers (supplier+profile, supplier,
      * profile, global); a row in one of $own_taxonomies at the same or a

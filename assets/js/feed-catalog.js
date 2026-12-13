@@ -79,6 +79,7 @@
         .filter((w) => w && !NAME_NOISE.has(w) && !skip.has(w));
     const isEditionWord = (w) => EDITION_WORDS.has(w) || /^v?\d/.test(w);
 
+    /** One catalog section: reads its data-config, sets up state and draws it. */
     function FeedCatalog($root) {
         this.$root = $root;
         this.cfg = $root.data('config');
@@ -107,10 +108,12 @@
             return this.$root.find(selector);
         },
 
+        /** POSTs mmi_feed_catalog_<action> for this source and view; returns the jqXHR. */
         ajax: function (action, data) {
             return $.post(this.cfg.ajaxUrl, Object.assign({ action: `mmi_feed_catalog_${action}`, nonce: this.cfg.nonce, source: this.cfg.source, view: this.cfg.view }, data || {}));
         },
 
+        /** Restores the remembered search, filters and page size, applies link filters and actions, binds the controls and loads the first page. */
         init: function () {
             try {
                 Object.assign(this.state, JSON.parse(localStorage.getItem(this.storageKey) || '{}'), { page: 1 });
@@ -244,10 +247,12 @@
         },
 
         // ── Multi-select filters (shared .mmi-multiselect markup) ──────────
+        /** The picked values of one filter (fixed or facet). */
         filterValues: function (key) {
             return (key in this.fixed ? this.state[key] : this.state.f[key]) || [];
         },
 
+        /** Sets the picked values of one filter (fixed or facet). */
         setFilterValues: function (key, values) {
             if (key in this.fixed) {
                 this.state[key] = values;
@@ -283,14 +288,17 @@
             $ms.toggleClass('has-value', $on.length > 0);
         },
 
+        /** Closes every filter dropdown except $except. */
         closeMenus: function ($except) {
             this.$('.mmi-fc-ms').not($except || []).removeClass('is-open')
                 .find('.mmi-ms-menu').prop('hidden', true).end()
                 .find('.mmi-ms-trigger').attr('aria-expanded', 'false');
         },
 
-        // Pills (short lists) and .mmi-multiselect dropdowns (long lists) —
-        // both multi-pick; a burst of picks sends one request.
+        /**
+         * Pills (short lists) and .mmi-multiselect dropdowns (long lists) —
+         * both multi-pick; a burst of picks sends one request.
+         */
         initMultiselects: function () {
             let timer = null;
             const changed = (key, values) => {
@@ -340,6 +348,7 @@
             });
         },
 
+        /** Saves the search, filters, sort and page size to localStorage (not the page). */
         remember: function () {
             try {
                 const { q, f, promo, on_site, check, sort, dir, per_page } = this.state;
@@ -347,8 +356,12 @@
             } catch (e) { /* storage unavailable */ }
         },
 
-        // toTop: a page change scrolls back to the table's first row, since
-        // the table is as tall as the page size (no inner scroll box).
+        /**
+         * Loads the current page of rows from the server and redraws the table,
+         * facets, counts, pagers and freshness strip. A newer load cancels an
+         * older one. toTop: a page change scrolls back to the table's first
+         * row, since the table is as tall as the page size (no inner scroll box).
+         */
         load: function (toTop) {
             this.remember();
             if (this.request) {
@@ -393,6 +406,7 @@
             }).always(() => $tbody.removeClass('mmi-fc-loading'));
         },
 
+        /** Builds the facet filters once, from the first response that carries them. */
         fillFacets: function (facets) {
             if (this.facetsLoaded || !facets) {
                 return;
@@ -423,10 +437,12 @@
             this.syncControls();
         },
 
+        /** Replaces the table body with one full-width message row. */
         renderEmpty: function (html) {
             this.$('.mmi-fc-tbody').html(`<tr><td colspan="${this.span}" class="mmi-fc-empty">${html}</td></tr>`);
         },
 
+        /** One cell's HTML for a column, by its type; values are escaped here. */
         cell: function (col, r) {
             const v = r[col.key];
             switch (col.type) {
@@ -487,6 +503,7 @@
             }
         },
 
+        /** Draws the rows, re-opens the open row's details and syncs the compare ticks. */
         renderRows: function (rows) {
             if (!rows.length) {
                 this.renderEmpty('No products match these filters.');
@@ -512,10 +529,12 @@
             }
         },
 
+        /** The placeholder details row shown while a row's details load. */
         detailRowHtml: function (sku) {
             return `<tr class="mmi-fc-detail-row" data-sku="${esc(sku)}"><td colspan="${this.span}"><div class="mmi-fc-detail"><p class="mmi-fc-empty"><span class="mmi-loading"></span> Loading…</p></div></td></tr>`;
         },
 
+        /** Opens a row's details, or closes them when that row is already open (one open at a time). */
         toggle: function (sku) {
             const wasOpen = this.openSku === sku;
             this.$('.mmi-fc-detail-row').remove();
@@ -527,6 +546,7 @@
             }
         },
 
+        /** Loads one row's details into its details row. */
         loadDetail: function (sku) {
             this.ajax('detail', { sku }).done((res) => {
                 const $box = this.$(`.mmi-fc-detail-row[data-sku="${CSS.escape(sku)}"] .mmi-fc-detail`);
@@ -536,8 +556,11 @@
             });
         },
 
-        // Text sections and list items arrive sanitized (wp_kses_post);
-        // everything else is escaped here.
+        /**
+         * A row's details: site links, pictures, text, lists, promotions and
+         * every feed field. Text sections and list items arrive sanitized
+         * (wp_kses_post); everything else is escaped here.
+         */
         detailHtml: function (d) {
             const site = d.site
                 ? `<a class="button button-small" href="${esc(d.site.edit_url)}" target="_blank" rel="noopener">Edit on our site</a>
@@ -560,9 +583,11 @@
                 <details class="mmi-fc-fields"><summary>Every feed field</summary><table class="mmi-fc-mini"><tbody>${fields}</tbody></table></details>`;
         },
 
-        // Promotions in the shared shape (MMI_Pipeline_Feed_Catalog::promotions()),
-        // full width. A column every promotion leaves empty is left out, so
-        // one table serves every supplier's feed.
+        /**
+         * Promotions in the shared shape (MMI_Pipeline_Feed_Catalog::promotions()),
+         * full width. A column every promotion leaves empty is left out, so
+         * one table serves every supplier's feed.
+         */
         promosHtml: function (promos) {
             if (!promos.length) {
                 return '';
@@ -586,6 +611,7 @@
         },
 
         // ── Compare ─────────────────────────────────────────────────────────
+        /** Reads the saved compare picks for this source (at most COMPARE_MAX). */
         loadPicks: function () {
             try {
                 const saved = JSON.parse(localStorage.getItem(this.compareStoreKey) || '[]');
@@ -595,16 +621,19 @@
             }
         },
 
+        /** Saves the compare picks to localStorage. */
         savePicks: function () {
             try {
                 localStorage.setItem(this.compareStoreKey, JSON.stringify(this.picks));
             } catch (e) { /* storage unavailable */ }
         },
 
+        /** Whether the row key is among the compare picks. */
         isPicked: function (key) {
             return this.picks.some((p) => p.key === key);
         },
 
+        /** Binds the compare ticks, chips and the comparison panel's buttons. */
         initCompare: function () {
             this.$('.mmi-fc-tbody').on('change', '.mmi-fc-pick', (e) => this.setPick(e.currentTarget.value, e.currentTarget.checked));
             // The whole cell is the target, not just the box.
@@ -633,6 +662,7 @@
             });
         },
 
+        /** Adds or removes one compare pick (refused past COMPARE_MAX) and refreshes an open comparison. */
         setPick: function (key, on) {
             if (on && !this.isPicked(key)) {
                 if (this.picks.length >= COMPARE_MAX) {
@@ -680,6 +710,7 @@
             this.syncPickBoxes();
         },
 
+        /** Shows the comparison panel, loads it and scrolls to it. */
         openCompare: function () {
             if (!this.picks.length) {
                 return;
@@ -691,6 +722,7 @@
             window.scrollTo({ top, behavior: 'smooth' });
         },
 
+        /** Hides and empties the comparison panel, cancelling its request. */
         closeCompare: function () {
             this.compareOpen = false;
             if (this.compareRequest) {
@@ -700,6 +732,7 @@
             this.$('.mmi-fc-compare-body').empty();
         },
 
+        /** Loads the picked products and redraws the comparison; picks that came in by link take their labels from the feed. */
         loadCompare: function () {
             if (this.compareRequest) {
                 this.compareRequest.abort();
@@ -919,6 +952,7 @@
         },
 
         // ── Freshness strip + Fetch now ─────────────────────────────────────
+        /** Draws the freshness strip and Fetch now state, reloads the rows when a fetch has just finished, and schedules the next poll. */
         renderStatus: function (s) {
             if (!s) {
                 return;
@@ -960,6 +994,7 @@
             this.schedulePoll();
         },
 
+        /** Polls the status every 5 s while a fetch runs and every 60 s otherwise; nothing while the tab is hidden. */
         schedulePoll: function () {
             clearTimeout(this.pollTimer);
             if (document.hidden) {
@@ -977,6 +1012,7 @@
             }, ms);
         },
 
+        /** Asks the server to start a fetch and shows the new status or the error. */
         fetchNow: function () {
             const $btn = this.$('.mmi-fc-fetch').prop('disabled', true).addClass('mmi-is-loading');
             this.ajax('fetch_now').done((res) => {

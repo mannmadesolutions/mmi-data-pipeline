@@ -21,17 +21,19 @@
     const WC_ATTRS     = cfg.wcAttributes || [];   // [{slug, name, label}, …]
     const SUPPLIERS    = cfg.suppliers    || [];   // [{id, name, fileKey}, …]
 
-    // Read the active profile fresh at each call rather than freezing it at
-    // script-load time — #mmi-import-profile can change without a page reload
-    // (dropdown/grid-card switch, or the unified wizard editing a different
-    // profile than whatever was active when the page first rendered).
-    //
-    // While the wizard modal is open, #mmi-import-profile itself never
-    // reflects what the wizard is actually working on — it still shows
-    // whatever profile was active on the page *before* the wizard opened,
-    // and never gets an option for a brand-new profile until after it's
-    // created. window.MMIProfileWizard (import-settings.js) is the single
-    // source of truth for "which profile is the wizard scoped to right now."
+    /**
+     * The profile the config belongs to, read fresh at each call rather than
+     * frozen at script-load time — #mmi-import-profile can change without a
+     * page reload (dropdown/grid-card switch, or the unified wizard editing a
+     * different profile than whatever was active when the page first rendered).
+     *
+     * While the wizard modal is open, #mmi-import-profile itself never
+     * reflects what the wizard is actually working on — it still shows
+     * whatever profile was active on the page *before* the wizard opened,
+     * and never gets an option for a brand-new profile until after it's
+     * created. window.MMIProfileWizard (import-settings.js) is the single
+     * source of truth for "which profile is the wizard scoped to right now."
+     */
     function getProfile() {
         if (window.MMIProfileWizard && $('#new-profile-modal').is(':visible')) {
             const wizardProfile = window.MMIProfileWizard.getActiveProfileId();
@@ -68,6 +70,7 @@
         scheduleSave();
     });
 
+    /** Shows the chosen product type: its card selected, the variable-only sections and For variations toggles shown or hidden, step numbers and status. */
     function updateProductTypeUI(type) {
         // Toggle card selected states
         $('.mmi-pt-card').removeClass('selected');
@@ -97,6 +100,7 @@
         scheduleSave();
     });
 
+    /** Shows the chosen variation mode (flat or nested): its card selected, its settings group shown, and the status label. */
     function updateVariationModeUI(mode) {
         $('.mmi-vm-card').removeClass('selected');
         $(`.mmi-vm-card input[value="${mode}"]`).closest('.mmi-vm-card').addClass('selected');
@@ -129,6 +133,7 @@
         scheduleSave();
     });
 
+    /** Says whether the chosen WooCommerce attribute exists or will be created on first import; blank when none is chosen. */
     function updateAttrStatusBadge($wrap, slug) {
         const $badge = $wrap.find('.mmi-wc-attr-status');
         if (!slug || slug === '__new__') {
@@ -206,6 +211,7 @@
         addAttributeRow();
     });
 
+    /** Appends an attribute definition row (blank, or filled from data), then updates the count, autosave and preview. */
     function addAttributeRow(data) {
         data = data || {};
         const rowId = data.id || 'attr_' + Date.now();
@@ -286,6 +292,7 @@
         renderPreview();
     }
 
+    /** A row's WooCommerce attribute select with its status badge and the hidden "create new" input, as HTML. */
     function buildWcAttrSelect(rowId, currentSlug) {
         const isNew = currentSlug === '__new__';
         let opts = '<option value="">— Select WooCommerce attribute —</option>';
@@ -382,6 +389,7 @@
         });
     });
 
+    /** Lists the attribute candidates found in the sample data, each clickable to add, and keeps them for Add All. */
     function renderDiscoverResults(data) {
         const $result = $('#mmi-attr-discover-result');
         const candidates = data.candidates || [];
@@ -476,6 +484,11 @@
     });
 
     // ── Render the configuration summary preview ──────────────────────────────
+    /**
+     * Fill the summary box with what the current form would import: product
+     * type, variation structure, each attribute with its source and flags, and
+     * the attributes variations differ by. Runs when the section is expanded.
+     */
     function renderPreview() {
         const $container = $('#mmi-attr-preview-content');
         if (!$container.length) return;
@@ -536,6 +549,7 @@
     }
 
     // ── Collect the current config from the DOM ───────────────────────────────
+    /** The panel's whole config as the server saves it, read from the form (a "create new" row saves no slug). */
     function collectConfig() {
         const attrs = [];
         $('#mmi-attr-defs-tbody tr[data-attr-id]').each(function () {
@@ -568,6 +582,7 @@
     }
 
     // ── Debounced autosave ────────────────────────────────────────────────────
+    /** Saves the config SAVE_DEBOUNCE ms after the last change, unless a profile is being loaded into the form. */
     function scheduleSave() {
         if (suppressAutosave) return;
         clearTimeout(saveTimer);
@@ -575,6 +590,7 @@
         saveTimer = setTimeout(doSave, SAVE_DEBOUNCE);
     }
 
+    /** Sends the config to mmi_autosave_attribute_config for the current profile and shows the outcome. */
     function doSave() {
         const config = collectConfig();
         setSaveIndicator('saving');
@@ -597,16 +613,18 @@
         });
     }
 
-    // Sends a still-pending debounced config save right now, instead of
-    // waiting out the rest of SAVE_DEBOUNCE. Mirrors import-settings.js's
-    // flushPendingFieldPropertyAutosave() and exists for the identical
-    // reason: doSave() resolves its target profile via getProfile() at the
-    // moment it actually fires, not at the moment the edit was made — and
-    // that resolution depends on '#new-profile-modal' still being :visible.
-    // Without this, an Attributes edit made within 800ms of Save & Close/
-    // Close/Cancel/Escape/backdrop-click would fire after the modal had
-    // already faded out and silently rescope to whatever profile the
-    // page-level dropdown has selected (or be dropped, if none matches).
+    /**
+     * Sends a still-pending debounced config save right now, instead of
+     * waiting out the rest of SAVE_DEBOUNCE. Mirrors import-settings.js's
+     * flushPendingFieldPropertyAutosave() and exists for the identical
+     * reason: doSave() resolves its target profile via getProfile() at the
+     * moment it actually fires, not at the moment the edit was made — and
+     * that resolution depends on '#new-profile-modal' still being :visible.
+     * Without this, an Attributes edit made within 800ms of Save & Close/
+     * Close/Cancel/Escape/backdrop-click would fire after the modal had
+     * already faded out and silently rescope to whatever profile the
+     * page-level dropdown has selected (or be dropped, if none matches).
+     */
     function flushPendingAutosave() {
         if (saveTimer === null) return;
         clearTimeout(saveTimer);
@@ -614,6 +632,7 @@
         doSave();
     }
 
+    /** Shows the save state ('pending', 'saving', 'saved' or 'error' with msg) beside the panel title. */
     function setSaveIndicator(state, msg) {
         const $indicator = $('#mmi-attr-save-indicator');
         if (!$indicator.length) return;
@@ -622,6 +641,7 @@
     }
 
     // ── Attribute count badge update ──────────────────────────────────────────
+    /** Updates the attribute count and marks step 3 done once there is one. */
     function updateAttrCount() {
         const count = $('#mmi-attr-defs-tbody tr[data-attr-id]').length;
         $('#mmi-attr-count').text(count);
@@ -629,13 +649,17 @@
     }
 
     // ── Utility: safe HTML escape ─────────────────────────────────────────────
+    /** Escapes a value for HTML (the shared MMIEscapeHtml). */
     function escHtml(str) {
         return window.MMIEscapeHtml(str);
     }
 
-    // ── Repopulate the step for a newly-active profile (called from
-    //    import-settings.js's updateUIWithProfileData() on profile switch,
-    //    mirroring updateFieldMappingsTable() for the Field Mapping step) ──
+    /**
+     * Repopulates the step for a newly-active profile, with autosave held off
+     * meanwhile. Called from import-settings.js's updateUIWithProfileData() on
+     * profile switch, mirroring updateFieldMappingsTable() for the Field
+     * Mapping step.
+     */
     function loadConfigIntoUI(config) {
         config = config || {};
         suppressAutosave = true;

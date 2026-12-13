@@ -45,17 +45,13 @@ class MMI_Pipeline_Cron {
      * This lock is renewed on EVERY batch tick in run_profile_import_batch(), not
      * just once at dispatch — so this only needs to bridge the gap between two
      * consecutive ~25s batches (Action Scheduler re-queue latency), not survive the
-     * whole multi-minute-to-hour run. It was previously a single 3300s (55 min)
-     * TTL set once at dispatch and never renewed, sized to "hope the whole job
-     * finishes before the next hourly cron tick." Observed real runs range from
-     * under a minute to 59m49s — close enough to that 55-minute ceiling that a
-     * legitimately slow (not stuck) run had its lock expire mid-flight, letting
-     * the next hourly tick dispatch a SECOND concurrent batch chain for the same
-     * profile. Both chains then raced on the same state record: whichever
-     * finished first called finish_profile_import() and deleted it, so the
-     * other chain's next batch hit "missing state record, aborting batch" and
-     * the final counts were corrupted by the interleaved read-modify-write on
-     * the shared state. See run_scheduled_profile_import()'s abandoned-run
+     * whole multi-minute-to-hour run. Real runs take from under a minute to
+     * about an hour, so a TTL set once and sized to the whole job would let a
+     * slow (not stuck) run's lock expire mid-flight. The next hourly tick would
+     * then dispatch a SECOND batch chain for the same profile, and the two
+     * would race on one state record: whichever finished first would delete
+     * it, the other would abort on "missing state record", and the final
+     * counts would be corrupted. See run_scheduled_profile_import()'s abandoned-run
      * check (90 min) for the actual "this run is dead" detection — that is
      * intentionally much larger than this TTL.
      */
@@ -74,12 +70,10 @@ class MMI_Pipeline_Cron {
 
     /**
      * Sources whose fetch runs as a chain of short Action Scheduler steps,
-     * one feed request per step. The scheduled run used to do all of them in
-     * one WP-Cron callback, and the cron runner (scripts/wp-cron.php under
-     * `timeout 45`) killed it partway through whenever vendors + products +
-     * promotions with their 12 s XChange gaps passed 45 s — 2026-10-05 20:35
-     * saved products, died in the wait before promotions, and never recorded
-     * the run.
+     * one feed request per step. All of them in one WP-Cron callback don't
+     * fit: the cron runner (scripts/wp-cron.php under `timeout 45`) kills the
+     * run partway through once vendors + products + promotions with their
+     * 12 s XChange gaps pass 45 s, and the run is never recorded.
      */
     const STEPPED_SOURCES = [
         'xchange' => [ 'vendors', 'products', 'promotions' ],
@@ -89,6 +83,11 @@ class MMI_Pipeline_Cron {
     /** Seconds between steps — XChange allows one request per 12 s. */
     const STEP_GAP = 13;
 
+    /**
+     * Register every cron hook this plugin runs: per-source fetches, the
+     * stepped-fetch chain, per-profile imports, the catalog update and the
+     * daily digest, and clear hooks that have no handler.
+     */
     public static function init(): void {
         add_action( self::STEP_HOOK, [ __CLASS__, 'run_source_fetch_step' ], 10, 3 );
 
@@ -101,27 +100,19 @@ class MMI_Pipeline_Cron {
                 self::run_scheduled_source_fetch( $sid );
             } );
         }
-        // Retired unified hook — clear so a stale scheduled event (from
-        // before this per-source migration) doesn't keep firing with no
-        // handler bound to it.
+        // The unified mmi_scheduled_supplier_fetch hook has no handler (each
+        // source has its own hook above), so clear any event still scheduled
+        // for it rather than let it fire for nothing.
         wp_clear_scheduled_hook( 'mmi_scheduled_supplier_fetch' );
 
-        // mmi_scheduled_product_import / mmi_pipeline_import_cron used to run
-        // run_scheduled_catalog_import() — a pre-Import-Profiles legacy path that
-        // bypassed the profile system entirely (ignored import_mode/create-only
-        // gating, used raw 'default' field mappings instead of get_effective(),
-        // never applied taxonomy mappings, and had no batching/memory budget).
-        // Its set_product_field() fallback also wrote 'post_title'/'post_content'
-        // as literal postmeta keys instead of calling set_name()/set_description()
-        // (no explicit setter-name override for those two fields), so every
-        // product it created got WooCommerce's default post_title of "Product"
-        // with the real title/description sitting inert in postmeta. Confirmed
-        // responsible for 463 malformed "Product"-titled products created over
-        // 2026-06-22 through 2026-08-03 via this still-active 12-hour cron.
-        // Deliberately NOT re-bound below — creation/update is now handled
-        // exclusively by the profile-based system (New Products / Pricing
-        // profiles), which gates on import_mode, uses get_effective() field
-        // mappings, applies taxonomy mappings, and batches via Action Scheduler.
+        // mmi_scheduled_product_import / mmi_pipeline_import_cron are cleared and
+        // deliberately NOT bound: the import they ran bypassed the profile system
+        // (no import_mode/create-only gating, raw 'default' field mappings, no
+        // taxonomy mappings, no batching) and wrote post_title/post_content as
+        // postmeta, so its products came out titled "Product". Creation and
+        // update go only through the profile-based imports (New Products /
+        // Pricing profiles), which gate on import_mode, use get_effective() field
+        // mappings, apply taxonomy mappings, and batch via Action Scheduler.
         wp_clear_scheduled_hook( 'mmi_scheduled_product_import' );
         wp_clear_scheduled_hook( 'mmi_pipeline_import_cron' );
 
@@ -138,9 +129,8 @@ class MMI_Pipeline_Cron {
                 self::run_scheduled_profile_import( $profile_id );
             } );
 
-            // Clear the legacy mmi_vip_profile_{id} hook that was previously scheduled
-            // by an older version of the pipeline. It has no handler and fires as a
-            // silent no-op every hour, wasting a cron slot.
+            // Clear any event on the mmi_vip_profile_{id} hook. Nothing handles
+            // it, so it would fire as a silent no-op every hour, wasting a cron slot.
             wp_clear_scheduled_hook( 'mmi_vip_profile_' . $profile_id );
         }
 
@@ -153,18 +143,17 @@ class MMI_Pipeline_Cron {
         // Custom schedule intervals
         add_filter( 'cron_schedules', [ __CLASS__, 'add_cron_schedules' ] );
 
-        // Clear the orphaned mmi_pipeline_update_catalog event that was independently scheduled
-        // by the old UI but had no registered handler — silently no-oped every hour.
-        // Catalog Update is now driven exclusively by the post-fetch trigger below.
+        // Clear any mmi_pipeline_update_catalog event: nothing handles that hook,
+        // so it would no-op every hour. Catalog Update runs on
+        // mmi_scheduled_catalog_update below.
         wp_clear_scheduled_hook( 'mmi_pipeline_update_catalog' );
 
         // Catalog Updater — fires opportunistically 5 minutes after a successful
         // supplier fetch (see run_scheduled_source_fetch()'s post-fetch trigger)
         // and on a routine recurring schedule (registered below), same handler
-        // either way. Previously lived on the retired MMI_Product_Importer_UI
-        // legacy class; consolidated here since this class already owns both the
-        // post-fetch scheduling side of this exact hook and all other cron
-        // registrations for this plugin.
+        // either way. It lives here because this class owns both the post-fetch
+        // scheduling side of this exact hook and all other cron registrations
+        // for this plugin.
         add_action( 'mmi_scheduled_catalog_update', [ __CLASS__, 'run_catalog_update' ] );
         // Frequency is set in the Schedules panel (process 'catalog_update', default every
         // 6 hours; see mmi_pipeline_apply_schedule()). "Disabled" means no recurring run.
@@ -202,6 +191,7 @@ class MMI_Pipeline_Cron {
 
     /* ── Custom schedules ─────────────────────────────────────────────────── */
 
+    /** Adds the 'fourhourly' and 'sixhourly' WP-Cron intervals unless already defined. */
     public static function add_cron_schedules( array $schedules ): array {
         $schedules['fourhourly'] = $schedules['fourhourly'] ?? [
             'interval' => 4 * HOUR_IN_SECONDS,
@@ -340,8 +330,8 @@ class MMI_Pipeline_Cron {
     /**
      * Every wp_mmi_data_sources supplier_id eligible for its own fetch
      * schedule — validated, non-upload rows, plus any legacy supplier (see
-     * MMI_Pipeline_Supplier_Fetch_Runner::SUPPORTED_SUPPLIERS) enabled via the older
-     * mmi_vip_enabled_suppliers setting but never migrated into this table.
+     * MMI_Pipeline_Supplier_Fetch_Runner::SUPPORTED_SUPPLIERS) enabled via the
+     * mmi_vip_enabled_suppliers setting but absent from this table.
      * Upload sources are excluded: they're static files with no live
      * endpoint to refresh on a schedule.
      *
@@ -682,13 +672,11 @@ class MMI_Pipeline_Cron {
      * linked supplier_ids (via MMI_DB::set_setting()'s automatic
      * maybe_serialize(), not JSON) — a profile can link to more than one of
      * its own sources at once, one row per pairing in the Schedules panel.
-     * A site upgraded from the single-link version (mmi-data-pipeline
-     * 2.28.0-2.28.2) may still have the OLD scalar-string shape on disk for
-     * a profile that was linked before this change shipped;
-     * get_profile_links() below transparently reads that as a one-element
-     * array — no migration script, it's rewritten in array form the next
-     * time anything links/unlinks for that profile, same "self-heal on
-     * next read/write" precedent this class already uses elsewhere.
+     * A profile may still hold a single supplier_id string on disk (the
+     * shape mmi-data-pipeline 2.28.0-2.28.2 wrote); get_profile_links()
+     * below reads that as a one-element array, and it's rewritten in array
+     * form the next time anything links/unlinks for that profile — the same
+     * "self-heal on next read/write" approach this class uses elsewhere.
      */
 
     /** Schedulable sources whose source_type is 'api' — the only kind eligible to be linked. */
@@ -703,7 +691,7 @@ class MMI_Pipeline_Cron {
 
     /**
      * Every supplier_id one profile is currently linked to (see this
-     * section's own docblock for the storage shape and legacy-scalar
+     * section's own docblock for the storage shape and single-string
      * compat). Self-validates and self-repairs on every read: any entry
      * whose source no longer exists, is no longer an API source, or whose
      * frequency has since drifted from the profile's own (either side
@@ -726,7 +714,7 @@ class MMI_Pipeline_Cron {
     public static function get_profile_links( string $profile_id ): array {
         $raw = MMI_DB::get_setting( 'mmi_schedule_profile_link_' . $profile_id, [] );
         if ( is_string( $raw ) ) {
-            // Legacy pre-2.28.3 shape: a single supplier_id string.
+            // Single supplier_id string (the shape 2.28.0-2.28.2 stored).
             $raw = ( '' === $raw ) ? [] : [ $raw ];
         }
         if ( ! is_array( $raw ) ) {
@@ -773,8 +761,8 @@ class MMI_Pipeline_Cron {
      * `matches: false`, rather than being omitted. Omitting it would make
      * the feature effectively invisible for any profile whose frequency
      * happens not to already agree with a source it reads from — e.g. a
-     * profile created before this feature existed, at 'twicedaily', reading
-     * from an 'hourly' source — even though linking it is one frequency
+     * profile at 'twicedaily' reading from an 'hourly' source — even though
+     * linking it is one frequency
      * change away. tab-pipeline.php renders every row either way, disabling
      * the toggle itself (native `disabled` attribute, not just hidden) only
      * when neither `linked` nor `matches` is true. link_profile_to_source()
@@ -1042,10 +1030,9 @@ class MMI_Pipeline_Cron {
     }
 
     /**
-     * One-time migration: seed each schedulable source's own fetch frequency
-     * from the retired unified "Data Fetch" setting (mmi_schedule_supplier_fetch)
-     * so upgrading from the single shared schedule doesn't silently turn off
-     * automatic fetching for every source that used to run under it.
+     * Seeds each schedulable source's own fetch frequency from the unified
+     * "Data Fetch" setting (mmi_schedule_supplier_fetch) where a site still
+     * has it, so sources that ran on that shared schedule keep fetching.
      * Idempotent — a source that already has its own frequency setting
      * (written by an earlier run of this migration, or set by hand via the
      * Schedules panel) is left untouched. Self-gates on a transient so the
@@ -1074,10 +1061,9 @@ class MMI_Pipeline_Cron {
             self::apply_source_schedule( $sid, $legacy_freq );
         }
 
-        // Legacy suppliers (e.g. Plugivery) enabled via the older per-tier
-        // setting but never migrated into wp_mmi_data_sources — same seeding,
-        // so they keep running at whatever cadence they already had instead
-        // of going silent the moment this migration ships.
+        // Legacy suppliers (e.g. Plugivery) enabled via the per-tier setting
+        // but absent from wp_mmi_data_sources get the same seeding, so they
+        // keep the cadence they already had.
         $legacy_class = 'MMI_Pipeline_Supplier_Fetch_Runner';
         if ( class_exists( $legacy_class ) ) {
             $legacy_enabled = (array) MMI_Settings::get( 'mmi_vip_enabled_suppliers', [] );
@@ -1100,17 +1086,12 @@ class MMI_Pipeline_Cron {
      * in init(), one per schedulable source, mirroring the per-profile
      * pattern above).
      *
-     * Replaces the old run_scheduled_supplier_fetch(), which fired one
-     * unified mmi_scheduled_supplier_fetch tick for every source at once via
-     * MMI_Pipeline_Supplier_Fetch_Runner::runAll() — that runner only ever knew about the 3
-     * hardcoded legacy suppliers (xchange/skuport/plugivery) via the separate
-     * mmi_vip_enabled_suppliers setting, so every dynamically-added source
-     * (Upload/URL/Dropbox/Google Drive) was silently never fetched by the
-     * schedule at all, and no source could run on its own cadence — only the
-     * one shared frequency. Legacy suppliers still go through
-     * MMI_Pipeline_Supplier_Fetch_Runner::runOne() (unchanged updater logic); everything
-     * else goes through Data_Source_Manager::fetch_from_supplier(), the same
-     * method the manual "Fetch Selected"/"Fetch Now" actions already use.
+     * One hook per source lets every source run on its own cadence,
+     * dynamically added sources included, not only the 3 hardcoded legacy
+     * suppliers (xchange/skuport/plugivery). Legacy suppliers go through
+     * MMI_Pipeline_Supplier_Fetch_Runner::runOne(); everything else goes
+     * through Data_Source_Manager::fetch_from_supplier(), the same method
+     * the manual "Fetch Selected"/"Fetch Now" actions use.
      *
      * Locked per source, not globally — independent schedules must be able
      * to run concurrently; this only guards a source against overlapping
@@ -1179,22 +1160,25 @@ class MMI_Pipeline_Cron {
 
     /* ── Fetch run bookkeeping (shared by the inline and stepped paths) ───── */
 
+    /** Job-state key of the per-source fetch lock, shared by every fetch path. */
     public static function fetch_lock_key( string $supplier_id ): string {
         return 'mmi_source_fetch_lock_' . $supplier_id;
     }
 
+    /** Job-state key of a stepped fetch's run record (step index, run id, start time). */
     private static function fetch_run_key( string $supplier_id ): string {
         return 'mmi_source_fetch_run_' . $supplier_id;
     }
 
+    /** Whether this source fetches as a chain of Action Scheduler steps (needs Action Scheduler). */
     public static function is_stepped_source( string $supplier_id ): bool {
         return isset( self::STEPPED_SOURCES[ $supplier_id ] ) && function_exists( 'as_schedule_single_action' );
     }
 
     /**
      * One lock for every way a source gets fetched: the schedule, the stepped
-     * chain, and Data Pipeline's "Fetch now" (whose own transient used to be
-     * a separate lock, so a manual fetch could overlap a scheduled one).
+     * chain, and Data Pipeline's "Fetch now" (its transient counts as the
+     * lock too, so a manual fetch can't overlap a scheduled one).
      */
     public static function is_fetch_running( string $supplier_id ): bool {
         return (bool) MMI_DB::get_job_state( self::fetch_lock_key( $supplier_id ) )
@@ -1312,6 +1296,10 @@ class MMI_Pipeline_Cron {
         MMI_DB::delete_job_state( self::fetch_lock_key( $supplier_id ) );
     }
 
+    /**
+     * Run one step of a stepped fetch: the XChange vendors pass, or one
+     * XChange updater part. Throws for a source with no stepped fetch.
+     */
     private static function run_fetch_part( string $supplier_id, string $step ): void {
         if ( $supplier_id === 'xchange' ) {
             if ( $step === 'vendors' ) {
@@ -1395,7 +1383,7 @@ class MMI_Pipeline_Cron {
             ] );
         }
 
-        // Clear any previously stored fetch-error state — this run succeeded.
+        // Clear any stored fetch-error state — this run succeeded.
         MMI_DB::delete_setting( $error_key );
         self::resolve_upstream_outage( $supplier_id );
         MMI_Notifications::resolve( 'mmi-data-pipeline', 'fetch-' . $supplier_id );
@@ -1411,8 +1399,8 @@ class MMI_Pipeline_Cron {
         // Fetch → Import Linking (see the "Fetch → Import Linking" section
         // above): a profile explicitly linked to THIS source dispatches
         // its own scheduled import right now rather than waiting for its
-        // independent clock — which no longer exists for a linked
-        // profile, since linking clears it (link_profile_to_source()).
+        // independent clock — which a linked profile doesn't have, since
+        // linking clears it (link_profile_to_source()).
         // Skipped when this fetch was stale ($is_stale) — no point
         // re-running an import against data that didn't actually change.
         // run_scheduled_profile_import() is the exact same dispatcher the
@@ -1430,6 +1418,11 @@ class MMI_Pipeline_Cron {
         }
     }
 
+    /**
+     * Record a failed fetch: log it, store the error for the page notice, and
+     * either start the upstream-outage grace window (supplier API down) or
+     * raise a problem notice straight away.
+     */
     private static function fail_source_fetch( string $supplier_id, \Throwable $e ): void {
         $error_key = 'mmi_pipeline_process_error_source_fetch_' . $supplier_id;
         MMI_Logger::error( "Scheduled fetch error for \"{$supplier_id}\": " . $e->getMessage(), [], 'sync', 'MMI_Pipeline_Cron' );
@@ -1461,22 +1454,18 @@ class MMI_Pipeline_Cron {
      * supplier fetch completes (see the post-fetch trigger in
      * run_scheduled_source_fetch() above) and on a routine 6-hourly schedule.
      *
-     * This used to run the monolithic MMI_Pipeline_Catalog_Updater::run() —
-     * a single long-running call honoring only the brand-rules toggle and
-     * never re-applying stock overrides — synchronously inside wp-cron.php's
-     * request, which per this project's Operational Continuity Rule 12 has a
-     * 45s soft timeout + 3s SIGKILL grace. A full catalog run cannot finish
-     * in 45s, meaning this was very likely being SIGKILLed mid-run, and
-     * SIGKILL gives PHP no chance to run a shutdown-function lock release.
-     *
-     * Now a true Rule 3 dispatcher: acquire the SAME lock the AJAX button
+     * A full catalog run cannot finish inside wp-cron.php's request, which
+     * per this project's Operational Continuity Rule 12 has a 45s soft
+     * timeout + 3s SIGKILL grace, and SIGKILL gives PHP no chance to run a
+     * shutdown-function lock release. So this is a Rule 3 dispatcher only:
+     * acquire the SAME lock the AJAX button
      * path and `wp mmi catalog` use (MannMade\DataPipeline\Catalog\
      * Catalog_Run_State — one lock, every call site, per Rule 11), persist
      * the server-built phase list, and queue the first phase as an Action
      * Scheduler action. Completes in well under a second; the actual work
      * happens one phase per AS action via run_catalog_phase() below — the
      * identical run_phase() call the AJAX handler makes, so the button and
-     * the schedule are now, literally, the same code.
+     * the schedule are, literally, the same code.
      */
     public static function run_catalog_update(): void {
         if ( ! \MannMade\DataPipeline\Catalog\Catalog_Phase_Runner::is_enabled() ) {
@@ -1549,7 +1538,7 @@ class MMI_Pipeline_Cron {
      * Per-process status cards for the Import tab's Data Acquisition step —
      * fetch/import "processes" for the two suppliers with dedicated CLI
      * updater classes (Xchange, SkuPort), plus the Catalog Updater itself.
-     * Read-only display data; ported from the retired MMI_Product_Importer_UI.
+     * Read-only display data.
      */
     public static function get_supplier_configs(): array {
         return [
@@ -1689,30 +1678,6 @@ class MMI_Pipeline_Cron {
     /* ── Scheduled Per-Profile Import ────────────────────────────────────── */
 
     /**
-     * Dispatch a scheduled import for a specific profile (e.g. "Pricing").
-     *
-     * Triggered by the `mmi_pipeline_profile_{profile_id}` WP-Cron hook registered
-     * in init(). This is a thin dispatcher only — it never imports anything itself.
-     * It used to run every enabled supplier's ENTIRE catalog synchronously in one
-     * call, which worked only when the source feed hadn't changed (the importer's
-     * hash-gate short-circuits almost instantly). The moment real price/stock
-     * movement required actual WooCommerce product saves, a run could take minutes
-     * — but the server's wp-cron.php runner is hard-killed by the system crontab
-     * after 55 seconds (`timeout -k 5 55 ... wp-cron.php`), and the import_history
-     * row was only written at the very end. A killed run left zero trace — no
-     * success, no failure — which is exactly why the Pricing profile's last-success
-     * timestamp stopped advancing for 53+ hours despite the cron firing every hour.
-     *
-     * Fix: this dispatcher only queues one Action Scheduler action per enabled
-     * supplier (mmi_pipeline_profile_import_batch) and returns immediately. Each
-     * batch action processes a time-boxed slice of that supplier's catalog
-     * (see run_profile_import_batch()) and re-queues itself if more remains, so no
-     * single PHP process is ever asked to do more than ~25s of work — comfortably
-     * inside the 55s hard limit regardless of how slow the overall import is.
-     *
-     * @param string $profile_id  The profile slug (e.g. 'pricing').
-     */
-    /**
      * Resolves a profile_id (a permanent slug, generated once at creation and
      * never updated when a profile is renamed — see ImportSettingsController's
      * mmi_save_import_profile/_update_import_profile) to its CURRENT saved
@@ -1729,6 +1694,21 @@ class MMI_Pipeline_Cron {
         return $name !== '' ? $name : ucfirst( $profile_id );
     }
 
+    /**
+     * Dispatch a scheduled import for a specific profile (e.g. "Pricing").
+     *
+     * Triggered by the `mmi_pipeline_profile_{profile_id}` WP-Cron hook registered
+     * in init(). This is a thin dispatcher only — it never imports anything itself.
+     * It queues one Action Scheduler action per enabled supplier
+     * (mmi_pipeline_profile_import_batch) and returns immediately. Each batch
+     * action processes a time-boxed slice of that supplier's catalog (see
+     * run_profile_import_batch()) and re-queues itself if more remains, so no
+     * single PHP process does more than ~25s of work. The system crontab
+     * hard-kills wp-cron.php after 55 seconds (`timeout -k 5 55 ... wp-cron.php`),
+     * and a run killed there would leave no import_history row at all.
+     *
+     * @param string $profile_id  The profile slug (e.g. 'pricing').
+     */
     public static function run_scheduled_profile_import( string $profile_id ): void {
         MMI_Logger::debug( "Scheduled profile import dispatch starting [{$profile_id}]", [], 'sync', 'MMI_Pipeline_Cron' );
 
@@ -1752,10 +1732,9 @@ class MMI_Pipeline_Cron {
         //
         // Queries wp_mmi_data_sources directly (config_status = 'validated'),
         // same as ProductImportController::get_enabled_suppliers() and
-        // MMI_Pipeline_Config_Validator::get_enabled_suppliers() — previously
-        // this read the mmi_pipeline_enabled_suppliers option instead, which
-        // depended on the now-removed manual "enable" toggle keeping it in
-        // sync (see AGENTS.md's "Enabled Toggle Eliminated" entry).
+        // MMI_Pipeline_Config_Validator::get_enabled_suppliers(). The
+        // mmi_pipeline_enabled_suppliers option is read only when the table
+        // is missing.
         global $wpdb;
         $ds_table          = $wpdb->prefix . 'mmi_data_sources';
         $enabled_suppliers = ( $wpdb->get_var( "SHOW TABLES LIKE '{$ds_table}'" ) === $ds_table )
@@ -2030,7 +2009,7 @@ class MMI_Pipeline_Cron {
         try {
             // Non-Product profiles are delegated to MMI_Dynamic_Record_Importer,
             // the generic sibling importer — see that class's own docblock and
-            // DATA_PIPELINE_PHASE2_SCOPING.md Milestone 4. Unlike the manual
+            // mmi-admin changelog 1.67.0. Unlike the manual
             // "Run Import Now" path (ProductImportController::process_import_batch_cron()),
             // this dispatcher already delegates cleanly to one importer class
             // per call, so the branch is a straight substitution rather than
@@ -2140,10 +2119,9 @@ class MMI_Pipeline_Cron {
     /**
      * Finalize a profile import once every enabled supplier's batches are done:
      * write the import_history row, log the activity, queue the success
-     * notification, and release the lock/state record. Mirrors exactly what the
-     * old synchronous run_scheduled_profile_import() used to do inline at the end
-     * of its single call — same fields/shape — so check_stale_profile_imports()
-     * and the daily import report keep working unchanged.
+     * notification, and release the lock/state record. The row has the same
+     * fields/shape as every other import_history row, so
+     * check_stale_profile_imports() and the daily import report read it as-is.
      *
      * @param string $profile_id
      * @param array  $state      The per-profile batch state record.
@@ -2260,10 +2238,8 @@ class MMI_Pipeline_Cron {
         ] );
 
         // Surface the failure as a persistent on-page notice (main.php reads this
-        // key) — this setting was previously only ever deleted here, never set,
-        // so a partial-failure run never actually produced a visible notice
-        // anywhere on the Data Pipeline page, only a same-day digest email queue
-        // entry that could be hours away.
+        // key), so a partial-failure run shows on the Data Pipeline page and not
+        // only in a digest email that could be hours away.
         if ( $totals['failed'] > 0 ) {
             // history_id + totals let the notice say what actually happened
             // (most records imported, a few skipped) and open this run's
@@ -2404,6 +2380,7 @@ class MMI_Pipeline_Cron {
      */
     const UPSTREAM_OUTAGE_GRACE_HOURS = 3;
 
+    /** Setting key holding when a source's upstream outage started, for the grace window. */
     private static function upstream_outage_key( string $supplier_id ): string {
         return 'mmi_pipeline_upstream_outage_' . $supplier_id;
     }
@@ -2564,8 +2541,7 @@ class MMI_Pipeline_Cron {
      * Compute whether a profile's scheduled import is currently stale, for use by
      * both check_stale_profile_imports() (problem notice) and the dashboard's Import
      * History panel (visible badge) — single source of truth so the two can't
-     * silently disagree the way the email and an all-green history table did
-     * before this existed.
+     * silently disagree.
      *
      * @param string $profile_id
      * @return array{is_stale:bool, age_seconds:int|null, interval:int, last_success:string|null}|null
@@ -2626,7 +2602,7 @@ class MMI_Pipeline_Cron {
      * and a sibling listener's clean log entry makes the hook look
      * healthy while one specific listener on it is dead. This
      * closes that gap without needing to know *why* a listener went quiet —
-     * see DIGEST_SILENT_FAILURE_HANDOFF.md for the incident this follows up on.
+     * see mmi-admin changelog 1.189.0 for the incident this follows up on.
      *
      * Registry, not a bespoke check per hook: any plugin adds itself via the
      * `mmi_pipeline_listener_heartbeats` filter, each entry shaped:
@@ -2723,7 +2699,7 @@ class MMI_Pipeline_Cron {
         self::check_stale_profile_imports();
         // A registered listener on a shared cron hook can go completely silent
         // while a sibling listener on the same hook keeps logging cleanly, so it
-        // is checked on its own. See DIGEST_SILENT_FAILURE_HANDOFF.md.
+        // is checked on its own. See mmi-admin changelog 1.189.0.
         self::check_stale_listeners();
 
         $queue = MMI_DB::get_setting( 'mmi_email_digest_queue', [] );
@@ -3022,11 +2998,9 @@ class MMI_Pipeline_Cron {
             $dur_ms = (int) round( ( microtime( true ) - $t0 ) * 1000 );
 
             // This method only ever READS whatever feed file is already on disk
-            // — it does not fetch. Stamping last_fetch_at = now() here (the old
-            // behaviour) therefore reported "fetched just now" for a source
-            // whose updater had silently stopped running, indefinitely: XChange
-            // sat frozen for 6 days while this column claimed a successful
-            // fetch every 12 hours. Record the file's real mtime instead, so the
+            // — it does not fetch. Stamping last_fetch_at = now() here would
+            // report "fetched just now" for a source whose updater had silently
+            // stopped running. Record the file's real mtime instead, so the
             // column answers "how fresh is this data" truthfully, and only call
             // it a success when the file was actually (re)written by the fetch
             // run that invoked us.

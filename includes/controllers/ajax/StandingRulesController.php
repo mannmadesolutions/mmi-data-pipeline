@@ -43,7 +43,7 @@ function mmi_workbench_request_rule_id(): string {
 
 /** A rule built from the request's search + change, or a JSON error. */
 function mmi_workbench_request_rule(): array {
-    // phpcs:disable WordPress.Security.NonceVerification.Missing
+    // phpcs:disable WordPress.Security.NonceVerification.Missing -- callers run mmi_workbench_ajax_guard() (nonce check) first
     $id   = Standing_Rules::sanitize_id( wp_unslash( $_POST['rule_id'] ?? '' ) );
     $base = [];
     if ( $id !== '' ) {
@@ -141,7 +141,7 @@ add_action( 'wp_ajax_mmi_workbench_rule_check', function () {
 
 add_action( 'wp_ajax_mmi_workbench_rule_save', function () {
     mmi_workbench_ajax_guard();
-    $is_new = Standing_Rules::sanitize_id( wp_unslash( $_POST['rule_id'] ?? '' ) ) === ''; // phpcs:ignore WordPress.Security.NonceVerification.Missing
+    $is_new = Standing_Rules::sanitize_id( wp_unslash( $_POST['rule_id'] ?? '' ) ) === ''; // phpcs:ignore WordPress.Security.NonceVerification.Missing -- nonce checked by mmi_workbench_ajax_guard() first
     $rule   = Standing_Rules::save( mmi_workbench_request_rule() );
     $grades = Rule_Efficacy::refresh();
     mmi_data_pipeline_audit( 'catalog_rules.update', [
@@ -156,7 +156,7 @@ add_action( 'wp_ajax_mmi_workbench_rule_save', function () {
 add_action( 'wp_ajax_mmi_workbench_rule_enable', function () {
     mmi_workbench_ajax_guard();
     $id      = mmi_workbench_request_rule_id();
-    $enabled = ! empty( $_POST['enabled'] ); // phpcs:ignore WordPress.Security.NonceVerification.Missing
+    $enabled = ! empty( $_POST['enabled'] ); // phpcs:ignore WordPress.Security.NonceVerification.Missing -- nonce checked by mmi_workbench_ajax_guard() first
     if ( ! Standing_Rules::set_enabled( $id, $enabled ) ) {
         wp_send_json_error( [ 'message' => 'That rule no longer exists. Reload the page.' ] );
     }
@@ -173,7 +173,7 @@ add_action( 'wp_ajax_mmi_workbench_rule_enable', function () {
 add_action( 'wp_ajax_mmi_workbench_rule_move', function () {
     mmi_workbench_ajax_guard();
     $id = mmi_workbench_request_rule_id();
-    $by = (int) ( $_POST['by'] ?? 0 ); // phpcs:ignore WordPress.Security.NonceVerification.Missing
+    $by = (int) ( $_POST['by'] ?? 0 ); // phpcs:ignore WordPress.Security.NonceVerification.Missing -- nonce checked by mmi_workbench_ajax_guard() first
     if ( ! Standing_Rules::move( $id, $by ) ) {
         wp_send_json_error( [ 'message' => 'That rule can\'t move further.' ] );
     }

@@ -6,10 +6,9 @@
  *                                          breakdown and diagnosed failures
  *   mmi_pipeline_dismiss_process_error  — clear one Data Pipeline page notice
  *
- * A failed record used to surface only as a count plus the first exception
- * message ("1035-2515 (xchange): Invalid or duplicated SKU. (+4 more)"). That
- * message is WooCommerce's, and it does not say which product already holds
- * the SKU, or that the real cause is two store products tracked as the same
+ * WooCommerce's own message for a failed record ("1035-2515 (xchange):
+ * Invalid or duplicated SKU.") doesn't say which product already holds the
+ * SKU, or that the real cause is two store products tracked as the same
  * supplier item. diagnose_failures() looks each failed key up in the store and
  * says which products are involved, what went wrong, and what to change.
  *
@@ -36,6 +35,7 @@ class MMI_Pipeline_Run_Insights {
     /** Key the batch-level catch in MMI_Pipeline_Cron records when a whole batch stops. */
     const BATCH_FAILURE_KEY = '(entire batch)';
 
+    /** Hooks the two AJAX actions. */
     public static function init(): void {
         add_action( 'wp_ajax_mmi_pipeline_run_insights', [ __CLASS__, 'ajax_run_insights' ] );
         add_action( 'wp_ajax_mmi_pipeline_dismiss_process_error', [ __CLASS__, 'ajax_dismiss_process_error' ] );
@@ -43,6 +43,7 @@ class MMI_Pipeline_Run_Insights {
 
     /* ── AJAX ─────────────────────────────────────────────────────────── */
 
+    /** AJAX: one history row's insights for the run panel. */
     public static function ajax_run_insights(): void {
         check_ajax_referer( 'mmi_pipeline_nonce', 'nonce' );
         if ( ! mmi_data_pipeline_user_can( 'manage_options' ) ) {
@@ -57,6 +58,7 @@ class MMI_Pipeline_Run_Insights {
         wp_send_json_success( $insights );
     }
 
+    /** AJAX: deletes one process-error setting so its page notice goes away; only the known error keys are accepted. */
     public static function ajax_dismiss_process_error(): void {
         check_ajax_referer( 'mmi_pipeline_nonce', 'nonce' );
         if ( ! mmi_data_pipeline_user_can( 'manage_options' ) ) {
@@ -163,6 +165,7 @@ class MMI_Pipeline_Run_Insights {
 
     /* ── Run lookup ───────────────────────────────────────────────────── */
 
+    /** One import history row, or null when it isn't there. */
     public static function get_run( int $history_id ): ?array {
         global $wpdb;
         $table = MMI_DB::import_history_table();
@@ -241,6 +244,7 @@ class MMI_Pipeline_Run_Insights {
         ];
     }
 
+    /** One row of counts per source for the run's breakdown table. */
     private static function per_supplier( array $notes ): array {
         // Scheduled runs store per_supplier; an abandoned run stores the
         // partial state under partial_state with the same per-source shape.

@@ -149,8 +149,8 @@ add_action( 'wp_ajax_mmi_pipeline_source_status', function () {
 /**
  * Stream one cached feed file to an admin's browser (Source Preview modal).
  *
- * The feed directory is private since ADR-0012 — it no longer has a public
- * URL — so the browser reads the file through here instead. Streams the file
+ * The feed directory is private (ADR-0012) and has no public URL, so the
+ * browser reads the file through here instead. Streams the file
  * as-is (no json_decode of a 13MB feed in a web worker). With ?v=<mtime> the
  * response is privately cacheable, so re-opening the modal doesn't download
  * it again until a fetch replaces the file.

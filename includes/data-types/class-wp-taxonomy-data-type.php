@@ -20,20 +20,24 @@ class MMI_WP_Taxonomy_Data_Type implements MMI_Data_Type_Handler {
     private string $taxonomy;
     private const META_SAMPLE_SIZE = 10;
 
+    /** Sets up the handler for one taxonomy. */
     public function __construct( string $taxonomy ) {
         $this->taxonomy = $taxonomy;
     }
 
+    /** "taxonomy:{slug}". */
     public function get_type_key(): string {
         return 'taxonomy:' . $this->taxonomy;
     }
 
+    /** The taxonomy's plural label, marked "(Taxonomy)". */
     public function get_label(): string {
         $obj = get_taxonomy( $this->taxonomy );
         $label = $obj ? $obj->labels->name : $this->taxonomy;
         return sprintf( '%s (Taxonomy)', $label );
     }
 
+    /** Core term fields plus scalar term meta keys found on a sample of terms (as "meta:{key}"). */
     public function get_field_schema(): array {
         $schema = [
             'term_id'     => [ 'label' => 'Term ID',     'type' => 'integer', 'group' => 'core', 'required' => true ],
@@ -56,10 +60,12 @@ class MMI_WP_Taxonomy_Data_Type implements MMI_Data_Type_Handler {
         return $schema;
     }
 
+    /** Terms are keyed by term_id. */
     public function get_id_field(): string {
         return 'term_id';
     }
 
+    /** The term's edit screen. */
     public function get_edit_url( $id ): string {
         return add_query_arg(
             [ 'taxonomy' => $this->taxonomy, 'tag_ID' => absint( $id ) ],
@@ -160,6 +166,10 @@ class MMI_WP_Taxonomy_Data_Type implements MMI_Data_Type_Handler {
         return $flat;
     }
 
+    /**
+     * Updates the term when $existing_id is set, else creates it (a name is required), then
+     * writes any "meta:{key}" fields as term meta.
+     */
     public function upsert_record( array $data, ?int $existing_id ): array {
         $args = [];
         if ( array_key_exists( 'description', $data ) ) {
@@ -204,6 +214,7 @@ class MMI_WP_Taxonomy_Data_Type implements MMI_Data_Type_Handler {
         ];
     }
 
+    /** Term id by term_id, slug, or (any other field) name; null when none matches. */
     public function find_existing_id( string $primary_key_field, $primary_value ): ?int {
         if ( $primary_value === null || $primary_value === '' ) {
             return null;
@@ -216,6 +227,7 @@ class MMI_WP_Taxonomy_Data_Type implements MMI_Data_Type_Handler {
         return ( $term && ! is_wp_error( $term ) ) ? (int) $term->term_id : null;
     }
 
+    /** The taxonomy's manage_terms capability, or manage_categories. */
     public function required_capability(): string {
         $obj = get_taxonomy( $this->taxonomy );
         return $obj && $obj->cap->manage_terms ? $obj->cap->manage_terms : 'manage_categories';

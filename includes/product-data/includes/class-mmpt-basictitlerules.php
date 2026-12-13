@@ -53,22 +53,27 @@ class BasicTitleRules extends TitleRules {
 	/** @var array<string,bool>|null rule id → "In use", read once per request */
 	private $switches = null;
 
+	/** The pack's name on the Rules screen. */
 	public function label(): string {
 		return 'Basic';
 	}
 
+	/** Rule id → [label, description], in the order the rules run. */
 	public function rules(): array {
 		return self::RULES;
 	}
 
+	/** Rules with no "In use" switch: tidying always runs. */
 	public function always_on(): array {
 		return [ 'tidy' ];
 	}
 
+	/** Forgets the cached "In use" switches after the rules are saved. */
 	public function rules_changed(): void {
 		$this->switches = null;
 	}
 
+	/** Flags that stop a proposal auto-applying (blocking), and those only shown in the table (shown). */
 	public function flags(): array {
 		return [ 'blocking' => [ 'over_length', 'claim_guard' ], 'shown' => [ 'brand_elsewhere' ] ];
 	}
@@ -115,6 +120,7 @@ class BasicTitleRules extends TitleRules {
 		return self::words();
 	}
 
+	/** The engine's contexts, with each product's brand term name filled in where the engine found none. */
 	public function contexts( array $ids ): array {
 		$out = parent::contexts( $ids );
 		if ( ! $out ) {
@@ -137,6 +143,10 @@ class BasicTitleRules extends TitleRules {
 		return $out;
 	}
 
+	/**
+	 * Runs the rules in order on one product's title. Returns the proposal: changed, title, confidence (the lowest
+	 * of the rules that changed it), the rules applied and the flags; the claims guard keeps the original title.
+	 */
 	public function compose( array $ctx ): array {
 		$original = PageName::clean( (string) ( $ctx['title'] ?? '' ) );
 		$brand    = trim( (string) ( $ctx['brand'] ?? '' ) );

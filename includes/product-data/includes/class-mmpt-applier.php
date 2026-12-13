@@ -44,6 +44,7 @@ class Applier {
 	 */
 	const TIME_BUDGET = 15; // seconds of writing per batch; was 40 until 2026-11-13, which overran a cron run that started it late (mmi_time_budget())
 
+	/** Hooks the batch and daily jobs and the title ampersand filter. */
 	public static function register_hooks(): void {
 		add_action( self::HOOK, [ __CLASS__, 'run_batch' ] );
 		add_action( self::DAILY_HOOK, [ __CLASS__, 'dispatch' ] );
@@ -74,7 +75,7 @@ class Applier {
 	 */
 	public static function repair_entities( bool $dry = true ): array {
 		global $wpdb;
-		$ids = array_map( 'intval', $wpdb->get_col( "SELECT ID FROM {$wpdb->posts} WHERE post_type = 'product' AND post_status IN ('publish','draft','pending','private') AND post_title LIKE '%&amp;%' ORDER BY ID" ) ); // phpcs:ignore WordPress.DB.PreparedSQL
+		$ids = array_map( 'intval', $wpdb->get_col( "SELECT ID FROM {$wpdb->posts} WHERE post_type = 'product' AND post_status IN ('publish','draft','pending','private') AND post_title LIKE '%&amp;%' ORDER BY ID" ) ); // phpcs:ignore WordPress.DB.PreparedSQL -- a fixed query with no input, only the core posts table name
 		$out = [ 'found' => count( $ids ), 'fixed' => 0, 'ids' => $ids ];
 		if ( $dry ) {
 			return $out;
@@ -107,6 +108,7 @@ class Applier {
 		return $out;
 	}
 
+	/** Schedules the daily apply job at 06:10 site time, if it isn't scheduled yet. */
 	public static function schedule_daily(): void {
 		if ( ! wp_next_scheduled( self::DAILY_HOOK ) ) {
 			// 06:10 site time — after the 04:50 generation, well before the business day.
@@ -188,6 +190,7 @@ class Applier {
 		return self::status();
 	}
 
+	/** Marks the current run finished with how it ended (done or stopped), once. */
 	private static function finish_run( string $end ): void {
 		$run = Store::state( Store::APPLY_STATE )['run'] ?? null;
 		if ( is_array( $run ) && empty( $run['finished_at'] ) ) {
@@ -266,6 +269,10 @@ class Applier {
 		);
 	}
 
+	/**
+	 * One throttled batch: writes queued titles for up to TIME_BUDGET seconds, queueing the next batch first.
+	 * Returns counts per result (applied, stale, error), or why it skipped.
+	 */
 	public static function run_batch(): array {
 		$s = Store::apply_settings();
 		if ( ! $s['enabled'] ) {

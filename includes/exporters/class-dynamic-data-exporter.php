@@ -34,6 +34,10 @@ class MMI_Dynamic_Data_Exporter {
     private int $next_offset = 0;
     private bool $has_more = false;
 
+    /**
+     * Sets up an export run for one profile and data type: the profile's scope, its effective
+     * export field mappings, the data-type handler and a writer for the format.
+     */
     public function __construct( string $profile_id, string $data_type, string $run_id, string $format = 'csv' ) {
         $this->profile_id = $profile_id;
         $this->data_type  = $data_type;
@@ -51,6 +55,7 @@ class MMI_Dynamic_Data_Exporter {
         $this->writer = self::make_writer( $format );
     }
 
+    /** A writer for the format: json, xml, or csv (the default). */
     private static function make_writer( string $format ): MMI_Export_Writer {
         switch ( $format ) {
             case 'json':
@@ -63,6 +68,7 @@ class MMI_Dynamic_Data_Exporter {
         }
     }
 
+    /** Adds a line to this run's log and writes it to MMI_Logger. */
     private function log( string $message, string $type = 'info' ): void {
         $this->log_entries[] = [ 'message' => $message, 'type' => $type, 'time' => current_time( 'mysql' ) ];
         if ( $type === 'error' ) {
@@ -173,6 +179,7 @@ class MMI_Dynamic_Data_Exporter {
         return $this->get_results();
     }
 
+    /** This batch's stats, log and paging state (next_offset, has_more). */
     public function get_results(): array {
         return [
             'success'       => true,

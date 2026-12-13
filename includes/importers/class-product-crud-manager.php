@@ -43,6 +43,7 @@ class Product_CRUD_Manager {
         $this->logger       = $logger;
     }
 
+    /** Passes a message to the logger the manager was built with. */
     private function log( string $message, string $type = 'info' ): void {
         ( $this->logger )( $message, $type );
     }
@@ -472,9 +473,7 @@ class Product_CRUD_Manager {
         }
 
         // Auto-detects ID vs. slug vs. name per entry — see
-        // MMI_Pipeline_Field_Resolver::resolve_term_ids_smart(). Previously
-        // this only checked is_numeric() (without validating the ID actually
-        // existed) or an exact name match; slug was never recognized.
+        // MMI_Pipeline_Field_Resolver::resolve_term_ids_smart().
         return \MMI_Pipeline_Field_Resolver::resolve_term_ids_smart( 'product_cat', $categories );
     }
 
@@ -592,14 +591,13 @@ class Product_CRUD_Manager {
             delete_post_meta( $product_id, '_product_image_gallery' );
         }
 
-        // Orphan cleanup: this process's own previously-attached images that
-        // this run is dropping (superseded by a different resolved set, or
-        // the image field is now empty). Deliberately checks for this
-        // process's EXACT owner tag, not merely "not foreign" — an untagged
-        // image (created before ownership tracking existed, or uploaded
-        // manually by a human in wp-admin) was never confirmed to be this
-        // process's own, so it's left alone rather than risk deleting
-        // something this process never actually attached.
+        // Orphan cleanup: this process's own attached images that this run is
+        // dropping (superseded by a different resolved set, or the image field
+        // is now empty). Deliberately checks for this process's EXACT owner
+        // tag, not merely "not foreign": an untagged image (attached before
+        // owner tagging, or uploaded by a person in wp-admin) was never
+        // confirmed to be this process's own, so it's left alone rather than
+        // risk deleting something this process never attached.
         if ( ! $owner_tagging_active ) {
             return;
         }
@@ -802,16 +800,15 @@ class Product_CRUD_Manager {
 
     /**
      * Looks up an existing attachment by its real remote source URL, via
-     * MMI_Media_Helper (mmi-hub) — never a `guid = %s` comparison, which
-     * media_handle_sideload() never sets to the remote URL and so could
-     * never match, the reason every re-run used to re-download and
-     * re-attach every image with no dedup actually happening. See
-     * changelog.md for the full investigation.
+     * MMI_Media_Helper (mmi-hub). Never a `guid = %s` comparison:
+     * media_handle_sideload() doesn't set the guid to the remote URL, so it
+     * would never match and every re-run would re-download every image.
      */
     protected function get_attachment_by_url( $url ) {
         return \MMI_Media_Helper::find_by_source_url( (string) $url ) ?: false;
     }
 
+    /** Sideloads an image URL onto the product through MMI_Media_Helper. The attachment ID, or false (logged) on failure. */
     protected function download_and_attach_image( $url, $product_id ) {
         $id = \MMI_Media_Helper::sideload( $url, $product_id );
 

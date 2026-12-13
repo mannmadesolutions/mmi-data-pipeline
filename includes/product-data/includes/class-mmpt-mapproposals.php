@@ -45,6 +45,7 @@ final class MapProposals {
 	 */
 	const VERDICTS   = [ 'careful', 'changed', 'added', 'checked' ];
 
+	/** Registers the REST routes. */
 	public static function register_hooks(): void {
 		add_action( 'rest_api_init', [ __CLASS__, 'routes' ] );
 	}
@@ -105,11 +106,13 @@ final class MapProposals {
 		);
 	}
 
+	/** The proposals table: one row per site or layout and part. */
 	public static function table(): string {
 		global $wpdb;
 		return $wpdb->prefix . 'mmpt_map_proposals';
 	}
 
+	/** Creates or upgrades the table when its schema version is behind. */
 	public static function maybe_install(): void {
 		if ( get_option( self::DB_OPTION ) === self::DB_VERSION ) {
 			return;
@@ -335,7 +338,7 @@ final class MapProposals {
 			$args[]  = $status;
 		}
 		$sql  = 'SELECT * FROM ' . self::table() . ' WHERE ' . implode( ' AND ', $where ) . ' ORDER BY host, layout, FIELD(field, ' . implode( ',', array_map( static fn( $f ) => "'" . $f . "'", self::FIELDS ) ) . ')';
-		return array_map( [ __CLASS__, 'rows_one' ], $wpdb->get_results( $args ? $wpdb->prepare( $sql, $args ) : $sql, ARRAY_A ) ); // phpcs:ignore WordPress.DB.PreparedSQL
+		return array_map( [ __CLASS__, 'rows_one' ], $wpdb->get_results( $args ? $wpdb->prepare( $sql, $args ) : $sql, ARRAY_A ) ); // phpcs:ignore WordPress.DB.PreparedSQL -- table name from table(), field order from the FIELDS constant; host and status are placeholders filled by prepare()
 	}
 
 	/** Parts waiting for a person, every site (Needs a decision's Map parts pill). */
@@ -358,6 +361,7 @@ final class MapProposals {
 		return $out;
 	}
 
+	/** One proposal by ID, decoded; null when there is none. */
 	public static function get( int $id ): ?array {
 		self::maybe_install();
 		global $wpdb;
@@ -365,6 +369,7 @@ final class MapProposals {
 		return $r ? self::rows_one( $r ) : null;
 	}
 
+	/** A table row with its numbers cast to int and its samples decoded. */
 	private static function rows_one( array $r ): array {
 		$r['id']      = (int) $r['id'];
 		$r['layout']  = (int) $r['layout'];

@@ -245,9 +245,9 @@ final class Rule_Builder_View {
     }
 
     /**
-     * The retired Field Mapping builder saved {operator, compare, logic}
-     * against the field's own value. Shown in the shared builder as "This
-     * field's value" conditions; any OR in the old chain reads as "any".
+     * A field mapping's conditions for the shared builder. Chain-shape
+     * conditions ({operator, compare, logic} against the field's own value)
+     * become "This field's value" conditions; any OR in the chain reads as "any".
      *
      * @return array{conditions: list<array>, match_logic: string}
      */
@@ -267,7 +267,7 @@ final class Rule_Builder_View {
                 'field'    => self::FIELD_VALUE_FIELD,
                 'operator' => (string) ( $c['operator'] ?? 'is_not_empty' ),
                 'value'    => (string) ( $c['compare'] ?? '' ),
-                'case_sensitive' => true, // the old evaluator compared case-sensitively
+                'case_sensitive' => true, // chain-shape conditions compare case-sensitively
             ];
             if ( $i < count( $conds ) - 1 && 'OR' === strtoupper( (string) ( $c['logic'] ?? 'AND' ) ) ) {
                 $logic = 'any';

@@ -2,18 +2,14 @@
 /**
  * Wizard Step 3 — Sources & Keys (Primary Key editor)
  *
- * Split off from the old wizard-sources-list.php (see
- * IMPORT_WIZARD_INLINE_SECTION_HANDOFF.md, "Step regrouping") — this half
- * is the actual per-source Primary Key editor, now its own step since
- * screen width is no longer constrained by a fixed 1500px modal box. The
- * checkbox + at-a-glance status half stays in Step 2, see
+ * The per-source Primary Key editor, a wizard step of its own. The
+ * checkbox + at-a-glance status half is in Step 2, see
  * wizard-sources-checklist.php.
  *
- * Every row here starts "mmi-is-hidden" (matching the OLD combined row's
- * default, unchecked state) and is revealed by Step 2's own np-source-check
- * change handler (import-settings.js), matched up by data-supplier rather
- * than DOM nesting, since this row no longer shares a common ancestor with
- * its checkbox — see that handler's own comment.
+ * Every row here starts "mmi-is-hidden" (unchecked) and is revealed by
+ * Step 2's own np-source-check change handler (import-settings.js), matched
+ * up by data-supplier rather than DOM nesting, since this row doesn't share a
+ * common ancestor with its checkbox — see that handler's own comment.
  *
  * Rendered TWICE from the exact same markup: once inline at page load (via
  * section-profile-wizard.php), and once again on demand via AJAX

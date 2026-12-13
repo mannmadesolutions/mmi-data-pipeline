@@ -11,10 +11,14 @@
                     || '/wp-admin/admin-ajax.php';
     const nonce = (window.mmiImportSettings && window.mmiImportSettings.nonce) || '';
 
-    // escAttr helper (duplicated from core for module scope)
+    /** Escapes a value for HTML text or a quoted attribute (a copy of the core module's helper, for this module's scope). */
     function escAttr(val) { return $('<div>').text(val || '').html().replace(/"/g, '&quot;').replace(/'/g, '&#39;'); }
 
     Object.assign(window.MMIDataPipeline, {
+        /**
+         * Test Connection on the config panel: sends the panel's current settings to mmi_test_data_source and shows
+         * the result inline. A pass marks the row validated, which also means enabled.
+         */
         testConnection: function() {
             const self = this;
             const supplierId = $('#mmi-config-supplier-id').val();
@@ -184,6 +188,7 @@
                     nonce:       nonce,
                 },
                 timeout: 35000,
+                /** Shows the server's verdict: not applicable, a pass (row marked validated), or the error with a hint. */
                 success: function(response) {
                     if (response.success) {
                         const d = response.data;
@@ -196,14 +201,14 @@
 
                         // Update status badge in table row AND status card \u2014 the
                         // backend already persisted config_status = 'validated' for
-                        // this row, which means enabled too (see AGENTS.md's
-                        // "Enabled Toggle Eliminated" entry): no separate save-then-
+                        // this row, which means enabled too (incident-history.md,
+                        // "Enabled Toggle Eliminated"): no separate save-then-
                         // enable step, this source is live the moment the test passes.
                         const $row = $(`tr[data-supplier="${supplierId}"]`);
                         $row.attr('data-config-status', 'validated');
-                        // Configure/Preview Data/Delete moved to the toolbar (2026-08-31) —
-                        // only relabel the toolbar's "Set Up" → "Configure" button when
-                        // this specific row happens to be the active one.
+                        // Configure/Preview Data/Delete live in the toolbar, not the
+                        // row: relabel the toolbar's "Set Up" → "Configure" button only
+                        // when this row is the active one.
                         if ($row.hasClass('is-active')) {
                             $('#mmi-configure-source-btn').html('<span class="dashicons dashicons-admin-generic"></span> Configure');
                         }
@@ -282,6 +287,7 @@
                             (hint ? '<span class="mmi-test-hint-block">' + hint + '</span>' : ''));
                     }
                 },
+                /** Explains a failed request: a timeout, an expired nonce, or a server error. */
                 error: function(jqXHR, textStatus) {
                     if (textStatus === 'timeout') {
                         $result.html(
@@ -302,6 +308,7 @@
                         );
                     }
                 },
+                /** Enables the button again. */
                 complete: function() {
                     $btn.prop('disabled', false).css('opacity', '');
                 }
@@ -316,8 +323,6 @@
                 );
             }
         }
-
-        // ─── Toggle Supplier Enabled ────────────────────────────────────
 
     });
 

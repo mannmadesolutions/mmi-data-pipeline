@@ -60,12 +60,14 @@ class MMI_Product_Content_Editor {
     const ILOK_CHOICES      = [ 'machine' => 'Machine', 'cloud' => 'Cloud', 'usb' => 'USB' ];
     const PLATFORM_CHOICES  = [ 'mac' => 'macOS', 'windows' => 'Windows', 'linux' => 'Linux' ];
 
+    /** Hooks the Product Specs meta box, its save and its stylesheet. */
     public static function init(): void {
         add_action( 'add_meta_boxes_product', [ __CLASS__, 'register_metabox' ] );
         add_action( 'save_post_product', [ __CLASS__, 'save' ], 10, 1 );
         add_action( 'admin_enqueue_scripts', [ __CLASS__, 'enqueue_style' ] );
     }
 
+    /** Adds the Product Specs box to the product edit screen. */
     public static function register_metabox(): void {
         add_meta_box(
             'mmi_product_specs',
@@ -77,6 +79,7 @@ class MMI_Product_Content_Editor {
         );
     }
 
+    /** Loads the box's stylesheet on product edit screens only. */
     public static function enqueue_style( string $hook ): void {
         if ( ! in_array( $hook, [ 'post.php', 'post-new.php' ], true ) ) {
             return;
@@ -93,6 +96,7 @@ class MMI_Product_Content_Editor {
 
     /* ── Render ───────────────────────────────────────────────────────────── */
 
+    /** The Product Specs box: requirements per OS, platforms, licensing, line lists, specs, manuals and disclaimer, prefilled from the stored values. */
     public static function render( \WP_Post $post ): void {
         $id = (int) $post->ID;
         $R  = 'MMI_Product_Content_Registry';
@@ -158,16 +162,19 @@ class MMI_Product_Content_Editor {
         <?php
     }
 
+    /** Form name for a field path, nested under the box's field. */
     private static function field_name( string $path ): string {
         // "requirements_mac[ram]" → "mmi_specs[requirements_mac][ram]"
         $first = strpos( $path, '[' );
         return $first === false ? self::FIELD . "[{$path}]" : self::FIELD . '[' . substr( $path, 0, $first ) . ']' . substr( $path, $first );
     }
 
+    /** HTML id for a field path. */
     private static function field_id( string $path ): string {
         return 'mmi-specs-' . sanitize_key( str_replace( [ '[', ']' ], '-', $path ) );
     }
 
+    /** Prints a labelled text input. */
     private static function text_input( string $path, string $label, string $value ): void {
         ?>
         <label class="mmi-specs-editor__field" for="<?php echo esc_attr( self::field_id( $path ) ); ?>">
@@ -177,6 +184,7 @@ class MMI_Product_Content_Editor {
         <?php
     }
 
+    /** Prints a labelled number input (0 or more, one decimal place). */
     private static function number_input( string $path, string $label, $value ): void {
         ?>
         <label class="mmi-specs-editor__field" for="<?php echo esc_attr( self::field_id( $path ) ); ?>">
@@ -186,6 +194,7 @@ class MMI_Product_Content_Editor {
         <?php
     }
 
+    /** Prints a labelled textarea. */
     private static function textarea( string $path, string $label, string $value, int $rows ): void {
         ?>
         <label class="mmi-specs-editor__field" for="<?php echo esc_attr( self::field_id( $path ) ); ?>">
@@ -195,6 +204,7 @@ class MMI_Product_Content_Editor {
         <?php
     }
 
+    /** Prints a fieldset of checkboxes; a choice is ticked when its value is in $checked (case-insensitive). */
     private static function checkboxes( string $path, string $label, array $choices, array $checked ): void {
         $checked = array_map( 'strtolower', array_map( 'strval', $checked ) );
         ?>
@@ -213,6 +223,7 @@ class MMI_Product_Content_Editor {
 
     /* ── Save ─────────────────────────────────────────────────────────────── */
 
+    /** Saves the box on product save after the nonce and capability check; only changed values are stored, and those get import field locks. */
     public static function save( int $post_id ): void {
         if ( defined( 'DOING_AUTOSAVE' ) && DOING_AUTOSAVE ) {
             return;
@@ -228,7 +239,7 @@ class MMI_Product_Content_Editor {
         }
 
         // Values are sanitized per shape by MMI_Product_Content_Registry::store().
-        $input  = wp_unslash( $_POST[ self::FIELD ] ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
+        $input  = wp_unslash( $_POST[ self::FIELD ] ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- values are sanitized per shape by MMI_Product_Content_Registry::store()
         $values = self::values_from_input( $input );
 
         $changed = [];

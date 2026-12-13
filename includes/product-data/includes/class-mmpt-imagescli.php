@@ -1,7 +1,6 @@
 <?php
 /**
- * `wp mmpt images …` — product pictures (Pictures, PictureMatch, MediaRelease;
- * PRODUCT_IMAGE_REPLACEMENT_HANDOFF.md).
+ * `wp mmpt images …` — product pictures (Pictures, PictureMatch, MediaRelease).
  *
  * @package MannMade\DataPipeline\ProductData
  */
@@ -90,7 +89,7 @@ class ImagesCli {
 		}
 		$n = Pictures::enqueue( $ids, 'manual', ! empty( $assoc['again'] ) );
 		if ( ! empty( $assoc['vendor-only'] ) ) {
-			// The runner then skips any of them whose page can no longer give pictures, instead of re-saving its own.
+			// The runner then skips any of them whose page gives no usable pictures by then, instead of re-saving its own.
 			foreach ( array_chunk( array_map( 'intval', $ids ), 500 ) as $chunk ) {
 				$wpdb->query( 'UPDATE ' . Pictures::table() . " SET mode = 'vendor' WHERE status = 'queued' AND product_id IN (" . implode( ',', $chunk ) . ')' ); // phpcs:ignore WordPress.DB.PreparedSQL -- ints
 			}
@@ -170,13 +169,13 @@ class ImagesCli {
 		}
 		$out = [ 'images' => count( $ids ), 'already_released' => count( $held ), 'orphans' => count( $orphans ), 'mb' => round( $bytes / 1048576, 1 ), 'uploaded_for' => $parents, 'examples' => array_slice( array_column( $rows, 1 ), 0, 10 ) ];
 		if ( ! empty( $assoc['csv'] ) ) {
-			$fh = fopen( (string) $assoc['csv'], 'w' ); // phpcs:ignore WordPress.WP.AlternativeFunctions
+			$fh = fopen( (string) $assoc['csv'], 'w' ); // phpcs:ignore WordPress.WP.AlternativeFunctions -- a CSV path given on the WP-CLI command line, written row by row
 			if ( $fh ) {
 				fputcsv( $fh, [ 'attachment', 'file', 'bytes', 'parent', 'uploaded_gmt' ] );
 				foreach ( $rows as $r ) {
 					fputcsv( $fh, $r );
 				}
-				fclose( $fh ); // phpcs:ignore WordPress.WP.AlternativeFunctions
+				fclose( $fh ); // phpcs:ignore WordPress.WP.AlternativeFunctions -- closes the fopen() handle above
 				$out['csv'] = (string) $assoc['csv'];
 			}
 		}
@@ -247,7 +246,7 @@ class ImagesCli {
 	}
 
 	/**
-	 * The catch-up (owner 2026-10-18): pictures the replacing pass dropped that a product no longer has in any copy.
+	 * The catch-up (owner 2026-10-18): pictures the replacing pass dropped that the product doesn't have in any copy.
 	 * Lists them (CSV in the private log folder; --sheet draws them); --apply puts them back.
 	 *
 	 * ## OPTIONS
@@ -262,11 +261,11 @@ class ImagesCli {
 	 */
 	public function dropped( $args, $assoc ): void {
 		global $wpdb;
-		$ids = array_map( 'intval', $args ) ?: array_map( 'intval', $wpdb->get_col( 'SELECT product_id FROM ' . Pictures::table() . " WHERE status = 'applied' AND mode = 'vendor' ORDER BY product_id" ) ); // phpcs:ignore WordPress.DB.PreparedSQL
+		$ids = array_map( 'intval', $args ) ?: array_map( 'intval', $wpdb->get_col( 'SELECT product_id FROM ' . Pictures::table() . " WHERE status = 'applied' AND mode = 'vendor' ORDER BY product_id" ) ); // phpcs:ignore WordPress.DB.PreparedSQL -- a fixed query on our own table; nothing from input
 		$ask = empty( $assoc['no-ask'] );
 		$dir = mmi_shared_lib_private_subdir( 'mmpt-logs' );
 		$csv = $dir !== '' ? $dir . 'pictures-dropped-' . gmdate( 'Ymd-His' ) . '.csv' : '';
-		$fh  = $csv !== '' ? fopen( $csv, 'w' ) : false; // phpcs:ignore WordPress.WP.AlternativeFunctions
+		$fh  = $csv !== '' ? fopen( $csv, 'w' ) : false; // phpcs:ignore WordPress.WP.AlternativeFunctions -- a CSV in the private log folder, written row by row
 		if ( $fh ) {
 			fputcsv( $fh, [ 'product_id', 'title', 'attachment', 'state', 'kind', 'same_as' ] );
 		}
@@ -300,7 +299,7 @@ class ImagesCli {
 		}
 		$sum['lost'] += $sum['unreadable'];
 		if ( $fh ) {
-			fclose( $fh ); // phpcs:ignore WordPress.WP.AlternativeFunctions
+			fclose( $fh ); // phpcs:ignore WordPress.WP.AlternativeFunctions -- closes the fopen() handle above
 		}
 		if ( ! empty( $assoc['sheet'] ) && $sheet ) {
 			self::sheet( $sheet, (string) $assoc['sheet'] );
@@ -327,7 +326,7 @@ class ImagesCli {
 				}
 			}
 			foreach ( array_slice( $files, 0, 18 ) as $i => [ $f, $lost ] ) {
-				$src = $f !== '' && is_readable( $f ) ? @imagecreatefromstring( (string) file_get_contents( $f ) ) : false; // phpcs:ignore WordPress.PHP.NoSilencedErrors,WordPress.WP.AlternativeFunctions
+				$src = $f !== '' && is_readable( $f ) ? @imagecreatefromstring( (string) file_get_contents( $f ) ) : false; // phpcs:ignore WordPress.PHP.NoSilencedErrors,WordPress.WP.AlternativeFunctions -- a local upload; a corrupt one is left as a blank tile
 				$x   = $i * ( $t + $pad );
 				if ( $src ) {
 					$s = min( $t / imagesx( $src ), $t / imagesy( $src ) );

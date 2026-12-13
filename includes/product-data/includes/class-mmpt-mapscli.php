@@ -1,6 +1,6 @@
 <?php
 /**
- * `wp mmpt maps …` — vendor maps (VendorMaps; VENDOR_MAPS_HANDOFF.md).
+ * `wp mmpt maps …` — vendor maps (VendorMaps; mmi-admin/docs/PRODUCT_DATA_PROGRAM.md §3.3).
  *
  * @package MannMade\DataPipeline\ProductData
  */
@@ -48,7 +48,7 @@ class MapsCli {
 		$hosts = $args;
 		if ( ! empty( $assoc['all'] ) || ! empty( $assoc['top'] ) ) {
 			global $wpdb;
-			$hosts = $wpdb->get_col( 'SELECT host FROM ' . SiteGaps::table() . ' WHERE product_id = 0 GROUP BY host ORDER BY COUNT(*) DESC' . ( ! empty( $assoc['top'] ) ? ' LIMIT ' . max( 1, (int) $assoc['top'] ) : '' ) ); // phpcs:ignore WordPress.DB.PreparedSQL
+			$hosts = $wpdb->get_col( 'SELECT host FROM ' . SiteGaps::table() . ' WHERE product_id = 0 GROUP BY host ORDER BY COUNT(*) DESC' . ( ! empty( $assoc['top'] ) ? ' LIMIT ' . max( 1, (int) $assoc['top'] ) : '' ) ); // phpcs:ignore WordPress.DB.PreparedSQL -- table name from SiteGaps::table(); the only input is the LIMIT, cast to int
 		}
 		if ( ! $hosts ) {
 			\WP_CLI::error( 'Name a site, or use --top=<n> or --all.' );
@@ -289,7 +289,7 @@ class MapsCli {
 	 */
 	public function gaps( $args ): void {
 		global $wpdb;
-		$hosts = $args ?: $wpdb->get_col( 'SELECT host FROM ' . VendorMaps::table() . ' ORDER BY host' ); // phpcs:ignore WordPress.DB.PreparedSQL
+		$hosts = $args ?: $wpdb->get_col( 'SELECT host FROM ' . VendorMaps::table() . ' ORDER BY host' ); // phpcs:ignore WordPress.DB.PreparedSQL -- fixed query; the table name comes from VendorMaps::table()
 		foreach ( $hosts as $h ) {
 			while ( PageStore::server_busy() ) {
 				sleep( 15 );

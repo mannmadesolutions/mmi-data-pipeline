@@ -5,9 +5,8 @@
  * Rendered instead of panel-field-mapping.php (the Product-specific,
  * per-supplier multi-column table) whenever a profile's data_type isn't
  * 'product'. Deliberately a SEPARATE, much simpler template rather than a
- * branch inside that file — see DATA_PIPELINE_PHASE2_SCOPING.md Milestone 2
- * for why: panel-field-mapping.php's per-supplier 'source' sub-arrays,
- * autosave races (see this plugin's own Incident History — five prior
+ * branch inside that file, because panel-field-mapping.php's per-supplier
+ * 'source' sub-arrays, autosave races (see this plugin's own Incident History — five prior
  * recurrences of "wizard changes aren't saving" trace directly to that
  * file), and 9 hidden per-transform param groups are all real complexity
  * this data shape doesn't have and doesn't need. Every non-product data
@@ -103,7 +102,7 @@ $mmi_generic_fm_transforms = [
                     $mmi_field_required  = ! empty( $mmi_field_defaults['required'] );
                     $mmi_field_source    = $mmi_field_effective['source'] ?? '';
                     $mmi_field_transform = $mmi_field_effective['transform'] ?? 'none';
-                    // Enabled is no longer a manual toggle (2026-09-12) — a
+                    // Enabled is not a manual toggle — a
                     // field is mapped, and therefore enabled, purely by having
                     // a real source path, same rule as the Product Field
                     // Mapping table. GenericFieldMappingController.php's save

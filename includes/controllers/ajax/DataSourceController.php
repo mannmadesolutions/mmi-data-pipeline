@@ -274,21 +274,19 @@ add_action('wp_ajax_mmi_get_data_source', function () {
         );
     }
 
-    // Migrate legacy api_url from timed_token auth_config → base_url in configuration.
-    // Old records stored the API base URL as auth_config.api_url; new records store it in
+    // Some rows hold the API base URL as auth_config.api_url (timed_token auth) instead of
     // configuration.base_url. Promote the value so the Connection tab shows it correctly.
     if (empty($source['configuration']['base_url']) && !empty($source['auth_config']['api_url'])) {
         $source['configuration']['base_url'] = $source['auth_config']['api_url'];
     }
 
-    // Preconfigured templates resolve base_url from the credential vault (the same
-    // source XchangeUpdater reads). Rows created before the vault keys were populated
-    // have an empty stored value, so the admin couldn't Test Connection. Re-resolve
-    // from the vault at load so it self-heals.
-    // Fall back to supplier_id when preconfigured_template wasn't recorded (rows
-    // created before this field existed) — for every built-in supplier the
-    // template array key equals the supplier_id, so this still resolves
-    // correctly; for unknown/custom suppliers the lookup below just no-ops.
+    // Preconfigured templates resolve base_url from the credential vault. A row whose
+    // stored value is empty (saved before the vault key was filled) couldn't Test
+    // Connection, so re-resolve from the vault at load.
+    // Fall back to supplier_id when preconfigured_template isn't recorded: for
+    // every built-in supplier the template array key equals the supplier_id, so
+    // this still resolves correctly; for unknown/custom suppliers the lookup below
+    // just no-ops.
     $template_name = $source['configuration']['preconfigured_template'] ?: $source['supplier_id'];
     if ($template_name && function_exists('mmi_ds_get_preconfigured_templates')) {
         $template = mmi_ds_get_preconfigured_templates()[$template_name] ?? null;
@@ -320,10 +318,9 @@ add_action('wp_ajax_mmi_get_data_source', function () {
     // and the save/test handlers skip bullet runs, so the stored value is kept.
     $source['auth_config']['resolved_values'] = mmi_ds_resolve_credentials_masked($source['auth_config']);
 
-    // Xchange credentials are read-path-managed by mmi-xchange-integration when that
-    // plugin is installed and licensed (see mmi-hub/docs/XCHANGE_INTEGRATION_AUDIT.md
-    // §10 Phase 3) — the fields here still render the vault values but no longer
-    // control what the pipeline actually fetches with, so mark them read-only.
+    // XChange credentials are managed by mmi-distributors' XChange module when it is
+    // installed and licensed: the fields here still show the vault values but don't
+    // control what the pipeline fetches with, so mark them read-only.
     $source['managed_by_xchange_plugin'] = (
         $supplier_id === 'xchange'
         && class_exists('MMI_Xchange_API')
@@ -723,10 +720,10 @@ add_action('wp_ajax_mmi_save_data_source', function () {
         unset($credential_values[$nc]);
     }
 
-    // Read existing credential_keys BEFORE the save loop so we can reuse the same
-    // vault field names. Previously the save loop always generated a new field name
-    // (e.g. 'xchange-api_key') that differed from the registered reference
-    // (e.g. 'xchange-api-key'), creating phantom vault rows the load path never found.
+    // Read existing credential_keys BEFORE the save loop so we reuse the same vault
+    // field names. A freshly generated name (e.g. 'xchange-api_key') can differ from
+    // the registered reference (e.g. 'xchange-api-key') and leave a vault row the
+    // load path never finds.
     $existing_auth      = json_decode($source['auth_config'] ?: '{}', true);
     $existing_cred_keys = $existing_auth['credential_keys'] ?? [];
 
@@ -735,7 +732,7 @@ add_action('wp_ajax_mmi_save_data_source', function () {
         foreach ($credential_values as $param => $value) {
             $param = sanitize_key($param);
             // Reuse the registered vault field name so saves always write to the same
-            // row the load path reads from (preserves legacy hyphen-format names too).
+            // row the load path reads from (hyphen-format names included).
             $field_name = $existing_cred_keys[$param] ?? ($supplier_id . '-' . $param);
             $credential_keys[$param] = $field_name;
 
@@ -775,8 +772,8 @@ add_action('wp_ajax_mmi_save_data_source', function () {
     }
 
     // Required URL fields (token_url/auth_url/redirect_uri) must never be blanked
-    // by an incidental save — e.g. the config-modal load path rendering one empty
-    // due to a self-heal miss (see mmi-hub/docs/XCHANGE_INTEGRATION_AUDIT.md §7).
+    // by an incidental save, such as the config modal rendering one empty after a
+    // vault self-heal miss.
     // Only overwrite when a real, non-empty value was actually submitted; otherwise
     // keep whatever was already stored. `scope` is genuinely optional so it's exempt.
     $keep_or_set_url = function (string $key) use ($auth, $existing_auth): string {
@@ -1062,19 +1059,14 @@ add_action('wp_ajax_mmi_delete_data_source', function () {
 
 // ─── Enable/Disable ─────────────────────────────────────────────────────────
 //
-// The manual enable/disable toggle was removed (see AGENTS.md's "Enabled
-// Toggle Eliminated" entry) — a source is treated as enabled the moment it's
-// validated (config_status === 'validated'), with no separate manual step.
-// There was no real scenario for wanting a validated, working source
-// excluded from imports short of removing it outright, and the toggle's
-// existence let a validated-but-still-disabled source (assignable to a
-// profile with zero warning anywhere) silently import nothing. The
-// `wp_ajax_mmi_toggle_supplier_enabled` handler that used to live here is
-// gone; nothing calls it anymore.
+// There is no manual enable/disable toggle: a source is treated as enabled
+// the moment it's validated (config_status === 'validated').
+// A separate switch let a validated-but-disabled source (assignable to a
+// profile with no warning anywhere) silently import nothing.
 
 // ─── Per-Source Taxonomy Mapping Toggle ────────────────────────────────────
 //
-// A narrower, well-defined toggle than the one eliminated above — this
+// A narrow toggle, not an enable switch — this
 // doesn't control whether a source imports at all, only whether its brand/
 // category values are resolved through Taxonomy Mapping's alias table (see
 // MMI_Pipeline_Admin::get_configured_suppliers()'s 'taxonomy_mapping_enabled'
@@ -1468,7 +1460,7 @@ add_action('wp_ajax_mmi_test_data_source', function () {
     }
 
     // ── Pre-flight: timed_token needs both keys before the request is worth sending.
-    // XChange no longer issues timed tokens (notice of 2026-12-07): the Token Key is
+    // XChange issues no timed tokens (its notice of 2026-12-07): the Token Key is
     // sent as the reference value in the Basic-Auth header, with no token call first.
     if ($auth_config['type'] === 'timed_token') {
         $pf_creds = array_merge(mmi_ds_resolve_credentials($auth_config), $test_cred_overrides);
@@ -1794,9 +1786,9 @@ function mmi_ds_sync_enabled_suppliers() {
     }
 
     // A source counts as "enabled" the moment it's validated — no separate
-    // manual step (see AGENTS.md's "Enabled Toggle Eliminated" entry). Kept
-    // only as a legacy mirror for the rare fresh-install-before-migration
-    // fallback in class-pipeline-admin.php; every real gating decision now
+    // manual step. This option mirrors the validated sources only for the
+    // fresh-install-before-migration
+    // fallback in class-pipeline-admin.php; every real gating decision
     // queries wp_mmi_data_sources.config_status directly.
     $enabled = $wpdb->get_col(
         "SELECT supplier_id FROM {$table} WHERE config_status = 'validated' ORDER BY display_order ASC"
@@ -2063,6 +2055,7 @@ function mmi_ds_unmask_headers($submitted, $stored): array {
     return $out;
 }
 
+/** Custom headers as name → value, both sanitized; rows with an empty name dropped. */
 function mmi_ds_sanitize_headers($headers): array {
     if (!is_array($headers)) {
         return [];
@@ -2197,17 +2190,14 @@ function mmi_ds_render_auth_fields_html(string $auth_type, array $fields): strin
 }
 
 /**
- * Return definitions for preconfigured (first-party) API integrations.
+ * Definitions for the preconfigured (first-party) API integrations.
  *
  * Each template pre-populates the data source authentication config and
  * default endpoints so the user only needs to verify credentials before
  * enabling the source.  The `credential_keys` map points to the same vault
- * field names used by the legacy CLI updaters (XchangeUpdater / SkuPortUpdater)
- * so existing credentials are immediately picked up without re-entry.
+ * field names already in use, so existing credentials are picked up without
+ * re-entry.
  *
- * @return array<string, array>
- */
-/*
  * Template keys beyond connection/auth (2026-10-06):
  *   auth_params            — auth settings the integration fixes (not credentials);
  *                            enforced on setup and save, hidden in the Configure modal.
@@ -2217,6 +2207,8 @@ function mmi_ds_render_auth_fields_html(string $auth_type, array $fields): strin
  *                            Taxonomy Mapping before any profile maps them.
  * mmi_ds_complete_template_setup() applies all of them, so a source row created
  * any way (Add Data Source, a script, an older version) ends up fully set up.
+ *
+ * @return array<string, array>
  */
 function mmi_ds_get_preconfigured_templates(): array {
     return [
@@ -2229,7 +2221,7 @@ function mmi_ds_get_preconfigured_templates(): array {
             'auth_type'           => 'timed_token',
             'documentation_url'   => '',
             'notes'               => 'Xchange B2B API. Fetches products and promotions with Basic Auth (API Key + Token Key; XChange no longer issues timed tokens). Both keys are stored in the Credentials & API Keys vault.',
-            // Vault field names used by the legacy XchangeUpdater CLI class
+            // Vault field name for the base URL
             'base_url_vault_key'  => 'xchange-api-url',   // stored in vault as full base URL
             // Credential key references: param name → vault field name
             'credential_keys'     => [

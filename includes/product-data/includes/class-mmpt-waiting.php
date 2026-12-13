@@ -69,10 +69,12 @@ final class Waiting {
 	];
 	const TOTAL_CACHE = 'mmpt_wb_waiting_total';
 
+	/** Registers the REST routes. */
 	public static function register_hooks(): void {
 		add_action( 'rest_api_init', [ __CLASS__, 'routes' ] );
 	}
 
+	/** The list route and the drawer's one-product route, both for Product Data admins. */
 	public static function routes(): void {
 		$admin = static fn() => current_user_can( Rest::CAP );
 		register_rest_route( Rest::NS, '/waiting', [ 'methods' => 'GET', 'permission_callback' => $admin, 'callback' => [ __CLASS__, 'list' ] ] );
@@ -116,7 +118,7 @@ final class Waiting {
 			 WHERE 1=1" . $in( 's.product_id' ) . '
 			 GROUP BY s.product_id HAVING NOT hb OR NOT hc OR hb IS NULL OR hc IS NULL',
 			ARRAY_A
-		) as $r ) { // phpcs:ignore WordPress.DB.PreparedSQL
+		) as $r ) { // phpcs:ignore WordPress.DB.PreparedSQL -- table names, the default category id cast to int, and $in() builds an IN list of intvals
 			if ( ! (int) $r['hb'] ) {
 				$add( $r['id'], 'no_brand' );
 			}
@@ -125,7 +127,7 @@ final class Waiting {
 			}
 		}
 		// WooCommerce's lookup table holds the SKU indexed (postmeta has no key+value index: 0.7 s against 30 ms).
-		foreach ( $wpdb->get_col( "SELECT s.product_id FROM {$t} s LEFT JOIN {$wpdb->wc_product_meta_lookup} l ON l.product_id = s.product_id WHERE ( l.product_id IS NULL OR l.sku IS NULL OR l.sku = '' )" . $in( 's.product_id' ) ) as $id ) { // phpcs:ignore WordPress.DB.PreparedSQL
+		foreach ( $wpdb->get_col( "SELECT s.product_id FROM {$t} s LEFT JOIN {$wpdb->wc_product_meta_lookup} l ON l.product_id = s.product_id WHERE ( l.product_id IS NULL OR l.sku IS NULL OR l.sku = '' )" . $in( 's.product_id' ) ) as $id ) { // phpcs:ignore WordPress.DB.PreparedSQL -- table names only, and $in() builds an IN list of intvals
 			$add( $id, 'no_sku' );
 		}
 		// No featured picture: none set, or one whose attachment is gone (Issues::picture_issues() words it).
@@ -134,7 +136,7 @@ final class Waiting {
 			 LEFT JOIN {$wpdb->postmeta} th ON th.post_id = s.product_id AND th.meta_key = '_thumbnail_id'
 			 LEFT JOIN {$wpdb->posts} a ON a.ID = CAST( th.meta_value AS UNSIGNED ) AND a.post_type = 'attachment'
 			 WHERE a.ID IS NULL" . $in( 's.product_id' )
-		) as $id ) { // phpcs:ignore WordPress.DB.PreparedSQL
+		) as $id ) { // phpcs:ignore WordPress.DB.PreparedSQL -- table names only, and $in() builds an IN list of intvals
 			$add( $id, 'no_picture' );
 		}
 		foreach ( (array) apply_filters( 'mmi_pipeline_waiting_flags', [], $only ) as $id => $flags ) {
@@ -142,7 +144,7 @@ final class Waiting {
 				$add( $id, 'flag:' . $flag );
 			}
 		}
-		foreach ( $wpdb->get_results( 'SELECT product_id, kind FROM ' . Enrichment::table() . " WHERE status = 'proposed'" . $in( 'product_id' ), ARRAY_A ) as $r ) { // phpcs:ignore WordPress.DB.PreparedSQL
+		foreach ( $wpdb->get_results( 'SELECT product_id, kind FROM ' . Enrichment::table() . " WHERE status = 'proposed'" . $in( 'product_id' ), ARRAY_A ) as $r ) { // phpcs:ignore WordPress.DB.PreparedSQL -- Enrichment's own table name, a fixed status, and $in() builds an IN list of intvals
 			$add( $r['product_id'], $r['kind'] === 'image' ? 'pictures' : 'description' );
 		}
 		$pages = WorkbenchCounts::page_ids();
@@ -152,7 +154,7 @@ final class Waiting {
 		Pictures::maybe_install();
 		$since = (string) ( Module::state( Pictures::STATE )['started_at'] ?? '' );
 		if ( $since !== '' ) {
-			foreach ( $wpdb->get_col( $wpdb->prepare( 'SELECT product_id FROM ' . Pictures::table() . " WHERE status = 'error' AND run_at >= %s", $since ) . $in( 'product_id' ) ) as $id ) { // phpcs:ignore WordPress.DB.PreparedSQL
+			foreach ( $wpdb->get_col( $wpdb->prepare( 'SELECT product_id FROM ' . Pictures::table() . " WHERE status = 'error' AND run_at >= %s", $since ) . $in( 'product_id' ) ) as $id ) { // phpcs:ignore WordPress.DB.PreparedSQL -- run_at is prepared; the table name is the class's own and $in() builds an IN list of intvals
 				$add( $id, 'picture_error' );
 			}
 		}
@@ -261,12 +263,12 @@ final class Waiting {
 		$dates = $titles = $brands = [];
 		if ( $ids ) {
 			$in = implode( ',', $ids );
-			foreach ( $wpdb->get_results( "SELECT ID, post_date, post_title FROM {$wpdb->posts} WHERE ID IN ({$in})", ARRAY_A ) as $p ) { // phpcs:ignore WordPress.DB.PreparedSQL
+			foreach ( $wpdb->get_results( "SELECT ID, post_date, post_title FROM {$wpdb->posts} WHERE ID IN ({$in})", ARRAY_A ) as $p ) { // phpcs:ignore WordPress.DB.PreparedSQL -- $in joins product ids that are int keys of $map
 				$dates[ (int) $p['ID'] ]  = $p['post_date'];
 				$titles[ (int) $p['ID'] ] = $p['post_title'];
 			}
 			if ( $by === 'brand' ) {
-				foreach ( $wpdb->get_results( "SELECT tr.object_id id, MIN(t.name) name FROM {$wpdb->term_relationships} tr JOIN {$wpdb->term_taxonomy} tt ON tt.term_taxonomy_id = tr.term_taxonomy_id AND tt.taxonomy = 'product_brand' JOIN {$wpdb->terms} t ON t.term_id = tt.term_id WHERE tr.object_id IN ({$in}) GROUP BY tr.object_id", ARRAY_A ) as $b ) { // phpcs:ignore WordPress.DB.PreparedSQL
+				foreach ( $wpdb->get_results( "SELECT tr.object_id id, MIN(t.name) name FROM {$wpdb->term_relationships} tr JOIN {$wpdb->term_taxonomy} tt ON tt.term_taxonomy_id = tr.term_taxonomy_id AND tt.taxonomy = 'product_brand' JOIN {$wpdb->terms} t ON t.term_id = tt.term_id WHERE tr.object_id IN ({$in}) GROUP BY tr.object_id", ARRAY_A ) as $b ) { // phpcs:ignore WordPress.DB.PreparedSQL -- $in joins product ids that are int keys of $map
 					$brands[ (int) $b['id'] ] = $b['name'];
 				}
 			}

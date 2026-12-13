@@ -16,6 +16,7 @@ class MMI_Pipeline_SkuPort_Updater {
     /** @var array */
     protected $creds;
 
+    /** Sets up the HTTP client and loads the SkuPort credentials. */
     public function __construct()
     {
         $this->http = new HTTPClient();
@@ -58,6 +59,7 @@ class MMI_Pipeline_SkuPort_Updater {
         ];
     }
 
+    /** Fetches SkuPort's promos and products and saves them as skuport-promos.json and skuport-products.json; rethrows on failure. */
     public function run(): void {
         try {
             $jsonDir = $this->init_json_dir();

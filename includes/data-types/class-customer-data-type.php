@@ -2,8 +2,7 @@
 /**
  * Customer Data Type Handler (Phase 2)
  *
- * Dedicated handler, not a filtered reuse of a generic User handler — see
- * the plan (spicy-sparking-llama.md section "Customer handler") for why:
+ * Dedicated handler, not a filtered reuse of a generic User handler:
  * WC customers need lifetime-spend/order-count aggregate fields a generic
  * user export shouldn't carry, and billing/shipping is WC-specific user
  * meta, not a core user field.
@@ -25,14 +24,17 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 class MMI_Customer_Data_Type implements MMI_Data_Type_Handler {
 
+    /** 'customer'. */
     public function get_type_key(): string {
         return 'customer';
     }
 
+    /** Picker label: registered WooCommerce customers. */
     public function get_label(): string {
         return __( 'WooCommerce Customers (registered)', 'mmi-data-pipeline' );
     }
 
+    /** Core user fields, order count and lifetime spend, and WooCommerce billing/shipping fields. */
     public function get_field_schema(): array {
         return [
             'ID'                  => [ 'label' => 'Customer ID',    'type' => 'integer', 'group' => 'core',     'required' => true ],
@@ -60,10 +62,12 @@ class MMI_Customer_Data_Type implements MMI_Data_Type_Handler {
         ];
     }
 
+    /** 'ID' — the user ID. */
     public function get_id_field(): string {
         return 'ID';
     }
 
+    /** The customer's wp-admin user-edit screen. */
     public function get_edit_url( $id ): string {
         return admin_url( 'user-edit.php?user_id=' . absint( $id ) );
     }
@@ -189,6 +193,7 @@ class MMI_Customer_Data_Type implements MMI_Data_Type_Handler {
         ];
     }
 
+    /** Existing user by 'user_email', 'user_login' or 'ID'; null for any other key or no match. */
     public function find_existing_id( string $primary_key_field, $primary_value ): ?int {
         if ( $primary_value === null || $primary_value === '' ) {
             return null;
@@ -208,6 +213,7 @@ class MMI_Customer_Data_Type implements MMI_Data_Type_Handler {
         return null;
     }
 
+    /** manage_woocommerce. */
     public function required_capability(): string {
         return 'manage_woocommerce';
     }

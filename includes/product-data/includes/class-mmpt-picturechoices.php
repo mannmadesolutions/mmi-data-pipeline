@@ -36,11 +36,13 @@ class PictureChoices {
 	/** @var array<string,array> rules per "product|host", for one request */
 	private static array $cache = [];
 
+	/** The table of people's picture choices (vetoes and featured picks). */
 	public static function table(): string {
 		global $wpdb;
 		return $wpdb->prefix . 'mmpt_picture_choices';
 	}
 
+	/** Creates or updates the choices table; the version is saved only once the table exists. */
 	public static function maybe_install(): void {
 		if ( get_option( self::DB_OPTION ) === self::DB_VERSION ) {
 			return;
@@ -68,6 +70,7 @@ class PictureChoices {
 		}
 	}
 
+	/** Makes sure the table exists and registers the REST routes. */
 	public static function register_hooks(): void {
 		self::maybe_install();
 		add_action( 'rest_api_init', [ __CLASS__, 'routes' ] );
@@ -92,6 +95,7 @@ class PictureChoices {
 		return self::$cache[ $ck ];
 	}
 
+	/** A table row as a choice: scope 'site' when it has no product, fp null when the row has no usable fingerprint. */
 	private static function decode( array $r ): array {
 		$fp = json_decode( (string) $r['fp'], true );
 		return [
@@ -165,7 +169,7 @@ class PictureChoices {
 		global $wpdb;
 		$t   = self::table();
 		$old = array_filter(
-			array_map( [ __CLASS__, 'decode' ], (array) $wpdb->get_results( $wpdb->prepare( "SELECT * FROM {$t} WHERE product_id = %d AND host = %s AND kind = %s", $product, $host, $kind ), ARRAY_A ) ), // phpcs:ignore WordPress.DB.PreparedSQL
+			array_map( [ __CLASS__, 'decode' ], (array) $wpdb->get_results( $wpdb->prepare( "SELECT * FROM {$t} WHERE product_id = %d AND host = %s AND kind = %s", $product, $host, $kind ), ARRAY_A ) ), // phpcs:ignore WordPress.DB.PreparedSQL -- the table name is ours; every value is a placeholder
 			static fn( $r ) => ( $kind === 'featured' && $product ) || self::match( [ $r ], $pic, $kind )
 		);
 		foreach ( $old as $r ) {
@@ -199,7 +203,7 @@ class PictureChoices {
 	private static function drop_matching( string $kind, int $product, string $host, array $pic ): void {
 		global $wpdb;
 		$t = self::table();
-		foreach ( array_map( [ __CLASS__, 'decode' ], (array) $wpdb->get_results( $wpdb->prepare( "SELECT * FROM {$t} WHERE product_id = %d AND host = %s AND kind = %s", $product, $host, $kind ), ARRAY_A ) ) as $r ) { // phpcs:ignore WordPress.DB.PreparedSQL
+		foreach ( array_map( [ __CLASS__, 'decode' ], (array) $wpdb->get_results( $wpdb->prepare( "SELECT * FROM {$t} WHERE product_id = %d AND host = %s AND kind = %s", $product, $host, $kind ), ARRAY_A ) ) as $r ) { // phpcs:ignore WordPress.DB.PreparedSQL -- the table name is ours; every value is a placeholder
 			if ( self::match( [ $r ], $pic, $kind ) ) {
 				$wpdb->delete( $t, [ 'id' => $r['id'] ] );
 			}
@@ -210,7 +214,7 @@ class PictureChoices {
 	public static function remove( int $rule ): ?array {
 		self::maybe_install();
 		global $wpdb;
-		$row = $wpdb->get_row( $wpdb->prepare( 'SELECT * FROM ' . self::table() . ' WHERE id = %d', $rule ), ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL
+		$row = $wpdb->get_row( $wpdb->prepare( 'SELECT * FROM ' . self::table() . ' WHERE id = %d', $rule ), ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL -- the table name is ours; the id is a placeholder
 		if ( ! $row ) {
 			return null;
 		}
@@ -300,6 +304,7 @@ class PictureChoices {
 		return [ 'groups' => $out, 'products' => array_map( static fn( $l ) => array_values( array_unique( array_column( $l, 'key' ) ) ), $per ), 'next' => $next, 'of' => count( $ids ) ];
 	}
 
+	/** POST /pictures/choices, DELETE /pictures/choices/{id} and GET /maps/{host}/pictures, for users with Module::CAP. */
 	public static function routes(): void {
 		$admin = static fn() => current_user_can( Module::CAP );
 		// Record a choice: { kind: veto|featured, scope: product|site, product, host, att | url }
@@ -354,6 +359,7 @@ class PictureChoices {
 		);
 	}
 
+	/** Records a choice or its undo in the audit log, when mmi-admin's log is there. */
 	private static function audit( string $action, string $object, array $details ): void {
 		if ( class_exists( 'MMI_Audit_Log' ) ) {
 			\MMI_Audit_Log::record( 'mmi-admin', $action, [ 'object_type' => 'product_pictures', 'object_id' => $object, 'details' => $details ] );

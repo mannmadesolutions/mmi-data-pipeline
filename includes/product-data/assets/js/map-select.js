@@ -254,6 +254,11 @@
 		} );
 	};
 
+	/**
+	 * A stable selector for el, as VendorMaps::signature() builds it: up to three steps (tag with up to two lasting
+	 * classes, or tag#id, which stops the climb), climbing at most 8 levels from el. Empty when the steps found are too
+	 * weak to anchor anything (nothing, or one bare tag).
+	 */
 	function signature( el ) {
 		const parts = [];
 		let node = el;
@@ -343,6 +348,7 @@
 		return items.length === panels.length ? { items, panels } : null;
 	}
 
+	/** Whether el is the panel of its kind that the tab list names `name` (same position in the list as among the panels). */
 	function tabNamed( el, kind, name ) {
 		const row = tabRow( el, kind );
 		const at = row ? row.items.findIndex( ( li ) => tabSame( tabText( li ), name ) ) : -1;
@@ -494,6 +500,7 @@
 		return withTabs( doc, combineTight( doc, els ), els );
 	}
 
+	/** combineLoose()'s list, unless it takes elements nobody picked: then each group of picks with one selector gets its narrowest form, used when that takes fewer extras. */
 	function combineTight( doc, els ) {
 		const base = combineLoose( doc, els );
 		if ( ! base || ! extrasOf( doc, base, els ).length ) {
@@ -515,6 +522,7 @@
 		return extrasOf( doc, tight, els ).length < extrasOf( doc, base, els ).length ? tight : base;
 	}
 
+	/** Each pick's selector, joined into one list, leaving out picks an earlier selector already takes. */
 	function combineLoose( doc, els ) {
 		const sels = [];
 		els.forEach( ( el ) => {

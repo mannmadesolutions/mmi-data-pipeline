@@ -20,11 +20,11 @@ class MMI_Pipeline_Catalog_Updater
     /** @var string */
     protected $json_dir;
 
+    /** Resolves the suite-wide JSON feed directory. */
     public function __construct()
     {
         // Suite-wide JSON feed directory — see mmi_shared_lib_json_dir()
-        // for why every reader/writer of these files must resolve the same
-        // path (they previously didn't; see changelog).
+        // for why every reader/writer of these files must resolve the same path.
         $this->json_dir = mmi_shared_lib_json_dir();
     }
 
@@ -128,8 +128,8 @@ class MMI_Pipeline_Catalog_Updater
      * Copy _stock_status and _stock from postmeta into WooCommerce's wc_product_meta_lookup
      * for these products. The raw SQL / update_post_meta() stock writes in this class skip
      * WC_Product::save(), so the lookup table (which the shop's stock filters, sorting and
-     * other plugins' queries read) kept the old value: 44 products sat "instock" in postmeta
-     * but "outofstock" in the lookup (2026-10-04). Same SQL as WooCommerce's own
+     * other plugins' queries read) would keep the old value: "instock" in postmeta but
+     * "outofstock" in the lookup. Same SQL as WooCommerce's own
      * wc_update_product_lookup_tables_column(), limited to the given IDs.
      *
      * @param int[] $product_ids Product IDs whose stock meta was just written.
@@ -202,17 +202,13 @@ class MMI_Pipeline_Catalog_Updater
     /**
      * Entry point — wraps run_internal() with a concurrency lock.
      *
-     * CatalogUpdater is invoked hourly via the mmi_vip_update_catalog WP-Cron hook
-     * and previously had NO lock at all, despite doing heavy multi-distributor SQL
-     * work across the entire catalog. If a run legitimately takes longer than an
-     * hour (very plausible — it scans 4 distributors' full SKU sets and performs
-     * out-of-stock/in-stock diffing for each), the next hourly firing started a
-     * SECOND overlapping instance writing to the same postmeta/wc_product_meta_lookup
-     * rows the Import Pipeline's per-profile imports also write to. Diagnosed via
-     * the pricing profile import: identical code that processed a product's stock
-     * override in ~0.1s one day was taking 3-30s/product the next, with no other
-     * code change — consistent with InnoDB row-lock contention from concurrent
-     * unguarded writers, not a regression in either process's own logic.
+     * The updater runs hourly via the mmi_vip_update_catalog WP-Cron hook and does
+     * heavy multi-distributor SQL across the whole catalog. A run can outlast the
+     * hour (it scans every distributor's full SKU set and diffs stock for each),
+     * and a second, overlapping instance writes the same
+     * postmeta/wc_product_meta_lookup rows the Import Pipeline's per-profile
+     * imports write: InnoDB row-lock contention slowed a product's stock override
+     * from ~0.1s to 3-30s.
      */
     public function run(): void
     {
@@ -247,6 +243,11 @@ class MMI_Pipeline_Catalog_Updater
         }
     }
 
+    /**
+     * The catalog update itself: cleans duplicate stock meta, enforces canonical stock rules,
+     * assigns categories, diffs each distribution's Woo SKUs against its feed (out of stock /
+     * back in stock), then runs the SKU-prefix brand scanner in dry-run mode.
+     */
     private function run_internal(): void
     {
         $this->log('Run: CatalogUpdater::run() started');
@@ -1123,13 +1124,12 @@ class MMI_Pipeline_Catalog_Updater
     /**
      * Every product that must stay out of stock as a duplicate listing: each
      * canonical=FALSE product, and each product a canonical=TRUE product names
-     * in its associated_product_ids. Most of the catalog carries a legacy
+     * in its associated_product_ids. Most of the catalog carries a default
      * canonical=TRUE with no group of its own, so a member with that flag is
      * still a duplicate; it is left alone only when it owns a group itself
      * (two half-linked groups of one product, which the Duplicates queue
-     * flags for merging). Skipping every TRUE-flagged member left four
-     * Premier Sound Factory duplicates on sale beside their canonicals
-     * (2026-10-21).
+     * flags for merging). Skipping every TRUE-flagged member would leave such
+     * duplicates on sale beside their canonicals.
      *
      * Two bulk reads — per-post get_post_meta() fills the object cache with
      * every meta row of every product and exhausts the 256 MB memory limit.
@@ -1334,9 +1334,8 @@ class MMI_Pipeline_Catalog_Updater
 
             if ( ! empty( $associated_ids ) ) {
                 $id_placeholders = implode( ',', array_map( 'intval', array_keys( $associated_ids ) ) );
-                // Legacy fallback: some older products carry a supplier-specific
-                // '_mmi_supplier_sku_xchange' meta key instead of the generic
-                // '_sku' — same precedence the original inline code used.
+                // Fallback: some products carry their SKU under the supplier-specific
+                // '_mmi_supplier_sku_xchange' meta key instead of the generic '_sku'.
                 $sku_rows = $wpdb->get_results( "
                     SELECT post_id, meta_key, meta_value
                     FROM {$wpdb->postmeta}
@@ -1464,11 +1463,10 @@ class MMI_Pipeline_Catalog_Updater
         }
 
         // 2. Build canonical skiplist (associated / non-canonical products ignored by feed logic).
-        // Memoized per-instance — this was previously rebuilt with per-product
-        // get_post_meta() calls on EVERY call to this method (once per
-        // supplier per run, so 4x per full catalog update), the exact N+1 /
-        // update_meta_cache() object-cache growth pattern this class's own
-        // enforce_canonical_stock_rules() already documents fixing once.
+        // Memoized per instance: rebuilding it with per-product get_post_meta()
+        // calls on every call (once per supplier per run) is the N+1 /
+        // update_meta_cache() object-cache growth that
+        // enforce_canonical_stock_rules() avoids with bulk reads.
         $allGroupSkus = $this->get_associated_sku_skiplist();
 
         // 3. Load WooCommerce SKUs for this distribution term.
@@ -1560,14 +1558,10 @@ class MMI_Pipeline_Catalog_Updater
             $restocked_qty = $this->ensure_restock_quantity( $quoted, $sku_meta );
 
             // Backfill: create _stock_status rows for any matched product
-            // that has none at all — the UPDATE above only ever touches rows
-            // that already exist, so a product with no such
-            // postmeta was previously silently never given one. Ported from
-            // the retired run_internal() (which had this backfill but no
-            // override guard); same _mmi_stock_override exclusion as above
-            // applies here too, or a force_outofstock product with no
-            // pre-existing _stock_status row would be backfilled to instock,
-            // reintroducing the exact bug that guard exists to prevent.
+            // that has none at all — the UPDATE above only touches rows that
+            // already exist. The same _mmi_stock_override exclusion as above
+            // applies, or a force_outofstock product with no _stock_status row
+            // would be backfilled to instock.
             $override_skus = $wpdb->get_col( "
                 SELECT pm_sku.meta_value
                 FROM {$wpdb->postmeta} pm_sku
@@ -1597,10 +1591,9 @@ class MMI_Pipeline_Catalog_Updater
             $this->log( "[{$supplier}] Restored " . count( $eligibleBack ) . " SKUs to in-stock ({$restocked_qty} had no quantity and got " . self::RESTOCK_QUANTITY . ")." );
 
             // Restore search visibility — only for products that are in stock now AND still
-            // excluded from search. This used to touch every SKU still in the feed (~6k for
-            // Xchange) with a taxonomy write each, on every run: the phase outlived PHP's
-            // 45-60 s limit, so every scheduled run died here and the phases after it
-            // (bulk custom rules, categories) never ran (2026-09-27).
+            // excluded from search. A taxonomy write for every SKU still in the feed (~6k for
+            // XChange) outlasts PHP's 45-60 s limit, and the phases after it (bulk custom
+            // rules, categories) would never run.
             $ids_back_instock = $wpdb->get_col( $wpdb->prepare( "
                 SELECT DISTINCT pm_sku.post_id
                 FROM {$wpdb->postmeta} pm_sku

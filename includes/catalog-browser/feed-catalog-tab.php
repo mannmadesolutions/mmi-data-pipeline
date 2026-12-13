@@ -99,7 +99,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 
         <div class="mmi-fc-pager mmi-fc-pager--top"></div>
         <div class="mmi-fc-table-wrap">
-            <?php // "-pct" in the id: saved widths from the old pixel layout are dropped. ?>
+            <?php // "-pct" in the id keys saved column widths to this percentage layout, so pixel widths saved under another id don't apply. ?>
             <table class="mmi-fc-table mmi-uniform-table" id="mmi-fc-<?php echo esc_attr( $catalog->id() . ( $config['view'] === 'promotions' ? '-promotions' : '' ) ); ?>-table-pct" data-mmi-resizable>
                 <thead>
                     <tr>

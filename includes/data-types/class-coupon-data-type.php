@@ -25,14 +25,17 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 class MMI_Coupon_Data_Type implements MMI_Data_Type_Handler {
 
+    /** The key saved as a profile's data_type. */
     public function get_type_key(): string {
         return 'coupon';
     }
 
+    /** The type's label in the Data Type picker. */
     public function get_label(): string {
         return __( 'WooCommerce Coupons', 'mmi-data-pipeline' );
     }
 
+    /** The coupon fields import and export can map, plus the shop_coupon taxonomies. */
     public function get_field_schema(): array {
         return [
             'ID'                     => [ 'label' => 'Coupon ID',          'type' => 'integer', 'group' => 'core',   'required' => true ],
@@ -57,10 +60,12 @@ class MMI_Coupon_Data_Type implements MMI_Data_Type_Handler {
         ] + MMI_Taxonomy_Field_Helper::schema_fields( 'shop_coupon' );
     }
 
+    /** Coupons are keyed by post ID. */
     public function get_id_field(): string {
         return 'ID';
     }
 
+    /** The admin edit screen for one coupon. */
     public function get_edit_url( $id ): string {
         return admin_url( 'post.php?post=' . absint( $id ) . '&action=edit' );
     }
@@ -189,6 +194,7 @@ class MMI_Coupon_Data_Type implements MMI_Data_Type_Handler {
         ];
     }
 
+    /** The coupon matching a code or ID primary key, or null. */
     public function find_existing_id( string $primary_key_field, $primary_value ): ?int {
         if ( $primary_value === null || $primary_value === '' ) {
             return null;
@@ -204,6 +210,7 @@ class MMI_Coupon_Data_Type implements MMI_Data_Type_Handler {
         return null;
     }
 
+    /** Coupon import and export need manage_woocommerce. */
     public function required_capability(): string {
         return 'manage_woocommerce';
     }

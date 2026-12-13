@@ -22,6 +22,7 @@ final class ReleaseRead {
 	const HOOK  = 'mmpt_release_read';
 	const AFTER = [ 5 * MINUTE_IN_SECONDS, 2 * HOUR_IN_SECONDS, DAY_IN_SECONDS ];
 
+	/** Books the reads when an embargo hold ends, and runs each one when it comes due. */
 	public static function register_hooks(): void {
 		add_action( 'mmi_pipeline_embargo_released', [ __CLASS__, 'released' ] );
 		add_action( self::HOOK, [ __CLASS__, 'read' ] );

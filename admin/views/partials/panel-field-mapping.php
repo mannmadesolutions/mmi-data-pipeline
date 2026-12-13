@@ -1,18 +1,17 @@
 <?php
 /**
- * Field Mapping table content — reused inline as the unified Import Profile
- * wizard's Field Mapping step (see section-profile-wizard.php). Previously wrapped
- * in its own slide-out .mmi-config-panel; that chrome was retired along with
- * the standalone panel this session, but the table/row markup and every JS
- * handler that drives it (all delegated on $(document), never scoped to the
- * old panel container) are unchanged.
+ * Field Mapping table content — rendered inline as the unified Import Profile
+ * wizard's Field Mapping step (see section-profile-wizard.php). Every JS
+ * handler that drives the table/row markup is delegated on $(document), never
+ * scoped to a container.
  */
 
 if (!defined('ABSPATH')) {
     exit;
 }
 
-// $configured_suppliers is built by tab-import-pipeline.php before this partial is included.
+// $configured_suppliers is built by tab-pipeline.php (or FieldMappingPanelController.php's
+// AJAX render) before this partial is included.
 // Fall back to an empty array so the panel renders gracefully if not provided.
 if (!isset($configured_suppliers)) {
     $configured_suppliers = [];
@@ -29,24 +28,19 @@ if (!isset($profile_assigned_sources) || !is_array($profile_assigned_sources)) {
 $mmi_restrict_to_assigned_sources = !empty($profile_assigned_sources);
 
 // This panel's main table (buttons + ~28 fields x 2 suppliers, each with up to
-// 9 hidden per-transform param groups + a full conditions builder) was
-// previously always rendered inline by section-profile-wizard.php, even though
-// it lives inside a wizard modal that starts closed — on the real profile
-// this was built against, that's over 1MB of HTML shipped on every single
-// admin.php?page=mmi-data-pipeline page load regardless of whether the
-// wizard is ever opened. $mmi_field_mapping_render_now lets a caller opt
+// 9 hidden per-transform param groups + a full conditions builder) can be
+// over 1MB of HTML, and it lives inside a wizard modal that starts closed, so
+// it isn't shipped on every admin.php?page=mmi-data-pipeline page load.
+// $mmi_field_mapping_render_now lets a caller opt
 // into the real render (section-profile-wizard.php's own include leaves this
 // unset, so it renders only a lightweight placeholder + the always-present
 // Field Browser Modal below); FieldMappingPanelController.php's AJAX
 // handler sets it true and captures this file's output to serve the real
 // table lazily, the first time the wizard's Field Mapping step is opened
-// (see import-settings.js's wizardMaybeLoadFieldMappingPanel()). Several of
-// this table's own controls (#add-custom-field, #reset-default-mappings)
-// bind their click/change handlers directly rather than delegated on
-// $(document) — those were converted to delegated bindings in the same
-// change that added this flag, specifically so they still work once this
-// content arrives after script-load time instead of being present in the
-// initial page HTML.
+// (see import-settings.js's wizardMaybeLoadFieldMappingPanel()). This
+// table's own controls (#add-custom-field, #reset-default-mappings) bind
+// delegated on $(document), so they work when this content arrives after
+// script-load time instead of being present in the initial page HTML.
 $mmi_field_mapping_render_now = !empty($mmi_field_mapping_render_now);
 
 /**
@@ -150,11 +144,11 @@ $mmi_render_taxonomy_alias_status = static function (string $wc_taxonomy, string
 $mmi_taxonomy_mapping_only_fields = ['product_brand', 'product_cat'];
 ?>
 
-<?php /* Neither branch below carries the id that used to live here — it now
-     lives on the stable wrapper div in section-profile-wizard.php, which is never
-     replaced by either the page-load render or the AJAX swap that fills this
-     in later (see that file's own comment). Adding it back to either branch
-     here would just reintroduce two competing copies of the same id. */ ?>
+<?php /* Neither branch below carries the panel's id — it lives on the stable
+     wrapper div in section-profile-wizard.php, which is never replaced by
+     either the page-load render or the AJAX swap that fills this in later
+     (see that file's own comment). Putting it on either branch here would
+     create two competing copies of the same id. */ ?>
 <?php if (!$mmi_field_mapping_render_now): ?>
 <div class="mmi-panel-content mmi-field-mapping-placeholder">
     <div class="mmi-preview-loading">
@@ -229,8 +223,8 @@ $mmi_taxonomy_mapping_only_fields = ['product_brand', 'product_cat'];
         </p>
 
         <?php
-        // Single source of truth for "is this field enabled," now that
-        // enabling is no longer a manual toggle (2026-09-12): a field/
+        // Single source of truth for "is this field enabled." Enabling is
+        // not a manual toggle (2026-09-12): a field/
         // supplier is enabled exactly when it has a real mapping — see
         // ImportSettingsController.php's mmi_autosave_field_property
         // handler, which auto-derives and persists this same value on every
@@ -286,16 +280,12 @@ $mmi_taxonomy_mapping_only_fields = ['product_brand', 'product_cat'];
         <div class="mmi-fm-table-wrap">
         <table class="mmi-field-mapping-table mmi-uniform-table">
             <thead class="mmi-table-head">
-                <?php /* Single header row — the Enabled/Show in Preview columns and
-                     their master toggles were removed at the user's direction: a
-                     field is enabled purely by having a real mapping, see
-                     $mmi_is_field_enabled above, so there's no longer a bulk on/off
-                     control to anchor a second header row on. Both columns (and
-                     every placeholder cell that used to keep colspans lined up
-                     against them) are removed outright rather than kept as hidden,
-                     zero-width cells — see the matching removal in the group-header
-                     row and each data row below; only 4 real columns remain now,
-                     and every colspan in this file was renumbered to match. */ ?>
+                <?php /* Single header row — there are no Enabled/Show in Preview
+                     columns or master toggles (the user's direction): a field is
+                     enabled purely by having a real mapping, see
+                     $mmi_is_field_enabled above, so there's no bulk on/off control
+                     to anchor a second header row on. The table has 4 real
+                     columns, and every colspan in this file matches that. */ ?>
                 <tr class="mmi-fm-head-labels">
                     <?php /* No persistent label here — each section's own field-group-header
                          row (e.g. "📦 Core Product Fields") already repeats directly above
@@ -399,10 +389,9 @@ $mmi_taxonomy_mapping_only_fields = ['product_brand', 'product_cat'];
                         // single ratio-chip cell on the right, with nothing in between.
                         // This row has exactly one <th>, colspan="4" — one per real column
                         // (col-woo-field, col-source-file, col-source-field, col-transform)
-                        // — since the Enabled/Show in Preview columns and their master
-                        // toggles were removed at the user's direction (a field is enabled
-                        // purely by having a real mapping, see $mmi_is_field_enabled
-                        // above), and no longer have placeholder cells to fill here either.
+                        // — a field is enabled purely by having a real mapping (see
+                        // $mmi_is_field_enabled above), so there are no Enabled/Show in
+                        // Preview columns to fill here.
                         $mmi_gc = $mmi_group_mapped_counts[$current_group] ?? ['mapped' => 0, 'total' => 0];
                         $mmi_gc_class = 'is-empty';
                         $mmi_gc_variant = '';
@@ -439,10 +428,8 @@ $mmi_taxonomy_mapping_only_fields = ['product_brand', 'product_cat'];
                     <tr data-field="<?php echo esc_attr($field_name); ?>" data-field-type="<?php echo esc_attr($mapping['type'] ?? ''); ?>" class="field-mapping-row<?php echo $row_advanced_class; ?>">
                         <?php
                         // Calculate enabled state via the same $mmi_is_field_enabled
-                        // closure the group chips/table summary above already use
-                        // (previously a second, independent copy of this logic that
-                        // had drifted to not share its assigned-sources filtering —
-                        // see that closure's own comment for the bug this caused).
+                        // closure the group chips/table summary above already use, so
+                        // all three apply the same assigned-sources filtering.
                         // An absent 'enabled' key defaults to DISABLED, matching
                         // class-product-import-worker.php's own gate exactly (empty()
                         // on an unset 'enabled' key there is true → the real importer
@@ -466,18 +453,11 @@ $mmi_taxonomy_mapping_only_fields = ['product_brand', 'product_cat'];
                                 <span class="mmi-field-not-mapped-pill mmi-badge" title="No source or constant value is configured for any supplier — this field is skipped on import.">Not mapped</span>
                             <?php endif; ?>
                             <?php if ($mapping['type'] === 'taxonomy'): ?>
-                                <?php /* Points to the Taxonomy Mapping section, now embedded in the
-                                     Supplier Data Sources toolbar on this SAME page (see
-                                     section-taxonomy-mapping.php) rather than a separate tab/page the
-                                     way it was when this link was first written — a same-tab click
-                                     is now a full reload of the page this panel is already sitting
-                                     on (or, worse, of the page underneath this panel's own wizard
-                                     modal, silently discarding any in-progress unsaved wizard steps
-                                     with no warning). target="_blank" (2026-08-31) keeps this a
-                                     genuinely useful reference/edit link without that risk — see the
-                                     matching fix on the product_brand-specific link below and
-                                     AGENTS.md's changelog for the same date. It opens the Product
-                                     Workbench's Category & brand mapping (2026-11-25); ?profile= pre-selects this profile in
+                                <?php /* Opens the Product Workbench's Category & brand mapping
+                                     (2026-11-25) in a new tab (target="_blank", 2026-08-31): a
+                                     same-tab click would reload the page underneath this panel's
+                                     wizard modal and silently discard any unsaved wizard steps.
+                                     ?profile= pre-selects this profile in
                                      its "+ Add profile variation" pickers, not a page-wide
                                      scope — Taxonomy Mapping has no such thing (see AGENTS.md's
                                      2026-08-30 Incident History for why). */ ?>
@@ -489,8 +469,8 @@ $mmi_taxonomy_mapping_only_fields = ['product_brand', 'product_cat'];
                                 </a>
                             <?php endif; ?>
                             <?php if (!empty($mapping['note'])): ?>
-                                <?php /* Note text moved to a tooltip (was its own stacked line) so the
-                                     row stays one line tall for the common case. */ ?>
+                                <?php /* Note text is a tooltip so the row stays one line tall
+                                     for the common case. */ ?>
                                 <span class="dashicons dashicons-warning field-note-icon" title="<?php echo esc_attr($mapping['note']); ?>"></span>
                             <?php endif; ?>
                             <?php if (!empty($mapping['meta_key_resolver']) && function_exists($mapping['meta_key_resolver'])): ?>
@@ -548,8 +528,7 @@ $mmi_taxonomy_mapping_only_fields = ['product_brand', 'product_cat'];
                                         <div class="mmi-label-grid-value">
                                         <?php if ($mmi_fm_has_file_choice): ?>
                                             <?php /* Browsing aid only — does NOT route the import to a
-                                                 specific file. Identical semantics/tooltip to before this
-                                                 column split; see the matching comment on col-source-field's
+                                                 specific file. See the matching comment on col-source-field's
                                                  own loop below and initFieldFileSelectors() in
                                                  import-settings.js. */ ?>
                                             <select class="field-file-selector"
@@ -649,7 +628,7 @@ $mmi_taxonomy_mapping_only_fields = ['product_brand', 'product_cat'];
                             $mmi_tm_suppliers_with_source = array_intersect_key($configured_suppliers, $mmi_fixed_sources);
                             ?>
                             <?php /* Always rendered, even with no toggles yet: data-field is
-                                 the anchor injectSupplierTaxonomyToggles() (import-pipeline-
+                                 the anchor syncSupplierTaxonomyToggles() (import-pipeline-
                                  sources.js) appends to when a source is added or its
                                  declared fields change while this table is on screen. */ ?>
                                 <div class="mmi-taxonomy-enable-toggles" data-field="<?php echo esc_attr($field_name); ?>">
@@ -810,12 +789,10 @@ $mmi_taxonomy_mapping_only_fields = ['product_brand', 'product_cat'];
                                             ?>
                                                 <div class="supplier-source-row mmi-label-grid-row<?php echo !$sinfo['enabled'] ? ' supplier-source-inactive' : ''; ?><?php echo $mmi_not_assigned ? ' mmi-supplier-not-in-profile' : ''; ?>" data-supplier="<?php echo esc_attr($sid); ?>">
                                                     <?php
-                                                    // Per-supplier enable checkbox removed (2026-09-12) — a
-                                                    // supplier's contribution to this field is now enabled
+                                                    // A supplier's contribution to this field is enabled
                                                     // purely by having a real source or constant configured
-                                                    // for it, mirroring the row-level $is_enabled logic above.
-                                                    // The old $sup_enabled ('enabled'[$sid], defaulting true
-                                                    // for a never-saved supplier) is gone along with it; this
+                                                    // for it (2026-09-12), mirroring the row-level $is_enabled
+                                                    // logic above. There is no per-supplier enable checkbox; this
                                                     // dot is a status readout only, computed from the same
                                                     // 'source'/'use_constant_value' this row already reads.
                                                     $mmi_sup_source_val  = is_array( $mapping['source'] ?? null ) ? trim( (string) ( $mapping['source'][ $sid ] ?? '' ) ) : '';
@@ -920,8 +897,8 @@ $mmi_taxonomy_mapping_only_fields = ['product_brand', 'product_cat'];
                                         <?php endif; ?>
                                     </div>
                                 <?php elseif (!empty($mapping['source'])): ?>
-                                    <?php /* Legacy single source (backward compatibility) — a saved
-                                         scalar string from before per-supplier sources existed. */ ?>
+                                    <?php /* Single source (backward compatibility) — a saved scalar
+                                         string rather than a per-supplier array. */ ?>
                                     <input type="text"
                                            name="field_mappings[<?php echo esc_attr($field_name); ?>][source]"
                                            value="<?php echo esc_attr($mapping['source']); ?>"

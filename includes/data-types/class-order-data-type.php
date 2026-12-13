@@ -1,11 +1,11 @@
 <?php
 /**
- * Order Data Type Handler (Phase 2)
+ * Order Data Type Handler
  *
  * HPOS-aware (this store runs HPOS) — reads/writes exclusively through
  * wc_get_orders()/WC_Order getters/setters, never raw postmeta or a direct
  * WP_Query on 'shop_order', so it works whether the store has HPOS enabled
- * or is still on the legacy posts table.
+ * or keeps orders in the posts table.
  *
  * @package MannMade\DataPipeline\DataTypes
  */
@@ -16,14 +16,17 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 class MMI_Order_Data_Type implements MMI_Data_Type_Handler {
 
+    /** Registry key: 'order'. */
     public function get_type_key(): string {
         return 'order';
     }
 
+    /** Name shown in the data-type picker. */
     public function get_label(): string {
         return __( 'WooCommerce Orders', 'mmi-data-pipeline' );
     }
 
+    /** Order fields a profile can map, export or import, read through WC_Order getters. */
     public function get_field_schema(): array {
         return [
             'ID'                    => [ 'label' => 'Order ID',        'type' => 'integer', 'group' => 'core',     'required' => true ],
@@ -62,10 +65,12 @@ class MMI_Order_Data_Type implements MMI_Data_Type_Handler {
         ];
     }
 
+    /** Orders match on their ID. */
     public function get_id_field(): string {
         return 'ID';
     }
 
+    /** Admin edit link for an order: the HPOS screen when it is on, else the post editor. */
     public function get_edit_url( $id ): string {
         if ( class_exists( '\Automattic\WooCommerce\Utilities\OrderUtil' )
             && \Automattic\WooCommerce\Utilities\OrderUtil::custom_orders_table_usage_is_enabled() ) {
@@ -214,6 +219,7 @@ class MMI_Order_Data_Type implements MMI_Data_Type_Handler {
         ];
     }
 
+    /** Order ID for an ID or order number (order numbers are looked up as IDs), or null. Other keys never match. */
     public function find_existing_id( string $primary_key_field, $primary_value ): ?int {
         if ( $primary_value === null || $primary_value === '' ) {
             return null;
@@ -225,6 +231,7 @@ class MMI_Order_Data_Type implements MMI_Data_Type_Handler {
         return null;
     }
 
+    /** Order imports and exports need manage_woocommerce. */
     public function required_capability(): string {
         return 'manage_woocommerce';
     }

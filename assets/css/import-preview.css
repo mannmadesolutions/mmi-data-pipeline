@@ -900,14 +900,13 @@ a.mmi-badge-pk-collision:focus-visible {
 }
 
 /* Truncates with an ellipsis at the column's current width rather than
-   wrapping to a second line — a column resized narrower than a value
-   (e.g. "Inspired Acoustics" in a ~150px Product Brand column) used to
-   wrap onto 2 lines by default, only laying out on one line once a user
-   manually widened the column. min-width: 0 is required alongside
-   overflow/white-space here because .mmi-field-val is itself a flex item
-   of .mmi-field-value above — a flex item's automatic minimum width is
-   its content's own intrinsic size unless min-width is forced to 0, which
-   is exactly what was overriding overflow:hidden and forcing the wrap.
+   wrapping to a second line, so a value wider than a resized column
+   (e.g. "Inspired Acoustics" in a ~150px Product Brand column) stays on
+   one line. min-width: 0 is required alongside overflow/white-space here
+   because .mmi-field-val is itself a flex item of .mmi-field-value
+   above — a flex item's automatic minimum width is its content's own
+   intrinsic size unless min-width is forced to 0, which would override
+   overflow:hidden and force the wrap.
    The full, untruncated value is still available via this element's own
    title attribute (see renderFieldComparison() in import-preview.js). */
 .mmi-field-val {

@@ -29,13 +29,12 @@ define( 'MMI_PIPELINE_SLUG',    'mmi-data-pipeline' );
 // MMI_DB/HTTPClient/MMI_Updater_Trait as a version-negotiation candidate. This
 // plugin has no hard MMI plugin dependency (WooCommerce is a soft, per-feature
 // dependency already — see MMI_Pipeline_Admin::is_woocommerce_active()) — these
-// classes resolve from this bundled copy whenever mmi-hub isn't present, or
-// from mmi-hub's own copy (which still wins whenever mmi-hub IS present — see
-// ADR-0006). Must load before anything below could reference any of those
-// class names.
+// classes resolve from the highest-versioned copy any active MMI plugin
+// bundles, this one included (ADR-0006). Must load before anything below
+// could reference any of those class names.
 require_once MMI_PIPELINE_PATH . 'includes/mmi-shared/bootstrap.php';
 
-// Product Data module (moved from a site plugin, migration phase 5b): MannMade\DataPipeline\ProductData\X
+// Product Data module: MannMade\DataPipeline\ProductData\X
 // → includes/product-data/includes/class-mmpt-x.php. Its hooks register in includes/product-data/boot.php
 // (inside the license gate), unless a store's own copy of the module runs instead (the host switch).
 spl_autoload_register(
@@ -204,8 +203,7 @@ add_action( 'plugins_loaded', function () {
     // silently starts/resumes this domain's 14-day trial the first time this
     // returns false for a never-before-seen domain — see licensing-helpers.php.
     // A site past its trial with no purchased key correctly returns false
-    // here forever after, same as the old bare mmi_is_licensed() gate did
-    // for "never licensed at all."
+    // here from then on.
     if ( function_exists( 'mmi_is_licensed_or_trialing' ) && ! mmi_is_licensed_or_trialing( 'mmi-data-pipeline' ) ) {
         // The Chrome extension still asks: it is told why nothing happens, instead of WordPress's "no route".
         add_action( 'rest_api_init', static function () {
@@ -251,18 +249,14 @@ add_action( 'plugins_loaded', function () {
     // \MannMade\Integrations\Acquisition\Data_Source_Manager, called by its
     // fully-qualified name from RunSupplierFetchController.php,
     // SourceFetchController.php, ImportSettingsController.php, and
-    // class-pipeline-cron.php. Originally lived only in mmi-hub; that copy
-    // was never vendored anywhere before mmi-hub's 2026-09-17 deletion, so
-    // every one of those call sites silently no-op'd via class_exists() and
-    // no url/dropbox/gdrive source was ever actually fetchable. Rebuilt here
-    // 2026-09-18 (inferred from those call sites' usage — no original source
-    // survived) rather than left missing.
+    // class-pipeline-cron.php. Those call sites guard with class_exists(),
+    // so without this file every url/dropbox/gdrive source silently fails
+    // to fetch.
     require_once MMI_PIPELINE_PATH . 'includes/acquisition/class-data-source-manager.php';
 
-    // Legacy per-supplier fetch runner (Xchange/XchangeVendors/SkuPort/Plugivery)
-    // — consolidated here from mmi-hub and mmi-vip's separate duplicate copies.
-    // Companion classes stay together; only HTTPClient/MMI_Updater_Trait remain
-    // in mmi-hub (shared with its other updaters).
+    // Per-supplier fetch runner (Xchange/XchangeVendors/SkuPort/Plugivery).
+    // Companion classes stay together; HTTPClient/MMI_Updater_Trait come
+    // from the shared library.
     require_once MMI_PIPELINE_PATH . 'includes/suppliers/class-pipeline-xchange-updater.php';
     require_once MMI_PIPELINE_PATH . 'includes/suppliers/class-pipeline-xchange-vendors.php';
     require_once MMI_PIPELINE_PATH . 'includes/suppliers/class-pipeline-skuport-updater.php';
@@ -272,9 +266,8 @@ add_action( 'plugins_loaded', function () {
     require_once MMI_PIPELINE_PATH . 'includes/suppliers/class-pipeline-upload-source-fetcher.php';
 
     // Catalog updater (stock diff/reconcile against supplier feeds, canonical/
-    // associated-product stock rules, category/brand auto-assignment) —
-    // consolidated here from mmi-hub; previously invoked from mmi-vip and
-    // mmi-hub as well, each with its own duplicate trigger/registration.
+    // associated-product stock rules, category/brand auto-assignment). This
+    // plugin is its only home, so it has one trigger and one registration.
     require_once MMI_PIPELINE_PATH . 'includes/catalog/class-pipeline-catalog-updater.php';
 
     // Stock override resolver (needed by the importer and the admin metabox)

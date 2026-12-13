@@ -2,13 +2,12 @@
 /**
  * New Export Profile Modal
  *
- * Deliberately built on the same wizard chrome that the Import side's
- * profile wizard used to use as a modal, before it was converted to an
- * inline page section (see section-profile-wizard.php and
- * IMPORT_WIZARD_INLINE_SECTION_HANDOFF.md) — mmi-wizard-modal / breadcrumb /
- * panel / footer-nav classes, all already defined in import-settings.css —
- * no new CSS needed for the shell. This modal is unaffected by that
- * conversion and still uses the classic modal-overlay shell. Import and
+ * Deliberately built on the same wizard chrome as the Import side's
+ * profile wizard (see section-profile-wizard.php) — mmi-wizard-modal /
+ * breadcrumb / panel / footer-nav classes, all already defined in
+ * import-settings.css — no new CSS needed for the shell. Unlike the Import
+ * wizard, which is an inline page section, this one is a classic
+ * modal-overlay shell. Import and
  * export are two sides of the same coin and should look like it. The one
  * intentional process variation: export has far fewer decisions to make (no scope/identifier/mode steps — scope lives
  * in Step 1 of the Export tab itself), so this is a 2-step wizard (Name,

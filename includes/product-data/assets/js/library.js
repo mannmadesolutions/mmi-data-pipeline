@@ -61,6 +61,7 @@
 
 	const post = ( data ) => window.postMessage( Object.assign( { [ TAG ]: true, from: 'page' }, data ), location.origin );
 
+	/** Calls the library REST route; resolves with the JSON body, rejects with the server's message on an error status. */
 	function api( route, method, body ) {
 		return window.fetch( CFG.rest + route, {
 			method,
@@ -76,6 +77,7 @@
 		} );
 	}
 
+	/** Shows a message in the section's inline notice; empty text hides it. */
 	function say( kind, text ) {
 		said.className = `notice inline notice-${ kind }`;
 		said.querySelector( 'p' ).textContent = text;
@@ -95,6 +97,7 @@
 
 	/* ── Reference sites ── */
 
+	/** Redraws the sites table with each site's Chrome permission state, and rebuilds the site filter, keeping its choice when the site is still listed. */
 	function paintSites() {
 		sitesBody.replaceChildren();
 		if ( ! sites.length ) {
@@ -127,6 +130,14 @@
 		filter.value = sites.some( ( s ) => s.site === keep ) ? keep : '';
 	}
 
+	/**
+	 * Saves the full sites list, then reloads the section.
+	 *
+	 * @param {string[]} list   Every site to keep.
+	 * @param {string}   done   Message shown once saved.
+	 * @param {Function} [saved] Run after the save succeeds, before the reload.
+	 * @return {Promise<boolean>} Whether the save worked.
+	 */
 	function saveSites( list, done, saved ) {
 		return api( 'library/sites', 'POST', { sites: list } )
 			.then( () => {
@@ -145,6 +156,7 @@
 
 	/* ── Kept pages ── */
 
+	/** Redraws the kept pages table and its count from a GET library answer. */
 	function paintPages( d ) {
 		pagesBody.replaceChildren();
 		total.textContent = d.total > d.rows.length ? MESSAGES.total.replace( '%n', d.rows.length ).replace( '%t', d.total ) : MESSAGES.totalOne.replace( '%t', d.total );
@@ -169,6 +181,7 @@
 		}
 	}
 
+	/** Opens or closes the row under a page that shows its kept text, fields and earlier versions. */
 	function toggleText( tr, id, btn ) {
 		const next = tr.nextElementSibling;
 		if ( next && next.classList.contains( 'mmpt-lib-textrow' ) ) {
@@ -191,6 +204,7 @@
 		} ).catch( ( e ) => cell.replaceChildren( MESSAGES.failed.replace( '%s', e.message ) ) );
 	}
 
+	/** Asks in the row's actions cell before deleting a page; Keep puts the buttons back. */
 	function askDelete( tr, id ) {
 		const cell = tr.lastElementChild;
 		const was = Array.from( cell.childNodes );
@@ -201,6 +215,7 @@
 		);
 	}
 
+	/** Fetches the sites and the pages matching the search and site filter, and repaints both tables. */
 	function load() {
 		const args = new URLSearchParams( { q: q.value.trim(), site: filter.value, limit: String( LIMITS.rows ) } );
 		return api( `library?${ args }`, 'GET' ).then( ( d ) => {

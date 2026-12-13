@@ -18,6 +18,7 @@ class MMI_CSV_Export_Writer implements MMI_Export_Writer {
     /** @var resource|null */
     private $handle = null;
 
+    /** Opens the file: truncates and writes the header row on the first batch, appends on later ones. Leaves the writer closed when the file can't be opened. */
     public function open( string $file_path, array $columns, bool $is_new ): void {
         $this->handle = fopen( $file_path, $is_new ? 'w' : 'a' );
         if ( $this->handle === false ) {
@@ -29,6 +30,7 @@ class MMI_CSV_Export_Writer implements MMI_Export_Writer {
         }
     }
 
+    /** Writes one row; array values are joined with ", ". */
     public function append_row( array $row ): void {
         if ( ! $this->handle ) {
             return;
@@ -45,6 +47,7 @@ class MMI_CSV_Export_Writer implements MMI_Export_Writer {
         fputcsv( $this->handle, $flat );
     }
 
+    /** Closes this batch's file handle. */
     public function close(): void {
         if ( $this->handle ) {
             fclose( $this->handle );
@@ -52,6 +55,7 @@ class MMI_CSV_Export_Writer implements MMI_Export_Writer {
         }
     }
 
+    /** File extension: csv. */
     public function get_extension(): string {
         return 'csv';
     }

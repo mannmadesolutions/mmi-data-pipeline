@@ -47,16 +47,19 @@
         CASCADE_LOADING: 'mmi-cascade-loading',
     };
 
+    /** admin-ajax.php's address, from the rule builder's own config first. */
     function ajaxUrl() {
         return (window.mmiRuleBuilder && window.mmiRuleBuilder.ajaxUrl)
             || (window.mmiGlobal && window.mmiGlobal.ajaxUrl) || window.ajaxurl || '/wp-admin/admin-ajax.php';
     }
+    /** The AJAX nonce, from whichever screen's config is on the page ('' when none). */
     function nonce() {
         return (window.mmiRuleBuilder && window.mmiRuleBuilder.nonce)
             || (window.mmiImportSettings && window.mmiImportSettings.nonce)
             || (window.mmiProductImportData && window.mmiProductImportData.nonce) || '';
     }
 
+    /** Escapes a value for HTML (the shared MMIEscapeHtml). */
     function escHtml(str) {
         return window.MMIEscapeHtml(str);
     }
@@ -68,6 +71,7 @@
 
     const taxonomyTermsCache = {};
 
+    /** Shows only the extra-parameter group for the row's chosen action, disabling the rest, then syncs the WooCommerce field value box. */
     function updateActionParamsVisibility($scope) {
         const action = $scope.find(SELECTORS.ACTION_SEL).val() || '';
         $scope.find(SELECTORS.PARAM_GROUP).each(function() {
@@ -98,6 +102,10 @@
             .attr('placeholder', WC_INPUT_PLACEHOLDERS[type] || '');
     }
 
+    /**
+     * Fills a group's term select for taxonomy (cached per taxonomy), keeping the current or saved term selected.
+     * No taxonomy: an empty, disabled select.
+     */
     function loadTaxonomyTerms($paramGroup, taxonomy, savedTermId) {
         const $termSel = $paramGroup.find(SELECTORS.TERM_SELECT);
 
@@ -136,6 +144,7 @@
         });
     }
 
+    /** The action's extra parameters from a rule row, '' for each one not set (mode defaults to 'replace'). */
     function collectActionParams($scope) {
         return {
             taxonomy:     $scope.find(SELECTORS.TAX_SELECT).val()        || '',
@@ -159,6 +168,7 @@
     /* ── Event bindings (document-delegated) ────────────────────────────── */
 
     let bound = false;
+    /** Binds the taxonomy and WooCommerce-field change handlers on document, once. */
     function bind() {
         if (bound) return;
         bound = true;

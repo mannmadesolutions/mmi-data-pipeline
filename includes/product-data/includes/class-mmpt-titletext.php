@@ -1,9 +1,8 @@
 <?php
 /**
- * Generic product-title text transforms (Product Data migration phase 7d).
+ * Generic product-title text transforms, shared by every store's title rules.
  *
- * Moved out of the site's composer so every store's rules can use them. The
- * logic is here; the word lists are not. Each function takes the lists it
+ * The logic is here; the word lists are not. Each function takes the lists it
  * needs (words kept in capitals, small words, words a brand writes in
  * lowercase, the claims a title must keep), so a store's own vocabulary stays
  * with the store: in its rule pack, or in its saved settings (BasicTitleRules).
@@ -175,7 +174,7 @@ final class TitleText {
 	}
 
 	/**
-	 * The claims guard: what $before says that $after no longer does. Each claim class whose pattern
+	 * The claims guard: what $before says that $after doesn't. Each claim class whose pattern
 	 * matched before and not after, and every number that appears fewer times after ("#12").
 	 *
 	 * @param array<string,string> $claims class => regex (a store's offer and audience words)

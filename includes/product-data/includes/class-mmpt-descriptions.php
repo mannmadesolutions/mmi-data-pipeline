@@ -16,7 +16,7 @@
  *
  * Copy sources, most trusted first: the vendor's own product page
  * (VendorFetcher), XChange web-assets long_description (vendor-supplied),
- * the store's post_content, XChange's one-line `descript`. (Not the old
+ * the store's post_content, XChange's one-line `descript`. (Not the
  * scraper's description_scrub — it's AI-rewritten, see SOURCES — nor
  * post_content that reads as AI-written marketing copy, see AI_COPY.)
  *
@@ -95,6 +95,7 @@ class Descriptions {
 		'expansion' => '/\b(expansion|pack|library|libraries|presets?|patch(es)?|sounds?|soundbank|collection|kits?|loops|grooves|irs?|rigs?)\b/i',
 	];
 
+	/** What a title says the product is: 'course', 'expansion' (a pack for another product), or '' for neither. */
 	public static function product_kind( string $title ): string {
 		if ( preg_match( '/\b(course|training|tutorials?|lessons?|video series)\b/i', $title ) ) {
 			return 'course';
@@ -107,10 +108,12 @@ class Descriptions {
 
 	const DAILY_HOOK = 'mmpt_daily_describe';
 
+	/** Hooks the daily description refresh. */
 	public static function register_hooks(): void {
 		add_action( self::DAILY_HOOK, [ __CLASS__, 'refresh_detached' ] );
 	}
 
+	/** Schedules the daily refresh at 04:40 site time, if it isn't scheduled yet. */
 	public static function schedule_daily(): void {
 		if ( ! wp_next_scheduled( self::DAILY_HOOK ) ) {
 			// 04:40 site time — before the 04:50 title composition reads these rows.
@@ -142,11 +145,13 @@ class Descriptions {
 		return $tot;
 	}
 
+	/** The descriptions table: one row per product. */
 	public static function table(): string {
 		global $wpdb;
 		return $wpdb->prefix . 'mmpt_descriptions';
 	}
 
+	/** Creates or upgrades the descriptions table when its stored schema version is behind. */
 	public static function maybe_install(): void {
 		if ( get_option( self::DB_OPTION ) === self::DB_VERSION ) {
 			return;
@@ -193,6 +198,7 @@ class Descriptions {
 		return $out;
 	}
 
+	/** Updates the product's row with these fields, or inserts it when it has none. */
 	public static function upsert( int $id, array $fields ): void {
 		global $wpdb;
 		$t = self::table();
@@ -495,6 +501,7 @@ class Descriptions {
 		return self::plain( implode( '. ', array_column( self::web_assets_blocks( $raw ), 'text' ) ) );
 	}
 
+	/** HTML as one line of plain text: tags stripped, entities decoded, block ends kept as spaces. */
 	public static function plain( string $html ): string {
 		$html = (string) preg_replace( '#<br\s*/?>|</(?:p|li|h[1-6]|div|tr|td|th|dt|dd|blockquote|ul|ol|section|figcaption)>#i', '$0 ', $html ); // "<li>a</li><li>b</li>" reads "a b", not "ab"
 		$s    = html_entity_decode( wp_strip_all_tags( $html ), ENT_QUOTES | ENT_HTML5, 'UTF-8' );
@@ -690,6 +697,7 @@ class Descriptions {
 		return $phrase !== '' && ! $new;
 	}
 
+	/** Lower-case ASCII words (letters and digits) of a text, accents removed. */
 	private static function words( string $s ): array {
 		return array_values( array_filter( preg_split( '/[^a-z0-9]+/', strtolower( remove_accents( $s ) ) ), 'strlen' ) );
 	}

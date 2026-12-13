@@ -4,9 +4,8 @@
  *
  * Structural sibling of MMI_Dynamic_Product_Importer, used for
  * data_type !== 'product' import profiles. Deliberately a NEW, separate
- * orchestrator rather than a refactor of the 1200+ line product importer —
- * see the plan (spicy-sparking-llama.md section 4) for why: the product
- * importer's control flow interleaves promo-injection, variable-product
+ * orchestrator rather than a refactor of the 1200+ line product importer,
+ * because the product importer's control flow interleaves promo-injection, variable-product
  * branching, and stock-override checks tightly enough that extracting a
  * clean generic base would risk regressing the product import path, which
  * must not happen. This class reuses, unchanged: Data_Source_Manager's
@@ -57,6 +56,10 @@ class MMI_Dynamic_Record_Importer {
     private int $next_offset = 0;
     private bool $has_more = false;
 
+    /**
+     * Sets up an importer for one supplier feed, profile and data type: the type's handler,
+     * the profile's effective import field mappings, the primary-key field and the feed file path.
+     */
     public function __construct( string $supplier, string $profile, string $data_type ) {
         $this->supplier_name = $supplier;
         $this->profile        = $profile;
@@ -86,15 +89,12 @@ class MMI_Dynamic_Record_Importer {
             case 'order':
                 return 'ID';
             default:
-                // A taxonomy term has no natural 'ID' in an external feed either —
-                // confirmed live while wiring Milestone 4 (DATA_PIPELINE_PHASE2_SCOPING.md)
-                // against the taxonomy pilot: MMI_WP_Taxonomy_Data_Type::find_existing_id()
-                // already treats any field OTHER than the literal 'term_id' as a
-                // slug/name lookup (get_term_by()), so 'slug' — not 'ID' — is the
-                // correct default for every 'taxonomy:*' data type, same reasoning
-                // as the 'customer' case above. Other generic types (cpt:*, post,
-                // comment, user) haven't been piloted yet and are left at 'ID'
-                // rather than guessed at.
+                // A taxonomy term has no natural 'ID' in an external feed either:
+                // MMI_WP_Taxonomy_Data_Type::find_existing_id() treats any field
+                // OTHER than the literal 'term_id' as a slug/name lookup (get_term_by()),
+                // so 'slug' — not 'ID' — is the correct default for every 'taxonomy:*'
+                // data type, same reasoning as the 'customer' case above. Other generic
+                // types (cpt:*, post, comment, user) stay at 'ID' rather than guessed at.
                 if ( strpos( $data_type, 'taxonomy:' ) === 0 ) {
                     return 'slug';
                 }
@@ -105,10 +105,8 @@ class MMI_Dynamic_Record_Importer {
     /**
      * Count records available in a supplier's feed file, without
      * instantiating a full importer or resolving field mappings — backs
-     * Review & Compare's generic-preview bypass (Milestone 5,
-     * DATA_PIPELINE_PHASE2_SCOPING.md): a plain "N records" count instead of
-     * a full per-row diff, which that doc explicitly recommends over
-     * building a second 1700-line preview system for an unproven data type.
+     * Review & Compare's generic preview: a plain "N records" count instead
+     * of a full per-row diff.
      * Deliberately static and standalone rather than instantiating a real
      * importer just to read total_in_feed off its results — no field
      * mappings/handler/primary-key are needed to answer "how many rows are
@@ -137,6 +135,7 @@ class MMI_Dynamic_Record_Importer {
         return array_is_list( $data ) ? count( $data ) : 1;
     }
 
+    /** Adds a line to this run's log and writes it to MMI_Logger. */
     private function log( string $message, string $type = 'info' ): void {
         $this->log_entries[] = [ 'message' => $message, 'type' => $type, 'time' => current_time( 'mysql' ) ];
         if ( $type === 'error' ) {
@@ -206,19 +205,11 @@ class MMI_Dynamic_Record_Importer {
                 break;
             }
             // $processed > 0 guards against checking before this call has done
-            // any work at all — $processed % 25 === 0 is also true at
-            // $processed === 0, so without this guard a worker whose BASELINE
-            // memory (before run() does anything) already sits at or above
-            // the budget breaks on every single call, forever, regardless of
-            // real per-item cost — confirmed live via wp eval while
-            // verifying Milestone 4 (DATA_PIPELINE_PHASE2_SCOPING.md): a
-            // long-lived WP-CLI process with ~247MB baseline usage never
-            // processed a single record against the default 200MB batch
-            // budget. MMI_Dynamic_Product_Importer::run() has the identical
-            // unguarded pattern — not changed here, since fixing a shared-
-            // shape bug in the battle-tested Product path is out of this
-            // milestone's scope and PHP-FPM's typically-lower baseline
-            // usage there means it has likely never been observed to trip.
+            // any work — $processed % 25 === 0 is also true at 0, so a worker
+            // whose baseline memory already sits at or above the budget (a
+            // long-lived WP-CLI process at ~247MB against the default 200MB
+            // batch budget) would break on every call and never import a record.
+            // MMI_Dynamic_Product_Importer::run() has no such guard.
             if ( $memory_budget_bytes !== null && $processed > 0 && $processed % 25 === 0 && memory_get_usage( true ) >= $memory_budget_bytes ) {
                 $this->log( 'Memory budget reached — pausing batch.', 'warning' );
                 break;
@@ -242,6 +233,10 @@ class MMI_Dynamic_Record_Importer {
         return $this->get_results();
     }
 
+    /**
+     * Resolves one feed record's mapped fields (transform, conditions, default) and upserts
+     * it through the data-type handler, counting the outcome in $this->stats.
+     */
     private function process_item( array $item ): void {
         $data = [];
         foreach ( $this->field_mappings as $field => $config ) {
@@ -304,6 +299,7 @@ class MMI_Dynamic_Record_Importer {
         }
     }
 
+    /** This batch's stats, log and paging state (next_offset, has_more). */
     public function get_results(): array {
         return [
             'success'       => true,

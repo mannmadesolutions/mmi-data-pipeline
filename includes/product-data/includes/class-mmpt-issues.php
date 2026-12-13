@@ -16,7 +16,7 @@
  *   image    choose the featured picture in the media library
  *   action   one click, done on the server: `virtual:yes|no`, `add_cat:{term id}`, and
  *            `move_cat:{term id}:{within}`, which puts the product in that category and takes it out of every
- *            other category under {within} (owner 2026-11-13: moved to Software Bundles, not kept in Plug-Ins too),
+ *            other category under {within} (owner 2026-11-13: a product put in Software Bundles leaves Plug-Ins),
  *            and `pictures:find`, which queues the product for the picture runner (its suppliers' pictures, then its
  *            maker page's)
  *
@@ -59,10 +59,12 @@ final class Issues {
 	/** Stored flags that a live check replaces (the row's no_brand was composed earlier; `missing` is read now). */
 	const SUPERSEDED = [ 'no_brand' ];
 
+	/** Registers the REST routes. */
 	public static function register_hooks(): void {
 		add_action( 'rest_api_init', [ __CLASS__, 'routes' ] );
 	}
 
+	/** The fix-context, fix and brand-groups routes, all for Product Data admins. */
 	public static function routes(): void {
 		$admin = static fn() => current_user_can( Rest::CAP );
 		$id    = [ 'id' => [ 'validate_callback' => static fn( $v ) => is_numeric( $v ) && (int) $v > 0 ] ];
@@ -140,6 +142,7 @@ final class Issues {
 		return [ 'label' => ucfirst( str_replace( '_', ' ', $flag ) ), 'help' => $detail !== '' ? str_replace( '+', ', ', $detail ) : '', 'tone' => 'warning', 'fixes' => [ self::title_fix() ] ];
 	}
 
+	/** The fallback fix: open the title editor. */
 	public static function title_fix( string $label = 'Edit the title' ): array {
 		return [ 'kind' => 'title', 'label' => $label ];
 	}
@@ -210,6 +213,7 @@ final class Issues {
 		return array_map( static fn( $list ) => array_map( [ __CLASS__, 'normalize' ], $list ), $out );
 	}
 
+	/** An issue made safe for the Workbench: a known tone, help text, and only fixes of a known kind (the title editor when none is left). */
 	public static function normalize( array $i ): array {
 		$i['tone']  = in_array( $i['tone'] ?? '', [ 'error', 'warning', 'info' ], true ) ? $i['tone'] : 'warning';
 		$i['help']  = (string) ( $i['help'] ?? '' );
@@ -227,6 +231,7 @@ final class Issues {
 
 	/* ── What a fix panel needs ──────────────────────────────────────────── */
 
+	/** GET /products/{id}/fix-context: what the brand, category or describe panel shows for one product. */
 	public static function context( \WP_REST_Request $r ) {
 		$id   = (int) $r['id'];
 		$kind = sanitize_key( (string) $r->get_param( 'kind' ) );
@@ -452,6 +457,10 @@ final class Issues {
 
 	/* ── Fixing ───────────────────────────────────────────────────────────── */
 
+	/**
+	 * POST /products/{id}/fix: makes one fix, then recomposes the product's title proposal, and the proposals of
+	 * the supplier's other products a brand or category mapping just reached. Returns the message and the refreshed row.
+	 */
 	public static function fix( \WP_REST_Request $r ) {
 		$id   = (int) $r['id'];
 		$kind = sanitize_key( (string) $r->get_param( 'kind' ) );
@@ -726,6 +735,7 @@ final class Issues {
 		return (int) $t['term_id'];
 	}
 
+	/** Sets a typed SKU through WooCommerce, which refuses one another product already has; the old SKU goes to the write log. */
 	private static function fix_sku( int $id, string $sku ) {
 		$sku     = trim( wc_clean( $sku ) );
 		$product = wc_get_product( $id );

@@ -11,11 +11,13 @@
     // animation reversed — finishes before display is set back to none.
     const PANEL_CLOSE_MS = 300;
 
-    // Plays the slide-down/fade-out close animation (the entrance reversed)
-    // and hides the panel once it completes. Background scroll position is
-    // never read or changed: the overlay's CSS overscroll-behavior/touch-action
-    // containment keeps the page behind it from moving, so there's nothing to
-    // restore — and nothing that can jump the page to the top — on close.
+    /**
+     * Plays the slide-down/fade-out close animation (the entrance reversed)
+     * and hides the panel once it completes. Background scroll position is
+     * never read or changed: the overlay's CSS overscroll-behavior/touch-action
+     * containment keeps the page behind it from moving, so there's nothing to
+     * restore — and nothing that can jump the page to the top — on close.
+     */
     function closeConfigPanel($panel) {
         if (!$panel.is(':visible')) { return; }
         $panel.stop(true).css('opacity', '').addClass('mmi-panel-closing');
@@ -56,13 +58,13 @@
             suppliers: ['skuport', 'xchange', 'plugivery'],
             status: 'all',
             // Single search box: matches against BOTH the product name and the
-            // primary key/SKU (previously two separate inputs — merged per UX
-            // feedback since they overlapped and "Primary Key" wasn't self-explanatory).
+            // primary key/SKU. One box, because the two overlapped and "Primary
+            // Key" wasn't self-explanatory (UX feedback).
             search: '',
             // Taxonomy checkbox filters: { fieldName: ['term one', 'term two'] } —
             // lowercased selected term values, OR'd within a taxonomy, AND'd
-            // across taxonomies. Replaces the old free-text "dynamicFields"
-            // per-column filters (those duplicated the WC Search/Stock pills).
+            // across taxonomies. Checkboxes rather than free-text per-column
+            // filters, which would duplicate the WC Search/Stock pills.
             taxonomyFilters: {},
             // Native WP-app filter groups (Author/Orders/Coupon) — see
             // updateAuthorFilterAvailability()/updateOrdersFilterAvailability()
@@ -88,6 +90,10 @@
         allRowsAreCreates: false,
         editedValues: {}, // Store inline edits: { 'supplier_primaryKey_fieldName': newValue }
 
+        /**
+         * Starts the Review step: the shared modal, event bindings, the WC
+         * filter bar, and the first stats load once the section is in view.
+         */
         init: function() {
             MMIModal.init();
             this.bindEvents();
@@ -135,6 +141,10 @@
             });
         },
 
+        /**
+         * Binds every control on the Review step through delegated handlers on
+         * document, so rows and filters drawn later keep working.
+         */
         bindEvents: function() {
             $(document).on('change', '.enabled-supplier-checkbox', () => {
                 this.scheduleRefresh();
@@ -284,8 +294,8 @@
             // product yet). This second listener applies the same typed text
             // client-side against product_name/primary_key on every already-
             // loaded item, so "create" rows the server-side search can't reach
-            // are still narrowed by the same box. Replaces the old separate
-            // #filter-search input, which was redundant with this one.
+            // are still narrowed by the same box. It is this step's only search
+            // input.
             $(document).on('input', '#wc-product-search-input', function() {
                 clearTimeout(MMIImportPreview.filterTimeout);
                 MMIImportPreview.filterTimeout = setTimeout(() => {
@@ -560,6 +570,10 @@
             });
         },
         
+        /**
+         * Opens a config panel (closing any other) over the dimming overlay,
+         * shown as a flex box so its content can scroll.
+         */
         showPanel: function(panelId) {
             this.hideAllPanels();
 
@@ -577,49 +591,53 @@
             $('#' + panelId).removeClass('mmi-panel-closing').css({'display': 'flex', 'opacity': 0}).animate({opacity: 1}, 300);
         },
 
+        /** Closes one config panel and the overlay. */
         hidePanel: function(panelId) {
             closeConfigPanel($('#' + panelId));
             $('.mmi-panel-overlay').removeClass('active');
         },
 
+        /** Closes every config panel and the overlay. */
         hideAllPanels: function() {
             $('.mmi-config-panel').each(function () { closeConfigPanel($(this)); });
             $('.mmi-panel-overlay').removeClass('active');
         },
         
+        /** Loads the preview stats half a second from now. */
         loadInitialStats: function() {
             setTimeout(() => {
                 this.refreshStats();
             }, 500);
         },
 
-        // Review & Compare's mmi_generate_import_preview call is the single
-        // most expensive request this tab fires on page load — it scans the
-        // WHOLE matched-item set (limit=999999, deliberately not capped: the
-        // will_create/will_update/etc. stats have to reflect the full catalog
-        // or they lie, see the 2026-08-30 Incident History entry — "Import
-        // Preview Ignored product_scope"), returning a response that can run
-        // past 900KB for a several-thousand-product feed. On the embedded
-        // tab-pipeline.php layout, Review & Compare is the 5th section down
-        // (after Import Profiles, Supplier Data Sources, Catalog Maintenance,
-        // Duplicate Products) — reliably below the fold — so firing this the
-        // instant the page loads spends that cost even when the admin never
-        // scrolls anywhere near it this visit. Deferred with an
-        // IntersectionObserver instead of the accordion collapse mechanism
-        // (unlike Catalog Maintenance below) because this section stays
-        // expanded by default — it's meant to read as an always-current
-        // dashboard once seen, just not worth computing before it's seen.
-        //
-        // #mmi-review-compare-section only exists on that embedded layout;
-        // the standalone multi-step wizard's own "Step 2: Review" view (see
-        // import-pipeline.js's initializeStepModules(2)) has no such wrapper
-        // — the admin has already explicitly navigated to that step, so
-        // there's nothing to defer there and this falls through to the
-        // original eager behavior.
+        /**
+         * Review & Compare's mmi_generate_import_preview call is the single
+         * most expensive request this tab fires on page load — it scans the
+         * WHOLE matched-item set (limit=999999, deliberately not capped: the
+         * will_create/will_update/etc. stats have to reflect the full catalog
+         * or they lie, see the 2026-08-30 Incident History entry — "Import
+         * Preview Ignored product_scope"), returning a response that can run
+         * past 900KB for a several-thousand-product feed. On the embedded
+         * tab-pipeline.php layout, Review & Compare is the 5th section down
+         * (after Import Profiles, Supplier Data Sources, Catalog Maintenance,
+         * Duplicate Products) — reliably below the fold — so firing this the
+         * instant the page loads spends that cost even when the admin never
+         * scrolls anywhere near it this visit. Deferred with an
+         * IntersectionObserver instead of the accordion collapse mechanism
+         * (unlike Catalog Maintenance below) because this section stays
+         * expanded by default — it's meant to read as an always-current
+         * dashboard once seen, just not worth computing before it's seen.
+         *
+         * #mmi-review-compare-section only exists on that embedded layout;
+         * the standalone multi-step wizard's own "Step 2: Review" view (see
+         * import-pipeline.js's initializeStepModules(2)) has no such wrapper
+         * — the admin has already explicitly navigated to that step, so
+         * there's nothing to defer there and this loads at once.
+         */
         deferInitialStatsUntilVisible: function() {
             // Non-Product profiles render a plain record count instead of
-            // this rich preview (pipeline-step-2-review.php, Milestone 5 —
-            // DATA_PIPELINE_PHASE2_SCOPING.md) — that markup carries no
+            // this rich preview (pipeline-step-2-review.php; changelog 1.68.0)
+            // — that markup carries no
             // .enabled-supplier-checkbox elements, but getEnabledSuppliers()
             // falls back to the server-localized supplier list when none are
             // found in the DOM, so without this guard the expensive
@@ -650,6 +668,10 @@
             observer.observe($section.get(0));
         },
         
+        /**
+         * Refreshes the stats after `delay` ms (each call restarts the wait),
+         * marking a table that already has rows as stale meanwhile.
+         */
         scheduleRefresh: function(delay = 1000) {
             clearTimeout(this.refreshTimeout);
             // Immediately signal a pending update so the user knows the table
@@ -663,6 +685,11 @@
             }, delay);
         },
         
+        /**
+         * The suppliers to preview: the checked supplier boxes, else the
+         * server's enabled list, narrowed to the active profile's own sources
+         * when it names any.
+         */
         getEnabledSuppliers: function() {
             const suppliers = [];
             $('.enabled-supplier-checkbox:checked').each(function() {
@@ -690,10 +717,12 @@
             return pool;
         },
         
-        // Every currently-mapped field, in Field Mapping table order — a field
-        // no longer needs a separate "Show in Preview" toggle to earn a
-        // column here; mapping it in the Field Mapping table already implies
-        // enabling and previewing it (see panel-field-mapping.php).
+        /**
+         * Every currently-mapped field, in Field Mapping table order. Mapping a
+         * field in the Field Mapping table is what gives it a column here;
+         * there is no separate "Show in Preview" toggle (see
+         * panel-field-mapping.php).
+         */
         getPreviewFields: function() {
             // post_title is always rendered as the fixed "Product Name" column;
             // allowing it here would create a redundant duplicate column.
@@ -767,6 +796,10 @@
             this.renderTable();
         },
         
+        /**
+         * Resets every filter (status, search, taxonomy terms, coupon, orders
+         * since and the WC filter bar) and redraws the table.
+         */
         clearAllFilters: function() {
             // Reset status filter
             $('.mmi-filter-status-btn').removeClass('active');
@@ -814,6 +847,7 @@
             this.renderTable();
         },
         
+        /** Moves to the first, previous, next or last page and redraws. */
         handlePagination: function(action) {
             switch(action) {
                 case 'first':
@@ -832,6 +866,10 @@
             this.renderTable();
         },
         
+        /**
+         * The current page's slice of items. Also records the totals and pulls
+         * the current page back into range when the list has shrunk.
+         */
         paginateItems: function(items) {
             this.pagination.totalItems = items.length;
             this.pagination.totalPages = Math.ceil(items.length / this.pagination.pageSize);
@@ -847,6 +885,10 @@
             return items.slice(startIndex, endIndex);
         },
         
+        /**
+         * The pagination bar as HTML: page size, "Showing x-y of n", and the
+         * first/previous/next/last buttons around up to five page numbers.
+         */
         renderPaginationControls: function() {
             const { currentPage, totalPages, totalItems, pageSize } = this.pagination;
             const startItem = ((currentPage - 1) * pageSize) + 1;
@@ -923,6 +965,11 @@
             return html;
         },
         
+        /**
+         * The items that pass every filter: enabled suppliers, the
+         * allow-create toggle, status, search, taxonomy terms, author, orders,
+         * coupon and source-data fields.
+         */
         applyFilters: function(items) {
             const enabledSuppliers = this.getEnabledSuppliers();
             const couponFilter = $('#mmi-filter-coupon').val();
@@ -968,9 +1015,8 @@
                     }
                 }
                 
-                // Search filter (matches product name, primary key/SKU, or WC product ID —
-                // the input's own placeholder promises all three, but ID matching was
-                // previously missing here).
+                // Search filter (matches product name, primary key/SKU, or WC product
+                // ID — all three, as the input's own placeholder promises).
                 if (this.filters.search) {
                     const nameMatch = item.product_name.toLowerCase().includes(this.filters.search);
                     const keyMatch = String(item.primary_key).toLowerCase().includes(this.filters.search);
@@ -1237,10 +1283,12 @@
             });
         },
 
+        /** Closes the Inspect Source Data modal. */
         closeSourceInspectModal: function() {
             MMIModal.close('mmi-source-inspect-modal');
         },
 
+        /** Adds the Inspect Source Data modal to the page, once. */
         ensureSourceInspectModal: function() {
             if ($('#mmi-source-inspect-modal').length > 0) {
                 return;
@@ -1260,6 +1308,12 @@
             `);
         },
 
+        /**
+         * Fills the Inspect Source Data modal from the server's answer: the
+         * source file and matched product, how each taxonomy field resolved,
+         * the original CSV/TSV row when there is one, and the complete raw
+         * record.
+         */
         renderSourceInspectModal: function(data) {
             const supplier = this.escapeHtml(data.supplier || '');
             const productLink = data.product_id
@@ -1344,6 +1398,12 @@
             $('#mmi-source-inspect-modal-body').html(html);
         },
 
+        /**
+         * Reloads the preview from every enabled supplier, one request at a
+         * time, then rebuilds the filter bar, summary and table. Returns the
+         * chain's promise; a call while one runs returns nothing and runs once
+         * after it. Non-Product profiles have nothing to load.
+         */
         refreshStats: function() {
             // Non-Product profiles never have real preview stats to compute —
             // see deferInitialStatsUntilVisible()'s identical guard for why.
@@ -1543,6 +1603,11 @@
             }
         },
 
+        /**
+         * Fetches one supplier's preview: every item, with the WC filter bar's
+         * filters but never its search. Resolves { supplier, data }, and keeps
+         * the import mode and that supplier's filterable fields.
+         */
         loadSupplierStats: function(supplier, previewFields) {
             const wcFilterParams = (typeof MMI_WcFilterBar !== 'undefined') ? MMI_WcFilterBar.getParams() : {};
             // Search is handled entirely client-side — see initWcFilterBar()'s
@@ -1595,6 +1660,12 @@
             });
         },
         
+        /**
+         * Draws the stats tiles (in feed, create, update, unchanged, skipped,
+         * conflicts), exact when the whole feed was read, else extrapolated
+         * from the sample. Exact, unfiltered counts are also reported back for
+         * the Import Profiles grid's Pending column.
+         */
         renderSummary: function() {
             const $summary = $('#preview-stats-summary');
             
@@ -1748,8 +1819,7 @@
         /**
          * Fire-and-forget: see the call site in renderSummary() above for why.
          * Never surfaces an error to the user — a rejected/failed report just
-         * leaves the grid's cached number exactly as stale as it already was,
-         * no worse off than before this existed.
+         * leaves the grid's cached number as it was.
          */
         reportLivePendingStats: function(willCreate, willUpdate, totalInFeed) {
             const profile = $('#mmi-import-profile').val() || mmiProductImportData?.currentProfile || 'default';
@@ -1765,9 +1835,11 @@
             });
         },
 
-        // Every loaded item across every supplier, flattened into one array
-        // with its supplier attached — the raw, unfiltered dataset every
-        // other computation (stats, filters, the table itself) starts from.
+        /**
+         * Every loaded item across every supplier, flattened into one array
+         * with its supplier attached — the raw, unfiltered dataset every
+         * other computation (stats, filters, the table itself) starts from.
+         */
         flattenAllResults: function() {
             const allItems = [];
             this.allResults.forEach(result => {
@@ -1789,8 +1861,7 @@
          * none of them have a WooCommerce product yet, so Stock/Image/Price
          * (real facts about an existing product) and Categories (real terms
          * assigned to one) can never match anything, and the Status filter's
-         * "Changed"/"Unchanged" pills are equally meaningless. Previously
-         * every one of those rendered unconditionally either way.
+         * "Changed"/"Unchanged" pills are equally meaningless.
          *
          * Driven entirely by the real loaded item data (item.action,
          * item.current_terms), not by the profile's stored import_mode/
@@ -1835,6 +1906,10 @@
             this.updateSourceFieldFilterAvailability(items, hasCreateRows);
         },
 
+        /**
+         * Hides the Create, Changed and Unchanged status buttons that nothing
+         * loaded could match, and goes back to All when the chosen one is hidden.
+         */
         updateStatusFilterAvailability: function(hasCreateRows, hasChangedRows, hasUnchangedRows) {
             $('#mmi-filter-status-create').toggleClass('mmi-is-hidden', !hasCreateRows);
             $('.mmi-filter-status-btn[data-status="update"]').toggleClass('mmi-is-hidden', !hasChangedRows);
@@ -1853,16 +1928,16 @@
             }
         },
 
-        // Stock/Image/Price/Author/Orders/Categories/Coupon are all facts
-        // about an EXISTING, already-matched WooCommerce product — they only
-        // ever affect 'update' rows (a 'create' row has no WC product yet to
-        // check any of them against). Every one of those controls carries the
-        // shared "mmi-native-filter-group" class (see pipeline-step-2-review.php)
-        // so they can be toggled as one set here, rather than one selector per
-        // control the way this function used to before Author/Orders/Coupon
-        // were added — Categories/Author/Orders each additionally narrow this
-        // further via their own dynamic-availability function, called right
-        // after this one in updateFilterBarAvailability().
+        /**
+         * Stock/Image/Price/Author/Orders/Categories/Coupon are all facts
+         * about an EXISTING, already-matched WooCommerce product — they only
+         * ever affect 'update' rows (a 'create' row has no WC product yet to
+         * check any of them against). Every one of those controls carries the
+         * shared "mmi-native-filter-group" class (see pipeline-step-2-review.php)
+         * so they are toggled as one set here. Categories/Author/Orders each
+         * narrow this further via their own dynamic-availability function,
+         * called right after this one in updateFilterBarAvailability().
+         */
         updateWcFactFilterAvailability: function(hasUpdateRows) {
             $('.mmi-native-filter-group').toggleClass('mmi-is-hidden', !hasUpdateRows);
 
@@ -1878,13 +1953,15 @@
             }
         },
 
-        // Builds the "Author" filter group entirely from post_author data
-        // actually present on the loaded rows (item.author_id/author_name —
-        // real WP post_author on an existing matched product, see
-        // class-import-preview.php's batch author map) — mirrors
-        // updateTaxonomyFilterAvailability()'s own dynamic-option-building
-        // approach exactly, just for a single flat list instead of one
-        // group per taxonomy.
+        /**
+         * Builds the "Author" filter group entirely from post_author data
+         * actually present on the loaded rows (item.author_id/author_name —
+         * real WP post_author on an existing matched product, see
+         * class-import-preview.php's batch author map) — mirrors
+         * updateTaxonomyFilterAvailability()'s own dynamic-option-building
+         * approach exactly, just for a single flat list instead of one
+         * group per taxonomy.
+         */
         updateAuthorFilterAvailability: function(items) {
             const authors = new Map(); // author_id -> display name
             items.forEach(item => {
@@ -1913,29 +1990,33 @@
             $inline.html(html);
             $container.removeClass('mmi-is-hidden');
 
-            // Freshly-built, unchecked controls — a selection against the
-            // previous set no longer corresponds to anything rendered.
+            // Freshly built controls start unchecked, so a selection made
+            // against the previous set is cleared.
             this.filters.authorIds = {};
         },
 
-        // Turns a WC order status slug ('wc-completed') into a readable label
-        // ('Completed') without needing wc_get_order_statuses() localized to
-        // JS — good enough for this filter's purpose since it's built from
-        // whichever statuses actually occur among the loaded rows' matched
-        // products, not a fixed list needing pixel-perfect WC copy.
+        /**
+         * Turns a WC order status slug ('wc-completed') into a readable label
+         * ('Completed') without needing wc_get_order_statuses() localized to
+         * JS — good enough for this filter's purpose since it's built from
+         * whichever statuses actually occur among the loaded rows' matched
+         * products, not a fixed list needing pixel-perfect WC copy.
+         */
         humanizeOrderStatus: function(slug) {
             return String(slug).replace(/^wc-/, '').split(/[-_]/)
                 .map(w => w.charAt(0).toUpperCase() + w.slice(1))
                 .join(' ');
         },
 
-        // Builds the "Orders" filter group (status checkboxes + an optional
-        // "since" date) from order-status/date data actually present on the
-        // loaded rows (item.order_statuses/last_order_date — see
-        // class-import-preview.php's batch order map, HPOS wc_order_product_lookup
-        // joined against wc_orders.status). Same dynamic-option-building
-        // pattern as Categories/Author — only offers a status that could
-        // actually match something currently loaded.
+        /**
+         * Builds the "Orders" filter group (status checkboxes + an optional
+         * "since" date) from order-status/date data actually present on the
+         * loaded rows (item.order_statuses/last_order_date — see
+         * class-import-preview.php's batch order map, HPOS wc_order_product_lookup
+         * joined against wc_orders.status). Same dynamic-option-building
+         * pattern as Categories/Author — only offers a status that could
+         * actually match something currently loaded.
+         */
         updateOrdersFilterAvailability: function(items) {
             const statuses = new Map(); // slug -> label
             items.forEach(item => {
@@ -1968,15 +2049,17 @@
             this.filters.orderStatuses = {};
         },
 
-        // Builds the "Create Only" source-data filter group from each enabled
-        // supplier's calculated filterable-fields schema (this.filterableFieldsSchema,
-        // captured per supplier from generate_preview()'s 'filterable_fields'
-        // response key — see MMI_Pipeline_Config_Validator::calculate_filterable_fields())
-        // combined with whichever values actually appear in item.source_filter_values
-        // across the loaded rows — same "only offer what could actually match
-        // something currently loaded" principle as Categories/Author/Orders.
-        // Shown only when hasCreateRows (a brand-new product has no WC
-        // identity yet, so this is the only real way to filter it).
+        /**
+         * Builds the "Create Only" source-data filter group from each enabled
+         * supplier's calculated filterable-fields schema (this.filterableFieldsSchema,
+         * captured per supplier from generate_preview()'s 'filterable_fields'
+         * response key — see MMI_Pipeline_Config_Validator::calculate_filterable_fields())
+         * combined with whichever values actually appear in item.source_filter_values
+         * across the loaded rows — same "only offer what could actually match
+         * something currently loaded" principle as Categories/Author/Orders.
+         * Shown only when hasCreateRows (a brand-new product has no WC
+         * identity yet, so this is the only real way to filter it).
+         */
         updateSourceFieldFilterAvailability: function(items, hasCreateRows) {
             const $container = $('#mmi-source-filters-group');
             const $inline = $('#mmi-source-field-filters');
@@ -2060,21 +2143,23 @@
             $inline.html(html);
             $container.removeClass('mmi-is-hidden');
 
-            // Freshly-built, unchecked/empty controls — a selection against
-            // the previous set no longer corresponds to anything rendered.
+            // Freshly built controls start unchecked and empty, so a selection
+            // made against the previous set is cleared.
             this.filters.sourceFieldFilters = {};
             this.filters.sourceFieldSearch = {};
         },
 
-        // Builds the "Categories" filter group entirely from taxonomy/term
-        // data actually present on the loaded rows (item.current_terms —
-        // real assigned terms on an existing matched product, see
-        // class-import-preview.php) instead of every show_ui taxonomy the
-        // site happens to have registered. Works for whatever taxonomies
-        // this particular preview's matched products actually carry — not
-        // hardcoded to "Category"/"Brand" or any fixed list, since a
-        // taxonomy-bearing post type's real taxonomy set varies by what's
-        // being imported.
+        /**
+         * Builds the "Categories" filter group entirely from taxonomy/term
+         * data actually present on the loaded rows (item.current_terms —
+         * real assigned terms on an existing matched product, see
+         * class-import-preview.php) instead of every show_ui taxonomy the
+         * site happens to have registered. Works for whatever taxonomies
+         * this particular preview's matched products actually carry — not
+         * hardcoded to "Category"/"Brand" or any fixed list, since a
+         * taxonomy-bearing post type's real taxonomy set varies by what's
+         * being imported.
+         */
         updateTaxonomyFilterAvailability: function(items) {
             // taxonomy -> Map<lowercased slug, display name>
             const taxonomies = new Map();
@@ -2108,12 +2193,10 @@
             }
 
             const taxonomyLabels = (window.mmiProductImportData && window.mmiProductImportData.taxonomyLabels) || {};
-            // Pure DOM-size safety valve, not a meaningful UX cap — unlike
-            // the old static render (which had to cap against a taxonomy's
-            // entire site-wide term list, sometimes 1,000+ terms), this list
-            // is already bounded by how many DISTINCT terms are actually
-            // assigned across the loaded preview rows, which in practice is
-            // rarely more than a few dozen.
+            // Pure DOM-size safety valve, not a meaningful UX cap: this list is
+            // bounded by how many DISTINCT terms are assigned across the loaded
+            // preview rows (rarely more than a few dozen), not by a taxonomy's
+            // whole site-wide term list (sometimes 1,000+ terms).
             const MAX_OPTIONS = 500;
 
             const sortedTaxonomies = Array.from(taxonomies.keys()).sort((a, b) => {
@@ -2158,12 +2241,17 @@
             $container.removeClass('mmi-is-hidden');
 
             // The checkboxes above are freshly built and unchecked — whatever
-            // was selected against the previous set of options no longer
-            // corresponds to a rendered control, so keeping it would filter
-            // rows out with nothing left on screen to un-check.
+            // was selected against the previous set of options has no rendered
+            // control now, so keeping it would filter rows out with nothing left
+            // on screen to un-check.
             this.filters.taxonomyFilters = {};
         },
 
+        /**
+         * Draws the preview table: every loaded row filtered, sorted and paged,
+         * with the pagination bar and the preview-edit banner. A conflict
+         * filter with no conflicts left falls back to All.
+         */
         renderTable: function() {
             const $content = $('#preview-table-content');
 
@@ -2412,6 +2500,11 @@
             this.updateEditWarningBanner();
         },
         
+        /**
+         * One field's cell for a row, as HTML: the store's current value beside
+         * what the import will set (click to edit, for the preview only), a
+         * tick when the two match, or a dash when there is nothing to compare.
+         */
         renderFieldComparison: function(item, fieldName) {
             if (!item.preview_fields || !item.preview_fields[fieldName]) {
                 return '<span class="mmi-value-null">—</span>';
@@ -2562,6 +2655,7 @@
             }
         },
 
+        /** HTML-escaped text for safe insertion into markup; '' for empty or falsy input. */
         escapeHtml: function(text) {
             if (!text) return '';
             const map = {
@@ -2611,6 +2705,11 @@
             return source;
         },
 
+        /**
+         * A value as escaped display HTML: null/empty get a muted label, objects
+         * show as truncated JSON, long strings are cut at 60 characters with the
+         * full text in a title tooltip.
+         */
         formatValue: function(value) {
             if (value === null || value === undefined) {
                 return '<em class="mmi-value-null">null</em>';
@@ -2662,6 +2761,11 @@
             $input.focus().select();
         },
 
+        /**
+         * Keep an inline edit for this preview only (it is never sent to the
+         * importer), or drop it when the value is back to the original; then
+         * re-render the table.
+         */
         saveInlineEdit: function($container) {
             const editKey = $container.data('edit-key');
             const supplier = $container.data('supplier');
@@ -2682,21 +2786,25 @@
             this.renderTable();
         },
 
+        /** Leave edit mode without keeping the typed value. */
         cancelInlineEdit: function($container) {
             // Simply re-render to restore previous state
             this.renderTable();
         },
 
+        /** Discard one preview edit and re-render the table. */
         revertEdit: function(editKey) {
             delete this.editedValues[editKey];
             this.renderTable();
         },
 
+        /** The preview-edited value for this row's field, or undefined when it has none. */
         getEditedValue: function(supplier, primaryKey, fieldName) {
             const editKey = `${supplier}_${primaryKey}_${fieldName}`;
             return this.editedValues[editKey];
         },
 
+        /** Whether this row's field carries a preview edit. */
         hasEdit: function(supplier, primaryKey, fieldName) {
             const editKey = `${supplier}_${primaryKey}_${fieldName}`;
             return this.editedValues[editKey] !== undefined;

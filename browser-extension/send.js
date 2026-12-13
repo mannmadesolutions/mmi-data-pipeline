@@ -138,6 +138,10 @@
 		return `<!DOCTYPE html>${ doc.documentElement.outerHTML }`;
 	}
 
+	/**
+	 * Sends the site: its product list (alone when listOnly), then each page the store asks for, fetched from this tab at
+	 * a person's pace, and queues the products those pages hold. Throws 'wall' on a bot check. Resolves to the counts.
+	 */
 	async function run() {
 		const out = { ok: 0, gone: 0, failed: 0, n: 0, reread: 0, listed: -1 };
 		if ( listOnly ) {

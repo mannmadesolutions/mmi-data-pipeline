@@ -45,10 +45,12 @@ class MMI_Product_Content_Bricks {
         'mmi_spec_item_id'    => [ 'id', 'Spec row id, e.g. YouTube id (loop)' ],
     ];
 
+    /** Waits for the theme to load, so maybe_register() can tell whether Bricks is running. */
     public static function init(): void {
         add_action( 'after_setup_theme', [ __CLASS__, 'maybe_register' ], 20 );
     }
 
+    /** Hooks the query loops, dynamic tags and filter provider, only when Bricks is the theme. */
     public static function maybe_register(): void {
         if ( ! defined( 'BRICKS_VERSION' ) ) {
             return;
@@ -75,6 +77,7 @@ class MMI_Product_Content_Bricks {
 
     /* ── Query loops ──────────────────────────────────────────────────────── */
 
+    /** Adds an "MMI Spec: {label}" query type for every list concept. */
     public static function register_query_types( array $options ): array {
         foreach ( MMI_Product_Content_Registry::CONCEPTS as $concept => $def ) {
             if ( $def['type'] === 'list' ) {
@@ -84,6 +87,7 @@ class MMI_Product_Content_Bricks {
         return $options;
     }
 
+    /** The concept an objectType like mmi_spec_platforms names, or '' when it isn't one of ours. */
     private static function concept_for_object_type( string $object_type ): string {
         if ( strpos( $object_type, self::QUERY_PREFIX ) !== 0 ) {
             return '';
@@ -109,6 +113,7 @@ class MMI_Product_Content_Bricks {
         return self::current_product_id();
     }
 
+    /** Reports spec-loop rows as object type 'mmi_spec', so Bricks doesn't treat them as posts. */
     public static function loop_object_type( $object_type, $object, $query_id ) {
         return self::concept_for_object_type( (string) \Bricks\Query::get_query_object_type( $query_id ) ) === '' ? $object_type : 'mmi_spec';
     }
@@ -124,6 +129,7 @@ class MMI_Product_Content_Bricks {
 
     /* ── Dynamic tags ─────────────────────────────────────────────────────── */
 
+    /** Lists the loop tags and each concept's product tags (with _count for list concepts and _ids for ID_CONCEPTS) in the Bricks tag picker. */
     public static function register_tags( array $tags ): array {
         foreach ( self::ITEM_TAGS as $name => [ , $label ] ) {
             $tags[] = [ 'name' => '{' . $name . '}', 'label' => $label, 'group' => self::TAG_GROUP ];
@@ -170,6 +176,7 @@ class MMI_Product_Content_Bricks {
             : null;
     }
 
+    /** Bricks render_tag filter: our tag's escaped value, or the tag unchanged when it isn't ours. */
     public static function render_tag( $tag, $post, $context = 'text' ) {
         if ( ! is_string( $tag ) ) {
             return $tag;
@@ -178,6 +185,7 @@ class MMI_Product_Content_Bricks {
         return $value === null ? $tag : self::escape( $value, (string) $context );
     }
 
+    /** Escapes a tag value for where Bricks puts it. */
     private static function escape( string $value, string $context ): string {
         // URL-type contexts get the raw value (a bare YouTube ID must survive),
         // minus any non-http(s) scheme — spec values come from supplier feeds,
@@ -187,6 +195,7 @@ class MMI_Product_Content_Bricks {
             : esc_html( $value );
     }
 
+    /** Replaces every {mmi_spec_…} tag in a block of content with its escaped value. */
     public static function render_content( $content, $post, $context = 'text' ) {
         if ( ! is_string( $content ) || strpos( $content, '{' . self::QUERY_PREFIX ) === false ) {
             return $content;

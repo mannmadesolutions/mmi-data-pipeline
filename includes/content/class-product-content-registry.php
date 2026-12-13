@@ -225,6 +225,7 @@ class MMI_Product_Content_Registry {
         return implode( ', ', array_column( self::get_items( $product_id, $concept ), 'value' ) );
     }
 
+    /** How many rows the concept has for this product. */
     public static function count( int $product_id, string $concept ): int {
         return count( self::get_items( $product_id, $concept ) );
     }
@@ -234,6 +235,7 @@ class MMI_Product_Content_Registry {
         return self::resolve( $product_id, $concept )['source'];
     }
 
+    /** Whether a concept key is registered. */
     public static function exists( string $concept ): bool {
         return isset( self::CONCEPTS[ $concept ] );
     }
@@ -245,6 +247,13 @@ class MMI_Product_Content_Registry {
 
     /* ── Resolution ───────────────────────────────────────────────────────── */
 
+    /**
+     * The concept's rows and the meta key they came from: the first of its
+     * sources that has rows, else the concept it derives from, cut to its
+     * limit. Memoized per product and concept.
+     *
+     * @return array{items: array, source: string}
+     */
     private static function resolve( int $product_id, string $concept ): array {
         $empty = [ 'items' => [], 'source' => '' ];
         if ( $product_id <= 0 || ! isset( self::CONCEPTS[ $concept ] ) ) {
@@ -279,6 +288,7 @@ class MMI_Product_Content_Registry {
         return self::$memo[ $memo_key ] = $result;
     }
 
+    /** Rows from one source ([meta key, format, repeater field?]), decoding JSON for the structured formats. */
     private static function read_source( int $product_id, array $source ): array {
         [ $meta_key, $format ] = $source;
         $raw = get_post_meta( $product_id, $meta_key, true );
@@ -312,6 +322,7 @@ class MMI_Product_Content_Registry {
         return [];
     }
 
+    /** One row: value ("Label: text", or just the text), label, text and id. */
     private static function row( string $text, string $label = '', string $id = '' ): array {
         return [
             'value' => $label === '' ? $text : "{$label}: {$text}",
@@ -365,6 +376,7 @@ class MMI_Product_Content_Registry {
         return $repaired ?? $text;
     }
 
+    /** Rows from plain strings: tags stripped, stripped escapes repaired, empty ones dropped. */
     private static function rows_from_strings( array $values ): array {
         $rows = [];
         foreach ( $values as $value ) {
@@ -469,6 +481,7 @@ class MMI_Product_Content_Registry {
         return $rows;
     }
 
+    /** The 11-character YouTube id in a URL or bare id, or '' when there is none or it is a slug placeholder. */
     public static function youtube_id( string $url ): string {
         if ( preg_match( '~(?:youtube(?:-nocookie)?\.com/(?:watch\?(?:.*&)?v=|embed/|shorts/|v/)|youtu\.be/)([A-Za-z0-9_-]{11})(?![A-Za-z0-9_-])~', $url, $m ) ) {
             $id = $m[1];
@@ -480,7 +493,7 @@ class MMI_Product_Content_Registry {
         // Real ids are random base64 (mixed case, digits). An id made only of
         // lowercase letters and hyphens ("frame-error", "intersector") is a
         // slug placeholder that embeds as "Video unavailable" — found live in
-        // legacy youtube_urls data. A real id matching this is ~1 in 20,000.
+        // youtube_urls meta. A real id matching this is ~1 in 20,000.
         return preg_match( '/^[a-z]+(?:-[a-z]+)*$/', $id ) ? '' : $id;
     }
 
@@ -530,6 +543,7 @@ class MMI_Product_Content_Registry {
         return array_keys( array_filter( self::CONCEPTS, static fn( $def ) => ! empty( $def['store'] ) ) );
     }
 
+    /** Meta key a concept is stored under, or '' for a derived concept. */
     public static function canonical_key( string $concept ): string {
         return self::CONCEPTS[ $concept ]['store'][0] ?? '';
     }
@@ -538,7 +552,7 @@ class MMI_Product_Content_Registry {
      * The concept's current canonical value, decoded into its storage shape
      * (requirements object, string list, {main, extras}, pairs, licensing
      * object, string) — what an editor prefills. Only the canonical key is
-     * read; legacy fallbacks are not.
+     * read; the fallback source keys are not.
      *
      * @return mixed
      */

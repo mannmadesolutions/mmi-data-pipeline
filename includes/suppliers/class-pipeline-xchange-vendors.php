@@ -18,6 +18,7 @@ class MMI_Pipeline_Xchange_Vendors
     /** @var array */
     protected $creds;
 
+    /** Sets up the HTTP client and loads the XChange credentials. */
     public function __construct()
     {
         $this->http = new HTTPClient();
@@ -25,12 +26,10 @@ class MMI_Pipeline_Xchange_Vendors
     }
 
     /**
-     * Load Xchange credentials, preferring mmi-xchange-integration's facade
-     * when that plugin is installed and licensed (see
-     * mmi-hub/docs/XCHANGE_INTEGRATION_AUDIT.md §10) so a key rotated
+     * Load Xchange credentials, preferring mmi-distributors' XChange facade
+     * (MMI_Xchange_API) when it is installed and licensed, so a key rotated
      * through its settings page is reflected here immediately. Falls back
-     * to the legacy wp_mmi vault, unchanged, for standalone pipeline
-     * installs that don't have mmi-xchange-integration.
+     * to the wp_mmi credential vault for pipeline installs without it.
      *
      * @throws Exception
      * @return array
@@ -84,15 +83,9 @@ class MMI_Pipeline_Xchange_Vendors
     }
 
     /**
-     * Timed tokens are deprecated per Xchange's own API docs — see
-     * mmi-hub/docs/XCHANGE_INTEGRATION_AUDIT.md §3. token_key is used
-     * directly as the Basic-Auth password, no HTTP round-trip. This class
-     * was missed in §3's original fix pass (only MMI_Xchange_API_Client and
-     * MMI_Pipeline_Xchange_Updater's twin method were caught); fixed here
-     * while reconciling credential shape for §10 — the old code also made
-     * this call via bare wp_remote_get(), bypassing MMI_API_Throttler
-     * entirely, an API Rate Limiting Golden Rule violation on top of being
-     * an unnecessary request.
+     * XChange issues no timed tokens: token_key is used directly as the
+     * Basic-Auth password, with no HTTP round-trip (and so no request to
+     * route through MMI_API_Throttler).
      *
      * @return string
      */

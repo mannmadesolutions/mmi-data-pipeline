@@ -4,13 +4,8 @@
  *
  * The single owner of the catalog-update phase list and its execution —
  * shared by the AJAX "Update Store Catalog" button, the WP-Cron/Action-
- * Scheduler dispatch chain, and `wp mmi catalog`. Before this class existed,
- * the button and the schedule ran materially different code: the button ran
- * a JS-built phase list gated on toggles, while the cron ran the monolithic
- * (and now-retired) MMI_Pipeline_Catalog_Updater::run(), which honored only
- * the brand-rules toggle and never re-applied stock overrides at all. See
- * this project's AGENTS.md changelog / plan doc for the full incident list
- * this consolidation fixes.
+ * Scheduler dispatch chain, and `wp mmi catalog`, so the button and the
+ * schedule run the same phases behind the same gates.
  *
  * Phase order is deliberate, not incidental:
  *   cleanup -> canonical -> feed_sync(xN) -> override_stock -> categories -> brands
@@ -22,14 +17,10 @@
  * feed" pass. override_stock must therefore run AFTER every feed_sync
  * phase, not before.
  *
- * "Brand out-of-stock" rules were retired as a separate phase/row type
- * 2026-09-02 — the same result (mark every product carrying a given
- * product_brand term out of stock) is now a single override_stock condition
- * with source='wp_taxonomy', field='product_brand'. See
- * Stock_Override_Resolver::get_product_ids_by_taxonomy_condition(). There
- * were zero saved brand_oos_rules on this install at the time of removal —
- * confirmed live before deleting, not assumed — so no data migration was
- * needed.
+ * There is no separate "brand out of stock" rule type: marking every
+ * product carrying a given product_brand term out of stock is an
+ * override_stock condition with source='wp_taxonomy', field='product_brand'.
+ * See Stock_Override_Resolver::get_product_ids_by_taxonomy_condition().
  *
  * @package MannMade\DataPipeline\Catalog
  */
@@ -78,25 +69,17 @@ final class Catalog_Phase_Runner {
     }
 
     /**
-     * Distribution/feed map for the feed_sync phase. This is a fixed,
-     * small set of legacy stock-reconciliation feeds — NOT the same concept
-     * as wp_mmi_data_sources (the Import Profile data-source list), which
-     * has no "distribution term" concept and includes upload sources (e.g.
-     * one-off category/brand corrections) that this stock diff has never
-     * applied to. Confirmed live: wp_mmi_data_sources today has no row for
-     * either supplier below — these are pure distribution-term + feed-file
-     * pairs from this class alone, independent of what's configured on the
-     * Import tab.
+     * Distribution/feed map for the feed_sync phase: a fixed, small set of
+     * stock-reconciliation feeds — NOT the same concept as wp_mmi_data_sources
+     * (the Import Profile data-source list), which has no "distribution term"
+     * concept and includes upload sources (e.g. one-off category/brand
+     * corrections) that this stock diff doesn't apply to. These are
+     * distribution-term + feed-file pairs from this class alone, independent
+     * of what's configured on the Import tab.
      *
-     * 'plugivery' and 'prism-sound' entries were removed 2026-09-02 —
-     * confirmed dead on this install: prism-sound had no distribution term,
-     * no data source, and no feed file ever; plugivery had a distribution
-     * term ('p') but its expected filename never matched what
-     * MMI_Pipeline_Plugivery_Updater actually writes
-     * (plugivery-master-products-items.json), and neither file exists in
-     * the shared JSON feed directory (mmi_shared_lib_json_dir()) regardless.
-     * If Plugivery stock reconciliation is wanted again, re-add it here
-     * pointed at the real output filename.
+     * Plugivery and Prism Sound have no entry. To reconcile Plugivery stock,
+     * add it here pointed at the file MMI_Pipeline_Plugivery_Updater writes
+     * (plugivery-master-products-items.json) in mmi_shared_lib_json_dir().
      */
     const FEEDS = [
         'xchange' => [ 'label' => 'Xchange', 'term_slug' => 'x', 'file' => 'xchange-products.json' ],
@@ -104,12 +87,9 @@ final class Catalog_Phase_Runner {
     ];
 
     /**
-     * The one copy of catalog-rules defaults. Previously duplicated,
-     * independently, in tab-pipeline.php's rule-count computation,
-     * CatalogUpdateController.php's $defaults, and panel-catalog-rules.php —
-     * the first two disagreed by one key (apply_stock_overrides), which is
-     * also now removed entirely: override_stock always runs when stock
-     * override rules exist, it is no longer a separate opt-in toggle.
+     * The one copy of the catalog-rules defaults, merged with the saved
+     * settings. override_stock has no toggle: it always runs when stock
+     * override rules exist.
      */
     public static function get_rules(): array {
         $saved = MMI_DB::get_setting( 'mmi_catalog_rules', [] );
@@ -122,10 +102,9 @@ final class Catalog_Phase_Runner {
             'auto_assign_categories'  => true,
             'auto_assign_brands'      => false,
         ];
-        // Drop legacy keys from before their mechanisms were removed —
-        // nothing reads either anymore. 'brand_oos_rules' (retired
-        // 2026-09-02) is now expressed as an override_stock condition with
-        // source='wp_taxonomy' instead of its own separate rule type.
+        // Drop stored keys nothing reads: 'apply_stock_overrides' (override_stock
+        // always runs) and 'brand_oos_rules' (an override_stock condition with
+        // source='wp_taxonomy' does that job).
         unset( $saved['apply_stock_overrides'], $saved['brand_oos_rules'] );
         return array_merge( $defaults, $saved );
     }
@@ -135,7 +114,7 @@ final class Catalog_Phase_Runner {
      * already evaluated. Disabled/inapplicable phases are returned WITH
      * skipped=true rather than omitted, so the UI can show "skipped —
      * disabled" instead of a phase silently vanishing, and so the client
-     * never has to (and can no longer) evaluate a gate itself.
+     * never evaluates a gate itself.
      *
      * @return list<array{phase:string,label:string,args:array,skipped:bool,skip_reason:string}>
      */
@@ -244,11 +223,7 @@ final class Catalog_Phase_Runner {
     /**
      * Number of catalog-update rules currently "active" — the single count
      * used both server-side (section-bar summary) and by the JS badge
-     * refresh, replacing two independently-maintained formulas that used to
-     * disagree by one (tab-pipeline.php's server render omitted
-     * apply_stock_overrides while the JS badge counted it) — moot now since
-     * that toggle was removed, but kept as one shared function so a future
-     * rule addition can't reintroduce the same drift.
+     * refresh, so the two can't drift apart.
      */
     public static function get_active_rule_count(): int {
         $rules = self::get_rules();
@@ -397,6 +372,7 @@ final class Catalog_Phase_Runner {
      */
     private static array $updater_cache = [];
 
+    /** One updater per run id, so a run's phases share its memoized skiplist. */
     private static function get_updater( string $run_id ): MMI_Pipeline_Catalog_Updater {
         if ( ! isset( self::$updater_cache[ $run_id ] ) ) {
             self::$updater_cache[ $run_id ] = new MMI_Pipeline_Catalog_Updater();
@@ -404,6 +380,7 @@ final class Catalog_Phase_Runner {
         return self::$updater_cache[ $run_id ];
     }
 
+    /** Stores one phase's result in the run state, advances the index and adds its processed count unless skipped. */
     private static function record_result( string $run_id, int $index, array $result ): void {
         $state = Catalog_Run_State::get_state( $run_id );
         if ( ! $state ) {
@@ -561,6 +538,11 @@ final class Catalog_Phase_Runner {
         ) );
     }
 
+    /**
+     * Closes a run: reconciles stock visibility, queues Reverb resyncs for products whose
+     * stock changed, refreshes the Duplicates "nothing on sale" list, and records the run's
+     * errors, duration and processed count. Returns the totals and phase results.
+     */
     public static function finalize( string $run_id ): array {
         $state = Catalog_Run_State::get_state( $run_id );
         if ( ! $state ) {

@@ -14,9 +14,9 @@ if (!defined('ABSPATH')) {
 
 // Get current profile from URL parameter and validate it exists.
 // Scoped to direction='import' — MMI_DB::get_profiles() returns every
-// profile regardless of direction, which previously leaked export-created
-// profiles onto this tab (they'd show as "Update Only" / "No sources
-// assigned", the raw defaults baked in by the export-creation handler).
+// profile regardless of direction, and export-created profiles would
+// otherwise show on this tab (as "Update Only" / "No sources assigned",
+// the raw defaults baked in by the export-creation handler).
 $current_profile = isset($_GET['profile']) ? sanitize_text_field($_GET['profile']) : 'default';
 $profiles = MMI_DB::get_profiles_by_direction( 'import' );
 
@@ -36,8 +36,8 @@ $option_key = $current_profile === 'default' ? 'mmi_pipeline_field_mappings' : '
 $field_mappings = MMI_DB::get_field_mappings( $current_profile );
 
 // Derive mode and allow_create from profile.
-// Explicit import_mode is always authoritative — legacy per-profile options are never
-// allowed to override a profile that has been explicitly configured as 'update-only'.
+// Explicit import_mode is always authoritative — per-profile allow_create options
+// never override a profile explicitly configured as 'update-only'.
 $current_profile_meta  = $profiles[ $current_profile ] ?? [];
 $current_import_mode   = $current_profile_meta['import_mode'] ?? 'update-only';
 // product_scope === 'new_only' always overrides import_mode at import time (see
@@ -48,10 +48,8 @@ $current_import_mode   = $current_profile_meta['import_mode'] ?? 'update-only';
 // despite behaving very differently (existing products are never touched here).
 $current_product_scope = $current_profile_meta['product_scope'] ?? 'all_products';
 // Review & Compare's rich preview (pipeline-step-2-review.php) is entirely
-// Product-shaped — see DATA_PIPELINE_PHASE2_SCOPING.md Milestone 5, which
-// deliberately bypasses it for any other data type rather than generalizing
-// it, the same reasoning already applied to Field Mapping (Milestone 2) and
-// Attributes (Milestone 3).
+// Product-shaped, so it is bypassed for any other data type rather than
+// generalized, the same as Field Mapping and Attributes.
 $current_data_type = $current_profile_meta['data_type'] ?? 'product';
 // Which supplier(s) the Field Mapping table's per-supplier columns should
 // show for this profile — an empty array means "all enabled sources" (the
@@ -121,8 +119,8 @@ $format_duration = function( int $secs ): string {
 // show status indicators for sources that exist but aren't yet active.
 $configured_suppliers = MMI_Pipeline_Admin::get_configured_suppliers();
 
-// Determine initial step from URL hash or default to step 1 (kept for backward-compat with any
-// direct links; no longer drives the layout since the page is fully single-page now).
+// Initial step from ?step= (1–3), kept so direct links still work; it doesn't
+// drive the layout, since the page is a single page.
 $initial_step = 1;
 if (isset($_GET['step'])) {
     $initial_step = max(1, min(3, (int) $_GET['step']));
@@ -201,18 +199,17 @@ if ( class_exists( 'MMI_Pipeline_Cron' ) ) {
     }
 }
 
-// One-time, self-gated migration from the old unified "Data Fetch" schedule
-// to one independent schedule per source (see MMI_Pipeline_Cron's docblocks).
+// One-time, self-gated migration of the single shared "Data Fetch" schedule
+// into one independent schedule per source (see MMI_Pipeline_Cron's docblocks).
 MMI_Pipeline_Cron::migrate_sources_to_own_schedules();
 
-// One row per schedulable source (enabled, non-upload — plus any legacy
-// supplier not yet migrated into wp_mmi_data_sources) replaces the old
-// single "Data Fetch" row below. Self-heals missing WP-Cron events itself.
+// One row per schedulable source (enabled, non-upload — plus any supplier
+// not yet migrated into wp_mmi_data_sources). Self-heals missing WP-Cron
+// events itself.
 $schedulable_sources = MMI_Pipeline_Cron::get_schedulable_sources();
 
-// Topbar "Schedules" toggle badge — soonest upcoming fetch across every
-// active source schedule (mirrors the old single-hook badge, now scoped to
-// whichever source is due soonest instead of one shared tick).
+// Topbar "Schedules" toggle badge — the soonest upcoming fetch across every
+// active source schedule.
 $soonest_fetch      = null;
 foreach ( $schedulable_sources as $src ) {
     if ( $src['frequency'] === 'disabled' || ! $src['next'] ) {
@@ -262,8 +259,8 @@ $p_mode_labels = [
 
         <?php /* Section Header (collapsible) — a static title, same pattern as the
              other sections. It intentionally does NOT mirror whichever profile
-             card is currently selected below (that used to make this bar's
-             text change every time a different card was clicked). */ ?>
+             card is currently selected below, so this bar's text doesn't change
+             every time a different card is clicked. */ ?>
         <div class="mmi-section-header mmi-process-section-header-row mmi-section-clickable">
             <div>
                 <h3 class="mmi-process-section-header">
@@ -671,10 +668,8 @@ $p_mode_labels = [
                                      — a profile can link to more than one of its own
                                      sources, so each pair's checkbox/text state is fully
                                      independent of every other row for the same profile
-                                     (this is what fixes the earlier bug where checking one
-                                     source's toggle hid a sibling source's toggle: that
-                                     only happened because the old single-link version had
-                                     one shared "status" block covering the whole profile).
+                                     (one shared "status" block for the whole profile would
+                                     let one source's toggle hide a sibling source's toggle).
                                      Every row always renders regardless of link state (never
                                      PHP-conditionally omitted) so import-pipeline-ui.js's
                                      applyProfileLinkState() can patch just the one row that
@@ -733,8 +728,8 @@ $p_mode_labels = [
                         </tr>
                         <?php endforeach; ?>
                         <?php
-                        // Catalog upkeep moved to the Product Workbench (2026-10-30) with its
-                        // schedule; this row only says when it runs and links there.
+                        // Catalog upkeep and its schedule live in the Product Workbench;
+                        // this row only says when it runs and links there.
                         $cat_freq  = (string) MMI_DB::get_setting( 'mmi_schedule_catalog_update', 'sixhourly' );
                         $cat_next  = wp_next_scheduled( 'mmi_scheduled_catalog_update' );
                         $cat_label = $cat_next ? human_time_diff( $cat_next, time() ) . ' from now' : 'Not scheduled';
@@ -783,8 +778,8 @@ $p_mode_labels = [
 
     <?php $mmi_profile_section_html = ob_get_clean(); ?>
 
-    <?php /* ── Fixed-order Sections Container (no longer sortable/draggable —
-         each section can still be collapsed/expanded via its header) ── */ ?>
+    <?php /* ── Fixed-order Sections Container (not sortable/draggable —
+         each section can be collapsed/expanded via its header) ── */ ?>
     <div id="mmi-pipeline-sections">
 
     <!-- ── Supplier Data Sources ────────────────────────────────────────────── -->
@@ -797,17 +792,17 @@ $p_mode_labels = [
     <?php // audit-ok: ob_get_clean() of this template's own markup, escaped at each of its echo sites ?>
     <?php echo $mmi_profile_section_html; ?>
 
-    <?php /* ── Import Profile Wizard — inline section, new sibling directly below
+    <?php /* ── Import Profile Wizard — inline section, sibling directly below
          Import Profiles (not inside it) so the profile list stays visible/
          scrollable while a profile is being configured. Hidden by default,
          expanded via JS on #new-profile-btn / #edit-profile-btn /
-         #no-profiles-create-btn click — see section-profile-wizard.php and
-         IMPORT_WIZARD_INLINE_SECTION_HANDOFF.md. Used for both creating a new
-         profile and editing an existing one (#edit-profile-btn opens it in
-         edit mode via openProfileWizard(currentProfile)). Its Field Mapping
-         step includes panel-field-mapping.php's table content directly (see
-         section-profile-wizard.php) — that panel no longer has a standalone
-         include of its own. */ ?>
+         #no-profiles-create-btn click — see section-profile-wizard.php. Used
+         for both creating a new profile and editing an existing one
+         (#edit-profile-btn opens it in edit mode via
+         openProfileWizard(currentProfile)). Its Field Mapping step includes
+         panel-field-mapping.php's table content directly (see
+         section-profile-wizard.php); that panel has no standalone include of
+         its own. */ ?>
     <?php include __DIR__ . '/partials/section-profile-wizard.php'; ?>
 
     <!-- ── Review & Compare ──────────────────────────────────────────────── -->
@@ -948,7 +943,7 @@ $p_mode_labels = [
                                     + ( $entry['skipped']  ?? 0 ) + ( $entry['errors']  ?? 0 );
                         $is_no_data = ( in_array( $status, [ 'Success', 'Partial Success' ], true ) && $tot_ops === 0 );
 
-                        // Normalise legacy 'Partial' → 'Partial Success' for display.
+                        // Both 'Partial' (older log entries) and 'Partial Success' display as 'Partial'.
                         $display_status = match ( true ) {
                             $is_no_data                              => 'No Data',
                             $status === 'Partial'                   => 'Partial',
@@ -1044,20 +1039,13 @@ $p_mode_labels = [
     <!-- Configuration Panels (slide-outs) -->
     <?php
     // $default_mappings must be populated before panel-field-mapping.php renders
-    // its table rows. This is now included from WITHIN section-profile-wizard.php's
-    // Field Mapping step (not here directly) — the standalone panel was retired
-    // this session — but $default_mappings must still be built here, before that
-    // include runs, since it's a plain PHP variable shared across includes in
-    // this same request, not fetched independently by the wizard.
+    // its table rows. That panel is included from WITHIN section-profile-wizard.php's
+    // Field Mapping step (not here directly), but $default_mappings must still be
+    // built here, before that include runs, since it's a plain PHP variable shared
+    // across includes in this same request, not fetched independently by the wizard.
     //
-    // panel-primary-keys.php was retired the same way — primary key config now
-    // lives exclusively in the wizard's Step 2 (Source) editor, as a plain
-    // <select> (populatePkFieldSelect() in import-settings.js) rather than the
-    // old browse-modal flow, so it no longer shares #test-modal with this
-    // step's field browser. The guard below (MMI_FIELD_BROWSER_MODAL_RENDERED)
-    // already had a second, identical copy of that modal in
-    // panel-field-mapping.php, which still renders it (opened by clicking
-    // directly into a data-source input, see import-settings.js).
+    // Primary key config lives only in the wizard's Step 2 (Source) editor, as a
+    // plain <select> (populatePkFieldSelect() in import-settings.js).
     require_once __DIR__ . '/partials/default-field-mappings.php';
     ?>
     <?php include __DIR__ . '/partials/panel-csv-mapping.php'; ?>

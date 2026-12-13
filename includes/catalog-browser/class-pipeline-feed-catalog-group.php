@@ -48,14 +48,17 @@ final class MMI_Pipeline_Feed_Catalog_Group extends MMI_Pipeline_Feed_Catalog {
         $this->can         = $can;
     }
 
+    /** The group's own catalog ID. */
     public function id(): string {
         return $this->group_id;
     }
 
+    /** Tab and page name. */
     public function label(): string {
         return $this->group_label;
     }
 
+    /** Whether the current user may use the group's page, from the callback it was registered with. */
     public function user_can(): bool {
         return (bool) call_user_func( $this->can );
     }
@@ -74,24 +77,29 @@ final class MMI_Pipeline_Feed_Catalog_Group extends MMI_Pipeline_Feed_Catalog {
 
     /* ── The group has no feed of its own ────────────────────────────────── */
 
+    /** None: the group has no feed of its own. */
     protected function files(): array {
         return [];
     }
 
+    /** Nothing to build: rows() reads the members instead. */
     protected function build_rows( callable $write_part ): array {
         return [ 'rows' => [] ];
     }
 
+    /** Unused: detail() asks the member that owns the row. */
     protected function detail_from_parts( string $sku, array $parts ): array {
         return [];
     }
 
+    /** False: each member fetches on its own schedule and from its own tab. */
     protected function fetchable(): bool {
         return false;
     }
 
     /* ── Table ───────────────────────────────────────────────────────────── */
 
+    /** The shared table columns, with Distributor and the regular cost, MAP and promo columns every member fills. */
     protected function columns(): array {
         return [
             [ 'sku', __( 'SKU', 'mmi-data-pipeline' ), 'sku' ],
@@ -107,6 +115,7 @@ final class MMI_Pipeline_Feed_Catalog_Group extends MMI_Pipeline_Feed_Catalog {
         ];
     }
 
+    /** Filters by distributor and brand. */
     protected function facets(): array {
         return [
             'source' => __( 'All distributors', 'mmi-data-pipeline' ),
@@ -114,12 +123,14 @@ final class MMI_Pipeline_Feed_Catalog_Group extends MMI_Pipeline_Feed_Catalog {
         ];
     }
 
+    /** Page heading for the catalog or promotions view. */
     protected function title( string $view = 'catalog' ): string {
         return $view === 'promotions'
             ? __( 'Every distributor\'s promotions', 'mmi-data-pipeline' )
             : __( 'Every distributor\'s catalog', 'mmi-data-pipeline' );
     }
 
+    /** Line under the heading for the catalog or promotions view. */
     protected function description( string $view = 'catalog' ): string {
         return $view === 'promotions'
             ? __( 'Every product with a promotion running now or coming up, at any distributor, next to our own price. Below promo cost means we\'d sell at a loss; above promo MAP means the promotion is being missed. Read-only: pricing imports set our prices.', 'mmi-data-pipeline' )
@@ -137,6 +148,7 @@ final class MMI_Pipeline_Feed_Catalog_Group extends MMI_Pipeline_Feed_Catalog {
 
     /* ── Rows, facets, detail and status from the members ───────────────── */
 
+    /** Every member's rows for the view, each with a group-wide `key` ("{member id}:{sku}"), the distributor's name in `source` and its brand under `brand`. */
     public function rows( string $view = 'catalog' ): array {
         $rows = [];
         foreach ( $this->members() as $id => $member ) {
@@ -154,6 +166,7 @@ final class MMI_Pipeline_Feed_Catalog_Group extends MMI_Pipeline_Feed_Catalog {
         return $rows;
     }
 
+    /** Distributor names, and every member's brands merged and sorted. */
     protected function facet_values(): array {
         $sources = [];
         $brands  = [];
@@ -220,6 +233,7 @@ final class MMI_Pipeline_Feed_Catalog_Group extends MMI_Pipeline_Feed_Catalog {
         ];
     }
 
+    /** Refuses: points the user at each distributor's own Catalog tab. */
     public function fetch_now(): array {
         return [ 'started' => false, 'message' => __( 'Fetch each distributor from its own Catalog tab.', 'mmi-data-pipeline' ) ];
     }

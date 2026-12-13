@@ -6,7 +6,7 @@
  * "help.example.com/articles/"). When someone with the Chrome extension connected opens a page on one of those sites,
  * the extension sends the page as Chrome drew it (POST /ext/library op=keep), and it is stored here: its title, the
  * page's own "last updated" date, its labelled fields, its text, and the HTML it came from. Opening it again later
- * stores a changed text as a new version and keeps the old one.
+ * stores a changed text as a new version, with the earlier text kept among its versions.
  *
  * Nothing is fetched by the server or the extension on its own: only pages a person opened are kept. A site's own
  * robots rules and bot checks are left alone (a bot check is refused, PageStore::is_wall()).
@@ -37,16 +37,19 @@ class Library {
 
 	/* ── Tables ─────────────────────────────────────────────────────────── */
 
+	/** The kept pages: one row per address, its latest text. */
 	public static function table(): string {
 		global $wpdb;
 		return $wpdb->prefix . 'mmpt_library';
 	}
 
+	/** Earlier texts of kept pages, one row per version. */
 	public static function versions_table(): string {
 		global $wpdb;
 		return $wpdb->prefix . 'mmpt_library_versions';
 	}
 
+	/** Creates or updates both tables; the version is saved only once both exist. */
 	public static function maybe_install(): void {
 		if ( get_option( self::DB_OPTION ) === self::DB_VERSION ) {
 			return;
@@ -99,6 +102,7 @@ class Library {
 
 	/* ── Hooks and routes ───────────────────────────────────────────────── */
 
+	/** Registers the admin REST routes and the section's scripts. */
 	public static function register_hooks(): void {
 		add_action( 'rest_api_init', [ __CLASS__, 'routes' ] );
 		add_action( 'admin_enqueue_scripts', [ __CLASS__, 'assets' ] );
@@ -164,6 +168,7 @@ class Library {
 		return $out;
 	}
 
+	/** The host lowercased, without a leading "www.". */
 	private static function bare( string $host ): string {
 		return (string) preg_replace( '/^www\./', '', strtolower( $host ) );
 	}
@@ -587,6 +592,7 @@ class Library {
 
 	/* ── Admin REST ─────────────────────────────────────────────────────── */
 
+	/** GET library: a search of kept pages, plus each reference site with its page count and last kept time. */
 	public static function rest_list( \WP_REST_Request $r ): \WP_REST_Response {
 		$res = self::search( (string) $r->get_param( 'q' ), (string) $r->get_param( 'site' ), (int) ( $r->get_param( 'limit' ) ?: 100 ), (int) $r->get_param( 'offset' ) );
 		$cnt = self::counts();
@@ -598,11 +604,13 @@ class Library {
 		return rest_ensure_response( $res );
 	}
 
+	/** GET library/page: one kept page by id, or 404. */
 	public static function rest_page( \WP_REST_Request $r ): \WP_REST_Response {
 		$row = self::get( (int) $r->get_param( 'id' ) );
 		return $row ? rest_ensure_response( $row ) : new \WP_REST_Response( [ 'message' => 'That page isn’t in the library.' ], 404 );
 	}
 
+	/** POST library/sites: saves the reference sites; 400 naming the first entry that isn't a site address. */
 	public static function rest_sites( \WP_REST_Request $r ): \WP_REST_Response {
 		$in = $r->get_param( 'sites' );
 		if ( ! is_array( $in ) ) {
@@ -615,12 +623,14 @@ class Library {
 		return rest_ensure_response( [ 'sites' => self::save_sites( $in ) ] );
 	}
 
+	/** POST library/delete: removes a kept page and its versions, or 404. */
 	public static function rest_delete( \WP_REST_Request $r ): \WP_REST_Response {
 		return self::delete( (int) $r->get_param( 'id' ) ) ? rest_ensure_response( [ 'deleted' => true ] ) : new \WP_REST_Response( [ 'message' => 'That page isn’t in the library.' ], 404 );
 	}
 
 	/* ── The section on the Chrome extension page ───────────────────────── */
 
+	/** The section's CSS and JS, on the Chrome extension page only. */
 	public static function assets( $hook ): void {
 		if ( ! is_string( $hook ) || strpos( $hook, \MMI_Browser_Extension::SLUG ) === false ) {
 			return;
@@ -633,6 +643,7 @@ class Library {
 		wp_localize_script( 'mmpt-library', 'mmptLibrary', [ 'rest' => esc_url_raw( rest_url( Rest::NS . '/' ) ), 'nonce' => wp_create_nonce( 'wp_rest' ) ] );
 	}
 
+	/** The Reference library section: the sites list with its Add form, and the search over kept pages (filled by library.js). */
 	public static function render_section(): void {
 		?>
 		<div class="mmi-process-section" id="mmpt-library">

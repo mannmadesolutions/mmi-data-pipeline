@@ -1,6 +1,6 @@
 <?php
 /**
- * Product picture replacement (owner 2026-10-08; PRODUCT_IMAGE_REPLACEMENT_HANDOFF.md).
+ * Product picture replacement (owner 2026-10-08).
  *
  * Every product's pictures become 800×800 standard JPEGs (ImageConvert), and
  * the media they replace is released for deletion (MediaRelease). Per product,
@@ -8,8 +8,8 @@
  *
  *   vendor   — its verified vendor page offers 2+ structured pictures (JSON-LD,
  *              a gallery/profile container, or named after the product; owner
- *              D1: written without a pick). Since 2026-10-18 they are merged
- *              into the product's set, never swapped for it (PictureMatch):
+ *              D1: written without a pick). They are merged into the
+ *              product's set, never swapped for it (owner 2026-10-18; PictureMatch):
  *              the product's own pictures stay (re-saved to the standard),
  *              a page copy with clearly more detail takes its picture's place,
  *              pictures the product lacks are added (no cap: owner 2026-10-30),
@@ -133,11 +133,13 @@ class Pictures {
 		'first_xchange'      => 'First pictures: XChange\'s pictures of this product',
 	];
 
+	/** The picture ledger: one row per product, its queue state, old and new pictures, and each decision. */
 	public static function table(): string {
 		global $wpdb;
 		return $wpdb->prefix . 'mmpt_image_ledger';
 	}
 
+	/** Creates or updates the ledger table; the version is saved only once the table exists. */
 	public static function maybe_install(): void {
 		if ( get_option( self::DB_OPTION ) === self::DB_VERSION ) {
 			return;
@@ -176,12 +178,16 @@ class Pictures {
 		}
 	}
 
+	/**
+	 * Installs the tables, hooks ImageConvert, keeps imports from setting product pictures, registers the REST
+	 * routes and schedules the every-minute watchdog.
+	 */
 	public static function register_hooks(): void {
 		self::maybe_install();
 		MediaRelease::maybe_install();
 		ImageConvert::register_hooks();
 		// Owner D2 (2026-10-08): product pictures come from vendor pages only; imports
-		// (Data Pipeline profiles, XChange vendor media) no longer set them on any product.
+		// (Data Pipeline profiles, XChange vendor media) don't set them on any product.
 		add_filter( 'mmi_import_product_images', '__return_false' );
 		add_action( 'rest_api_init', [ __CLASS__, 'routes' ] );
 		// The watchdog, every minute (after the daily limit, the 08:00 reboot, a hung runner): owner 2026-10-31,
@@ -194,7 +200,7 @@ class Pictures {
 			}
 		);
 		add_action( self::HEARTBEAT, [ __CLASS__, 'heartbeat' ] );
-		if ( wp_get_schedule( self::HEARTBEAT ) !== self::SCHEDULE ) { // none yet, or the old 30-minute one
+		if ( wp_get_schedule( self::HEARTBEAT ) !== self::SCHEDULE ) { // not scheduled, or scheduled at another interval
 			wp_clear_scheduled_hook( self::HEARTBEAT );
 			wp_schedule_event( time() + MINUTE_IN_SECONDS, self::SCHEDULE, self::HEARTBEAT );
 		}
@@ -221,7 +227,7 @@ class Pictures {
 		}
 		$pid = (int) ( Module::state( self::STATE )['pid'] ?? 0 );
 		// Only our runner: its own command line, never a pid the system has since given to something else.
-		$cmd = $stop && $pid > 1 && function_exists( 'posix_kill' ) && is_readable( "/proc/{$pid}/cmdline" ) ? str_replace( "\0", ' ', (string) file_get_contents( "/proc/{$pid}/cmdline" ) ) : ''; // phpcs:ignore WordPress.WP.AlternativeFunctions
+		$cmd = $stop && $pid > 1 && function_exists( 'posix_kill' ) && is_readable( "/proc/{$pid}/cmdline" ) ? str_replace( "\0", ' ', (string) file_get_contents( "/proc/{$pid}/cmdline" ) ) : ''; // phpcs:ignore WordPress.WP.AlternativeFunctions -- reads the kernel's /proc entry for one pid, a local pseudo-file
 		if ( ! str_contains( $cmd, 'mmpt images run' ) ) {
 			return 'hung';
 		}
@@ -520,7 +526,7 @@ class Pictures {
 		}
 		global $wpdb;
 		$t   = self::table();
-		$ran = (string) $wpdb->get_var( $wpdb->prepare( "SELECT run_at FROM {$t} WHERE product_id = %d AND status IN ('applied','skipped','error','reverted')", $id ) ); // phpcs:ignore WordPress.DB.PreparedSQL
+		$ran = (string) $wpdb->get_var( $wpdb->prepare( "SELECT run_at FROM {$t} WHERE product_id = %d AND status IN ('applied','skipped','error','reverted')", $id ) ); // phpcs:ignore WordPress.DB.PreparedSQL -- the table name is ours; every value is a placeholder
 		return $ran !== '' && strtotime( $ran . ' UTC' ) >= strtotime( (string) $p['at'] . ' UTC' ) ? null : [ 'urls' => array_values( (array) $p['urls'] ), 'page' => (string) ( $p['page'] ?? '' ), 'at' => (string) $p['at'] ];
 	}
 
@@ -555,10 +561,10 @@ class Pictures {
 				   priority = IF( status IN ({$keep}), priority, VALUES(priority) ),
 				   mode = IF( status IN ({$keep}), mode, '' ),
 				   queued_at = IF( status IN ({$keep}), queued_at, VALUES(queued_at) ),
-				   status = IF( status IN ({$keep}), status, 'queued' )" // phpcs:ignore WordPress.DB.PreparedSQL
+				   status = IF( status IN ({$keep}), status, 'queued' )" // phpcs:ignore WordPress.DB.PreparedSQL -- each VALUES row went through prepare() above; $keep is a fixed list
 			) ? count( $chunk ) : 0;
 		}
-		$waiting = (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$t} WHERE status = 'queued'" ); // phpcs:ignore WordPress.DB.PreparedSQL
+		$waiting = (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$t} WHERE status = 'queued'" ); // phpcs:ignore WordPress.DB.PreparedSQL -- a fixed query on our own table; nothing from input
 		if ( $waiting && in_array( $source, [ 'manual', self::REVIEW ], true ) ) {
 			$pass = (array) ( Module::state( self::STATE )['pass'] ?? [] );
 			if ( empty( $pass['started_at'] ) || ! empty( $pass['done_at'] ) ) {
@@ -574,7 +580,7 @@ class Pictures {
 	public static function clear_pending(): int {
 		self::maybe_install();
 		global $wpdb;
-		return (int) $wpdb->query( 'DELETE FROM ' . self::table() . " WHERE status = 'queued' AND run_at IS NULL" ); // phpcs:ignore WordPress.DB.PreparedSQL
+		return (int) $wpdb->query( 'DELETE FROM ' . self::table() . " WHERE status = 'queued' AND run_at IS NULL" ); // phpcs:ignore WordPress.DB.PreparedSQL -- a fixed query on our own table; nothing from input
 	}
 
 	/**
@@ -595,9 +601,10 @@ class Pictures {
 	public static function done_today(): int {
 		self::maybe_install();
 		global $wpdb;
-		return (int) $wpdb->get_var( 'SELECT COUNT(*) FROM ' . self::table() . " WHERE status IN ('applied','reverted') AND run_at > UTC_TIMESTAMP() - INTERVAL 1 DAY" ); // phpcs:ignore WordPress.DB.PreparedSQL
+		return (int) $wpdb->get_var( 'SELECT COUNT(*) FROM ' . self::table() . " WHERE status IN ('applied','reverted') AND run_at > UTC_TIMESTAMP() - INTERVAL 1 DAY" ); // phpcs:ignore WordPress.DB.PreparedSQL -- a fixed query on our own table; nothing from input
 	}
 
+	/** Whether a picture runner holds the MySQL lock (IS_USED_LOCK), so one is working now. */
 	public static function runner_alive(): bool {
 		global $wpdb;
 		return $wpdb->get_var( $wpdb->prepare( 'SELECT IS_USED_LOCK(%s)', self::LOCK ) ) !== null;
@@ -624,10 +631,10 @@ class Pictures {
 			return true;
 		}
 		$t       = self::table();
-		$revert  = (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$t} WHERE status = 'revert'" ); // phpcs:ignore WordPress.DB.PreparedSQL
-		$waiting = (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$t} WHERE status = 'queued'" ); // phpcs:ignore WordPress.DB.PreparedSQL
-		$due     = (int) $wpdb->get_var( 'SELECT COUNT(*) FROM ' . MediaRelease::table() . " WHERE state = 'released' AND release_after <= UTC_TIMESTAMP()" ); // phpcs:ignore WordPress.DB.PreparedSQL
-		$first = (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$t} WHERE status = 'queued' AND source = 'first'" ); // phpcs:ignore WordPress.DB.PreparedSQL
+		$revert  = (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$t} WHERE status = 'revert'" ); // phpcs:ignore WordPress.DB.PreparedSQL -- a fixed query on our own table; nothing from input
+		$waiting = (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$t} WHERE status = 'queued'" ); // phpcs:ignore WordPress.DB.PreparedSQL -- a fixed query on our own table; nothing from input
+		$due     = (int) $wpdb->get_var( 'SELECT COUNT(*) FROM ' . MediaRelease::table() . " WHERE state = 'released' AND release_after <= UTC_TIMESTAMP()" ); // phpcs:ignore WordPress.DB.PreparedSQL -- a fixed query on our own table; nothing from input
+		$first = (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$t} WHERE status = 'queued' AND source = 'first'" ); // phpcs:ignore WordPress.DB.PreparedSQL -- a fixed query on our own table; nothing from input
 		$queue = $waiting && self::done_today() < self::limits()['cap'] && ( ! $auto || self::pass_open() || $first );
 		if ( ! $revert && ! $due && ! $queue ) {
 			return false;
@@ -691,8 +698,8 @@ class Pictures {
 		Module::set_state( self::STATE, [ 'started_at' => current_time( 'mysql', true ), 'finished_at' => '', 'note' => '', 'pid' => getmypid() ] );
 
 		// Rows a killed runner left mid-product (the daily reboot): this runner holds the lock, so none is really working.
-		$wpdb->query( "UPDATE {$t} SET status = 'queued' WHERE status = 'working'" ); // phpcs:ignore WordPress.DB.PreparedSQL
-		foreach ( array_map( 'intval', $wpdb->get_col( "SELECT product_id FROM {$t} WHERE status = 'revert'" ) ) as $id ) { // phpcs:ignore WordPress.DB.PreparedSQL
+		$wpdb->query( "UPDATE {$t} SET status = 'queued' WHERE status = 'working'" ); // phpcs:ignore WordPress.DB.PreparedSQL -- a fixed query on our own table; nothing from input
+		foreach ( array_map( 'intval', $wpdb->get_col( "SELECT product_id FROM {$t} WHERE status = 'revert'" ) ) as $id ) { // phpcs:ignore WordPress.DB.PreparedSQL -- a fixed query on our own table; nothing from input
 			$r = self::revert( $id );
 			$out[ $r['result'] === 'reverted' ? 'reverted' : 'error' ]++;
 		}
@@ -724,7 +731,7 @@ class Pictures {
 				$beat( 'Daily limit reached (' . $cap . ' products in 24 hours); carries on later' );
 				break;
 			}
-			$id = (int) $wpdb->get_var( "SELECT product_id FROM {$t} WHERE status = 'queued' ORDER BY " . self::QUEUE_ORDER . ' LIMIT 1' ); // phpcs:ignore WordPress.DB.PreparedSQL
+			$id = (int) $wpdb->get_var( "SELECT product_id FROM {$t} WHERE status = 'queued' ORDER BY " . self::QUEUE_ORDER . ' LIMIT 1' ); // phpcs:ignore WordPress.DB.PreparedSQL -- a fixed query on our own table; QUEUE_ORDER is a constant
 			if ( ! $id ) {
 				$beat();
 				if ( self::pass_open() ) {
@@ -759,7 +766,7 @@ class Pictures {
 			}
 		}
 		if ( $budget && ! $more ) {
-			$more = self::done_today() < self::limits()['cap'] && (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$t} WHERE status IN ('queued','revert')" ); // phpcs:ignore WordPress.DB.PreparedSQL
+			$more = self::done_today() < self::limits()['cap'] && (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$t} WHERE status IN ('queued','revert')" ); // phpcs:ignore WordPress.DB.PreparedSQL -- a fixed query on our own table; nothing from input
 		}
 		$out['quarantined'] = $q['quarantined'];
 		$out['kept']        = $q['kept'];
@@ -780,7 +787,7 @@ class Pictures {
 	public static function process( int $id, bool $dry = false, bool $own = false ): array { // $own: apply_now(), a person's choices on the pictures it has: nothing is downloaded
 		global $wpdb;
 		$t      = self::table();
-		$prev   = $wpdb->get_row( $wpdb->prepare( "SELECT source, old_thumb, old_gallery, new_ids, locked_by_us, map, reverted_at FROM {$t} WHERE product_id = %d", $id ), ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL
+		$prev   = $wpdb->get_row( $wpdb->prepare( "SELECT source, old_thumb, old_gallery, new_ids, locked_by_us, map, reverted_at FROM {$t} WHERE product_id = %d", $id ), ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL -- the table name is ours; every value is a placeholder
 		$review = $own || ( $prev['source'] ?? '' ) === self::REVIEW;
 		$plan   = self::plan( $id, $review );
 		if ( ! $dry && in_array( $plan['reason'], [ 'page_not_read', 'page_not_ok' ], true ) ) {
@@ -854,7 +861,7 @@ class Pictures {
 					\MMI_API_Throttler::throttle( VendorFetcher::throttle_key( $host ), [ 'min_gap_ms' => PageStore::policy( $host )['gap_ms'] ] );
 					// Plugivery's image servers publish IPv6 addresses this server can't reach.
 					$ipv4 = static function ( $handle ): void {
-						curl_setopt( $handle, CURLOPT_IPRESOLVE, CURL_IPRESOLVE_V4 ); // phpcs:ignore WordPress.WP.AlternativeFunctions
+						curl_setopt( $handle, CURLOPT_IPRESOLVE, CURL_IPRESOLVE_V4 ); // phpcs:ignore WordPress.WP.AlternativeFunctions -- the WP HTTP API's own cURL handle (http_api_curl); it has no IPv4-only option
 					};
 					$v4   = (bool) preg_match( '/(^|\.)plugivery\.(net|com)$/', $host );
 					$v4 && add_action( 'http_api_curl', $ipv4 );
@@ -946,7 +953,7 @@ class Pictures {
 		}
 		$wpdb->update( $t, $row, [ 'product_id' => $id ] ); // the old set is on record before anything changes
 
-		// As before the gateway: written over a lock, then the pictures are locked against imports.
+		// Written over any lock, then the pictures are locked against imports.
 		$res = Write::field( $id, '_thumbnail_id', $new ? (int) $new[0] : 0, 'product-pictures', 'force', [ 'lock' => true ] );
 		Write::field( $id, '_product_image_gallery', count( $new ) > 1 ? implode( ',', array_slice( $new, 1 ) ) : null, 'product-pictures', 'force' );
 		wc_delete_product_transients( $id );
@@ -1021,7 +1028,7 @@ class Pictures {
 	public static function revert( int $id ): array {
 		global $wpdb;
 		$t   = self::table();
-		$row = $wpdb->get_row( $wpdb->prepare( "SELECT * FROM {$t} WHERE product_id = %d", $id ), ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL
+		$row = $wpdb->get_row( $wpdb->prepare( "SELECT * FROM {$t} WHERE product_id = %d", $id ), ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL -- the table name is ours; every value is a placeholder
 		if ( ! $row || ! in_array( $row['status'], [ 'applied', 'revert' ], true ) ) {
 			return [ 'result' => 'error', 'message' => 'Only changed pictures can be put back.' ];
 		}
@@ -1052,7 +1059,7 @@ class Pictures {
 		}
 		$map = array_flip( array_map( 'intval', (array) json_decode( (string) $row['map'], true ) ) );
 		if ( $map ) {
-			self::follow_picker_row( $id, 'in_place', $map ); // the picker row points at the old pictures again
+			self::follow_picker_row( $id, 'in_place', $map ); // the picker row points back at the old pictures
 		}
 		foreach ( array_diff( array_map( 'intval', (array) json_decode( (string) $row['new_ids'], true ) ), $old ) as $a ) {
 			MediaRelease::release( $a, [ $id ], 'picture written by the runner, reverted' );
@@ -1066,8 +1073,8 @@ class Pictures {
 	/* ── Catch-up: pictures the replacing pass dropped (owner 2026-10-18) ── */
 
 	/**
-	 * Before 2026-10-18 vendor pictures replaced a product's set. For one such
-	 * product: each old picture it no longer has, and whether the product still
+	 * For a product whose set a replacing vendor pass swapped out (the ledger's
+	 * applied vendor rows): each old picture it doesn't have now, and whether the product
 	 * has that picture in another copy (covered), another old picture is the
 	 * same one (duplicate), it is gone (lost: restore it), or the file isn't a
 	 * picture (not_a_picture: never restored). Reads quarantined
@@ -1079,7 +1086,7 @@ class Pictures {
 	public static function dropped( int $id, bool $ask = false ): array {
 		global $wpdb;
 		$out = [ 'id' => $id, 'gone' => [], 'lost' => [] ];
-		$row = $wpdb->get_row( $wpdb->prepare( 'SELECT old_thumb, old_gallery FROM ' . self::table() . " WHERE product_id = %d AND status = 'applied' AND mode = 'vendor'", $id ), ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL
+		$row = $wpdb->get_row( $wpdb->prepare( 'SELECT old_thumb, old_gallery FROM ' . self::table() . " WHERE product_id = %d AND status = 'applied' AND mode = 'vendor'", $id ), ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL -- the table name is ours; every value is a placeholder
 		if ( ! $row ) {
 			return $out;
 		}
@@ -1129,7 +1136,7 @@ class Pictures {
 			if ( $g['kind'] === 'lost' && ! $pics[ $i ]['fp'] ) {
 				// Can't be compared: a picture is restored all the same (never lost on a guess); a file
 				// that isn't a picture at all (a web page saved as .png by an old import) is not.
-				$g['kind'] = @getimagesize( $g['file'] ) ? 'unreadable' : 'not_a_picture'; // phpcs:ignore WordPress.PHP.NoSilencedErrors
+				$g['kind'] = @getimagesize( $g['file'] ) ? 'unreadable' : 'not_a_picture'; // phpcs:ignore WordPress.PHP.NoSilencedErrors -- a file that isn't a picture is expected here and only decides the kind
 			}
 		}
 		unset( $g );
@@ -1141,7 +1148,7 @@ class Pictures {
 	/** [ state, readable file or '' ] of an old picture: still in the library, released, quarantined or deleted. */
 	private static function old_file( int $att ): array {
 		global $wpdb;
-		$r = $wpdb->get_row( $wpdb->prepare( 'SELECT state, quarantine_dir, files FROM ' . MediaRelease::table() . " WHERE attachment_id = %d AND kind = 'attachment'", $att ), ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL
+		$r = $wpdb->get_row( $wpdb->prepare( 'SELECT state, quarantine_dir, files FROM ' . MediaRelease::table() . " WHERE attachment_id = %d AND kind = 'attachment'", $att ), ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL -- the table name is ours; every value is a placeholder
 		if ( get_post_type( $att ) === 'attachment' ) {
 			$f = (string) get_attached_file( $att );
 			return [ $r ? (string) $r['state'] : 'library', is_file( $f ) ? $f : '' ];
@@ -1200,7 +1207,7 @@ class Pictures {
 		Write::field( $id, '_product_image_gallery', implode( ',', array_slice( $all, 1 ) ), 'product-pictures', 'force' );
 		wc_delete_product_transients( $id );
 		$t   = self::table();
-		$row = $wpdb->get_row( $wpdb->prepare( "SELECT new_ids, note, decisions FROM {$t} WHERE product_id = %d", $id ), ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL
+		$row = $wpdb->get_row( $wpdb->prepare( "SELECT new_ids, note, decisions FROM {$t} WHERE product_id = %d", $id ), ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL -- the table name is ours; every value is a placeholder
 		$dec = (array) json_decode( (string) ( $row['decisions'] ?? '' ), true );
 		$dec['restored'] = [ 'at' => current_time( 'mysql', true ), 'old' => $out['restored'], 'new' => $add ];
 		$wpdb->update(
@@ -1279,7 +1286,7 @@ class Pictures {
 		if ( $plan['mode'] === 'vendor' && $plan['current'] && ! PictureMatch::merge( $plan['current'], [], false, $id )['final'] ) {
 			return [ 'result' => 'with_new', 'queued' => true ];
 		}
-		if ( ! $wpdb->query( $wpdb->prepare( "UPDATE {$t} SET status = 'working', source = %s WHERE product_id = %d AND status = 'queued'", self::REVIEW, $id ) ) ) { // phpcs:ignore WordPress.DB.PreparedSQL
+		if ( ! $wpdb->query( $wpdb->prepare( "UPDATE {$t} SET status = 'working', source = %s WHERE product_id = %d AND status = 'queued'", self::REVIEW, $id ) ) ) { // phpcs:ignore WordPress.DB.PreparedSQL -- the table name is ours; every value is a placeholder
 			return [ 'result' => 'busy', 'queued' => true ];
 		}
 		try {
@@ -1303,8 +1310,7 @@ class Pictures {
 	 * The product page as cached for visitors goes (2026-10-31): RunCloud's nginx copy through the loopback purge path
 	 * (RunCache never clears it: memory, 2026-10-30), then RunCache's own purge hooks (Cloudflare and the rest).
 	 */
-	// audit-ok: one loopback GET to this server's own nginx purge path (127.0.0.1); no rate limit
-	public static function purge_page( int $id ): void {
+	public static function purge_page( int $id ): void { // audit-ok: one loopback GET to this server's own nginx purge path (127.0.0.1); no rate limit
 		$url = (string) get_permalink( $id );
 		if ( $url === '' ) {
 			return;
@@ -1337,11 +1343,11 @@ class Pictures {
 		$beat  = strtotime( (string) ( $state['beat_at'] ?? '' ) . ' UTC' ) ?: 0;
 		$note  = (string) ( $state['note'] ?? '' );
 		$fresh = $alive && time() - $beat < self::PAUSE_S + 90;
-		$queue = array_map( 'intval', $wpdb->get_col( "SELECT product_id FROM {$t} WHERE status = 'queued' ORDER BY " . self::QUEUE_ORDER . ' LIMIT 5000' ) ); // phpcs:ignore WordPress.DB.PreparedSQL
+		$queue = array_map( 'intval', $wpdb->get_col( "SELECT product_id FROM {$t} WHERE status = 'queued' ORDER BY " . self::QUEUE_ORDER . ' LIMIT 5000' ) ); // phpcs:ignore WordPress.DB.PreparedSQL -- a fixed query on our own table; QUEUE_ORDER is a constant
 		$place = array_flip( $queue );
-		$work  = (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$t} WHERE status IN ('working','revert')" ); // phpcs:ignore WordPress.DB.PreparedSQL
+		$work  = (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$t} WHERE status IN ('working','revert')" ); // phpcs:ignore WordPress.DB.PreparedSQL -- a fixed query on our own table; nothing from input
 		// Pace: the median gap between the runner's recent products, within a run (gaps over 15 minutes are pauses).
-		$at   = array_map( 'strtotime', $wpdb->get_col( $wpdb->prepare( "SELECT CONCAT( run_at, ' UTC' ) FROM {$t} WHERE status IN ('applied','skipped','error') AND run_at IS NOT NULL ORDER BY run_at DESC LIMIT %d", self::PACE_ROWS ) ) ); // phpcs:ignore WordPress.DB.PreparedSQL
+		$at   = array_map( 'strtotime', $wpdb->get_col( $wpdb->prepare( "SELECT CONCAT( run_at, ' UTC' ) FROM {$t} WHERE status IN ('applied','skipped','error') AND run_at IS NOT NULL ORDER BY run_at DESC LIMIT %d", self::PACE_ROWS ) ) ); // phpcs:ignore WordPress.DB.PreparedSQL -- the table name is ours; every value is a placeholder
 		$gaps = [];
 		for ( $i = 1, $n = count( $at ); $i < $n; $i++ ) {
 			$g = $at[ $i - 1 ] - $at[ $i ];
@@ -1359,7 +1365,7 @@ class Pictures {
 		$resume = null;
 		if ( $done >= $cap ) {
 			$k      = $done - $cap;
-			$resume = (string) $wpdb->get_var( $wpdb->prepare( "SELECT DATE_ADD( run_at, INTERVAL 1 DAY ) FROM {$t} WHERE status IN ('applied','reverted') AND run_at > UTC_TIMESTAMP() - INTERVAL 1 DAY ORDER BY run_at LIMIT %d, 1", $k ) ); // phpcs:ignore WordPress.DB.PreparedSQL
+			$resume = (string) $wpdb->get_var( $wpdb->prepare( "SELECT DATE_ADD( run_at, INTERVAL 1 DAY ) FROM {$t} WHERE status IN ('applied','reverted') AND run_at > UTC_TIMESTAMP() - INTERVAL 1 DAY ORDER BY run_at LIMIT %d, 1", $k ) ); // phpcs:ignore WordPress.DB.PreparedSQL -- the table name is ours; every value is a placeholder
 		}
 		$mode = match ( true ) {
 			in_array( $watch, [ 'started', 'starting' ], true ) => 'starting',
@@ -1372,7 +1378,7 @@ class Pictures {
 			default                                            => 'working',
 		};
 		$pass = (array) ( $state['pass'] ?? [] );
-		$pdone = ! empty( $pass['started_at'] ) ? (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$t} WHERE status IN ('applied','skipped','error') AND run_at >= %s", (string) $pass['started_at'] ) ) : 0; // phpcs:ignore WordPress.DB.PreparedSQL
+		$pdone = ! empty( $pass['started_at'] ) ? (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$t} WHERE status IN ('applied','skipped','error') AND run_at >= %s", (string) $pass['started_at'] ) ) : 0; // phpcs:ignore WordPress.DB.PreparedSQL -- the table name is ours; every value is a placeholder
 		$items = [];
 		if ( $ids ) {
 			foreach ( $wpdb->get_results( "SELECT product_id, status, reason, run_at FROM {$t} WHERE product_id IN (" . implode( ',', $ids ) . ')', ARRAY_A ) as $r ) { // phpcs:ignore WordPress.DB.PreparedSQL -- integers only
@@ -1406,7 +1412,7 @@ class Pictures {
 		self::maybe_install();
 		global $wpdb;
 		$t    = self::table();
-		$rows = $wpdb->get_results( "SELECT status, mode, reason, COUNT(*) n, SUM(pics_before) pb, SUM(pics_after) pa, SUM(bytes_before) bb, SUM(bytes_after) ba FROM {$t} GROUP BY status, mode, reason", ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL
+		$rows = $wpdb->get_results( "SELECT status, mode, reason, COUNT(*) n, SUM(pics_before) pb, SUM(pics_after) pa, SUM(bytes_before) bb, SUM(bytes_after) ba FROM {$t} GROUP BY status, mode, reason", ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL -- a fixed query on our own table; nothing from input
 		$out  = [];
 		foreach ( $rows as $r ) {
 			$out[] = [
@@ -1429,7 +1435,7 @@ class Pictures {
 			'running'    => self::runner_alive(),
 			'done_today' => self::done_today(),
 			'cap'        => self::limits()['cap'],
-			'waiting'    => (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$t} WHERE status IN ('queued','revert')" ), // phpcs:ignore WordPress.DB.PreparedSQL
+			'waiting'    => (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$t} WHERE status IN ('queued','revert')" ), // phpcs:ignore WordPress.DB.PreparedSQL -- a fixed query on our own table; nothing from input
 			'activity'   => $act,
 			'pass'       => (array) ( Module::state( self::STATE )['pass'] ?? [] ),
 			'state'      => array_intersect_key( Module::state( self::STATE ), array_flip( [ 'started_at', 'finished_at', 'beat_at', 'note', 'kicked_at', 'last_run' ] ) ),
@@ -1457,9 +1463,9 @@ class Pictures {
 		$dir    = strtolower( (string) ( $f['order'] ?? '' ) ) === 'asc' ? 'ASC' : 'DESC';
 		$order  = implode( ', ', array_map( static fn( $c ) => "{$c} {$dir}", $sorts[ $f['orderby'] ?? '' ] ?? $sorts['run_at'] ) );
 		$sql    = "FROM {$t} l LEFT JOIN {$wpdb->posts} p ON p.ID = l.product_id WHERE " . implode( ' AND ', $where );
-		$total  = (int) ( $args ? $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) {$sql}", $args ) ) : $wpdb->get_var( "SELECT COUNT(*) {$sql}" ) ); // phpcs:ignore WordPress.DB.PreparedSQL
+		$total  = (int) ( $args ? $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) {$sql}", $args ) ) : $wpdb->get_var( "SELECT COUNT(*) {$sql}" ) ); // phpcs:ignore WordPress.DB.PreparedSQL -- the WHERE parts are fixed strings from $map; the reason filter is a placeholder
 		$select = "SELECT l.product_id, p.post_title title, l.status, l.mode, l.reason, l.source_url, l.pics_before, l.pics_after, l.bytes_before, l.bytes_after, l.note, l.run_at {$sql} ORDER BY {$order}, l.product_id DESC LIMIT %d OFFSET %d";
-		$list   = $wpdb->get_results( $wpdb->prepare( $select, array_merge( $args, [ $per, ( $page - 1 ) * $per ] ) ), ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL
+		$list   = $wpdb->get_results( $wpdb->prepare( $select, array_merge( $args, [ $per, ( $page - 1 ) * $per ] ) ), ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL -- the WHERE parts and ORDER BY come from fixed lists; values are placeholders
 		foreach ( $list as &$r ) {
 			$r['reason_label'] = self::REASONS[ $r['reason'] ] ?? $r['reason'];
 			$r['title']        = html_entity_decode( (string) $r['title'], ENT_QUOTES | ENT_HTML5, 'UTF-8' );
@@ -1478,7 +1484,7 @@ class Pictures {
 		$ids = $only ?: array_map( 'intval', $wpdb->get_col( "SELECT p.ID FROM {$wpdb->posts} p JOIN {$wpdb->postmeta} t ON t.post_id = p.ID AND t.meta_key = '_thumbnail_id' AND t.meta_value > 0 WHERE p.post_type = 'product' AND p.post_status = 'publish' ORDER BY p.ID" ) ); // phpcs:ignore WordPress.DB.PreparedSQL -- no input
 		$dir = mmi_shared_lib_private_subdir( 'mmpt-logs' );
 		$csv = $dir !== '' ? $dir . 'pictures-census-' . gmdate( 'Ymd-His' ) . '.csv' : '';
-		$fh  = $csv !== '' ? fopen( $csv, 'w' ) : false; // phpcs:ignore WordPress.WP.AlternativeFunctions
+		$fh  = $csv !== '' ? fopen( $csv, 'w' ) : false; // phpcs:ignore WordPress.WP.AlternativeFunctions -- a CSV in the private log folder, written row by row
 		if ( $fh ) {
 			fputcsv( $fh, [ 'product_id', 'mode', 'reason', 'pictures', 'standard', 'bytes', 'vendor_pictures' ] );
 		}
@@ -1498,7 +1504,7 @@ class Pictures {
 			}
 		}
 		if ( $fh ) {
-			fclose( $fh ); // phpcs:ignore WordPress.WP.AlternativeFunctions
+			fclose( $fh ); // phpcs:ignore WordPress.WP.AlternativeFunctions -- closes the fopen() handle above
 		}
 		ksort( $sum['by'] );
 		return $sum + [ 'csv' => $csv ];
@@ -1506,6 +1512,7 @@ class Pictures {
 
 	/* ── REST (Vendor pages tab → Product pictures) ────────────────────── */
 
+	/** The Product pictures tab's REST routes: summary, ledger rows, revert, review and queue, for manage_woocommerce. */
 	public static function routes(): void {
 		$admin = static fn() => current_user_can( 'manage_woocommerce' );
 		register_rest_route( Module::NS, '/pictures', [ 'methods' => 'GET', 'permission_callback' => $admin, 'callback' => static fn() => rest_ensure_response( self::summary() ) ] );

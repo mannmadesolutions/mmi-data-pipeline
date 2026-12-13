@@ -37,6 +37,7 @@ final class Background {
 	/** True while a step runs: the runners' WP-CLI-only paths may run in it. */
 	public static bool $stepping = false;
 
+	/** Hooks the step job and the half-hour heartbeat, scheduling the heartbeat when it isn't yet. */
 	public static function register_hooks(): void {
 		add_action( self::HOOK, [ __CLASS__, 'step' ], 10, 1 );
 		add_filter(
@@ -68,7 +69,7 @@ final class Background {
 
 	/**
 	 * Keep the background work moving, with no Claude call: the store's own parts first (action
-	 * mmi_pipeline_heartbeat; this site: products no longer sold), then products imports made (their feed's data
+	 * mmi_pipeline_heartbeat; this site: the products it doesn't sell), then products imports made (their feed's data
 	 * first), the maker-page queue, the picture runner, the description writer, and picture rows waiting for a
 	 * conversion only the server's browser can do ($step: a Background step, which has no such browser, skips them).
 	 * One at a time (a lock).

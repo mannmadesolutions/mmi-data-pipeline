@@ -11,6 +11,7 @@
                     || '/wp-admin/admin-ajax.php';
     const nonce = (window.mmiImportSettings && window.mmiImportSettings.nonce) || '';
 
+    /** HTML-escapes a value for use in text or a quoted attribute. */
     function escAttr(val) { return $('<div>').text(val || '').html().replace(/"/g, '&quot;').replace(/'/g, '&#39;'); }
 
     /** Category & brand mapping in the Product Workbench (mmi_taxmap_url(), printed by the page), open on this source. */
@@ -42,13 +43,12 @@
     Object.assign(window.MMIDataPipeline, {
         /**
          * Reflect a source's Test Connection success client-side — a source
-         * is enabled the moment it's validated, with no separate manual
-         * toggle step anymore (see AGENTS.md's "Enabled Toggle Eliminated"
-         * entry; the backend already persists config_status/enabled together
-         * for every success path in DataSourceController.php's
-         * mmi_test_data_source handler). Called from the Test Connection
-         * success handlers (import-pipeline-test.js, import-pipeline-config.js)
-         * in place of the old toggleSupplier() AJAX round-trip.
+         * is enabled the moment it's validated, with no separate toggle
+         * (incident-history.md, "Enabled Toggle Eliminated"; the backend
+         * persists config_status/enabled together for every success path in
+         * DataSourceController.php's mmi_test_data_source handler). Called
+         * from the Test Connection success handlers (import-pipeline-test.js,
+         * import-pipeline-config.js).
          */
         markSupplierValidated: function(supplierId) {
             const self = this;
@@ -56,13 +56,12 @@
             $row.attr('data-enabled', '1').attr('data-config-status', 'validated');
 
             // Keep the Fetch Data panel's own checkbox for this source in
-            // sync — it carries its own copy of these two attributes (it's
-            // not inside the row anymore, see the 2026-08-31 selection
-            // redesign), so nothing else updates it automatically. Set via
-            // .data(), not .attr() — product-import.js reads these back with
-            // .data(), and jQuery's .data() cache doesn't see a later
-            // .attr() write once it's been read once, which .attr() here
-            // would risk if the Fetch Data panel was ever opened first.
+            // sync — it carries its own copy of these two attributes and sits
+            // outside the row, so nothing else updates it. Set via .data() as
+            // well as .attr(): product-import.js reads these back with .data(),
+            // and jQuery's .data() cache doesn't see a later .attr() write once
+            // it has been read, which happens if the Fetch Data panel was
+            // opened first.
             $(`.mmi-fetch-source-checkbox[value="${supplierId}"]`)
                 .attr('data-enabled', '1').attr('data-config-status', 'validated')
                 .data('enabled', '1').data('config-status', 'validated');
@@ -166,14 +165,12 @@
 
         /**
          * Mark one supplier row as the active selection and sync the
-         * toolbar's Configure/Preview Data/Delete buttons to it (2026-08-31)
-         * — mirrors initProfileCardsGrid()'s activateCard() in
-         * import-pipeline.js exactly: those three actions used to be
-         * per-row buttons inside #mmi-supplier-table; they're single
-         * toolbar buttons now, acting on whichever row is active, the same
-         * way Edit/Duplicate/Delete in .mmi-profile-section-bar act on
-         * whichever profile card is active. See the row click handler and
-         * the three button click handlers in import-pipeline.js.
+         * toolbar's Configure/Preview Data/Delete buttons to it — mirrors
+         * initProfileCardsGrid()'s activateCard() in import-pipeline.js: the
+         * three toolbar buttons act on whichever row is active, the same way
+         * Edit/Duplicate/Delete in .mmi-profile-section-bar act on whichever
+         * profile card is active. See the row click handler and the three
+         * button click handlers in import-pipeline.js.
          */
         activateSupplierRow: function(supplierId) {
             const escapedId = CSS.escape ? CSS.escape(supplierId) : supplierId;
@@ -246,8 +243,7 @@
                 .toggleClass('supplier-source-inactive', !enabled);
 
             // Group header label(s) inactive class — every group that has a
-            // toggle for this supplier, not just one (there's no longer a
-            // single table-wide header).
+            // toggle for this supplier (each group has its own header).
             $('.group-supplier-toggle-label[data-supplier="' + supplierId + '"]')
                 .toggleClass('supplier-inactive', !enabled);
 
@@ -274,6 +270,7 @@
         },
 
         // ─── Enabled Suppliers Info Banner ────────────────────────────────
+        /** Lists the enabled suppliers in the info banner, or warns that none are and the schedule won't run. */
         syncEnabledSuppliersInfo: function() {
             const enabledNames = [];
             $(SELECTORS.suppliersWithAttr).each(function() {
@@ -296,6 +293,13 @@
 
         // ─── Add Data Source ────────────────────────────────────────────
 
+        /**
+         * Creates a data source from the Add Source modal, adds its row to the
+         * table, the Fetch Data list, Field Mapping and (when the wizard handed
+         * off) the wizard, then opens its Configure modal. An API source is a
+         * preconfigured integration and takes the template's ID; any other
+         * source's ID is its name, slugified.
+         */
         addDataSource: function() {
             const self = this;
             const type = $(SELECTORS.addSourceType).val() || 'upload';
@@ -371,6 +375,7 @@
                     file_format:   fileFormat,
                     nonce:         nonce,
                 }, extraData),
+                /** Adds the new source everywhere on the page and opens its Configure modal, or shows the error. */
                 success: function(response) {
                     if (response.success) {
                         self.showNotification('Data source created! Opening configuration...', 'success');
@@ -384,11 +389,11 @@
                         // Remove empty-state row if present
                         $(SELECTORS.supplierTableEmpty).remove();
 
-                        // Configure/Preview Data/Delete moved to the toolbar (2026-08-31),
-                        // acting on whichever row is active — see activateSupplierRow()
-                        // and the click handlers in import-pipeline.js. A freshly-added
-                        // source is activated immediately below so those toolbar buttons
-                        // are usable right away without an extra click.
+                        // Configure/Preview Data/Delete live in the toolbar, acting on
+                        // whichever row is active — see activateSupplierRow() and the click
+                        // handlers in import-pipeline.js. A freshly-added source is activated
+                        // immediately below so those toolbar buttons are usable right away
+                        // without an extra click.
                         const newRow = `
                         <tr class="mmi-supplier-row mmi-uniform-row--selectable" data-supplier="${escAttr(src.supplier_id)}" data-supplier-name="${escAttr(src.supplier_name)}" data-config-status="unconfigured" data-enabled="0" role="button" tabindex="0" aria-pressed="false">
                             <td class="mmi-supplier-name-cell"><strong>${escAttr(src.supplier_name)}</strong></td>
@@ -476,10 +481,12 @@
                         self.showNotification(response.data?.message || 'Failed to create data source', 'error');
                     }
                 },
+                /** Shows the server error. */
                 error: function(xhr, status, error) {
                     console.error('Add data source error:', { xhr, status, error });
                     self.showNotification('Server error: ' + (error || 'Unknown error'), 'error');
                 },
+                /** Re-enables the Add button. */
                 complete: function() {
                     $btn.prop('disabled', false);
                 }
@@ -488,6 +495,7 @@
 
         // ─── Delete Data Source ──────────────────────────────────────────
 
+        /** Deletes a data source and removes it from the table, toolbar selection and Field Mapping. */
         deleteDataSource: function(supplierId) {
             const self = this;
 
@@ -499,6 +507,7 @@
                     supplier_id: supplierId,
                     nonce:       nonce,
                 },
+                /** Removes the row (handing the toolbar to the next row) and its Field Mapping columns, or shows the error. */
                 success: function(response) {
                     if (response.success) {
                         const wasActive = $(`tr[data-supplier="${supplierId}"]`).hasClass('is-active');
@@ -534,19 +543,21 @@
                         self.showNotification(response.data?.message || 'Failed to delete', 'error');
                     }
                 },
+                /** Shows the server error. */
                 error: function() {
                     self.showNotification('Server error', 'error');
                 }
             });
         },
 
-        // ─── Legacy: Save / Test Data Source (kept for backward compat) ─
+        // ─── Save / Test Data Source ────────────────────────────────────
 
+        /** Opens the Configure modal, where a source is saved. */
         saveDataSource: function(supplier) {
-            // Redirect old callers to open the new modal
             this.openConfigModal(supplier);
         },
 
+        /** Opens the Configure modal, where a source is tested. */
         testDataSource: function(supplier) {
             this.openConfigModal(supplier);
         },
@@ -556,13 +567,8 @@
         /**
          * Known JSON file options per built-in supplier_id — reads the
          * canonical map localized from PHP (MMI_Pipeline_Admin::
-         * known_supplier_json_files()) instead of a second, hand-maintained
-         * copy. A hardcoded copy here previously drifted silently out of
-         * sync with the PHP source (missing xchange-web-assets.json even
-         * after that file existed and was already offered by the
-         * server-rendered selectors) despite its own comment claiming to
-         * mirror it — this getter can't drift, since there's nothing left to
-         * keep in sync by hand.
+         * known_supplier_json_files()) rather than keeping a hand-maintained
+         * copy here, which would drift out of sync with the PHP source.
          */
         _knownSupplierFiles: function() {
             return (window.mmiImportSettings && window.mmiImportSettings.knownSupplierFiles) || {};
@@ -734,7 +740,7 @@
          *   .field-taxonomy-mapping-toggle handler in import-settings.js).
          * - Declared and present: refresh data-source so a changed field
          *   name is what the next tick saves.
-         * - Present but no longer declared, and unchecked: remove it. A
+         * - Present but not declared, and unchecked: remove it. A
          *   checked one stays — the profile has a live source saved for it,
          *   and silently dropping the control would hide that.
          *

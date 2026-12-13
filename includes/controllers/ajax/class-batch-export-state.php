@@ -31,22 +31,27 @@ class Batch_Export_State {
     /** Max wall-clock seconds to spend per batch. */
     const TIME_BUDGET = 8;
 
+    /** Whether a batch export is already running (its lock is held). */
     public static function is_locked(): bool {
         return (bool) MMI_DB::get_job_state( self::LOCK_KEY );
     }
 
+    /** Take the batch-export lock for up to LOCK_TTL seconds. */
     public static function acquire_lock(): void {
         MMI_DB::set_job_state( self::LOCK_KEY, 1, self::LOCK_TTL );
     }
 
+    /** Release the batch-export lock. */
     public static function release_lock(): void {
         MMI_DB::delete_job_state( self::LOCK_KEY );
     }
 
+    /** The running export's progress record, or null when none is stored. */
     public static function get_progress(): ?array {
         return MMI_DB::get_job_state( self::PROGRESS_KEY );
     }
 
+    /** Store the export's progress record, kept for LOCK_TTL seconds. */
     public static function set_progress( array $progress ): void {
         MMI_DB::set_job_state( self::PROGRESS_KEY, $progress, self::LOCK_TTL );
     }

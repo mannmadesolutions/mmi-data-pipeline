@@ -4,10 +4,8 @@
  *
  * Included by export-scope-fields.php for every postmeta-backed data type
  * (product, post/page/CPT). Renders a repeatable key/operator/value
- * condition-row builder — the row-add/remove pattern already established in
- * this plugin for catalog rules (panel-stock-overrides.php's
- * .mmi-condition-row), but a fresh, contained implementation here rather
- * than reusing that file's JS, which is bound to a different feature.
+ * condition-row builder with its own contained JS, separate from the
+ * catalog rules' condition rows, which are bound to a different feature.
  *
  * Expects in scope: $scope_data_type, $scope_saved, $meta_key_options
  * (string[] from MMI_Meta_Key_Discovery — used only as <datalist> suggestions,

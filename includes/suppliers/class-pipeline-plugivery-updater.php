@@ -130,6 +130,7 @@ class MMI_Pipeline_Plugivery_Updater {
         $this->jsonDir  = $this->init_json_dir();
     }
 
+    /** Hooks the Action Scheduler detail-batch handler. */
     public static function register_hooks(): void
     {
         add_action(self::DETAIL_HOOK, [__CLASS__, 'handle_detail_batch']);
@@ -167,6 +168,7 @@ class MMI_Pipeline_Plugivery_Updater {
 
     /* ── Scheduled fetch ──────────────────────────────────────────────── */
 
+    /** Fetches the product list, running and upcoming promotions, and the brand and category lists when older than REFERENCE_MAX_AGE, rewrites the feed, and queues detail reads for products whose detail is missing or stale. */
     public function run(): void
     {
         $this->log('Plugivery fetch start');
@@ -403,8 +405,8 @@ class MMI_Pipeline_Plugivery_Updater {
 
     /**
      * GET over IPv4 only. The Plugivery allowlist holds this server's IPv4
-     * address; once api.plugivery.com published IPv6 addresses (October 2026)
-     * cURL preferred IPv6 and every call got 451 Unauthorized IP Address.
+     * address; api.plugivery.com also has IPv6 addresses, which cURL prefers,
+     * and a call from IPv6 gets 451 Unauthorized IP Address.
      *
      * @return array|WP_Error
      */
@@ -420,6 +422,7 @@ class MMI_Pipeline_Plugivery_Updater {
         return $response;
     }
 
+    /** Logs a Plugivery error, records quota errors (472 day, 473 month, 474 blocked) in the ledger, and returns the exception to throw. */
     protected function api_error(int $code, string $text, string $act): MMI_Plugivery_API_Exception
     {
         $message = "Plugivery act={$act} error {$code}: {$text}";
@@ -469,6 +472,7 @@ class MMI_Pipeline_Plugivery_Updater {
         return $q;
     }
 
+    /** Reads left before the daily or monthly reserve is reached, whichever comes first; 0 once Plugivery blocks the account. */
     public static function reads_available(): int
     {
         $q = self::quota();
@@ -481,6 +485,7 @@ class MMI_Pipeline_Plugivery_Updater {
         ));
     }
 
+    /** Counts one quota-charged read against today and this month. */
     protected static function record_read(): void
     {
         $q = self::quota();
@@ -489,6 +494,7 @@ class MMI_Pipeline_Plugivery_Updater {
         MMI_Settings::set(self::QUOTA_KEY, $q);
     }
 
+    /** Merges changes into the quota ledger (rolled over to today first). */
     protected static function update_quota(array $changes): void
     {
         MMI_Settings::set(self::QUOTA_KEY, array_merge(self::quota(), $changes));
@@ -513,11 +519,13 @@ class MMI_Pipeline_Plugivery_Updater {
         return $out;
     }
 
+    /** The saved product list, keyed by id. */
     protected function read_list(): array
     {
         return (array) ($this->loadJson($this->jsonDir . self::LIST_FILE)['products'] ?? []);
     }
 
+    /** The cached per-product detail records, keyed by id. */
     protected function read_details(): array
     {
         return (array) ($this->loadJson($this->jsonDir . self::DETAIL_FILE)['products'] ?? []);

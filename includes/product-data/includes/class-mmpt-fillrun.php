@@ -33,11 +33,13 @@ class FillRun {
 	/** Post meta: a person's decision on the page's requirements { choice: use|keep, sig, rec, at, by }. */
 	const REQ_META = '_mmpt_req_decision';
 
+	/** The Fill items table: one row per product a Fill gains on. */
 	public static function table(): string {
 		global $wpdb;
 		return $wpdb->prefix . 'mmpt_fill_items';
 	}
 
+	/** Creates or upgrades the Fill items table when its stored schema version is behind. */
 	public static function maybe_install(): void {
 		if ( get_option( self::DB_OPTION ) === self::DB_VERSION ) {
 			return;
@@ -110,7 +112,7 @@ class FillRun {
 		}
 		global $wpdb;
 		$t   = self::table();
-		$row = $wpdb->get_row( $wpdb->prepare( "SELECT id, before_json FROM {$t} WHERE product_id = %d AND state = 'queued' AND scrape = 1 ORDER BY id DESC LIMIT 1", $id ), ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL
+		$row = $wpdb->get_row( $wpdb->prepare( "SELECT id, before_json FROM {$t} WHERE product_id = %d AND state = 'queued' AND scrape = 1 ORDER BY id DESC LIMIT 1", $id ), ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL -- the table name is the class's own; the product id is prepared
 		if ( ! $row ) {
 			return;
 		}
@@ -130,11 +132,11 @@ class FillRun {
 		global $wpdb;
 		$t    = self::table();
 		$host = VendorMaps::host( $host );
-		$runs = $wpdb->get_col( $wpdb->prepare( "SELECT run FROM {$t} WHERE host = %s GROUP BY run ORDER BY MAX(id) DESC LIMIT %d", $host, self::RUNS_SHOWN ) ); // phpcs:ignore WordPress.DB.PreparedSQL
+		$runs = $wpdb->get_col( $wpdb->prepare( "SELECT run FROM {$t} WHERE host = %s GROUP BY run ORDER BY MAX(id) DESC LIMIT %d", $host, self::RUNS_SHOWN ) ); // phpcs:ignore WordPress.DB.PreparedSQL -- the table name is the class's own; host and limit are prepared
 		if ( ! $runs ) {
 			return [];
 		}
-		$rows = $wpdb->get_results( "SELECT id, run, product_id, scrape, pictures, state, rec, undo_json, created_at, done_at FROM {$t} WHERE run IN ('" . implode( "','", array_map( 'esc_sql', $runs ) ) . "') ORDER BY id", ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL
+		$rows = $wpdb->get_results( "SELECT id, run, product_id, scrape, pictures, state, rec, undo_json, created_at, done_at FROM {$t} WHERE run IN ('" . implode( "','", array_map( 'esc_sql', $runs ) ) . "') ORDER BY id", ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL -- the table name is the class's own; each run id is passed through esc_sql()
 		$ids  = array_map( 'intval', array_column( $rows, 'product_id' ) );
 		$pics = self::ledger( $ids );
 		_prime_post_caches( $ids, false, false );
@@ -214,7 +216,7 @@ class FillRun {
 	public static function undo( string $host, string $run, array $ids = [] ): array {
 		global $wpdb;
 		$t    = self::table();
-		$rows = $wpdb->get_results( $wpdb->prepare( "SELECT id, run, product_id, scrape, pictures, state, rec, undo_json, created_at FROM {$t} WHERE run = %s AND host = %s AND state <> 'undone'", $run, VendorMaps::host( $host ) ), ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL
+		$rows = $wpdb->get_results( $wpdb->prepare( "SELECT id, run, product_id, scrape, pictures, state, rec, undo_json, created_at FROM {$t} WHERE run = %s AND host = %s AND state <> 'undone'", $run, VendorMaps::host( $host ) ), ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL -- the table name is the class's own; run and host are prepared
 		$want = array_flip( array_map( 'intval', $ids ) );
 		$pics = self::ledger( array_map( 'intval', array_column( $rows, 'product_id' ) ) );
 		$out  = [ 'undone' => 0, 'kept' => 0, 'queued' => 0, 'items' => [] ];
@@ -335,6 +337,7 @@ class FillRun {
 		return $out;
 	}
 
+	/** Records a Fill event for one product in the MMI audit log, when the log is installed. */
 	private static function audit( string $event, int $id, array $details ): void {
 		if ( class_exists( 'MMI_Audit_Log' ) ) {
 			\MMI_Audit_Log::record( 'mmi-admin', $event, [ 'object_type' => 'product', 'object_id' => (string) $id, 'details' => $details ] );

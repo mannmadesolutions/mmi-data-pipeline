@@ -109,6 +109,7 @@ abstract class MMI_Pipeline_Feed_Catalog {
         return (string) array_key_first( $this->files() );
     }
 
+    /** How long after the cooldown file's last write "Fetch now" stays blocked. */
     protected function cooldown_seconds(): int {
         return 600;
     }
@@ -200,6 +201,7 @@ abstract class MMI_Pipeline_Feed_Catalog {
         );
     }
 
+    /** Records an action in the suite audit log when MMI_Audit_Log is loaded. */
     protected function audit( string $action, array $args ): void {
         if ( class_exists( 'MMI_Audit_Log' ) ) {
             MMI_Audit_Log::record( 'mmi-data-pipeline', $action, $args );
@@ -208,6 +210,7 @@ abstract class MMI_Pipeline_Feed_Catalog {
 
     /* ── Registry + AJAX ─────────────────────────────────────────────────── */
 
+    /** Adds a catalog to the registry; the first call also hooks the shared AJAX actions and asset registration. */
     public static function register( MMI_Pipeline_Feed_Catalog $catalog ): void {
         self::$registry[ $catalog->id() ] = $catalog;
         static $hooked = false;
@@ -220,10 +223,12 @@ abstract class MMI_Pipeline_Feed_Catalog {
         }
     }
 
+    /** The registered catalog with this id, or null. */
     public static function get( string $id ): ?MMI_Pipeline_Feed_Catalog {
         return self::$registry[ $id ] ?? null;
     }
 
+    /** Registers the catalog's CSS and JS so a supplier tab can enqueue them. */
     public static function register_assets(): void {
         wp_register_style( 'mmi-feed-catalog', MMI_PIPELINE_URL . 'assets/css/feed-catalog.css', [ 'mmi-suite-common' ], MMI_PIPELINE_VERSION );
         wp_register_script( 'mmi-feed-catalog', MMI_PIPELINE_URL . 'assets/js/feed-catalog.js', [ 'jquery', 'mmi-pagination' ], MMI_PIPELINE_VERSION, true );
@@ -236,6 +241,7 @@ abstract class MMI_Pipeline_Feed_Catalog {
         wp_enqueue_script( 'mmi-feed-catalog' );
     }
 
+    /** The catalog an AJAX request names, after the nonce and permission checks; sends a JSON error and stops when either fails. */
     private static function from_request(): MMI_Pipeline_Feed_Catalog {
         check_ajax_referer( self::NONCE, 'nonce' );
         $catalog = self::get( sanitize_key( wp_unslash( $_POST['source'] ?? '' ) ) );
@@ -249,6 +255,7 @@ abstract class MMI_Pipeline_Feed_Catalog {
         return $catalog;
     }
 
+    /** AJAX: one page of the catalog table for the posted search, filters, sort and page. */
     public static function ajax_query(): void {
         $catalog = self::from_request();
         $in      = wp_unslash( $_POST );
@@ -276,6 +283,7 @@ abstract class MMI_Pipeline_Feed_Catalog {
         }
     }
 
+    /** AJAX: one SKU's detail for the drawer. */
     public static function ajax_detail(): void {
         $catalog = self::from_request();
         $sku     = sanitize_text_field( wp_unslash( $_POST['sku'] ?? '' ) );
@@ -286,6 +294,7 @@ abstract class MMI_Pipeline_Feed_Catalog {
         wp_send_json_success( $detail );
     }
 
+    /** AJAX: the picked products side by side. */
     public static function ajax_compare(): void {
         $catalog = self::from_request();
         $keys    = array_map( static fn( $k ) => sanitize_text_field( (string) $k ), array_filter( (array) wp_unslash( $_POST['keys'] ?? [] ), 'is_scalar' ) );
@@ -300,10 +309,12 @@ abstract class MMI_Pipeline_Feed_Catalog {
         }
     }
 
+    /** AJAX: the freshness strip's status, for polling while a fetch runs. */
     public static function ajax_status(): void {
         wp_send_json_success( self::from_request()->status() );
     }
 
+    /** AJAX: queues a manual fetch for the catalog and records it in the audit log. */
     public static function ajax_fetch_now(): void {
         $catalog = self::from_request();
         $result  = $catalog->fetch_now();
@@ -319,6 +330,7 @@ abstract class MMI_Pipeline_Feed_Catalog {
 
     /* ── Fetch ───────────────────────────────────────────────────────────── */
 
+    /** Seconds until "Fetch now" is allowed again, counted from the cooldown file's last write; 0 when it is allowed. */
     public function cooldown_remaining(): int {
         $path = $this->path( $this->cooldown_file() );
         return file_exists( $path ) ? max( 0, $this->cooldown_seconds() - ( time() - filemtime( $path ) ) ) : 0;
@@ -354,20 +366,24 @@ abstract class MMI_Pipeline_Feed_Catalog {
 
     /* ── Files + status ──────────────────────────────────────────────────── */
 
+    /** Absolute path of the feed file for this key, in the shared JSON folder. */
     protected function path( string $key ): string {
         return trailingslashit( mmi_shared_lib_json_dir() ) . $this->files()[ $key ]['file'];
     }
 
+    /** The decoded feed file for this key, or [] when it is missing or unreadable. */
     protected function read_feed( string $key ): array {
         $path = $this->path( $key );
         $data = file_exists( $path ) ? json_decode( (string) file_get_contents( $path ), true ) : null;
         return is_array( $data ) ? $data : [];
     }
 
+    /** This catalog's private cache folder (index and detail shards). */
     private function cache_dir(): string {
         return mmi_shared_lib_private_subdir( 'feed-catalog-' . $this->id() );
     }
 
+    /** A JSON file from this catalog's cache folder, or [] when it is missing or unreadable. */
     private function read_cache( string $name ): array {
         $file = $this->cache_dir() . $name;
         $data = file_exists( $file ) ? json_decode( (string) file_get_contents( $file ), true ) : null;
@@ -381,6 +397,7 @@ abstract class MMI_Pipeline_Feed_Catalog {
         return (int) ( ( $schedule && isset( $schedules[ $schedule ]['interval'] ) ) ? $schedules[ $schedule ]['interval'] : HOUR_IN_SECONDS );
     }
 
+    /** The freshness strip's data: each feed file's age band and row count, whether a fetch is running, the cooldown and the next scheduled fetch. */
     public function status(): array {
         $index    = $this->read_cache( 'index.json' );
         $interval = $this->schedule_interval();
@@ -427,6 +444,7 @@ abstract class MMI_Pipeline_Feed_Catalog {
 
     /* ── Index ───────────────────────────────────────────────────────────── */
 
+    /** A fingerprint of the feed files and the adapter code; the index is rebuilt when it changes. */
     private function signature(): string {
         // The adapter's own file too, so a change to how it builds rows
         // rebuilds the index without waiting for the next fetch.
@@ -441,6 +459,7 @@ abstract class MMI_Pipeline_Feed_Catalog {
         return md5( implode( '|', $parts ) );
     }
 
+    /** The catalog index (rows, facets, counts), rebuilt when the feed files or adapter code changed since it was built. */
     public function index(): array {
         if ( $this->index !== null ) {
             return $this->index;
@@ -524,13 +543,15 @@ abstract class MMI_Pipeline_Feed_Catalog {
         }
     }
 
+    /** Which of the SHARDS detail files holds this SKU. */
     private static function shard( string $sku ): int {
         return (int) ( crc32( $sku ) % self::SHARDS );
     }
 
+    /** Writes to a temporary file and renames it into place, so a reader never sees half a file. Throws when the write fails. */
     private static function write_atomic( string $path, $contents ): void {
         $tmp = $path . '.tmp';
-        // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_put_contents
+        // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_put_contents -- a private cache file in our own uploads folder; written to .tmp then renamed so readers never see half a file
         if ( $contents === false || file_put_contents( $tmp, $contents ) === false || ! rename( $tmp, $path ) ) {
             throw new RuntimeException( 'Could not write ' . basename( $path ) );
         }
@@ -538,6 +559,7 @@ abstract class MMI_Pipeline_Feed_Catalog {
 
     /* ── Helpers for adapters ────────────────────────────────────────────── */
 
+    /** A feed price as a float, or null when it isn't a price; MMI_Supplier_Promotion parses it the same way for every supplier. */
     protected static function money( $value ): ?float {
         return MMI_Supplier_Promotion::money( $value );
     }
@@ -750,6 +772,7 @@ abstract class MMI_Pipeline_Feed_Catalog {
         return $this->index()['facets'] ?? [];
     }
 
+    /** One page of rows for the table, filtered, sorted and paged, with the facet values and freshness status the screen needs. */
     public function query( array $args ): array {
         $args += [ 'view' => 'catalog', 'check' => [] ];
         $args['hay'] = $this->haystack_keys();
@@ -822,8 +845,8 @@ abstract class MMI_Pipeline_Feed_Catalog {
      * Products side by side, picked from anywhere in the catalog (not just
      * the filtered page): each key's table row, our listing's price and
      * stock, and its detail. Keys are what the rows carry (`key` in a
-     * group, else the SKU). A key no longer in the feed comes back as
-     * `missing`, so a remembered pick that dropped out says so.
+     * group, else the SKU). A key that isn't in the current feed comes back
+     * as `missing`, so a remembered pick that dropped out says so.
      *
      * @param string[] $keys
      */
@@ -870,6 +893,7 @@ abstract class MMI_Pipeline_Feed_Catalog {
 
     /* ── Detail ──────────────────────────────────────────────────────────── */
 
+    /** Everything shown for one SKU in the detail drawer, read from its index shards; null when the SKU isn't in the current feed. */
     public function detail( string $sku ): ?array {
         $index = $this->index();
         $parts = [];

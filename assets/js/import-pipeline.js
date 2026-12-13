@@ -15,8 +15,7 @@
     const nonce = (window.mmiImportSettings && window.mmiImportSettings.nonce) || '';
 
     // Preconfigured API integration templates — localized from PHP
-    // (mmi_ds_preconfigured_templates_for_js()), the one list; this file
-    // used to keep its own copy, which never gained Plugivery.
+    // (mmi_ds_preconfigured_templates_for_js()), the one list.
     const preconfiguredApiTemplates = (window.mmiImportSettings && window.mmiImportSettings.preconfiguredTemplates) || {};
 
     // Supplier name lookup for preconfigured templates (convenience shorthand)
@@ -83,6 +82,7 @@
 
     // ─── Endpoint row template ──────────────────────────────────────────────
 
+    /** One endpoint editor row for the Configure modal's Endpoints tab; a missing ep gives an empty GET/JSON row. */
     function endpointRowHtml(ep) {
         ep = ep || {};
         return `
@@ -125,6 +125,7 @@
         </div>`;
     }
 
+    /** One custom header row (name and value inputs, remove button). */
     function kvRowHtml(key, value) {
         return `<div class="mmi-kv-row">
             <input type="text" class="mmi-kv-key" placeholder="Header Name" value="${escAttr(key || '')}">
@@ -133,6 +134,7 @@
         </div>`;
     }
 
+    /** HTML-escapes a value for text or a quoted attribute. */
     function escAttr(val) {
         return $('<div>').text(val || '').html().replace(/"/g, '&quot;').replace(/'/g, '&#39;');
     }
@@ -172,6 +174,7 @@
 
     const MMIDataPipeline = {
 
+        /** Sets up the shared modal and binds every Data Sources and Profiles control. */
         init: function() {
             MMIModal.init();
             this.bindEvents();
@@ -180,6 +183,7 @@
 
         // ─── Event Binding ──────────────────────────────────────────────
 
+        /** Binds the tab's delegated handlers: Configure modal, source toolbar, preview, uploads, schedules and profile links. */
         bindEvents: function() {
             const self = this;
 
@@ -432,6 +436,7 @@
                         resultFilenameId:  'cfg-upload-none',
                         resultMetaId:      'cfg-upload-none',
                     },
+                    /** Shows the uploaded file's name and autosaves the source. */
                     onSuccess: function(data) {
                         $btn.prop('disabled', false).removeClass('mmi-is-loading');
                         $status.addClass('mmi-is-hidden').text('');
@@ -440,6 +445,7 @@
                         self.scheduleAutoSave();
                         self.validateTestConnectionBtn();
                     },
+                    /** Shows the upload error under the button. */
                     onError: function(message) {
                         $btn.prop('disabled', false).removeClass('mmi-is-loading');
                         $status.addClass('mmi-text-error').text(message);
@@ -685,8 +691,7 @@
             // (profile, source) row; its own :checked state after the click
             // IS the link/unlink action (checked → link, unchecked →
             // unlink) — a profile can have more than one row checked at
-            // once, each fully independent, unlike the old single-link
-            // version's separate link/unlink toggle classes. toggleProfileLink()
+            // once, each fully independent. toggleProfileLink()
             // (import-pipeline-csv.js) does the AJAX call; applyProfileLinkState()
             // (import-pipeline-ui.js) patches the DOM from its response —
             // no page reload either way.
@@ -697,12 +702,20 @@
 
         // ─── Module Initialization ──────────────────────────────────────
 
-        // Sub-modules (MMIProductImport, MMIImportPreview, MMIImportSettings)
-        // all initialize themselves via their own document.ready handlers.
+        /**
+         * Nothing to do: the sub-modules (MMIProductImport, MMIImportPreview,
+         * MMIImportSettings) initialize themselves via their own document.ready
+         * handlers.
+         */
         initializeAllModules: function() {},
 
         // ─── Profile Cards Grid ─────────────────────────────────────────
 
+        /**
+         * Binds the Import Profiles table: a row click selects that profile in the
+         * hidden #mmi-import-profile select, and rows follow that select's options
+         * as profiles are created or deleted.
+         */
         initProfileCardsGrid: function() {
             const $select = $('#mmi-import-profile');
             const $grid   = $('#mmi-profile-cards-grid');
@@ -807,23 +820,27 @@
         },
 
         // ─── Profile Pending Stats (Import Profiles grid's "Pending" column) ──
-        //
-        // Renders whatever tab-pipeline.php already had cached at page-render
-        // time (possibly nothing, possibly stale — see MMI_Import_Preview::
-        // get_cached_profile_pending_stats(), which never computes). This
-        // sweep fills in/refreshes those cells AFTER load, one profile at a
-        // time (never more than one in-flight request at once — well within
-        // AGENTS.md's "≤2 simultaneous auto-fired AJAX" limit) rather than
-        // firing one request per row simultaneously.
+        /**
+         * Renders whatever tab-pipeline.php already had cached at page-render
+         * time (possibly nothing, possibly stale — see MMI_Import_Preview::
+         * get_cached_profile_pending_stats(), which never computes). This
+         * sweep fills in/refreshes those cells AFTER load, one profile at a
+         * time (never more than one in-flight request at once — well within
+         * AGENTS.md's "≤2 simultaneous auto-fired AJAX" limit) rather than
+         * firing one request per row simultaneously.
+         */
         initProfilePendingStats: function() {
             const self = this;
 
-            // Stats live in .mmi-pgc-col-pending, but the Check/Refresh button
-            // that drives them lives one cell over, in its own .mmi-pgc-col-refresh
-            // (split out so the refresh icon isn't crammed in next to whichever
-            // stat tile happens to be widest — see AGENTS.md UI-symmetry notes on
-            // this grid). Both are looked up from the shared row so a click in
-            // either cell can find the other.
+            /**
+             * Draws a row's new/changed stat tiles and swaps its Check button for
+             * the refresh icon. Stats live in .mmi-pgc-col-pending, but the
+             * Check/Refresh button that drives them lives one cell over, in its own
+             * .mmi-pgc-col-refresh (split out so the refresh icon isn't crammed in
+             * next to whichever stat tile happens to be widest — see AGENTS.md
+             * UI-symmetry notes on this grid). Both are looked up from the shared
+             * row so a click in either cell can find the other.
+             */
             function renderRow($row, profileId, stats) {
                 const $wrap = $row.find('.mmi-pgc-pending-wrap');
                 const relevantType = $wrap.data('relevant-type') || 'both';
@@ -866,6 +883,7 @@
                 }
             }
 
+            /** Fetches one profile's pending stats (forceRefresh recomputes them), redraws its row, then calls onDone. */
             function checkOne(profileId, $row, forceRefresh, onDone) {
                 const $btn = $row.find('.mmi-pgc-pending-refresh-btn, .mmi-pgc-pending-check-btn');
                 $btn.addClass('mmi-is-loading').prop('disabled', true);
@@ -917,36 +935,38 @@
             });
         },
 
-        // ─── Sortable Sections (retired) ──────────────────────────────────
-        //
-        // Drag-to-reorder was removed: section order on this tab is now fixed
-        // (Data Sources → Profile → Review & Compare → Process Logs → Import
-        // History) and no longer user-rearrangeable. Sections still collapse/
-        // expand via their header — that's handled independently in
-        // import-preview.js's '.mmi-section-header, .mmi-collapse-toggle'
-        // click handler and isn't affected by this. Any order a user
-        // previously dragged into is discarded here (one-time cleanup) so the
-        // fixed order above always wins.
+        // ─── Section Order ──────────────────────────────────────────────
+
+        /**
+         * Section order on this tab is fixed (Data Sources → Profile → Review &
+         * Compare → Process Logs → Import History). Sections still collapse/
+         * expand via their header — that's handled independently in
+         * import-preview.js's '.mmi-section-header, .mmi-collapse-toggle'
+         * click handler. Clears any section order saved in localStorage so the
+         * fixed order always wins.
+         */
         initSortableSections: function() {
             try { localStorage.removeItem('mmi_pipeline_section_order'); } catch (e) {}
         },
 
         // ─── Modal Helpers ──────────────────────────────────────────────
 
-        // Now thin wrappers around the shared MMIModal (MOD-DPL-01) — was a
-        // bespoke mmi-is-hidden-class + inline-style-animation toggle, one
-        // copy shared by all 3 .mmi-config-modal dialogs (Config, Source
-        // Preview, Add Source). `selector` is usually a real id (`#foo`),
-        // but one Esc-key call site passes '.mmi-config-modal:visible' —
-        // not valid as a CSS selector for MMIModal's own querySelector-based
-        // resolve(), so that gets treated the same as "close whichever is
-        // open" (MMIModal tracks that internally; only one is ever open at
-        // once, same assumption the old code made).
+        /**
+         * Opens a modal through the shared MMIModal and locks page scrolling
+         * behind it. One copy serves all 3 .mmi-config-modal dialogs (Config,
+         * Source Preview, Add Source).
+         */
         openModal: function(selector) {
             MMIModal.open(selector);
             $('html, body, #wpwrap, #wpcontent').css('overflow', 'hidden');
         },
 
+        /**
+         * Closes a modal and restores page scrolling. `selector` is usually a real
+         * id (`#foo`), but one Esc-key call site passes '.mmi-config-modal:visible'
+         * — not valid for MMIModal's querySelector-based resolve(), so that closes
+         * whichever modal is open (MMIModal tracks it; only one is ever open).
+         */
         closeModal: function(selector) {
             if (selector && selector.indexOf(':visible') === -1) {
                 MMIModal.close(selector);
@@ -1031,6 +1051,11 @@
             self.loadSourcePreviewData(supplier, filename);
         },
 
+        /**
+         * Reads one cached feed file through admin-ajax and renders a searchable
+         * sample of its records. With no cache file yet, asks the server to fetch
+         * the source once and retries the read.
+         */
         loadSourcePreviewData: function(supplier, filename) {
             const self = this;
             if (!filename) {
@@ -1226,14 +1251,16 @@
         },
 
         // ─── Source Freshness & On-Demand Fetch ─────────────────────────
-        //
-        // The age shown here is the previewed file's own mtime, resolved
-        // server-side. It deliberately does not reuse the Sources table's
-        // stored "last fetch" value: that timestamp records when a run
-        // happened, not whether the run replaced anything, and a fetch that
-        // silently no-ops leaves it looking current while the data underneath
-        // is days old.
 
+        /**
+         * Shows the previewed file's age in the freshness strip; returns the
+         * status request's promise. The age is the file's own mtime, resolved
+         * server-side. It deliberately does not reuse the Sources table's
+         * stored "last fetch" value: that timestamp records when a run
+         * happened, not whether the run replaced anything, and a fetch that
+         * silently no-ops leaves it looking current while the data underneath
+         * is days old.
+         */
         refreshSourceFreshness: function(supplier, filename) {
             const self  = this;
             const $wrap = $(SOURCE_PREVIEW_SELECTORS.freshness);
@@ -1269,11 +1296,13 @@
             });
         },
 
+        /** Cancels the pending fetch poll, if any. */
         stopSourceFetchPolling: function() {
             clearTimeout(this._sourceFetchPollTimer);
             this._sourceFetchPollTimer = null;
         },
 
+        /** Puts the Fetch Now button into its running or idle state. */
         setSourceFetchBusy: function(isBusy) {
             $(SOURCE_PREVIEW_SELECTORS.fetchBtn)
                 .prop('disabled', isBusy)
@@ -1281,6 +1310,7 @@
                 .html(isBusy ? SOURCE_PREVIEW_LABELS.FETCH_RUNNING : SOURCE_PREVIEW_LABELS.FETCH_IDLE);
         },
 
+        /** Shows a message on the fetch status line, in red when isError. */
         setSourceFetchStatus: function(message, isError) {
             $(SOURCE_PREVIEW_SELECTORS.fetchStatus)
                 .text(message || '')
@@ -1338,6 +1368,11 @@
             });
         },
 
+        /**
+         * Polls the source status until its queued fetch ends (at most MAX_POLLS
+         * times), then says whether the file changed, updates the table row and
+         * re-reads the preview.
+         */
         pollSourceFetch: function(supplier, attempt) {
             const self = this;
 
@@ -1381,10 +1416,8 @@
                     );
 
                     // Reflect this fetch on the main Supplier Data Sources
-                    // table's Last Fetch/Records cells too — this modal's own
-                    // status line updating was previously the only place this
-                    // fetch was visible; the table row behind the modal stayed
-                    // on whatever it showed at page load until a full reload.
+                    // table's Last Fetch/Records cells too, so the row behind
+                    // the modal doesn't keep its page-load values until a reload.
                     if (data && window.MMIDataPipeline && window.MMIDataPipeline.applySourceStatusToRow) {
                         window.MMIDataPipeline.applySourceStatusToRow(supplier, data);
                     }
@@ -1556,6 +1589,7 @@
                 data: formData,
                 processData: false,
                 contentType: false,
+                /** Stores the attachment, shows the file summary, then runs onSuccess or the Add Source modal's default (name field and preview table). */
                 success: function(response) {
                     if (response.success) {
                         var d = response.data;
@@ -1617,6 +1651,7 @@
                         }
                     }
                 },
+                /** Reports the upload failure through onError or the drop zone's error message. */
                 error: function() {
                     var msg = 'Server error during upload. Please try again.';
                     $('#' + sel.analyzingId).addClass('mmi-is-hidden');

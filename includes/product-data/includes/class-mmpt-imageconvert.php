@@ -13,8 +13,7 @@
  * such an image to the next CLI run (Enrichment::apply_waiting(), every 30
  * minutes via `wp mmpt pick`).
  *
- * Generated sizes (owner D3, 2026-10-08, PRODUCT_IMAGE_REPLACEMENT_HANDOFF.md
- * §4.8): a standard picture gets only the 300 and 100 px copies. WordPress's
+ * Generated sizes (owner D3, 2026-10-08): a standard picture gets only the 300 and 100 px copies. WordPress's
  * 768 copy weighed nearly as much as the 800 original it came from (57 KB
  * against 65 KB), so with 768 and 600 a picture cost 180 KB; without them
  * 82 KB. Pages asking for `large`, `medium_large` or `woocommerce_single`
@@ -67,6 +66,7 @@ class ImageConvert {
 	/** True while add_file() sideloads a standard picture, before its meta exists. */
 	private static bool $importing = false;
 
+	/** Limits a standard picture's generated sizes, serves the zoom copy to the gallery lightbox, and deletes originals with their attachment. */
 	public static function register_hooks(): void {
 		add_filter( 'intermediate_image_sizes_advanced', [ __CLASS__, 'standard_sizes' ], 20, 3 );
 		add_filter( 'wp_get_missing_image_subsizes', [ __CLASS__, 'standard_sizes' ], 20, 3 ); // a regenerate doesn't add them back
@@ -150,8 +150,8 @@ class ImageConvert {
 		}
 		$stdout = (string) stream_get_contents( $pipes[1] );
 		stream_get_contents( $pipes[2] );
-		fclose( $pipes[1] ); // phpcs:ignore WordPress.WP.AlternativeFunctions
-		fclose( $pipes[2] ); // phpcs:ignore WordPress.WP.AlternativeFunctions
+		fclose( $pipes[1] ); // phpcs:ignore WordPress.WP.AlternativeFunctions -- a proc_open() pipe, which WP_Filesystem can't close
+		fclose( $pipes[2] ); // phpcs:ignore WordPress.WP.AlternativeFunctions -- a proc_open() pipe, which WP_Filesystem can't close
 		proc_close( $proc );
 		$lines = array_filter( explode( "\n", trim( $stdout ) ) );
 		$res   = (array) json_decode( (string) end( $lines ), true );
@@ -232,7 +232,7 @@ class ImageConvert {
 		if ( ! @copy( $file, $dir . $name ) ) { // phpcs:ignore WordPress.PHP.NoSilencedErrors -- a full disk leaves the picture without its original, nothing worse
 			return;
 		}
-		$dim = @getimagesize( $dir . $name ); // phpcs:ignore WordPress.PHP.NoSilencedErrors
+		$dim = @getimagesize( $dir . $name ); // phpcs:ignore WordPress.PHP.NoSilencedErrors -- an original GD can't size (a TIFF, HEIC) is kept with width and height 0
 		update_post_meta( $att, self::MASTER_META, [ 'file' => $name, 'width' => (int) ( $dim[0] ?? 0 ), 'height' => (int) ( $dim[1] ?? 0 ), 'bytes' => (int) filesize( $dir . $name ), 'type' => $mime, 'source' => mb_substr( $source, 0, 500 ), 'at' => current_time( 'mysql', true ) ] );
 	}
 
@@ -264,7 +264,7 @@ class ImageConvert {
 	 * standard file. Only when the original is larger than ZOOM_FROM: a smaller one would only be upscaled.
 	 */
 	private static function add_zoom( int $att, string $file ): void {
-		$dim = @getimagesize( $file ); // phpcs:ignore WordPress.PHP.NoSilencedErrors
+		$dim = @getimagesize( $file ); // phpcs:ignore WordPress.PHP.NoSilencedErrors -- an unreadable file gets no zoom copy
 		if ( ! $dim || max( (int) $dim[0], (int) $dim[1] ) < self::ZOOM_FROM ) {
 			return;
 		}
@@ -279,7 +279,7 @@ class ImageConvert {
 			return;
 		}
 		$name = pathinfo( $main, PATHINFO_FILENAME ) . '-zoom.' . ( $z['type'] === 'image/webp' ? 'webp' : 'jpg' );
-		if ( ! @rename( $z['file'], dirname( $main ) . '/' . $name ) ) { // phpcs:ignore WordPress.PHP.NoSilencedErrors
+		if ( ! @rename( $z['file'], dirname( $main ) . '/' . $name ) ) { // phpcs:ignore WordPress.PHP.NoSilencedErrors -- a failed move deletes the temp file and the picture goes without a zoom copy
 			wp_delete_file( $z['file'] );
 			return;
 		}

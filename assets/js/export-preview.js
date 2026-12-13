@@ -8,7 +8,7 @@
  * edit, column persistence) and must not be touched to avoid any regression
  * risk on the existing import workflow. This preview only needs to answer
  * "what does the data look like," but it still gets the plugin's standard
- * Data Tables treatment (sort, resizable columns) per CLAUDE.md.
+ * Data Tables treatment (sort, resizable columns) per AGENTS.md's Data Tables.
  *
  * Only the record's identifier column (`id_field` from the AJAX response,
  * e.g. 'ID'/'term_id'/'comment_ID' depending on data type) is visible by
@@ -20,18 +20,15 @@
  * type, so instead the "visible" column list is filtered client-side before
  * renderHead()/renderBody() build any markup — no hidden DOM to toggle.
  *
- * The Columns popover doubles as the export field-mapping editor — what
- * used to be a separate "Step 2: Field Mapping" section (its own table,
- * one row per field, Include/Output Column/Transform) was redundant with
- * this popover's own visibility+order controls, and the two could disagree
- * (a field could be enabled for real export but hidden from the preview, or
- * vice versa). Toggling a column's switch here IS the field's real
- * "enabled for export" flag (persisted server-side via
- * mmi_pipeline_save_export_field_mapping / mmi_pipeline_toggle_all_export_fields,
- * the same endpoints Step 2 used) — it is not a separate client-only
- * display preference the way column width/order still are. Each row also
- * carries an output-column rename input and a transform <select>, appended
- * via MMIColumnCustomizer's renderExtra hook. See saveFieldConfig() below.
+ * The Columns popover is also the export field-mapping editor, so the
+ * preview and the real export can never disagree about which fields are
+ * included. Toggling a column's switch here IS the field's real "enabled
+ * for export" flag (persisted server-side via
+ * mmi_pipeline_save_export_field_mapping / mmi_pipeline_toggle_all_export_fields)
+ * — not a client-only display preference the way column width/order are.
+ * Each row also carries an output-column rename input and a transform
+ * <select>, appended via MMIColumnCustomizer's renderExtra hook. See
+ * saveFieldConfig() below.
  *
  * There is no pagination. The table infinite-scrolls: as the user nears the
  * bottom of #mmi-export-preview-table-scroll, the next "Rows per page"
@@ -39,7 +36,7 @@
  * the profile's scope has been loaded.
  *
  * Reactivity: loads once automatically when the page is ready — a single
- * request, well inside CLAUDE.md's "max 2 simultaneous AJAX requests on
+ * request, well inside AGENTS.md's "max 2 simultaneous AJAX requests on
  * page/panel open" budget (that rule caps concurrent auto-fired requests,
  * it doesn't forbid firing one) — so opening or creating a profile shows
  * real data immediately instead of an empty panel. From then on, a
@@ -91,12 +88,11 @@
     const MIN_COLUMN_WIDTH = 60;
     const SCROLL_NEAR_BOTTOM_PX = 150;
     const COLUMN_WIDTH_STORAGE_KEY = 'mmi_export_preview_column_widths';
-    // v2: v1 stored a client-only "hide from preview" preference; that
-    // concept no longer exists now the toggle IS the field's real export-
-    // enabled flag (server-authoritative — see saveFieldConfig()). Bumping
-    // the key drops any stale v1 visibility overrides that would otherwise
-    // permanently shadow the fresh server truth on every load. Only column
-    // *order* is still stored under this key.
+    // v2: the column toggle is the field's real export-enabled flag
+    // (server-authoritative — see saveFieldConfig()), so only column
+    // *order* is stored under this key. The v1 key held a client-only
+    // "hide from preview" preference; a separate key keeps those stale
+    // overrides from shadowing the server's state.
     const COLUMN_VISIBILITY_STORAGE_KEY = 'mmi_export_preview_column_prefs_v2';
     const TITLE_LINK_COLUMN = 'post_title';
     const TRANSFORM_CHOICES = [
@@ -136,37 +132,47 @@
      */
     let resizeJustEnded = false;
 
+    /** The localized mmiExportSettings object, or {} when the page didn't print it. */
     function getSettings() {
         return window.mmiExportSettings || {};
     }
 
+    /** HTML-escapes a value for text or a quoted attribute. */
     function escHtml(s){ return String(s == null ? '' : s).replace(/[&<>"']/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
 
-    /* ── Empty-state / table visibility toggle ─────────────────────────────
+    /**
+     * Shows the placeholder message and hides the table.
      * #mmi-export-preview-table uses table-layout:fixed for the drag-to-
      * resize columns (export.css) — a lone placeholder <tr><td> in an
      * otherwise header-less table renders as a collapsed/misaligned box
      * under that layout mode. Keeping the placeholder as a plain <p>
-     * sibling and toggling which element is visible avoids that entirely. */
+     * sibling and toggling which element is visible avoids that entirely.
+     *
+     * @param {string} html Trusted or already-escaped markup.
+     */
     function showEmptyState(html) {
         $(SELECTORS.EMPTY_STATE).html(html).removeClass('mmi-hidden').show();
         $(SELECTORS.TABLE_SCROLL).addClass('mmi-hidden').hide();
     }
 
+    /** Shows the table and hides the placeholder. */
     function showTable() {
         $(SELECTORS.EMPTY_STATE).addClass('mmi-hidden').hide();
         $(SELECTORS.TABLE_SCROLL).removeClass('mmi-hidden').show();
     }
 
-    /* ── Field config: save + bulk toggle ───────────────────────────────────
-     * Persists to the exact same endpoints the old Step 2 table used
-     * (ExportController::save_export_field_mapping() /
-     * toggle_all_export_fields()) — this popover replaces that table's UI,
-     * not its backing storage. Every save re-sends the field's full known
-     * state (enabled + output_column + transform), never just the one
-     * changed value — the endpoint replaces the whole per-field row, so
-     * omitting the others would silently reset them (e.g. renaming a
-     * column's output name while sending no `enabled` would disable it). */
+    /**
+     * Saves one field's export config, then marks the preview stale.
+     * Persists via ExportController::save_export_field_mapping(). Every save
+     * re-sends the field's full known state (enabled + output_column +
+     * transform), never just the one changed value — the endpoint replaces
+     * the whole per-field row, so omitting the others would silently reset
+     * them (e.g. renaming a column's output name while sending no `enabled`
+     * would disable it).
+     *
+     * @param {string} key       Field key.
+     * @param {Object} overrides Any of {enabled, output_column, transform}.
+     */
     function saveFieldConfig(key, overrides) {
         fieldConfig[key] = Object.assign({}, fieldConfig[key], overrides);
         const cfg = fieldConfig[key];
@@ -184,6 +190,7 @@
         });
     }
 
+    /** Enables or disables every field for export in one request (ExportController::toggle_all_export_fields()), then marks the preview stale. */
     function toggleAllFields(enabled) {
         const settings = getSettings();
         $.post(settings.ajaxUrl, {
@@ -197,8 +204,8 @@
     }
 
     /* ── Columns popover (order + visibility + field mapping) ───────────────
-     * Backed by the shared MMIColumnCustomizer widget (mmi-hub/assets/js/
-     * shared/mmi-column-customizer.js) — the same drag-to-reorder + show/
+     * Backed by the shared MMIColumnCustomizer widget (mmi-admin/lib/mmi-shared/
+     * assets/js/shared/mmi-column-customizer.js) — the same drag-to-reorder + show/
      * hide popover also backs mmi-reverb-integration's product table.
      * Unlike reverb's fixed column set, this table's columns depend on the
      * selected data type, so `columns` is rebuilt via setColumns() on every
@@ -206,7 +213,7 @@
      * FULL field_config map (every schema field, not just currently-enabled
      * ones) so a disabled field can still be found and re-enabled here.
      * Order is still a client-only convenience (COLUMN_VISIBILITY_STORAGE_KEY,
-     * scoped per data type) — only visibility is server-authoritative now,
+     * scoped per data type) — only visibility is server-authoritative,
      * via onToggle below.
      *
      * `idField` is deliberately excluded from the customizer's column list —
@@ -215,6 +222,7 @@
      * always prepends it first. */
     let columnCustomizer = null;
 
+    /** Sets up the Columns popover: order and visibility, plus each field's output name and transform. */
     function initColumnCustomize() {
         columnCustomizer = window.MMIColumnCustomizer.init({
             buttonSelector: SELECTORS.COLUMN_BTN,
@@ -222,17 +230,22 @@
             panelBodySelector: SELECTORS.COLUMN_PANEL_BODY,
             closeSelector: SELECTORS.COLUMN_PANEL_CLOSE,
             storageKey: COLUMN_VISIBILITY_STORAGE_KEY,
+            /** Column order is stored per data type. */
             scopeKey: function () { return dataType; },
             columns: [],
+            /** Title-cases a field group key for its heading (meta when empty). */
             groupLabel: function (group) {
                 return (group || 'meta').replace(/_/g, ' ').replace(/^\w/, function (c) { return c.toUpperCase(); });
             },
+            /** A field starts visible when it's enabled for export. */
             defaultVisible: function (key) {
                 return !!(fieldConfig[key] && fieldConfig[key].enabled);
             },
+            /** Saves the switch as the field's export-enabled flag. */
             onToggle: function (key, checked) {
                 saveFieldConfig(key, { enabled: checked });
             },
+            /** Appends the output-column input and transform select to a field's row. */
             renderExtra: function (key, $row) {
                 const cfg = fieldConfig[key] || {};
                 $('<input>')
@@ -256,12 +269,16 @@
         });
     }
 
-    /* Select All / Clear All bypass the widget's own built-in loop (that
+    /**
+     * Binds Select All / Clear All, the transform selects and the
+     * output-column inputs (saved 400 ms after typing stops).
+     * Select All / Clear All bypass the widget's own built-in loop (that
      * writes N localStorage entries and re-renders once) — these buttons
      * mean "enable/disable every field for export," so they go through the
      * same single batched AJAX call as everywhere else that touches many
      * fields at once (see ExportController::toggle_all_export_fields()'s
-     * docblock for why a per-field fan-out is a server-load problem here). */
+     * docblock for why a per-field fan-out is a server-load problem here).
+     */
     function initFieldConfigEditing() {
         $(document).on('click', SELECTORS.COLUMN_SELECT_ALL, function () { toggleAllFields(true); });
         $(document).on('click', SELECTORS.COLUMN_CLEAR_ALL, function () { toggleAllFields(false); });
@@ -281,6 +298,7 @@
         });
     }
 
+    /** The columns to draw, in order: the ID field first, then the visible fields. */
     function getVisibleColumns() {
         const hideable = columnCustomizer
             ? columnCustomizer.getVisibleOrderedKeys()
@@ -290,12 +308,14 @@
 
     /* ── Fetch ─────────────────────────────────────────────────────────── */
 
+    /** Writes "Showing N of M matching record(s)". */
     function updateSummary() {
         $(SELECTORS.SUMMARY).text(
             'Showing ' + allRows.length + ' of ' + totalRecords + ' matching record(s)'
         );
     }
 
+    /** Requests one batch of preview rows starting at offset; returns the jqXHR. */
     function fetchBatch(offset) {
         const settings = getSettings();
         return $.post(settings.ajaxUrl, {
@@ -313,6 +333,7 @@
         });
     }
 
+    /** Reloads the preview from its first batch: resets rows and sort, rebuilds the Columns popover from field_config and redraws. */
     function loadPreview() {
         const $btn = $(SELECTORS.LOAD_BTN);
 
@@ -362,6 +383,7 @@
         });
     }
 
+    /** Appends the next batch of rows, unless one is loading or every row is already loaded. */
     function loadNextBatch() {
         if (batchState.loading || batchState.done) {
             return;
@@ -383,6 +405,7 @@
         });
     }
 
+    /** Reloads the preview 700 ms after the last stale event, showing the stale note meanwhile. */
     function scheduleStaleRefresh() {
         if (!$(SELECTORS.WRAP).length) {
             return;
@@ -394,6 +417,7 @@
 
     /* ── Render: header (sort + resize handles) ───────────────────────── */
 
+    /** Applies the column widths saved in localStorage to the header cells. */
     function applyStoredColumnWidths() {
         let stored;
         try {
@@ -411,6 +435,7 @@
         });
     }
 
+    /** Draws the header row: output-column labels, sort arrow and resize handles. */
     function renderHead() {
         const visibleColumns = getVisibleColumns();
         if (sortState.col && visibleColumns.indexOf(sortState.col) === -1) {
@@ -446,6 +471,7 @@
 
     /* ── Render: body (loaded rows, sorted) ────────────────────────────── */
 
+    /** The loaded rows in the current sort order; numbers compare numerically, everything else as lowercase text. */
     function getSortedRows() {
         if (!sortState.col) {
             return allRows;
@@ -467,6 +493,7 @@
         });
     }
 
+    /** Draws the loaded rows, or the empty state when there are none. ID and post_title cells link to the edit screen. */
     function renderBody() {
         const $body = $(SELECTORS.BODY);
         $body.empty();
@@ -504,12 +531,14 @@
         });
     }
 
-    /* Cells default to a 2-line clamp with ellipsis (SELECTORS.CELL_CONTENT
+    /**
+     * Cells default to a 2-line clamp with ellipsis (SELECTORS.CELL_CONTENT
      * in export.css) — click toggles full-wrap so long values (descriptions,
      * HTML content columns) stay scannable without permanently truncating
      * data the user actually needs to read. Link cells (ID/post_title)
      * navigate instead — they open their own edit screen, so the expand
-     * toggle doesn't apply to them. */
+     * toggle doesn't apply to them.
+     */
     function initCellExpand() {
         $(document).on('click', SELECTORS.CELL_CONTENT, function () {
             if ($(this).is('a')) {
@@ -519,6 +548,7 @@
         });
     }
 
+    /** Redraws the header and body. */
     function renderAll() {
         renderHead();
         renderBody();
@@ -526,6 +556,7 @@
 
     /* ── Sort / resize / infinite-scroll bindings (delegated, bound once) ── */
 
+    /** Clicking a header sorts by it; clicking it again flips the direction. */
     function initSortHeaders() {
         $(document).on('click', SELECTORS.SORTABLE_TH, function () {
             // A column-resize drag ending over the header (not the thin resize
@@ -546,6 +577,7 @@
         });
     }
 
+    /** Drag-to-resize for header cells; each width is saved to localStorage by column key. */
     function initColumnResize() {
         let $resizingTh = null;
         let resizeStartX = 0;
@@ -614,6 +646,7 @@
         });
     }
 
+    /** Loads the next batch when the table is scrolled near its bottom. */
     function initInfiniteScroll() {
         // Scroll events don't bubble, so this must bind directly to the
         // container rather than delegate from document — the container is
@@ -628,6 +661,7 @@
         });
     }
 
+    /** Changing Rows per page sets the batch size and reloads the preview. */
     function initRowsPerPage() {
         $(document).on('change', SELECTORS.PAGE_SIZE, function () {
             batchState.size = parseInt($(this).val(), 10) || DEFAULT_BATCH_SIZE;

@@ -1,10 +1,12 @@
 /**
- * Import Settings JavaScript
- * Extracted from inline script in tab-import-settings.php
+ * Import tab script (MMI_Pipeline_Admin enqueues it as mmi-pipeline-settings-js
+ * for admin/views/tab-pipeline.php): the profile wizard, Field Mapping and
+ * primary-key autosave, presets, manual import runs and the import history.
  */
 
 jQuery(document).ready(function($) {
 
+    /** HTML-escapes a string through the shared MMIEscapeHtml helper. */
     function escHtml(str) { return window.MMIEscapeHtml(str); }
     // Current active import profile - read from the dropdown after DOM is ready
     let currentProfile = 'default';
@@ -51,18 +53,13 @@ jQuery(document).ready(function($) {
         return undefined;
     });
     
-    // Autosave debounce timers — both keyed per-target (a composite string key
-    // built from whatever identifies the specific thing being saved), NOT a
-    // single shared timer/pending-value. A single shared timer means editing
-    // ANY field/property/supplier clears the pending save for whatever OTHER
-    // field/property/supplier was already queued — that edit is discarded
-    // silently, before it's ever sent, well before any wizard-close race even
-    // enters into it. Confirmed live as the cause of "changes aren't saving"
-    // reports spanning most of the wizard's Field Mapping/Source steps — see
-    // AGENTS.md's 2026-09-01 "Wizard Field-Property Autosaves Overwrote Each
-    // Other" entry. Per-key timers still collapse rapid repeated edits to the
-    // SAME target into one request (the debounce's actual intended job) —
-    // they just no longer cancel a DIFFERENT target's pending save.
+    // Autosave debounce timers, keyed per target (a composite string key built
+    // from whatever identifies the thing being saved), never one shared timer. A
+    // shared timer lets an edit to ANY field, property or supplier clear the
+    // pending save of a DIFFERENT one already queued, discarding it silently
+    // before it is sent (changelog 1.50.0). Per-key timers still collapse rapid
+    // repeated edits to the SAME target into one request, which is the debounce's
+    // job, without cancelling another target's pending save.
     // pendingFieldPropertySaves — Field Mapping's text/select/checkbox properties
     //                             (source, transform, constant value, conditions, …)
     // pendingPrimaryKeySaves    — primary-key text inputs, per supplier + field type
@@ -155,10 +152,12 @@ jQuery(document).ready(function($) {
     // ever reading the page-level #mmi-import-profile dropdown.
     window.MMIProfileWizard = { getActiveProfileId: wizardActiveProfileId };
 
-    // Fires the actual save request immediately — shared by the debounced
-    // single-input path below and by bulk/programmatic callers (e.g. "Copy
-    // constant to all sources") that must not lose all-but-the-last write to
-    // the shared debounce timer (see autosaveFieldProperty).
+    /**
+     * Sends one field-property save right away and shows the saving toast. Used
+     * by the debounced path below and by bulk callers (e.g. "Copy constant to all
+     * sources") that must send every write rather than let the debounce collapse
+     * them (see autosaveFieldProperty).
+     */
     function autosaveFieldPropertyNow(fieldName, property, value, supplier) {
         showAutosaveIndicator('💾 Saving...', 'saving');
         $.ajax({
@@ -176,6 +175,10 @@ jQuery(document).ready(function($) {
                 // created (no saved sources yet) — see MMI_Pipeline_Field_Conflicts.
                 sources: $('#new-profile-modal').is(':visible') ? JSON.stringify(wizardSelectedSources()) : ''
             },
+            /**
+             * Shows Saved or Failed, redraws this field's conflict warning, and
+             * re-checks the wizard's Field Mapping issues.
+             */
             success: function(response) {
                 if (response.success) {
                     showAutosaveIndicator('✓ Saved', 'success');
@@ -190,34 +193,30 @@ jQuery(document).ready(function($) {
                     wizardValidateFieldMappings(function () {});
                 }
             },
+            /** Shows the error toast; the edit is not retried. */
             error: function() {
                 showAutosaveIndicator('✗ Error', 'error');
             }
         });
     }
 
-    // Generic autosave for field mapping properties — debounced per (field,
-    // property, supplier) so rapid repeated edits to the SAME target collapse
-    // to one request, without a different target's edit ever cancelling this
-    // one's still-pending save (see pendingFieldPropertySaves above for why a
-    // single shared timer/pending-value was a real, confirmed data-loss bug,
-    // not just a close-timing race). Bulk-copy loops still must use
-    // autosaveFieldPropertyNow() directly — collapsing N sequential targets
-    // sharing the exact same key is still the debounce's job.
-    //
-    // Each Map entry mirrors whatever's currently queued for that key, so
-    // flushPendingFieldPropertyAutosave() (below) can send it immediately
-    // instead of waiting out the rest of the 800ms — required before anything
-    // that closes the wizard modal or resets _wizardEditProfileId, since
-    // autosaveFieldPropertyNow() resolves which profile to save to via
-    // autosaveScopeProfile() at the moment it actually fires, not at the
-    // moment the edit was made. Without flushing first, an edit made shortly
-    // before Save & Close/Cancel/Escape/backdrop-click is dispatched only
-    // after the modal has faded out — autosaveScopeProfile() then sees
-    // '#new-profile-modal' as no longer :visible and silently rescopes the
-    // save to whatever profile the page-level dropdown happens to have
-    // selected (or drops it, if none matches), instead of the profile
-    // actually being edited.
+    /**
+     * Generic autosave for Field Mapping properties, debounced 800ms per (field,
+     * property, supplier): rapid repeated edits to the SAME target collapse to
+     * one request, and an edit to a different target never cancels this one's
+     * pending save (see pendingFieldPropertySaves above). Bulk-copy loops call
+     * autosaveFieldPropertyNow() directly instead.
+     *
+     * Each Map entry mirrors what is queued for that key, so
+     * flushPendingFieldPropertyAutosave() can send it at once instead of waiting
+     * out the 800ms. Anything that closes the wizard modal or resets
+     * _wizardEditProfileId must flush first, because autosaveFieldPropertyNow()
+     * resolves its profile via autosaveScopeProfile() when it fires, not when the
+     * edit was made. An edit sent after the modal has faded out would find
+     * '#new-profile-modal' hidden and save to whatever profile the page-level
+     * dropdown has selected (or be dropped if none matches), not the profile
+     * being edited.
+     */
     function autosaveFieldProperty(fieldName, property, value, supplier = '') {
         const key = fieldName + '|' + property + '|' + supplier;
         const existing = pendingFieldPropertySaves.get(key);
@@ -232,12 +231,13 @@ jQuery(document).ready(function($) {
         pendingFieldPropertySaves.set(key, entry);
     }
 
-    // Sends every still-pending debounced field-property edit right now — see
-    // the comment on pendingFieldPropertySaves above for why every
-    // wizard-close path (Save & Close, Close, Cancel, Escape, backdrop click)
-    // must call this before doing anything else. Snapshots the queued entries
-    // before dispatching any of them, so a field this loop is in the middle of
-    // flushing can't itself be re-queued and skipped.
+    /**
+     * Sends every still-pending debounced field-property edit right now. Every
+     * wizard-close path (Save & Close, Close, Cancel) calls this first, for the
+     * reason given on autosaveFieldProperty(). Snapshots the queued entries
+     * before dispatching any, so an entry being flushed can't be re-queued and
+     * skipped.
+     */
     function flushPendingFieldPropertyAutosave() {
         if (pendingFieldPropertySaves.size === 0) {
             return;
@@ -250,12 +250,13 @@ jQuery(document).ready(function($) {
         });
     }
 
-    // Flushes every wizard-step autosave that could still have something
-    // queued when the wizard closes — Field Mapping and primary-key edits
-    // (both this file) and Attributes (import-pipeline-attributes.js, a
-    // separate debounce timer with the identical close-timing race). Any
-    // future step-level autosave added to the wizard needs the same
-    // treatment: expose a flush hook and add it here.
+    /**
+     * Flushes every wizard-step autosave that could still have something queued
+     * when the wizard closes: Field Mapping and primary-key edits (this file) and
+     * Attributes (import-pipeline-attributes.js, a separate debounce with the
+     * same close-timing race). Any step-level autosave added to the wizard needs
+     * the same: expose a flush hook and call it here.
+     */
     function flushAllPendingWizardAutosaves() {
         flushPendingFieldPropertyAutosave();
         flushPendingPrimaryKeyAutosave();
@@ -264,9 +265,14 @@ jQuery(document).ready(function($) {
         }
     }
     
-    // Show autosave indicator
-    // Styling lives entirely in import-settings.css — this function only
-    // swaps classes and content; no inline CSS.
+    /**
+     * Shows the floating autosave toast (#autosave-indicator, created on first
+     * use). Every type but 'saving' fades out after 2s. Styling lives in
+     * import-settings.css; this only swaps classes and text.
+     *
+     * @param {string} message
+     * @param {string} type 'saving', 'success', 'error' or 'info'.
+     */
     function showAutosaveIndicator(message, type) {
         let $indicator = $('#autosave-indicator');
         if (!$indicator.length) {
@@ -304,9 +310,7 @@ jQuery(document).ready(function($) {
     window.MMIDataPipeline = window.MMIDataPipeline || {};
     window.MMIDataPipeline.showAutosaveIndicator = showAutosaveIndicator;
 
-    // Shared by updateMappedIndicators() below and a few other call sites
-    // that need "every row belonging to this group" — a group's rows are
-    // simply every <tr> between one field-group-header and the next.
+    /** Every <tr> belonging to a field group: the rows between this field-group-header and the next one. */
     function getGroupRows($header) {
         return $header.nextUntil('.field-group-header', 'tr');
     }
@@ -314,29 +318,29 @@ jQuery(document).ready(function($) {
     // Initialize whatever's already on the page.
     updateFieldMappingSingleSourceState();
 
-    // The file selector (.field-file-selector) now renders in its own
-    // col-source-file column — a sibling <td> of col-source-field, not nested
-    // inside .field-selector-group above the value-swap the way it used to
-    // be. Anything that needs to go from one to the other (or vice versa) can
-    // no longer use a simple .closest('.field-selector-group')/.find() —
-    // both still live under the same <tr> (.field-mapping-row) and share the
-    // same data-supplier, which .supplier-source-row is keyed on, so that's
-    // the join used instead. Two small shared helpers rather than repeating
-    // this lookup at each of the three call sites that need it.
+    /**
+     * The .field-file-selector for this supplier in the same row. The file
+     * selector renders in its own col-source-file column, a sibling <td> of
+     * col-source-field, so .closest('.field-selector-group') can't reach it. Both
+     * live under the same <tr> (.field-mapping-row) and share data-supplier,
+     * which is the join used here and in supplierSourceRowFor().
+     */
     function fileSelectorFor($anyElInRow, supplier) {
         return $anyElInRow.closest('.field-mapping-row').find('.field-file-selector[data-supplier="' + supplier + '"]');
     }
+    /** The .supplier-source-row for this supplier in $fileSelector's row (the reverse of fileSelectorFor()). */
     function supplierSourceRowFor($fileSelector, supplier) {
         return $fileSelector.closest('.field-mapping-row').find('.supplier-source-row[data-supplier="' + supplier + '"]');
     }
 
-    // Per-source Constant checkbox: swaps that one supplier row's source-path
-    // input for its constant-value input IN PLACE (same slot, same width) —
-    // deliberately no slideDown/slideUp animation and no new flex sibling, since
-    // that's what previously made .mmi-source-field-row wrap and jump height on
-    // toggle. Exposed as a named function so the preset-loader can re-run the
-    // same visual sync after setting .prop('checked') programmatically (which
-    // fires no native 'change' event) via the 'mmi:sync-visual-state' event.
+    /**
+     * Per-source Constant checkbox: swaps that one supplier row's source-path
+     * input for its constant-value input in place (same slot, same width), with
+     * no slide animation and no new flex sibling, so .mmi-source-field-row never
+     * wraps or jumps height on toggle. The preset loader re-runs it through the
+     * 'mmi:sync-visual-state' event, because setting .prop('checked') in code
+     * fires no native 'change'.
+     */
     function syncPerSourceConstantVisualState($checkbox) {
         const checked = $checkbox.is(':checked');
         const $group = $checkbox.closest('.field-selector-group');
@@ -366,13 +370,14 @@ jQuery(document).ready(function($) {
         // only condition to restore on uncheck.
         $fileSelector.prop('disabled', checked);
     }
-    // Turning Const on for a taxonomy-type field swaps in a
-    // .mmi-constant-taxonomy-select (see panel-field-mapping.php) — load its
-    // real term options now rather than eagerly for every taxonomy field on
-    // page load, since most Const toggles are never used in a given session.
-    // Shared by both the native 'change' handler (a real user click) and
-    // 'mmi:sync-visual-state' below (checkbox state set programmatically —
-    // e.g. restoring a saved profile — which fires no native 'change').
+    /**
+     * Turning Const on for a taxonomy-type field swaps in a
+     * .mmi-constant-taxonomy-select (see panel-field-mapping.php); this loads its
+     * real term options then, rather than for every taxonomy field at page load,
+     * since most Const toggles go unused in a session. Called from the native
+     * 'change' handler (a real click) and from 'mmi:sync-visual-state' (state set
+     * in code, e.g. restoring a saved profile, which fires no 'change').
+     */
     function maybePreloadConstantTaxonomyTerms($checkbox) {
         if (!$checkbox.is(':checked')) {
             return;
@@ -494,10 +499,9 @@ jQuery(document).ready(function($) {
         autosaveFieldProperty(fieldName, 'tax_hierarchical_leaf_only', $checkbox.is(':checked') ? 1 : 0);
     });
     
-    // Auto-save: legacy single-source field (no per-supplier file, so never
-    // converted to the <select> below — still a plain free-typed input, name
-    // attribute intact) — use attribute selector to catch it regardless of
-    // field name.
+    // Auto-save: single-source field (no per-supplier file, so it stays a plain
+    // free-typed input with its name attribute instead of the <select> below).
+    // The attribute selector catches it whatever the field name.
     $(document).on('change', '[name*="[source]"]', function() {
         const $input = $(this);
         const value = $input.val();
@@ -513,7 +517,7 @@ jQuery(document).ready(function($) {
     });
 
     // Auto-save: Source field <select> (per supplier) — no name attribute
-    // (unlike the legacy input above), so it's targeted by class/data-
+    // (unlike the plain input above), so it's targeted by class/data-
     // attribute rather than the generic [name*="[source]"] selector. Every
     // option is a real field from this supplier's feed (see
     // populateSourceFieldSelect()), so whatever value lands here is
@@ -553,19 +557,18 @@ jQuery(document).ready(function($) {
         autosaveFieldProperty(fieldName, 'file', value, supplier);
     });
 
-    // Group/profile-wide "default file" pickers (panel-field-mapping.php's
-    // field-group-header row and its toolbar) — a one-shot convenience
-    // action, not a persisted mode of their own, same shape as
-    // .mmi-copy-constant-to-all above: sets every matching real
-    // .field-file-selector's value and fires its own native 'change' so the
-    // existing per-row autosave/reload-fields handlers do the actual work,
-    // exactly as if each row had been changed by hand. Never touches a
-    // .field-file-selector whose supplier has no matching <option> for the
-    // chosen value (a hidden single-file input, or a select the newly-picked
-    // file doesn't apply to) — silently skipped, not an error, since "this
-    // group also has an SkuPort file picker with different options" is
-    // normal, not a fault. Purely a suggestion default: never changes which
-    // file the import itself reads (see the toolbar's own tooltip).
+    /**
+     * Group/profile-wide "default file" pickers (panel-field-mapping.php's
+     * field-group-header row and its toolbar): a one-shot convenience, not a
+     * persisted mode, like .mmi-copy-constant-to-all above. Sets each matching
+     * .field-file-selector to value and fires its native 'change', so the per-row
+     * autosave and field-reload handlers do the work as if each row were changed
+     * by hand. A selector with no matching <option> (a hidden single-file input,
+     * or a select the file doesn't apply to) is skipped silently, since another
+     * supplier's picker having different options is normal. Purely a suggestion
+     * default: never changes which file the import reads. Returns how many
+     * selectors were set.
+     */
     function applyDefaultFileTo($fileSelectors, value) {
         let applied = 0;
         $fileSelectors.each(function () {
@@ -619,7 +622,7 @@ jQuery(document).ready(function($) {
     });
 
     // ── Transform params autosave ──────────────────────────────────────────────
-    // Collect all param inputs for a field into one JSON object and autosave.
+    /** Collects every param input for a field into one JSON object and autosaves it as transform_params. */
     function autosaveTransformParams(fieldName) {
         const $params = $('.mmi-transform-params[data-field="' + fieldName + '"]');
         const paramsObj = {};
@@ -653,6 +656,7 @@ jQuery(document).ready(function($) {
         BASELINE:  'fmBaseline',
     };
 
+    /** A comparable string for a builder's data: its match logic and each condition's settings, in order. */
     function fmConditionsSignature(data) {
         return JSON.stringify([data.match_logic || 'all', data.conditions.map(function(c) {
             return [c.source, c.field, c.operator, c.value, !!c.case_sensitive, !!c.or, !!c.include_children];
@@ -678,6 +682,7 @@ jQuery(document).ready(function($) {
         return fmConditionsSignature({ match_logic: $ml.length ? $ml.val() : 'all', conditions: conditions });
     }
 
+    /** Sets the field's Conditions button label and has-conditions class from the condition count. */
     function syncConditionsToggle(fieldName, count) {
         $('.mmi-fm-conditions-toggle[data-field="' + fieldName + '"]')
             .toggleClass('has-conditions', count > 0)
@@ -845,12 +850,10 @@ jQuery(document).ready(function($) {
         autosavePrimaryKey(supplier, 'wc', value);
     });
 
-    // Autosave primary key function — debounced per (supplier, fieldType), for
-    // the identical reason autosaveFieldProperty() is above: a single shared
-    // timer here meant editing SkuPort's primary key right after editing
-    // Xchange's (well within 800ms — an entirely ordinary back-to-back edit,
-    // not a stress case) silently cancelled Xchange's still-pending save
-    // before it was ever sent. See AGENTS.md's 2026-09-01 changelog.
+    /**
+     * Sends one primary-key save right away and shows the saving toast. Primary
+     * keys are supplier-scoped, so no profile is sent.
+     */
     function autosavePrimaryKeyNow(supplier, fieldType, value) {
         // Show saving indicator only when the debounce actually fires
         showAutosaveIndicator('💾 Saving...', 'saving');
@@ -864,6 +867,7 @@ jQuery(document).ready(function($) {
                 field_type: fieldType,
                 value: value
             },
+            /** Shows the Saved or Failed toast. */
             success: function(response) {
                 if (response.success) {
                     showAutosaveIndicator('✓ Saved', 'success');
@@ -871,12 +875,19 @@ jQuery(document).ready(function($) {
                     showAutosaveIndicator('✗ Failed', 'error');
                 }
             },
+            /** Shows the error toast. */
             error: function() {
                 showAutosaveIndicator('✗ Error', 'error');
             }
         });
     }
 
+    /**
+     * Debounced 800ms per (supplier, fieldType), for the same reason as
+     * autosaveFieldProperty(): with one shared timer, editing SkuPort's primary
+     * key right after Xchange's cancels Xchange's still-pending save (changelog
+     * 1.50.0). flushPendingPrimaryKeyAutosave() sends whatever is queued.
+     */
     function autosavePrimaryKey(supplier, fieldType, value) {
         const key = supplier + '|' + fieldType;
         const existing = pendingPrimaryKeySaves.get(key);
@@ -891,10 +902,11 @@ jQuery(document).ready(function($) {
         pendingPrimaryKeySaves.set(key, entry);
     }
 
-    // Sends every still-pending debounced primary-key edit right now — wired
-    // into flushAllPendingWizardAutosaves() alongside the field-property and
-    // Attributes flushes, for the same "don't lose an edit made just before
-    // the wizard closes" reason.
+    /**
+     * Sends every still-pending debounced primary-key edit right now. Called from
+     * flushAllPendingWizardAutosaves() so an edit made just before the wizard
+     * closes isn't lost.
+     */
     function flushPendingPrimaryKeyAutosave() {
         if (pendingPrimaryKeySaves.size === 0) {
             return;
@@ -939,15 +951,14 @@ jQuery(document).ready(function($) {
         }
     });
 
-    // Field Mapping's per-supplier columns should only ever show the
-    // source(s) this profile is actually scoped to in Step 3 — not every
-    // supplier configured anywhere on the site. An empty selection keeps
-    // Step 3's own stated default ("all currently-enabled sources"), so
-    // nothing is hidden in that case. Also covers the group/profile-wide
-    // default-file pickers (.group-file-default/.profile-file-default) —
-    // same reasoning: a picker for a supplier not part of this profile has
-    // nothing to apply itself to (every one of that supplier's
-    // .field-file-selector rows is itself hidden by this same pass).
+    /**
+     * Shows Field Mapping's per-supplier rows only for the source(s) this profile
+     * is scoped to in Step 2, not every supplier configured on the site. An empty
+     * selection keeps the stated default ("all currently-enabled sources"), so
+     * nothing is hidden then. Also covers the group/profile-wide default-file
+     * pickers and the Taxonomy Mapping toggles, and hides a default-file wrapper
+     * once every picker in it is scoped out.
+     */
     function updateFieldMappingSupplierScope() {
         const checked = $('#new-profile-sources-list .np-source-check:checked')
             .map(function () { return this.value; }).get();
@@ -1009,16 +1020,17 @@ jQuery(document).ready(function($) {
     // import-pipeline-sources.js) needs the current Step 2 scoping applied.
     window.mmiUpdateFieldMappingSupplierScope = updateFieldMappingSupplierScope;
 
-    // Optimistic status-line update — the actual persistence already happens
-    // via the shared autosave handlers above; this just keeps the "Primary
-    // Key: not set" / "✓ SKU" line (in Step 2's checklist,
-    // wizard-sources-checklist.php) in sync without waiting for a wizard
-    // reopen. Looked up by supplier id (every PK-editor input already
-    // carries its own data-supplier — see wizard-sources-pk-editor.php)
-    // rather than DOM traversal from the editor, since Step 2 (checklist +
-    // status) and Step 3 (the editor itself) are no longer in the same
-    // subtree.
+    // Optimistic status-line update: the shared autosave handlers above do the
+    // saving; this keeps the "Primary Key: not set" / "✓ SKU" line in Step 2's
+    // checklist (wizard-sources-checklist.php) in sync without a wizard reopen.
+    // Looked up by supplier id (every PK-editor input carries data-supplier, see
+    // wizard-sources-pk-editor.php) rather than DOM traversal, because Step 2
+    // (checklist and status) and Step 3 (the editor) sit in different subtrees.
     const PK_STATUS_LABELS = { _sku: 'SKU', __post_id: 'Post ID', __post_title: 'Post Title' };
+    /**
+     * Replaces a source's Step 2 status with "✓ Primary Key: <label>", naming the
+     * reserved keys (SKU, Post ID, Post Title).
+     */
     function updateSourcePkStatus(supplierId, displayValue) {
         const $status = $('#new-profile-sources-list .mmi-source-pk-status[data-supplier="' + supplierId + '"]');
         const label   = PK_STATUS_LABELS[displayValue] || displayValue || 'not set';
@@ -1048,9 +1060,6 @@ jQuery(document).ready(function($) {
         }
     });
 
-    // NOTE: The .use-constant-checkbox change handler (UI + autosave) is defined
-    // above in the AUTO-SAVE section. A second handler was previously registered
-    // here, causing both to fire on every change. It has been removed.
     
     // Tab switching
     $('.mmi-import-tab-btn').on('click', function() {
@@ -1103,6 +1112,10 @@ jQuery(document).ready(function($) {
                 action: 'mmi_pipeline_process_import_batch',
                 nonce:  (window.mmiImportSettings && window.mmiImportSettings.importNonce) || '',
             },
+            /**
+             * Renders progress and schedules the next batch while the run is
+             * 'running'; otherwise finishes the import.
+             */
             success: function(response) {
                 batchErrorCount = 0;    // reset on any successful response
                 if (!response.success || !response.data) {
@@ -1120,6 +1133,7 @@ jQuery(document).ready(function($) {
 
                 finishImport(d.status, d);
             },
+            /** Retries after 2s; gives up as failed after MAX_BATCH_ERRORS consecutive errors. */
             error: function() {
                 batchErrorCount++;
                 if (batchErrorCount >= MAX_BATCH_ERRORS) {
@@ -1290,10 +1304,15 @@ jQuery(document).ready(function($) {
     const FC_PAGE_SIZE = 25;
     const fcPageState   = {}; // cache key -> current page number, so re-collapsing/re-expanding remembers where you were
 
+    /** fcPageState's key for one run, supplier and field. */
     function fcCacheKey(runId, supplier, field) {
         return runId + '|' + supplier + '|' + field;
     }
 
+    /**
+     * Loads one page of the products a field change touched into $body: an
+     * old/new value table plus a pager.
+     */
     function fcRenderPage($body, runId, supplier, field, page) {
         $body.html('<div class="mmi-fc-loading"><span class="mmi-loading"></span> Loading products…</div>');
 
@@ -1308,6 +1327,7 @@ jQuery(document).ready(function($) {
                 field:    field,
                 page:     page,
             },
+            /** Draws the rows and total, and a fresh MMIPagination pager when there is more than one page. */
             success: function(response) {
                 if (!response.success || !response.data) {
                     $body.html('<p class="mmi-text-error mmi-m-0">Could not load products for this field.</p>');
@@ -1362,12 +1382,14 @@ jQuery(document).ready(function($) {
                         container: $body.find('.mmi-fc-pagination-mount'),
                         totalPages: totalPages,
                         page: page,
+                        /** Loads the chosen page into the same detail row. */
                         onPageChange: function (nextPage) {
                             fcRenderPage($body, runId, supplier, field, nextPage);
                         },
                     });
                 }
             },
+            /** Shows a load-failed message in the detail row. */
             error: function() {
                 $body.html('<p class="mmi-text-error mmi-m-0">Could not load products for this field.</p>');
             },
@@ -1410,10 +1432,12 @@ jQuery(document).ready(function($) {
             url:    IMPORT_AJAX_URL,
             method: 'POST',
             data: { action: 'mmi_pipeline_abort_import', nonce: (window.mmiImportSettings && window.mmiImportSettings.importNonce) || '' },
+            /** Finishes as aborted, with the counts the server returns. */
             success: function(response) {
                 const d = response.success ? response.data : null;
                 finishImport('aborted', d);
             },
+            /** Finishes as aborted without counts; the client loop stops either way. */
             error: function() {
                 // If the abort request itself fails, still stop the client loop
                 finishImport('aborted', null);
@@ -1444,7 +1468,9 @@ jQuery(document).ready(function($) {
                 action: 'mmi_pipeline_get_import_history',
                 nonce:  (window.mmiImportSettings && window.mmiImportSettings.importNonce) || '',
             },
+            /** Calls onDone however the request settles. */
             complete: function() { if (onDone) onDone(); },
+            /** Rebuilds the history rows from the returned runs and re-applies the active profile filter. */
             success: function(response) {
                 if (!response.success || !response.data || !response.data.history) return;
 
@@ -1456,11 +1482,13 @@ jQuery(document).ready(function($) {
                 /** Escape a string for HTML text content. */
                 function esc(s)     { return window.MMIEscapeHtml(s); }
 
+                /** The string with its first letter upper-cased ('' when empty). */
                 function ucfirst(str) {
                     if (!str) return '';
                     return str.charAt(0).toUpperCase() + str.slice(1);
                 }
 
+                /** Seconds as "1h 2m 3s", "2m 3s" or "3s"; an em dash when there are none. */
                 function formatDuration(secs) {
                     if (!secs || secs <= 0) return '\u2014';
                     secs = Math.round(secs);
@@ -1472,6 +1500,10 @@ jQuery(document).ready(function($) {
                     return s + 's';
                 }
 
+                /**
+                 * A MySQL datetime as "Jan 5, 2026 3:07 pm" in local time; the
+                 * raw string if it won't parse, an em dash if empty.
+                 */
                 function formatDate(mysqlDate) {
                     if (!mysqlDate) return '\u2014';
                     const d = new Date(mysqlDate.replace(' ', 'T'));
@@ -1485,6 +1517,7 @@ jQuery(document).ready(function($) {
                         + ' ' + h12 + ':' + min + ' ' + ampm;
                 }
 
+                /** A count with thousands separators (0 when missing). */
                 function fmtNum(n) { return parseInt(n || 0, 10).toLocaleString(); }
 
                 const rows = history.map(function(entry) {
@@ -1617,6 +1650,7 @@ jQuery(document).ready(function($) {
             url:    IMPORT_AJAX_URL,
             method: 'POST',
             data: { action: 'mmi_pipeline_import_status', nonce: (window.mmiImportSettings && window.mmiImportSettings.importNonce) || '' },
+            /** Rejoins the batch loop when an import is still running. */
             success: function(response) {
                 if (!response.success || !response.data) return;
                 const d = response.data;
@@ -1649,6 +1683,10 @@ jQuery(document).ready(function($) {
                 nonce:   (window.mmiImportSettings && window.mmiImportSettings.importNonce) || '',
                 profile: profile,
             },
+            /**
+             * Shows why the start was refused (no products, already running, an
+             * error), or draws the starting progress and runs the first batch.
+             */
             success: function(response) {
                 if (!response.success) {
                     $importBtn.prop('disabled', false).removeClass('mmi-is-loading').html(BTN_LABEL_DEFAULT).css('min-width', '');
@@ -1676,6 +1714,7 @@ jQuery(document).ready(function($) {
                 // kick off the first batch immediately
                 continueBatch();
             },
+            /** Restores the button and reports that the import could not start. */
             error: function() {
                 $importBtn.prop('disabled', false).removeClass('mmi-is-loading').html(BTN_LABEL_DEFAULT).css('min-width', '');
                 $importStatus.html(
@@ -1687,19 +1726,17 @@ jQuery(document).ready(function($) {
     }
 
     /**
-     * Render a list of pre-flight config issues into $importStatus \u2014 the same
-     * classed panel markup the wizard's own renderWizardFieldIssues() already
-     * uses, rather than a separate ad-hoc inline-styled block, so both read as one visual
-     * language (see mmi-config-issues-* in import-settings.css).
+     * Render a list of pre-flight config issues into $importStatus, using the
+     * same classed panel markup as the wizard's renderWizardFieldIssues() so
+     * both read as one visual language (see mmi-config-issues-* in
+     * import-settings.css).
      *
-     * Each issue that names a `field` gets a "Go to field \u2192" link, jumping
-     * straight to that field's row in the profile's Field Mapping step
-     * (openProfileWizardToField()) \u2014 the alert used to be a wall of text with
-     * no way to act on it beyond a plain OK/Cancel. Non-blocking (warning)
-     * issues also get explicit "Run Import Anyway"/"Cancel" buttons in place
-     * of the previous window.confirm() dialog, so proceeding or backing out
-     * is a deliberate, visible choice made from the same panel that explains
-     * what's wrong, not a bare native prompt.
+     * Each issue that names a `field` gets a "Go to field →" link that opens
+     * the profile's Field Mapping step at that field's row
+     * (openProfileWizardToField()), so every issue can be acted on.
+     * Non-blocking (warning) issues also get "Run Import Anyway"/"Cancel"
+     * buttons, so proceeding or backing out is a visible choice made from the
+     * panel that explains what's wrong, not a native confirm() prompt.
      *
      * @param {Array}    issues   Array of {message, field?, severity?} objects.
      * @param {boolean}  blocking If true, render as a hard "cannot run" error
@@ -1781,6 +1818,7 @@ jQuery(document).ready(function($) {
                 nonce:   (window.mmiImportSettings && window.mmiImportSettings.importNonce) || '',
                 profile: profile,
             },
+            /** Blocks on critical issues, offers a choice on warnings, otherwise starts the import. */
             success: function(response) {
                 const data     = (response.success && response.data) ? response.data : {};
                 const critical = data.critical || [];
@@ -1803,6 +1841,7 @@ jQuery(document).ready(function($) {
 
                 startImport(profile);
             },
+            /** The validation request failed: start the import regardless. */
             error: function() {
                 // Validation endpoint itself failing shouldn't block the import —
                 // proceed and let the normal run/error handling take over.
@@ -1836,18 +1875,27 @@ jQuery(document).ready(function($) {
      * never offers a preset the current wizard state can't actually use. */
     let _wizardAllFieldMappingPresets = [];
 
+    /**
+     * Whether a preset fits the wizard's data type and every source it requires
+     * is checked; a preset that requires none fits any source set.
+     */
     function presetMatchesWizardContext(preset) {
         if ((preset.data_type || 'product') !== wizardCurrentDataType()) {
             return false;
         }
         const required = preset.sources || [];
         if (!required.length) {
-            return true; // Unrestricted by source (legacy preset, or built that way on purpose).
+            return true; // Unrestricted by source (saved without a source list, or built that way on purpose).
         }
         const checked = wizardSelectedSources();
         return required.every(function (sid) { return checked.indexOf(sid) !== -1; });
     }
 
+    /**
+     * Rebuilds the preset dropdown from the stored list with only the presets
+     * that fit the current wizard context, keeping the selection if it still
+     * fits.
+     */
     function refreshPresetDropdownForContext() {
         const $select = $('#field-mapping-preset-select');
         if (!$select.length) { return; } // Not on Panel 3 (or the generic field-mapping panel) right now.
@@ -1859,14 +1907,15 @@ jQuery(document).ready(function($) {
                 $('<option>').attr('value', p.id).attr('data-builtin', p.builtin ? '1' : '0').text(p.name)
             );
         });
-        // Keep the current selection if it's still eligible; otherwise reset —
-        // never leave a stale selection whose preset no longer matches this context.
+        // Keep the current selection if it's still eligible; otherwise reset, so
+        // the dropdown never holds a preset that doesn't match this context.
         if (previousValue && $select.find('option[value="' + previousValue + '"]').length) {
             $select.val(previousValue);
         }
         $select.trigger('change');
     }
 
+    /** Stores the full preset list and redraws the dropdown for the current context. */
     function populatePresetDropdown(presets) {
         _wizardAllFieldMappingPresets = presets || [];
         refreshPresetDropdownForContext();
@@ -2232,6 +2281,10 @@ jQuery(document).ready(function($) {
         { id: 'mannmade', label: '🏢 MannMade' },
         { id: 'custom',   label: '📝 Custom' },
     ];
+    /**
+     * Maps a meta key's owner (WooCommerce, JetEngine, the MMI suite) to its
+     * META_KEY_SOURCE_GROUPS id; anything else is 'custom'.
+     */
     function metaKeySourceGroupId(source) {
         if (source === 'WooCommerce') return 'wc';
         if (source === 'JetEngine') return 'jetengine';
@@ -2239,6 +2292,10 @@ jQuery(document).ready(function($) {
         return 'custom';
     }
     let productMetaKeysPromise = null;
+    /**
+     * The store's product meta keys and taxonomies, fetched once and memoized as
+     * a promise; a failed request clears the memo so the next call retries.
+     */
     function fetchProductMetaKeysAndTaxonomies() {
         if (productMetaKeysPromise) { return productMetaKeysPromise; }
         productMetaKeysPromise = $.ajax({
@@ -2256,29 +2313,36 @@ jQuery(document).ready(function($) {
     }
 
     // ── Add Custom Field — searchable meta key / taxonomy picker ───────
-    // Anchored dropdown under the button (.mmi-field-dropdown, appended into
-    // .mmi-action-buttons — see its position:relative in import-settings.css),
-    // not the #test-modal overlay this used to open. That overlay stacked a
-    // second popup on top of the wizard modal for what's fundamentally a
-    // pick-from-a-list action — the exact "difficult to use" shape that
-    // openMetaKeyDropdown() already replaced elsewhere in this file for the
-    // same reason (see its own comment). Reuses that function's close-on-
-    // outside-click/Escape pattern under its own '.mmiAddCustomFieldDropdown'
-    // namespace rather than sharing it — matches this file's existing
-    // convention of one dedicated open/close pair per dropdown meaning.
+    /**
+     * Closes the Add Custom Field dropdown and unbinds its outside-click and
+     * Escape handlers. The picker is a dropdown anchored under the button
+     * (.mmi-field-dropdown, appended into .mmi-action-buttons, see its
+     * position:relative in import-settings.css) rather than an overlay, so
+     * picking from a list never stacks a second popup on the wizard modal;
+     * openMetaKeyDropdown() works the same way. Its handlers use their own
+     * '.mmiAddCustomFieldDropdown' namespace: one open/close pair per dropdown,
+     * as elsewhere in this file.
+     */
     function closeAddCustomFieldDropdown() {
         $('#add-custom-field-dropdown').remove();
         $(document).off('click.mmiAddCustomFieldDropdown keydown.mmiAddCustomFieldDropdown');
     }
 
-    // Keeps the footer's "N selected" text and the Add Selected button's
-    // enabled state in sync with however many checkboxes are currently checked.
+    /**
+     * Keeps the footer's "N selected" text and the Add Selected button's enabled
+     * state in step with the number of checked items.
+     */
     function updateAddCustomFieldSelectionCount($dropdown) {
         const count = $dropdown.find('.meta-key-item-checkbox:checked').length;
         $dropdown.find('.field-list-selected-count').text(count + ' selected');
         $dropdown.find('#add-custom-field-selected').prop('disabled', count === 0);
     }
 
+    /**
+     * Opens the Add Custom Field dropdown under $button, listing the taxonomies
+     * and the meta keys (grouped by owner) not yet in the mapping table, with a
+     * live filter. Clicking items checks them; Add Selected adds each as a row.
+     */
     function openAddCustomFieldDropdown($button) {
         closeMetaKeyDropdown();
         closeAddCustomFieldDropdown();
@@ -2412,17 +2476,14 @@ jQuery(document).ready(function($) {
     // Field Browser: Load available fields from JSON files
     const fieldCache = {};
     
-    // Function to extract all keys from a JSON object (including nested) with sample values
-    // Fetch field names + one sample value per field for a supplier's cached
-    // source-data file — server-side (mmi_pipeline_get_fields_from_file),
-    // not a raw fetch of the file itself. That file can be tens of MB for a
-    // live catalog cache (confirmed via a real HAR capture: shipping it to
-    // the browser just to list ~40 field names was over half this page's
-    // total transfer weight); the server already has the file on local disk
-    // and returns only the small extracted {name,sample}[] list. Rejects the
-    // promise with `{not_found: true}` when the file doesn't exist yet, so
-    // callers can distinguish "ask the server to fetch it first" from a real
-    // failure — mirrors the previous client-side-fetch behavior exactly.
+    // Fetch field names and one sample value per field for a supplier's cached
+    // source-data file, server-side (mmi_pipeline_get_fields_from_file), not as a
+    // raw fetch of the file itself. That file can be tens of MB for a live
+    // catalog cache (a real HAR capture showed shipping it to the browser just to
+    // list ~40 field names was over half this page's transfer weight); the server
+    // already has it on local disk and returns only the small {name,sample}[]
+    // list. A missing file rejects with an Error whose notFound is true, so
+    // callers can tell "ask the server to fetch it first" from a real failure.
     //
     // Every file asked for in the same tick goes out as ONE batched request
     // (mmi_pipeline_get_fields_from_files): opening the wizard asks for one
@@ -2431,6 +2492,12 @@ jQuery(document).ready(function($) {
     // section's 2-simultaneous limit, and the wizard's visible lag.
     let pendingFieldFetches = null;
 
+    /**
+     * Queues a request for one file's {name, sample}[] list; every file asked for
+     * in the same tick goes out in one flushFieldFetches() request. Resolves with
+     * the fields, or rejects with an Error (notFound set when the file isn't
+     * cached on the server yet).
+     */
     function fetchFieldsFromFile(filename) {
         const deferred = $.Deferred();
         if (!pendingFieldFetches) {
@@ -2441,6 +2508,10 @@ jQuery(document).ready(function($) {
         return deferred.promise();
     }
 
+    /**
+     * Sends every queued file in one mmi_pipeline_get_fields_from_files request
+     * and settles each caller's promise from its file's entry.
+     */
     function flushFieldFetches() {
         const batch     = pendingFieldFetches;
         const filenames = Object.keys(batch);
@@ -2475,7 +2546,13 @@ jQuery(document).ready(function($) {
         });
     }
 
-    // Load JSON file and extract fields with samples
+    /**
+     * A source file's {name, sample}[] field list, cached per supplier and file
+     * (including the in-flight promise, so concurrent callers share one request).
+     * When the server has no cache file yet, asks it to fetch the source once and
+     * retries. Resolves to [] on any failure, and an empty result is not cached,
+     * so a later explicit retry can succeed.
+     */
     function loadFieldsFromFile(supplier, filename) {
         const cacheKey = `${supplier}-${filename}`;
 
@@ -2552,12 +2629,13 @@ jQuery(document).ready(function($) {
         return promise;
     }
 
-    // Read-only variant used for passive priming (page load) — a plain
-    // server-side read of whatever JSON cache already exists, with NO
-    // "fetch it now" fallback. Priming should never trigger a real remote
-    // fetch just because the settings page was opened; that fallback stays
-    // reserved for explicit user actions (Auto-Map, or clicking into a
-    // source field to open its dropdown).
+    /**
+     * Read-only variant of loadFieldsFromFile() for passive priming: reads
+     * whatever cache file the server already has, with NO "fetch it now"
+     * fallback, so opening the page never triggers a remote fetch. That fallback
+     * is kept for explicit user actions (Auto-Map, or opening a source field's
+     * dropdown).
+     */
     function loadFieldsFromFileIfCached(supplier, filename) {
         const cacheKey = `${supplier}-${filename}`;
         if (fieldCache[cacheKey]) { return Promise.resolve(fieldCache[cacheKey]); }
@@ -2611,10 +2689,12 @@ jQuery(document).ready(function($) {
         '_product_gallery_urls':  [ 'gallery_urls', 'gallery' ],
     };
 
-    // Best matching real field name for a WC field, given the {name, sample}
-    // list loadFieldsFromFile() resolved for one source file. Returns null
-    // when nothing confident is found — caller leaves the box blank rather
-    // than guess.
+    /**
+     * The best matching real field name for a WC field from one source file's
+     * {name, sample} list: an exact name match first, then the field's
+     * MMI_FIELD_AUTOMAP_KEYWORDS. Null when nothing confident is found, so the
+     * caller leaves the box blank rather than guess.
+     */
     function findAutoMapMatch(fieldName, availableFields) {
         const exact = availableFields.find(f => f.name.toLowerCase() === fieldName.toLowerCase());
         if (exact) { return exact.name; }
@@ -2629,11 +2709,12 @@ jQuery(document).ready(function($) {
         return null;
     }
 
-    // Which JSON filename to scan for a supplier — prefers a file explicitly
-    // selected in one of its rows already, else falls back to the first file
-    // this supplier is known to publish (correct for the common single-file
-    // dynamic sources — Upload/URL/Dropbox/Google Drive — which have no file
-    // selector at all, just a hidden input carrying the one filename).
+    /**
+     * Which JSON filename to scan for a supplier: a file already selected in one
+     * of its rows, else the first file it is known to publish (right for the
+     * common single-file sources, Upload/URL/Dropbox/Google Drive, which have no
+     * file selector, just a hidden input carrying the one filename).
+     */
     function resolveSupplierFilename(supplier) {
         const $anySelector = $(`.field-file-selector[data-supplier="${supplier}"]`).filter(function () { return $(this).val(); });
         if ($anySelector.length) { return $anySelector.first().val(); }
@@ -2644,17 +2725,15 @@ jQuery(document).ready(function($) {
         return Object.keys(fileOptions)[0] || `${supplier}-products.json`;
     }
 
-    // Live mapped/not-mapped recompute — a field is enabled purely by having
-    // a real source or constant mapped for at least one supplier. The
-    // backend derives and persists this on every save (see
-    // ImportSettingsController.php's mmi_autosave_field_property), but the
-    // "Not mapped" pill, each row's per-supplier dots, each group's "N of M
-    // mapped" chip, and the table-wide summary all need their own live
-    // recompute so they update instantly on input instead of only after the
-    // next page load. Exposed on window so import-preview.js's
-    // getPreviewFields() can reuse the exact same "is this row mapped"
-    // check instead of re-deriving it (and re-risking the same class of
-    // per-supplier/enabled-flag bug this file's own history is full of).
+    /**
+     * Whether a row has a source or constant for at least one visible supplier,
+     * also updating each supplier's mapped dot. The backend derives and stores
+     * the enabled state on every save (ImportSettingsController.php's
+     * mmi_autosave_field_property), but the "Not mapped" pill, the supplier dots,
+     * each group's "N of M mapped" chip and the table summary need this live
+     * recompute to update on input. Exposed on window so import-preview.js's
+     * getPreviewFields() uses the same check instead of re-deriving it.
+     */
     function rowHasMapping($row) {
         let mapped = false;
         // .mmi-supplier-not-in-profile rows are hidden (display:none —
@@ -2683,6 +2762,10 @@ jQuery(document).ready(function($) {
     window.MMIFieldMapping = window.MMIFieldMapping || {};
     window.MMIFieldMapping.rowHasMapping = rowHasMapping;
 
+    /**
+     * Recomputes every row's "Not mapped" pill and supplier dots, each group's "N
+     * of M mapped" chip, and the table-wide mapped/skipped totals.
+     */
     function updateMappedIndicators() {
         // Pass 1: refresh each editable row's own "Not mapped" pill + its
         // per-supplier dots. A row with neither .supplier-source-row (the
@@ -2764,6 +2847,12 @@ jQuery(document).ready(function($) {
     $(document).on('change', '.field-taxonomy-mapping-toggle', updateMappedIndicators);
     updateMappedIndicators(); // compute once for whatever's already on the page
 
+    /**
+     * Auto-Map button: for each enabled source, loads its field list and fills
+     * every blank, enabled source box with findAutoMapMatch()'s pick, then
+     * reports how many were mapped and how many need review. Never overwrites a
+     * value already set.
+     */
     function autoMapSourceFields() {
         const suppliers = ((window.mmiImportSettings && mmiImportSettings.configuredSuppliers) || []).filter(s => s.enabled);
         if (!suppliers.length) {
@@ -2835,24 +2924,21 @@ jQuery(document).ready(function($) {
     }
     $(document).on('click', '#auto-map-source-fields', autoMapSourceFields);
 
-    // Warm the field cache for single-file sources so the list is already
-    // there on first click instead of a visible empty-to-populated flash.
-    // Uses .find() scoped to .supplier-source-row (a real ancestor of the
-    // source select), not .siblings() — the source select lives inside
-    // .field-selector-group's .mmi-source-value-swap, a nephew of the file
-    // selector, not a direct sibling of anything at this level.
-    //
-    // Deliberately NOT an eager IIFE run at script-parse time: the elements
-    // this populates (.supplier-source-row) only exist inside the Field
-    // Mapping wizard modal (section-profile-wizard.php), which is display:none
-    // until "New/Edit Profile" is clicked — running this on every page load
-    // fired one mmi_pipeline_get_fields_from_file AJAX call per globally-
-    // enabled supplier (site-wide, not scoped to the active profile) against
-    // completely hidden DOM. A browser performance recording of the Import
-    // tab caught this as part of a 10-call AJAX fan-out on page load — see
-    // AGENTS.md's Server Load & PHP-FPM Impact section. Now runs once, the
-    // first time the wizard is actually opened, via openProfileWizard().
     let hasPrimedSourceFieldCache = false;
+    /**
+     * Warms the field cache from files the server already holds and fills each
+     * enabled source's select, so the list is there on first click instead of
+     * flashing from empty to populated. Uses .find() under .supplier-source-row
+     * (a real ancestor of the source select), not .siblings(): the select sits in
+     * .field-selector-group's .mmi-source-value-swap, not beside the file
+     * selector.
+     *
+     * Runs once, the first time the wizard opens (openProfileWizard()), not at
+     * page load: the rows it fills exist only inside the hidden wizard modal
+     * (section-profile-wizard.php), and priming at load would send a field
+     * request per enabled supplier against hidden DOM (AGENTS.md's Server Load &
+     * PHP-FPM Impact section).
+     */
     function primeSourceFieldCache() {
         if (hasPrimedSourceFieldCache) { return; }
         hasPrimedSourceFieldCache = true;
@@ -2868,7 +2954,7 @@ jQuery(document).ready(function($) {
                 $(`.supplier-source-row[data-supplier="${supplier}"]`).each(function () {
                     const $group = $(this).find('.field-selector-group');
                     const $sourceSelect = $group.find('.mmi-source-path-input');
-                    if (!$sourceSelect.length) { return; } // legacy single-source row — nothing to prime
+                    if (!$sourceSelect.length) { return; } // single-source row with a plain input — nothing to prime
                     const usingConstant = $group.find('.use-constant-checkbox').is(':checked');
                     populateSourceFieldSelect($sourceSelect, fields);
                     $sourceSelect.prop('disabled', usingConstant);
@@ -2924,6 +3010,7 @@ jQuery(document).ready(function($) {
      * text throughout: picking an item fills it in, but nothing stops typing
      * an arbitrary key the list doesn't know about (the catch-all "Custom"
      * case is really just "didn't pick from the list"). */
+    /** Removes any open meta-key dropdown and unbinds its input, outside-click and Escape handlers. */
     function closeMetaKeyDropdown() {
         $('.mmi-meta-key-dropdown').remove();
         $('.meta-key-dropdown-open')
@@ -2932,13 +3019,15 @@ jQuery(document).ready(function($) {
         $(document).off('click.mmiMetaKeyDropdown keydown.mmiMetaKeyDropdown');
     }
 
-    // In-flow inside .mmi-pipeline-field-meta-key-label (position:relative),
-    // appended directly rather than portaled to <body>, so it scrolls with
-    // its input and never goes stale on scroll/modal animation. Meta-key
-    // inputs (e.g. the COG row's) are often much narrower than source-field
-    // inputs, so .mmi-meta-key-dropdown carries its own CSS min-width rather
-    // than matching $input's width exactly — a dropdown that narrow would be
-    // too cramped to read grouped labels/badges in.
+    /**
+     * Opens the grouped destination meta-key picker under $input, with its own
+     * filter box; typing in $input filters too, and clicking an item fills
+     * $input. The dropdown sits in-flow inside .mmi-pipeline-field-meta-key-label
+     * (position:relative) rather than portaled to <body>, so it scrolls with its
+     * input and never goes stale on scroll or modal animation. Meta-key inputs
+     * (e.g. the COG row's) are often narrow, so .mmi-meta-key-dropdown has its
+     * own CSS min-width instead of matching $input's width.
+     */
     function openMetaKeyDropdown($input, groupedMeta) {
         closeMetaKeyDropdown();
         closeAddCustomFieldDropdown();
@@ -2972,10 +3061,11 @@ jQuery(document).ready(function($) {
 
         const $search = $dropdown.find('.mmi-meta-key-search');
 
-        // Takes an explicit term rather than reading $input.val() itself, so
-        // both the internal search box and $input's own typing (a literal
-        // custom key, not just a filter) can drive the same filtering logic
-        // without fighting over which one is "the" term.
+        /**
+         * Filters the items and section counts by a term. Takes the term as an
+         * argument rather than reading $input.val(), so both the search box and
+         * $input (which also holds a literal custom key) can drive it.
+         */
         function filterItems(rawTerm) {
             const term = (rawTerm || '').toLowerCase();
             let visibleCount = 0;
@@ -3065,12 +3155,13 @@ jQuery(document).ready(function($) {
         });
     });
 
-    // Build/rebuild a field-mapping row's Source <select> options from the
-    // supplier's real detected fields ONLY — no "Custom / Other…" escape
-    // hatch (unlike populatePkFieldSelect() below, which has one for the
-    // Primary Key field). The sample value is folded into each option's own
-    // label rather than a title tooltip, since this list is typically
-    // browsed by scanning many rows rather than one at a time.
+    /**
+     * Builds a field-mapping row's Source <select> options from the supplier's
+     * real detected fields only, with no "Custom / Other…" option (unlike
+     * populatePkFieldSelect()). The sample value is folded into each option's
+     * label rather than a tooltip, since this list is browsed by scanning many
+     * rows.
+     */
     function populateSourceFieldSelect($select, fields) {
         const currentValue = $select.val();
         $select.empty();
@@ -3095,16 +3186,15 @@ jQuery(document).ready(function($) {
         $select.val(currentValue || '');
     }
 
-    // Build/rebuild the primary-key "Field in the file" <select>'s options
-    // from the file's real detected fields, preserving whichever value is
-    // currently selected if it's still in the list. Sample value is folded
-    // into the option's own label (matching populateSourceFieldSelect()'s
-    // "name — sample" format above) rather than a hover-only title, so the
-    // user can see real data at a glance without hovering every option.
-    // Falls back to "Custom / Other…" (revealing the sibling text input) for
-    // a saved dot-path the sample scan didn't surface — mmi_pipeline_extract_field_names()
-    // (ImportSettingsController.php) only recurses 2 levels deep, so a field
-    // nested deeper than that is a real, if rare, gap this covers.
+    /**
+     * Builds the primary-key "Field in the file" <select> from the file's real
+     * detected fields, keeping the current value if it's still listed, with the
+     * sample folded into each label ("name — sample", as in
+     * populateSourceFieldSelect()). A saved dot-path the sample scan didn't
+     * surface falls back to "Custom / Other…" with the sibling text input shown:
+     * mmi_pipeline_extract_field_names() (ImportSettingsController.php) only
+     * recurses 2 levels deep, so a deeper field is a real, if rare, gap.
+     */
     function populatePkFieldSelect($select, fields) {
         const currentValue = $select.val();
         $select.empty();
@@ -3147,13 +3237,12 @@ jQuery(document).ready(function($) {
         });
     });
 
-    // Primary key — preload each row's source-field select from its
-    // default-selected file, same as the field-mapping panel's init loop
-    // below but scoped to .pk-file-selector. Scoped by $scope (like
-    // initFieldFileSelectors() below) so it can be re-run against
-    // just-injected rows — e.g. refreshWizardSourcesList() replacing
-    // #new-profile-sources-list with fresh server HTML on every wizard open —
-    // instead of only ever running once at page load.
+    /**
+     * Fills each primary-key row's source-field select from its selected file.
+     * Scoped by $scope (like initFieldFileSelectors()) so it can run against
+     * just-injected rows, e.g. refreshWizardSourcesList() replacing the source
+     * list with fresh server HTML.
+     */
     function initPkFileSelectors($scope) {
         ($scope && $scope.length ? $scope.find('.pk-file-selector').addBack('.pk-file-selector') : $('.pk-file-selector')).each(function() {
             const $select    = $(this);
@@ -3175,11 +3264,12 @@ jQuery(document).ready(function($) {
     // until opened, and running it here fired one field-list request per
     // source on every visit. initWizardPkSelectorsOnce() runs it on first open.
 
-    // Primary key — populate every row's "Custom Field" meta-key select from
-    // the store's known product meta keys (same data source as the Scope
-    // step's identifier meta-key datalist: mmiImportSettings.productMetaKeys).
-    // Available synchronously, unlike the file-based field selects above, so
-    // this runs immediately rather than via a promise.
+    /**
+     * Fills a primary-key "Custom Field" meta-key select from the store's known
+     * product meta keys (mmiImportSettings.productMetaKeys, the same list as the
+     * Scope step's identifier datalist), plus "Custom / Other…" for a key not in
+     * it. Synchronous, unlike the file-based field selects.
+     */
     function populatePkCustomSelect($select) {
         const metaKeys = (window.mmiImportSettings && mmiImportSettings.productMetaKeys) || [];
         const currentValue = $select.val();
@@ -3199,16 +3289,21 @@ jQuery(document).ready(function($) {
             $customInput.removeClass('mmi-is-hidden');
         }
     }
-    // Scoped like initPkFileSelectors() above, for the same just-injected-rows reason.
+    /**
+     * Fills every "Custom Field" meta-key select in $scope (or the page), scoped
+     * like initPkFileSelectors() so just-injected rows can be filled.
+     */
     function initPkCustomSelectors($scope) {
         ($scope && $scope.length ? $scope.find('.primary-key-wc-custom-select').addBack('.primary-key-wc-custom-select') : $('.primary-key-wc-custom-select')).each(function () {
             populatePkCustomSelect($(this));
         });
     }
 
-    // The page-load rows' primary-key selects, filled the first time the
-    // wizard opens (the only place they're visible) instead of on every visit.
     let hasInitWizardPkSelectors = false;
+    /**
+     * Fills the page-load rows' primary-key selects the first time the wizard
+     * opens (the only place they're visible) instead of on every visit.
+     */
     function initWizardPkSelectorsOnce() {
         if (hasInitWizardPkSelectors) { return; }
         hasInitWizardPkSelectors = true;
@@ -3216,14 +3311,14 @@ jQuery(document).ready(function($) {
         initPkCustomSelectors();
     }
 
-    // Set input disabled/placeholder state, then (for any file selector that
-    // already has a value — either a pre-selected <select> or the hidden
-    // single-file input rendered when a source has only one real file to
-    // choose between, see panel-field-mapping.php) warm the field cache for
-    // it. Direct call to loadFieldsFromFile avoids hitting the autosave
-    // handler (which would show a misleading 'Saved' toast). Scoped so it can
-    // be re-run against just-injected rows (custom fields, newly
-    // added/synced sources) instead of only ever running once at page load.
+    /**
+     * Sets each source select's disabled state, then warms the field cache for
+     * its file and fills the select: the selected file, the hidden single-file
+     * input (see panel-field-mapping.php), or resolveSupplierFilename()'s first
+     * file. Calls loadFieldsFromFile() directly so the autosave handler (and its
+     * misleading 'Saved' toast) isn't hit. Scoped so it can run against
+     * just-injected rows (custom fields, newly added or synced sources).
+     */
     function initFieldFileSelectors($scope) {
         ($scope && $scope.length ? $scope.find('.field-file-selector').addBack('.field-file-selector') : $('.field-file-selector')).each(function() {
             const $select = $(this);
@@ -3234,7 +3329,7 @@ jQuery(document).ready(function($) {
             // col-source-file column, a sibling <td> of col-source-field).
             const $supplierRow = supplierSourceRowFor($select, supplier);
             const $sourceSelect = $supplierRow.find('.mmi-source-path-input');
-            if (!$sourceSelect.length) { return; } // legacy single-source row — nothing to init
+            if (!$sourceSelect.length) { return; } // single-source row with a plain input — nothing to init
             // A row whose Constant toggle is already on keeps its path select
             // disabled regardless of file choice — syncPerSourceConstantVisualState()
             // already set that; this loop's own disabled toggle below is only
@@ -3263,16 +3358,13 @@ jQuery(document).ready(function($) {
                 populateSourceFieldSelect($sourceSelect, fields);
                 $sourceSelect.prop('disabled', usingConstant);
 
-                // populateSourceFieldSelect() resets the select's value via
-                // .val() (a setter — never fires 'change') whenever the
-                // previously-selected value isn't one of this file's real
-                // fields. updateMappedIndicators()'s own delegated
-                // .mmi-source-path-input listener never sees that, so every
-                // caller of this function (initial page load, a freshly-added
-                // custom field, restoring a saved profile) needs this called
-                // explicitly once priming settles, or a now-unmapped row's
-                // "Not mapped" pill stays stale until an unrelated action
-                // happens to recompute it.
+                // populateSourceFieldSelect() sets the value with .val(), a
+                // setter that never fires 'change', so updateMappedIndicators()'s
+                // delegated .mmi-source-path-input listener doesn't see it. Every
+                // caller of this function (first wizard open, a freshly added
+                // custom field, restoring a saved profile) needs the pills
+                // recomputed once the options settle, or a row's "Not mapped"
+                // pill stays stale.
                 updateMappedIndicators();
             });
         });
@@ -3365,6 +3457,10 @@ jQuery(document).ready(function($) {
                 nonce: mmiImportSettings.nonce,
                 profile: profileId
             },
+            /**
+             * Applies the loaded profile to the UI, updates the URL when asked,
+             * and re-arms form-dirty tracking after a short delay.
+             */
             success: function(response) {
                 if (response.success) {
                     updateUIWithProfileData(response.data);
@@ -3404,6 +3500,7 @@ jQuery(document).ready(function($) {
                     return false;
                 }
             },
+            /** Clears the switching flag, re-arms form-dirty tracking and shows the error toast. */
             error: function(xhr, status, error) {
                 isProfileSwitching = false;
                 restoreWordPressUnsavedChanges();
@@ -3416,27 +3513,11 @@ jQuery(document).ready(function($) {
 
     /* ── PROFILE CREATION WIZARD ──────────────────────────────────────────── */
 
-    // Ordered step panel IDs. The by_identifier filter config lives inline
-    // inside panel 6 (Scope) now, not as its own panel — see mmi-scope-id-config
-    // in section-profile-wizard.php — so it never appears in this list. Mode +
-    // missing-action are likewise a sub-section of panel 6 (not their own
-    // panel 7) — see #mmi-wizard-mode-section, hidden/shown by the
-    // scope-change handler below rather than skipped as a whole step.
-    //
-    // Panel 1 (Type) is CREATE-only — filtered out below whenever
-    // _wizardEditProfileId is set, same treatment as Panel 5 (Attributes,
-    // Product-only) gets for a non-Product data type. Both are whole-step
-    // skips (excluded from this array + their breadcrumb crumb hidden), not
-    // a sub-section hidden within a shared panel — see
-    // wizardSyncTypeCrumbVisibility()/wizardSyncAttributesCrumbVisibility()
-    // and openProfileWizardShow()'s call into the former. Panel 5's
-    // Product-only restriction: attributes are a WooCommerce-specific
-    // concept (WC attribute taxonomies) with no meaningful analogue for a
-    // generic post/taxonomy/order/etc. import (Milestone 3), so it's skipped
-    // entirely rather than shown as a dead/disabled step.
+    /** The data type picked in Step 1 (new_profile_data_type); 'product' when none is checked. */
     function wizardCurrentDataType() {
         return $('input[name="new_profile_data_type"]:checked').val() || 'product';
     }
+    /** True for any data type other than 'product'. */
     function wizardIsGenericType() {
         return wizardCurrentDataType() !== 'product';
     }
@@ -3479,6 +3560,21 @@ jQuery(document).ready(function($) {
             $(this).find('.mmi-wizard-crumb-num').text(n);
         });
     }
+    /**
+     * The wizard's step panel ids, in order, for the current mode and data type.
+     * The by_identifier filter config sits inside panel 6 (Scope)
+     * (mmi-scope-id-config in section-profile-wizard.php), and Mode +
+     * missing-action are a sub-section of panel 6 (#mmi-wizard-mode-section,
+     * shown and hidden by the scope-change handler), so neither is a step of its
+     * own.
+     *
+     * Panel 1 (Type) is create-only, so it's left out while _wizardEditProfileId
+     * is set. Panel 5 (Attributes) is Product-only: attributes are WooCommerce
+     * attribute taxonomies, with no analogue for a generic post/taxonomy/order
+     * import, so it's skipped rather than shown as a dead step. Both are
+     * whole-step skips, left out here with their breadcrumb crumb hidden (see
+     * wizardSyncTypeCrumbVisibility() and wizardSyncAttributesCrumbVisibility()).
+     */
     function wizardSteps() {
         const steps = ['mmi-wizard-p1', 'mmi-wizard-p2', 'mmi-wizard-p3', 'mmi-wizard-p4', 'mmi-wizard-p5', 'mmi-wizard-p6'];
         return steps.filter(function (id) {
@@ -3495,14 +3591,13 @@ jQuery(document).ready(function($) {
         return _wizardEditProfileId ? '⚙️ Edit Import Profile' : '➕ Create Import Profile';
     }
 
-    /* Step 2 already asks for the name, so the title there (and on Step 1,
-     * before the name field has even been reached) stays generic — anywhere
-     * past it, show whatever name is currently entered so a user who has
-     * switched profiles or opened several wizards in a row (Edit, New, Edit
-     * again) always has a clear answer to "which profile am I looking at
-     * right now?" without needing to click back to Step 2. Reads the live
-     * input value (not just the profile's saved name) so it stays correct
-     * even mid-edit, before Save has been clicked. */
+    /**
+     * Sets the modal title. Step 2 asks for the name, so the title there (and on
+     * Step 1) stays generic; past it, the title shows the name currently entered,
+     * so someone who has opened several wizards in a row always knows which
+     * profile they're looking at without going back to Step 2. Reads the live
+     * input, so it stays right mid-edit, before Save.
+     */
     function updateWizardModalTitle(panelId) {
         const base = wizardBaseTitle();
         if (panelId === 'mmi-wizard-p1' || panelId === 'mmi-wizard-p2') {
@@ -3578,10 +3673,10 @@ jQuery(document).ready(function($) {
             wizardMaybeLoadMappings();
         }
 
-        // Hide the Mode sub-section for new_only scope, whose behavior is
-        // fixed (create new, never touch existing) — it's no longer a
-        // separate, skippable step. Show the locked-mode notice in its place
-        // so the fixed behavior is explained rather than silently hidden.
+        // Hide the Mode sub-section for new_only scope, whose behavior is fixed
+        // (create new, never touch existing), and show the locked-mode notice in
+        // its place so the fixed behavior is explained rather than silently
+        // hidden.
         const scope = $('input[name="new_profile_scope"]:checked').val() || 'all_products';
         const scopeIsNewOnly = scope === 'new_only';
         $('#mmi-wizard-mode-section').toggleClass('mmi-hidden', scopeIsNewOnly);
@@ -3732,16 +3827,13 @@ jQuery(document).ready(function($) {
     }
 
     /**
-     * Field Mapping's table markup (panel-field-mapping.php) is no longer
-     * inlined into the page's initial HTML — see panel-field-mapping.php's
-     * own $mmi_field_mapping_render_now docblock for why (it was ~1MB+ of
-     * HTML shipped on every page load regardless of whether this wizard step
-     * was ever opened). Fetches the real table via mmi_render_field_mapping_panel
-     * the first time Step 4 opens for a given target profile, replaces the
-     * lightweight placeholder with it, then forces wizardMaybeLoadMappings()
-     * to (re)run against the freshly-inserted DOM so the table's VALUES get
-     * populated too — mirroring exactly how the old inline-rendered table
-     * always got its values filled in via that same function.
+     * Fetches Field Mapping's table markup (panel-field-mapping.php) through
+     * mmi_render_field_mapping_panel the first time Step 4 opens for a given
+     * target profile and swaps it in for the lightweight placeholder. The table
+     * is ~1MB+ of HTML, so it isn't inlined into the page (see
+     * panel-field-mapping.php's $mmi_field_mapping_render_now docblock). Then
+     * forces wizardMaybeLoadMappings() to run against the new DOM so the
+     * table's VALUES are filled in too.
      */
     function wizardMaybeLoadFieldMappingPanel() {
         const profileId = wizardActiveProfileId();
@@ -3769,6 +3861,11 @@ jQuery(document).ready(function($) {
                 // actually checked on Step 2.
                 sources: JSON.stringify(wizardSelectedSources())
             },
+            /**
+             * Swaps in the rendered table, then (Product panels only) fills its
+             * values, re-applies source scoping and preset filtering, and jumps
+             * to a pending "Go to field" row.
+             */
             success: function (response) {
                 if (!response.success || !response.data || !response.data.html) { return; }
                 // .html(), not .replaceWith() — #mmi-wizard-field-mapping-container
@@ -3788,8 +3885,7 @@ jQuery(document).ready(function($) {
                 // always Product-shaped regardless of the profile's actual
                 // data type (see that handler's own comment), so calling
                 // either function here would just be wasted work against
-                // elements that don't exist. See DATA_PIPELINE_PHASE2_SCOPING.md
-                // Milestone 2.
+                // elements that don't exist.
                 if ($('#mmi-generic-field-mapping').length) {
                     if (_pendingFieldFocus && profileId === wizardActiveProfileId()) {
                         _pendingFieldFocus = null;
@@ -3853,6 +3949,7 @@ jQuery(document).ready(function($) {
                 nonce: mmiImportSettings.nonce,
                 profile: profileId
             },
+            /** Fills the Field Mapping table and the Attributes step from the loaded profile. */
             success: function (response) {
                 if (!response.success) { return; }
                 if (response.data.field_mappings) {
@@ -3865,10 +3962,12 @@ jQuery(document).ready(function($) {
         });
     }
 
-    // Sources currently checked on Step 2 — sent as an override so the
-    // validator can score a profile that hasn't been saved yet (a brand-new
-    // profile mid-creation has no DB row for MMI_Pipeline_Config_Validator to
-    // read sources/mode from otherwise; see validate()'s $overrides param).
+    /**
+     * The source ids checked on Step 2. Sent as an override so the validator can
+     * score a profile not saved yet (a new profile has no DB row for
+     * MMI_Pipeline_Config_Validator to read sources/mode from; see validate()'s
+     * $overrides param).
+     */
     function wizardSelectedSources() {
         const sources = [];
         $('#new-profile-sources-list .np-source-check:checked').each(function () {
@@ -3900,11 +3999,9 @@ jQuery(document).ready(function($) {
             return;
         }
 
-        // MMI_Pipeline_Config_Validator is still entirely Product-shaped
-        // (unconditionally reads MMI_Pipeline_Field_Mapping_Defaults'
-        // 29-field Product schema regardless of the profile's real data
-        // type — generalizing it is out of Milestone 2's scope, see
-        // DATA_PIPELINE_PHASE2_SCOPING.md). Running it against a non-Product
+        // MMI_Pipeline_Config_Validator is Product-shaped (it always reads
+        // MMI_Pipeline_Field_Mapping_Defaults' 29-field Product schema,
+        // whatever the profile's data type). Running it against a non-Product
         // profile's real assigned source would compare Product's field list
         // to a feed that was never meant to satisfy it, generating false
         // "field not found" issues that could block Next for no real reason.
@@ -3929,23 +4026,23 @@ jQuery(document).ready(function($) {
                 sources: JSON.stringify(wizardSelectedSources()),
                 import_mode: $('input[name="new_profile_mode"]:checked').val() || 'update-only',
             },
+            /** Renders every field-scoped issue and passes only the critical ones to onDone. */
             success: function (response) {
                 const issues = (response.success && response.data && response.data.issues) || [];
                 const fieldIssues = issues.filter(function (i) { return !!i.field; });
                 renderWizardFieldIssues(fieldIssues);
-                // Only 'critical' issues block Next/Save — MMI_Pipeline_Config_Validator
-                // itself distinguishes the two (critical = a required/create-capable
-                // field with no usable source; warning = everything else, e.g. a
-                // stale promo-field mapping that no longer exists in the live feed).
-                // This used to gate on fieldIssues.length alone, treating a handful
-                // of long-standing, sometimes permanently-unfixable warnings (a
-                // supplier's feed dropping a field the profile isn't even relying on)
-                // identically to a real blocker — silently preventing ANY future edit
-                // to the profile from ever being saved. Warnings still render above,
-                // just don't block.
+                // Only 'critical' issues block Next/Save.
+                // MMI_Pipeline_Config_Validator distinguishes the two (critical =
+                // a required/create-capable field with no usable source; warning
+                // = everything else, e.g. a promo-field mapping missing from the
+                // live feed). Warnings can be long-standing and sometimes
+                // unfixable (a supplier's feed dropping a field the profile
+                // doesn't rely on), so blocking on them would stop every later
+                // edit to the profile from being saved. They still render above.
                 const blockingIssues = fieldIssues.filter(function (i) { return i.severity === 'critical'; });
                 onDone(blockingIssues);
             },
+            /** Clears the panel and reports no issues, unless the request was superseded by a newer one. */
             error: function (jqXHR) {
                 // A superseded request (aborted by a newer call) isn't a real
                 // failure — the newer call's own success/error owns the outcome.
@@ -3970,10 +4067,9 @@ jQuery(document).ready(function($) {
         $box.toggleClass('mmi-config-issues-critical', critical.length > 0)
             .toggleClass('mmi-config-issues-warning', critical.length === 0);
 
-        // "fix before continuing" is only true when a critical issue is
-        // present — warnings render here too (they're still worth seeing)
-        // but no longer block Next/Save, so the heading shouldn't claim
-        // they do.
+        // "fix before continuing" is only true when a critical issue is present:
+        // warnings render here too (they're still worth seeing) but don't block
+        // Next/Save, so the heading shouldn't claim they do.
         const heading = critical.length > 0
             ? 'Field Mapping issues — fix before continuing'
             : 'Field Mapping notices';
@@ -3990,13 +4086,11 @@ jQuery(document).ready(function($) {
         $box.removeClass('mmi-is-hidden').html(html);
     }
 
-    // Byte-for-byte the same markup as panel-field-mapping.php's own
-    // placeholder branch (minus the id, which now lives on the stable
-    // wrapper — see that file's comment). Used to synchronously reset the
-    // Field Mapping panel back to a genuine loading state on every wizard
-    // open, so a previous profile's real content can never be visible even
-    // for a moment while the fresh AJAX request for the new profile is
-    // still in flight.
+    // The same markup as panel-field-mapping.php's placeholder branch (minus the
+    // id, which sits on the stable wrapper; see that file's comment). Resets the
+    // Field Mapping panel to a loading state on every wizard open, so a previous
+    // profile's content is never visible, even for a moment, while the new
+    // profile's request is in flight.
     const FIELD_MAPPING_LOADING_HTML =
         '<div class="mmi-panel-content mmi-field-mapping-placeholder">' +
         '<div class="mmi-preview-loading">' +
@@ -4006,12 +4100,10 @@ jQuery(document).ready(function($) {
         '</div>';
 
     /**
-     * Open the profile wizard. Omit profileId to create a new profile (the
-     * previous behavior, unchanged). Pass an existing profileId to edit it —
-     * this replaces the old separate Edit Profile modal; the wizard pre-fills
-     * every step from currentProfileMeta (already the correct profile's meta,
-     * since Edit only ever targets the currently active profile) instead of
-     * resetting to blank defaults.
+     * Open the profile wizard. Omit profileId to create a new profile; pass an
+     * existing profileId to edit it, in which case every step is pre-filled
+     * from currentProfileMeta (the right profile's meta, since Edit only ever
+     * targets the active profile) instead of blank defaults.
      *
      * @param {string}   [profileId]
      * @param {function} [onShown] Called once the modal is actually visible
@@ -4022,16 +4114,13 @@ jQuery(document).ready(function($) {
     function openProfileWizard(profileId, onShown) {
         _wizardEditProfileId = profileId || null;
         _wizardLoadedProfileId = null;
-        // Reset on every open, matching _wizardLoadedProfileId's own reset
-        // right above — previously only cleared from the Data Type radio's
-        // click handler, which meant a fresh wizard open could still treat
-        // a DIFFERENT, previously-viewed profile's id as "already loaded"
-        // and skip firing a new request entirely.
+        // Reset on every open, like _wizardLoadedProfileId above, so a fresh open
+        // never treats a different, previously viewed profile's id as already
+        // loaded and skips the request.
         _wizardFieldMappingPanelLoadedFor = null;
-        // Synchronous, before any AJAX round-trip — closes the flash window
-        // itself (see the "stale field-mapping content flash" fix): even a
-        // slow response can no longer leave a previous profile's real
-        // toggles/values visible, only this loading state.
+        // Synchronous, before any AJAX round trip, so even a slow response can't
+        // leave a previous profile's toggles or values visible; only this loading
+        // state shows.
         $('#mmi-wizard-field-mapping-container').html(FIELD_MAPPING_LOADING_HTML);
         const meta = _wizardEditProfileId ? currentProfileMeta : null;
         if (_wizardEditProfileId && !meta) {
@@ -4071,16 +4160,17 @@ jQuery(document).ready(function($) {
         }).get().join('\n');
     }
 
-    // Re-fetches #new-profile-sources-list from the server on every wizard
-    // open. The page's own inline render of this list is baked in at page load
-    // and has no other refresh path — a source added via the Data Sources tab
-    // (or any route besides the wizard's own inline upload widget) would
-    // otherwise stay invisible to the wizard until a full page reload. See
-    // "Wizard Source List Went Stale" in AGENTS.md.
-    //
-    // Runs after the wizard is already showing, so it must not clobber what
-    // the user did meanwhile: nothing is replaced unless the list really
-    // differs, and when it does, the checked sources carry over.
+    /**
+     * Re-fetches #new-profile-sources-list from the server on every wizard open.
+     * The page's inline render of this list is fixed at page load, so a source
+     * added through the Data Sources tab (or any route besides the wizard's own
+     * upload widget) would stay invisible to the wizard until a reload (changelog
+     * 1.10.6).
+     *
+     * Runs after the wizard is already showing, so it must not clobber what the
+     * user did meanwhile: nothing is replaced unless the list really differs, and
+     * when it does, the checked sources carry over.
+     */
     function refreshWizardSourcesList() {
         $.ajax({
             url: (window.mmiGlobal && window.mmiGlobal.ajaxUrl) || window.ajaxurl,
@@ -4089,6 +4179,10 @@ jQuery(document).ready(function($) {
                 action: 'mmi_pipeline_get_wizard_sources_html',
                 nonce: mmiImportSettings.nonce
             },
+            /**
+             * Replaces the checklist and primary-key editors only when the
+             * server's list differs, then re-checks what was checked.
+             */
             success: function (response) {
                 if (!response || !response.success || !response.data
                     || typeof response.data.checklist_html !== 'string') {
@@ -4126,6 +4220,11 @@ jQuery(document).ready(function($) {
         });
     }
 
+    /**
+     * Resets or pre-fills every wizard step from meta (null when creating), opens
+     * at the first reachable step, and slides the inline wizard section into
+     * view.
+     */
     function openProfileWizardShow(meta) {
         // Always reopen at the start of the flow, never inside whatever nested
         // popup the user happened to abandon last time. Any layer that opens on
@@ -4273,9 +4372,8 @@ jQuery(document).ready(function($) {
         wizardShowPanel(_wizardEditProfileId ? 'mmi-wizard-p2' : 'mmi-wizard-p1');
         updateMissingActionForMode(mode);
 
-        // Inline section, not a modal overlay — expand into page flow and
-        // scroll it into view instead of fadeIn(), and there's no backdrop
-        // to dim behind it. See IMPORT_WIZARD_INLINE_SECTION_HANDOFF.md.
+        // Inline section, not a modal overlay: expand into page flow and scroll
+        // it into view instead of fadeIn(), with no backdrop to dim behind it.
         const $wizardSection = $('#new-profile-modal');
         $wizardSection.slideDown(200);
         $wizardSection[0].scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -4527,6 +4625,10 @@ jQuery(document).ready(function($) {
                 nonce:    mmiImportSettings.nonce,
                 taxonomy: slug,
             },
+            /**
+             * Fills the select with the taxonomy's terms and restores the saved
+             * selection, or shows "No terms found".
+             */
             success: function (response) {
                 $termSelect.empty();
                 if (response.success && response.data.terms.length) {
@@ -4544,6 +4646,7 @@ jQuery(document).ready(function($) {
                         .prop('disabled', true);
                 }
             },
+            /** Shows a load-failed option and leaves the select disabled. */
             error: function () {
                 $termSelect
                     .empty()
@@ -4553,16 +4656,15 @@ jQuery(document).ready(function($) {
         });
     }
 
-    // Existing-term picker for a taxonomy field's Const value (see
-    // .mmi-constant-taxonomy-select in panel-field-mapping.php) — a locked
-    // <select> restricted to that taxonomy's real terms only, no free-text
-    // entry (a constant here must be an existing term, same restriction
-    // loadTaxonomyTerms() above already enforces for the identifier picker).
-    // Cached per taxonomy slug so checking Const on multiple supplier rows
-    // for the same field (or re-checking it) only fetches once; every
-    // matching <select> across all supplier rows for that taxonomy is
-    // populated from the one response.
     const constantTaxonomyTermsLoaded = {};
+    /**
+     * Loads the existing terms of a taxonomy into every Const value picker for it
+     * (.mmi-constant-taxonomy-select, see panel-field-mapping.php): a locked
+     * <select> with no free text, since a constant here must be an existing term,
+     * as loadTaxonomyTerms() enforces for the identifier picker. Cached per
+     * taxonomy slug, so checking Const on several supplier rows (or again)
+     * fetches once, and every matching select is filled from the one response.
+     */
     function loadConstantTaxonomyTerms(slug) {
         if (!slug || constantTaxonomyTermsLoaded[slug]) {
             return;
@@ -4581,6 +4683,10 @@ jQuery(document).ready(function($) {
                 nonce:    mmiImportSettings.nonce,
                 taxonomy: slug,
             },
+            /**
+             * Rebuilds every matching select from the term names, keeping a saved
+             * value only if it is a real term.
+             */
             success: function (response) {
                 if (!response.success) {
                     return;
@@ -4595,16 +4701,16 @@ jQuery(document).ready(function($) {
                         // (server-side) matches an existing term by name.
                         $select.append($('<option></option>').val(t.name).text(t.name));
                     });
-                    // A previously-saved value only survives if it's a real
-                    // term in this taxonomy — mirrors populateSourceFieldSelect()'s
-                    // own matchExists reconciliation. A stale/legacy value
-                    // (e.g. free-typed before this became a locked select)
-                    // falls back to the blank placeholder rather than a
-                    // synthetic option.
+                    // A saved value survives only if it's a real term in this
+                    // taxonomy. Unlike populateSourceFieldSelect(), which keeps
+                    // an unknown saved value as its own option, any other value
+                    // (e.g. one typed by hand) falls back to the blank
+                    // placeholder, since a constant must be an existing term.
                     const matchExists = currentValue && terms.some(function (t) { return t.name === currentValue; });
                     $select.val(matchExists ? currentValue : '');
                 });
             },
+            /** Clears the loaded flag so the next Const toggle for this taxonomy retries. */
             error: function () {
                 // Allow a retry the next time this taxonomy's Const toggle fires.
                 constantTaxonomyTermsLoaded[slug] = false;
@@ -4612,15 +4718,13 @@ jQuery(document).ready(function($) {
         });
     }
 
-    // Preload real terms for any Const-enabled taxonomy row already visible
-    // at render time (initial page load, or after a profile/preset load
-    // rebuilds the table) — mirrors initFieldFileSelectors()'s same
-    // "re-check what's already on screen" pattern below, since a value set
-    // via .val() rather than a real user click fires no 'change' event for
-    // the handler above to catch. Bounded by the number of distinct
-    // taxonomy-type fields in the schema (a handful), not by row/product
-    // count, so this stays well under the "no per-row AJAX fan-out" concern
-    // that pattern exists to avoid.
+    /**
+     * Loads real terms for every enabled Const taxonomy select already on screen
+     * (page load, or after a profile/preset load rebuilds the table), because a
+     * value set with .val() fires no 'change' for the toggle handler to catch.
+     * Bounded by the number of distinct taxonomy fields (a handful), not by row
+     * or product count, so it stays clear of the no-per-row-AJAX rule.
+     */
     function preloadVisibleConstantTaxonomySelects($scope) {
         (($scope && $scope.length) ? $scope.find('.mmi-constant-taxonomy-select') : $('.mmi-constant-taxonomy-select')).each(function () {
             const $select = $(this);
@@ -4636,9 +4740,11 @@ jQuery(document).ready(function($) {
         loadTaxonomyTerms($(this).val(), $('#new-profile-tax-term'));
     });
 
-    // Meta key change (New Profile wizard + Edit Profile modal) → suggest
-    // existing values for that key via AJAX. Shared helper since both modals
-    // need the identical fetch, just against a different target datalist.
+    /**
+     * Fills $datalist with existing values for metaKey (via
+     * mmi_pipeline_get_meta_values) as suggestions for the wizard's identifier
+     * value; just clears it when no key is given.
+     */
     function loadMetaValueSuggestions(metaKey, $datalist) {
         $datalist.empty();
         if (!metaKey) {
@@ -4652,6 +4758,7 @@ jQuery(document).ready(function($) {
                 nonce:    mmiImportSettings.nonce,
                 meta_key: metaKey,
             },
+            /** Adds each returned value as a datalist option. */
             success: function (response) {
                 if (response.success && response.data.values) {
                     response.data.values.forEach(function (v) {
@@ -4686,9 +4793,9 @@ jQuery(document).ready(function($) {
      * state. No radio starts checked: a radio's 'change' event only fires on
      * a real click, so a pre-checked default here would silently never
      * autosave — looking identical to a deliberately-confirmed choice while
-     * actually being unconfigured (see the identical fix in
-     * wizard-sources-pk-editor.php). Returns both rows separately since
-     * Step 2 and Step 3 no longer share a common ancestor.
+     * actually being unconfigured (wizard-sources-pk-editor.php does the same).
+     * Returns both rows separately, since Step 2 and Step 3 don't share a
+     * common ancestor.
      */
     function buildSourceRowHtml(supplierId, supplierName) {
         const $checklistRow = $(
@@ -4802,6 +4909,11 @@ jQuery(document).ready(function($) {
         if (file) { analyzeWizardUpload(file); }
     });
 
+    /**
+     * Analyzes a file dropped or picked in the wizard's upload zone with the
+     * shared MMIDataPipeline.analyzeUploadedFile(), wired to this drop zone's
+     * elements.
+     */
     function analyzeWizardUpload(file) {
         window.MMIDataPipeline.analyzeUploadedFile(file, {
             selectors: {
@@ -4815,10 +4927,12 @@ jQuery(document).ready(function($) {
                 resultFilenameId:  'wizard-upload-result-filename',
                 resultMetaId:      'wizard-upload-result-meta',
             },
+            /** Prefills the source name with the suggested one and shows the name row. */
             onSuccess: function (d) {
                 $('#wizard-source-name').val(d.suggested_name || '');
                 $('#wizard-upload-name-row').removeClass('mmi-is-hidden');
             },
+            /** Shows the error panel with the message. */
             onError: function (msg) {
                 $('#wizard-drop-zone-error').removeClass('mmi-is-hidden');
                 $('#wizard-drop-zone-error-msg').text(msg);
@@ -4850,6 +4964,10 @@ jQuery(document).ready(function($) {
                 format:        format,
                 supplier_name: supplierName,
             },
+            /**
+             * Adds the new source to configuredSuppliers and to the Step 2/Step 3
+             * lists (checked), then resets the drop zone.
+             */
             success: function (response) {
                 $btn.prop('disabled', false).text('Add as New Source');
                 if (!response.success) {
@@ -4858,9 +4976,9 @@ jQuery(document).ready(function($) {
                 }
                 const supplierId = response.data.supplier_id;
 
-                // Keep the shared configuredSuppliers lookup (used to render
-                // grid-card source pills after save) in sync with this
-                // brand-new source, the same way the Add Data Source flow does.
+                // Keep the shared configuredSuppliers lookup (which renders
+                // grid-card source pills after save) in sync with this new
+                // source, as the Add Data Source flow does.
                 if (window.mmiImportSettings && window.mmiImportSettings.configuredSuppliers) {
                     window.mmiImportSettings.configuredSuppliers.push({
                         supplier_id: supplierId, supplier_name: supplierName,
@@ -4877,6 +4995,7 @@ jQuery(document).ready(function($) {
                 $('#wizard-drop-zone-result, #wizard-drop-zone-error, #wizard-upload-name-row').addClass('mmi-is-hidden');
                 $('#wizard-upload-file-input, #wizard-upload-attachment-id, #wizard-upload-detected-format, #wizard-source-name').val('');
             },
+            /** Restores the button and alerts the error. */
             error: function (xhr, status, error) {
                 $btn.prop('disabled', false).text('Add as New Source');
                 alert('Failed to create the source: ' + error);
@@ -4892,24 +5011,22 @@ jQuery(document).ready(function($) {
         $('#mmi-wizard-p4').toggleClass('mmi-show-advanced-fields', this.checked);
     });
 
-    // Abandoning a brand-new (never-created) profile can leave a placeholder
-    // row behind: MMI_DB::set_field_mappings() upserts one into
-    // wp_mmi_vip_profiles the moment the wizard's Field Mapping/Attributes
-    // autosave first fires during creation, so those edits have somewhere to
-    // land before "Create Profile" runs. Closing/cancelling without ever
-    // reaching that button left that row permanently orphaned — a real
-    // profile in the selector with only field_mappings set. Reuses the
-    // existing mmi_delete_import_profile endpoint — it doesn't distinguish a
-    // placeholder from a finalized profile, but this function only ever runs
-    // when _wizardEditProfileId is null (create mode), and
-    // wizardSaveProfile()'s success handler closes the modal via a
-    // completely separate code path that never calls this function — so a
-    // just-finalized profile can never be targeted here. Delayed slightly so
-    // any autosave still in flight from
-    // flushAllPendingWizardAutosaves() has landed before the delete runs —
-    // otherwise a delete that finds nothing yet could be followed moments
-    // later by the flushed write creating the very orphan this is meant to
-    // prevent.
+    /**
+     * Deletes the placeholder row an abandoned new profile leaves behind.
+     * MMI_DB::set_field_mappings() upserts one into wp_mmi_vip_profiles the
+     * moment the wizard's Field Mapping/Attributes autosave first fires during
+     * creation, so those edits have somewhere to land before "Create Profile"
+     * runs; closing without creating would otherwise leave a real profile in the
+     * selector with only field_mappings set.
+     *
+     * mmi_delete_import_profile doesn't tell a placeholder from a finished
+     * profile, but this only runs in create mode (_wizardEditProfileId null), and
+     * wizardSaveProfile()'s success handler closes the modal on a separate path
+     * that never calls it, so a just-created profile is never targeted. Delayed
+     * 500ms so any autosave flushAllPendingWizardAutosaves() sent has landed
+     * first; otherwise a delete that finds nothing could be followed by the
+     * flushed write recreating the orphan.
+     */
     function cleanupAbandonedNewProfile() {
         if (_wizardEditProfileId) { return; }
         const profileId = wizardActiveProfileId();
@@ -4931,11 +5048,10 @@ jQuery(document).ready(function($) {
     // misattribute to whatever profile the page dropdown happens to have
     // selected) whatever was typed/toggled in the last 800ms.
     //
-    // No backdrop-click or Escape-to-close here — this is an inline section
-    // now, not a modal overlay, so there's no backdrop to click past and no
-    // reason to intercept Escape (see IMPORT_WIZARD_INLINE_SECTION_HANDOFF.md,
-    // build order step 3). #new-profile-modal-close (the header's ×) IS this
-    // section's own collapse-toggle now — same flush/cleanup path as Cancel.
+    // No backdrop-click or Escape-to-close: this is an inline section, not a
+    // modal overlay, so there's no backdrop to click past and no reason to
+    // intercept Escape. #new-profile-modal-close (the header's ×) is the
+    // section's collapse toggle, with the same flush/cleanup path as Cancel.
     $(document).on('click', '#new-profile-modal-close, #new-profile-modal-cancel', function () {
         flushAllPendingWizardAutosaves();
         cleanupAbandonedNewProfile();
@@ -4984,6 +5100,15 @@ jQuery(document).ready(function($) {
         window.location.href = url.toString();
     }
 
+    /**
+     * Saves the wizard's profile (created, or updated when editing) after a fresh
+     * Field Mapping check, then closes the wizard and updates the selector and
+     * the profile grid. Field Mapping and Attributes values aren't in this
+     * payload; their own autosaves send them.
+     *
+     * @param {jQuery}  $btn                  The button that triggered the save.
+     * @param {boolean} [skipFieldValidation] Set on the re-entry after a clean check.
+     */
     function wizardSaveProfile($btn, skipFieldValidation) {
         const name = $('#new-profile-name').val().trim();
         const hasSource = $('#new-profile-sources-list .np-source-check:checked').length > 0;
@@ -5094,6 +5219,10 @@ jQuery(document).ready(function($) {
                 sources:            JSON.stringify(selectedSources),
                 data_type:          dataType,
             },
+            /**
+             * Closes the wizard; reloads for a first profile, otherwise updates
+             * the selector, loads the profile and corrects its grid row.
+             */
             success: function (response) {
                 $btn.prop('disabled', false).text(idleLabel);
                 if (!response.success) {
@@ -5113,15 +5242,9 @@ jQuery(document).ready(function($) {
 
                 if (!isEditing) {
                     // Reveals #import-preview-main (Review & Compare's preview
-                    // container, hidden server-side via `empty($profiles)` —
-                    // see pipeline-step-2-review.php). The guard this used to
-                    // have (`if ($('#mmi-no-profiles-state')...)`) checked an
-                    // ID that belonged to a retired "Import Settings" tab and
-                    // no longer exists anywhere on the surviving page, so it
-                    // was always false and this never ran — leaving the
-                    // preview container hidden even after a profile existed.
-                    // Safe to call unconditionally: a no-op once the
-                    // container is already visible.
+                    // container, hidden server-side via `empty($profiles)`, see
+                    // pipeline-step-2-review.php). Safe to call unconditionally:
+                    // a no-op once the container is visible.
                     hideNoProfilesState();
                     $('#mmi-import-profile').append(`<option value="${escHtml(profileId)}">${escHtml(name)}</option>`);
                 }
@@ -5136,17 +5259,14 @@ jQuery(document).ready(function($) {
                 loadProfile(profileId, true);
 
                 // The #mmi-import-profile MutationObserver (import-pipeline.js)
-                // reacts to a newly-appended <option> and inserts a placeholder
-                // grid row -- but it only ever sees that option's id/text, not
-                // this profile's actual mode/sources, so it always renders an
-                // empty mode cell and "No sources assigned" regardless of what
-                // was actually just chosen in this wizard. setTimeout(...,0)
-                // defers this correction until after that MutationObserver
-                // callback (a microtask) has run, so the row already exists by
-                // the time we go looking for it. When editing, the row already
-                // existed before this handler ran, so the same correction just
-                // applies immediately without needing to wait on the observer --
-                // but deferring it either way is harmless and keeps one code path.
+                // reacts to a newly appended <option> and inserts a placeholder
+                // grid row, but it only sees that option's id/text, not this
+                // profile's mode/sources, so it renders an empty mode cell and
+                // "No sources assigned". setTimeout(...,0) defers this correction
+                // until after that observer callback (a microtask) has run, so
+                // the row exists by then. When editing, the row exists before
+                // this handler runs, so deferring is only harmless there, and it
+                // keeps one code path.
                 setTimeout(function () {
                     const $gridRow = $('#mmi-profile-cards-grid .mmi-profile-grid-card[data-profile-id="' + profileId + '"]');
                     if (!$gridRow.length) { return; }
@@ -5161,10 +5281,9 @@ jQuery(document).ready(function($) {
                         .data('sources', selectedSources);
                     $gridRow.find('.mmi-pgc-name').text(name);
 
-                    // Same modeLabels/color pairs the old Edit Profile save handler
-                    // used, kept here since the icon is baked into the label string
-                    // (unlike tab-pipeline.php's PHP render, which combines separate
-                    // icon/label fields into the same markup shape).
+                    // The icon is part of each label string here
+                    // (tab-pipeline.php's PHP render combines separate icon/label
+                    // fields into the same markup shape).
                     const modeLabels = {
                         'create-and-update': { label: '➕🔄 Create & Update', color: '45, 122, 45' },
                         'create-only':       { label: '➕ Create Only',       color: '5, 150, 105' },
@@ -5192,6 +5311,7 @@ jQuery(document).ready(function($) {
                     }
                 }, 0);
             },
+            /** Restores the button and alerts the error. */
             error: function (xhr, status, error) {
                 $btn.prop('disabled', false).text(idleLabel);
                 alert('Failed to save profile: ' + error);
@@ -5231,6 +5351,7 @@ jQuery(document).ready(function($) {
                 description: '',
                 copy_from: currentProfileId
             },
+            /** Adds the copy to the selector and switches to it. */
             success: function(response) {
                 if (response.success) {
                     // Add duplicated profile to dropdown
@@ -5244,14 +5365,14 @@ jQuery(document).ready(function($) {
                     alert('Error duplicating profile: ' + (response.data?.message || 'Unknown error'));
                 }
             },
+            /** Alerts the error. */
             error: function(xhr, status, error) {
                 alert('Failed to duplicate profile: ' + error);
             }
         });
     });
     
-    // Open the unified wizard in edit mode for the currently active profile
-    // (replaces the old separate Edit Profile modal).
+    // Open the wizard in edit mode for the currently active profile.
     $(document).on('click', '#edit-profile-btn', function () {
         openProfileWizard(currentProfile);
     });
@@ -5273,6 +5394,10 @@ jQuery(document).ready(function($) {
                 nonce: mmiImportSettings.nonce,
                 profile_id: profileId
             },
+            /**
+             * Removes the profile from the selector, then reloads when none
+             * remain or switches to the first remaining one.
+             */
             success: function(response) {
                 if (response.success) {
                     // Remove the deleted option from the dropdown
@@ -5332,6 +5457,10 @@ jQuery(document).ready(function($) {
                 enabled: newEnabled ? 1 : 0,
                 profile: currentProfile
             },
+            /**
+             * Shows Saved and syncs the matching checkbox and import stats, or
+             * reverts the toggle on failure.
+             */
             success: function(response) {
                 if (response.success) {
                     showAutosaveIndicator('✓ Saved', 'success');
@@ -5347,6 +5476,7 @@ jQuery(document).ready(function($) {
                     console.error('Save failed:', response);
                 }
             },
+            /** Reverts the toggle and shows the error toast. */
             error: function(xhr, status, error) {
                 $slider.attr('data-enabled', newEnabled ? 'false' : 'true'); // revert on error
                 showAutosaveIndicator('✗ Error saving setting', 'error');
@@ -5390,17 +5520,12 @@ jQuery(document).ready(function($) {
             }
         }
 
-        // Refresh the Review & Compare preview (table + #preview-stats-summary) for the
-        // newly-selected profile. MMIImportPreview.refreshStats() reads
+        // Refresh the Review & Compare preview (table + #preview-stats-summary)
+        // for the newly-selected profile. MMIImportPreview.refreshStats() reads
         // $('#mmi-import-profile').val() itself, does a full per-supplier scan
-        // (limit:999999), and re-renders both the summary stats and the table —
-        // this is the single source of truth for #preview-stats-summary.
-        //
-        // Previously this called updateImportStats(profileData.stats), a separate
-        // "quick estimate" (count($data) on the raw JSON, ~20%/80% create/update
-        // split) that wrote a different layout into the same #preview-stats-summary
-        // element and was never followed by a refresh of the table below it —
-        // leaving the table showing the previous profile's rows/mode indefinitely.
+        // (limit:999999), and re-renders both the summary stats and the table. It
+        // is the single source of truth for #preview-stats-summary, so the
+        // summary and the table always show the same profile.
         if (window.MMIImportPreview && typeof window.MMIImportPreview.refreshStats === 'function') {
             window.MMIImportPreview.refreshStats();
         }
@@ -5474,22 +5599,21 @@ jQuery(document).ready(function($) {
                     }
                 });
 
-                // Update source fields. Only the LEGACY single-supplier control
+                // Update source fields. Only the single-supplier control
                 // (panel-field-mapping.php's <input class="field-source">, name
-                // attribute present) is a plain text input — the real
-                // multi-supplier "Source Field (Per Supplier)" control
-                // (<select class="field-source-{supplier} mmi-source-path-input">)
-                // is handled separately below, since it deliberately carries no
-                // [name] attribute at all (a value there can only come from
-                // picking a real detected field — see that select's own
-                // comment in panel-field-mapping.php).
+                // attribute present) is a plain text input. The multi-supplier
+                // "Source Field (Per Supplier)" control (<select
+                // class="field-source-{supplier} mmi-source-path-input">) is
+                // handled separately below, since it carries no [name] attribute
+                // at all (a value there can only come from picking a real
+                // detected field; see that select's comment in
+                // panel-field-mapping.php).
                 //
                 // Every [source] control in the row is set unconditionally and
-                // cleared when this profile has no value for it — previously
-                // this only ran `if (mapping.source)`, so a field this profile
-                // never customized (mapping.source empty/absent) kept showing
-                // whichever profile was displayed before it, making edits look
-                // like they leaked across profiles.
+                // cleared when this profile has no value for it, so a field this
+                // profile never customized (mapping.source empty/absent) doesn't
+                // keep showing the previously displayed profile's value, which
+                // would make edits look like they leak across profiles.
                 $row.find('[name*="[source]"]').each(function () {
                     const $input = $(this);
                     const supplierMatch = ($input.attr('name') || '').match(/\[source\]\[([^\]]+)\]/);
@@ -5543,11 +5667,11 @@ jQuery(document).ready(function($) {
                 // control, not leave the previous profile's value in place.
                 $row.find('select[name*="[transform]"]').val(mapping.transform || 'none');
                 $row.find('input[name*="[default_value]"]').val(mapping.default_value || '');
-                // use_constant_value/constant_value are per-supplier now (see
-                // panel-field-mapping.php) — same object-or-scalar shape and
-                // name-attribute matching pattern as [source]/[file] above. A
-                // legacy scalar value (saved before per-source constants
-                // existed) still applies identically to every supplier row.
+                // use_constant_value/constant_value are per supplier (see
+                // panel-field-mapping.php), with the same object-or-scalar shape
+                // and name-attribute matching as [source]/[file] above. A scalar
+                // value (a whole-field constant from an older save) applies to
+                // every supplier row.
                 $row.find('input[name*="[use_constant_value]"]').each(function () {
                     const $input = $(this);
                     const supplierMatch = ($input.attr('name') || '').match(/\[use_constant_value\]\[([^\]]+)\]/);
@@ -5621,7 +5745,7 @@ jQuery(document).ready(function($) {
      * Update profile-specific settings
      */
     function updateProfileSettings(settings) {
-        // Update allow_create_products toggle via data-enabled attribute (legacy toolbar toggle still in some themes)
+        // Update the allow_create_products toggle (its data-enabled slider, where one is rendered) and its checkbox
         if (typeof settings.allow_create_products !== 'undefined') {
             const enabled = !!settings.allow_create_products;
             $('.mmi-filter-toggle-slider').attr('data-enabled', enabled ? 'true' : 'false');
@@ -5702,9 +5826,8 @@ jQuery(document).ready(function($) {
 
     // ===== INIT: apply mode-aware UI state from PHP-rendered data attributes =====
     (function initModeFilters() {
-        // The active profile's row in the cards grid carries the initial
-        // import mode via PHP-rendered data-import-mode (the Import Profiles
-        // section header no longer mirrors this — it's a static title now).
+        // The active profile's row in the cards grid carries the initial import
+        // mode in its PHP-rendered data-import-mode.
         const initialMode = $('.mmi-profile-grid-card.is-active').data('import-mode') || 'update-only';
         applyModeFilters(initialMode);
     })();
@@ -5729,6 +5852,7 @@ jQuery(document).ready(function($) {
                     nonce:    mmiImportSettings.nonce,
                     meta_key: metaKey,
                 },
+                /** Shows Saved or Failed beside the input and as a toast. */
                 success: function (response) {
                     if (response.success) {
                         $status.text('✓ Saved');
@@ -5738,6 +5862,7 @@ jQuery(document).ready(function($) {
                         showAutosaveIndicator('✗ Failed to save COG key', 'error');
                     }
                 },
+                /** Shows the error beside the input and as a toast. */
                 error: function () {
                     $status.text('✗ Error');
                     showAutosaveIndicator('✗ Error saving COG key', 'error');
@@ -5766,16 +5891,18 @@ jQuery(document).ready(function($) {
 
         let sourceDebounceTimers = {}; // keyed by field name — a per-field Map, not one shared timer, so editing two different fields in quick succession can't drop one (see this file's own "Wizard Save & Exit Race" fix above for why a single shared timer is the wrong shape here).
 
+        /** Writes text into the generic panel's status line. */
         function showStatus(text) {
             $(SELECTOR_ROOT + ' #mmi-generic-fm-status').text(text);
         }
 
-        // Enabled is no longer sent from here (2026-09-12) — the server
-        // derives it from whether $source is non-empty (or the field is
-        // required), same rule as the Product Field Mapping table. This
-        // just keeps the "Not mapped" pill and the table-wide summary in
-        // sync with whatever's currently typed, without waiting on the
-        // debounced save to round-trip.
+        /**
+         * Keeps a row's "Not mapped" pill and the table-wide mapped/skipped
+         * summary in step with what's typed, without waiting for the debounced
+         * save. A row counts as mapped when it is required or has a source, the
+         * rule the server uses to derive Enabled, which is why Enabled isn't sent
+         * from here.
+         */
         function updateGenericMappedIndicators($row) {
             const required = $row.data('required') == 1 || $row.data('required') === true;
             const mapped   = required || !!$row.find(SELECTOR_SOURCE).val();
@@ -5793,6 +5920,10 @@ jQuery(document).ready(function($) {
             $table.find('.mmi-fm-total-skipped').text(($rows.length - totalMapped) + ' skipped');
         }
 
+        /**
+         * Autosaves one generic row's source and transform (plus any overrides)
+         * and reports the result in the status line.
+         */
         function saveGenericField($row, overrides) {
             const field = $row.data('field');
             const required = $row.data('required') == 1 || $row.data('required') === true;

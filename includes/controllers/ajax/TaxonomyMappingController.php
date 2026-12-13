@@ -375,7 +375,7 @@ add_action( 'wp_ajax_mmi_get_taxonomy_variations', function () {
 
     global $wpdb;
     $table = MMI_DB::tax_mappings_table();
-    // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+    // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- no user input; the table name comes from MMI_DB::tax_mappings_table()
     $rows = $wpdb->get_results( "SELECT * FROM {$table} WHERE profile_id != '' ORDER BY profile_id ASC, source_field ASC, source_value ASC", ARRAY_A );
 
     $profile_labels  = mmi_taxmap_profile_label_map();
@@ -448,7 +448,7 @@ add_action( 'wp_ajax_mmi_bulk_delete_taxonomy_variations', function () {
     }
 
     $placeholders = implode( ',', array_fill( 0, count( $ids ), '%d' ) );
-    // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+    // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- prepared: only the table name and a run of %d placeholders are interpolated
     $deleted = $wpdb->query( $wpdb->prepare( "DELETE FROM {$table} WHERE id IN ({$placeholders})", $ids ) );
 
     mmi_data_pipeline_audit( 'taxonomy.delete', [
@@ -566,8 +566,7 @@ add_action( 'wp_ajax_mmi_create_wc_term', function () {
 /**
  * Profile ID => display name, for annotating a variant row with a readable
  * label instead of a raw slug. Single source: MMI_DB::get_profiles_by_direction(),
- * same call section-taxonomy-mapping.php itself uses to build the profile-picker
- * template — kept as one owner of "what does this profile_id mean to a human"
+ * the same call tab-pipeline.php uses to list import profiles — kept as one owner of "what does this profile_id mean to a human"
  * rather than a second, drifting copy.
  *
  * @return array<string, string> profile_id => name
@@ -583,10 +582,9 @@ function mmi_taxmap_profile_label_map(): array {
 /**
  * Display fields for a saved term reference. A term deleted in WooCommerce
  * after it was mapped comes back as wc_term_id 0 with its old id in
- * missing_term_id: the mapping no longer does anything at import
+ * missing_term_id: the mapping does nothing at import
  * (resolve_tax_mapping() drops it), so the table must not show it as
- * mapped. Before this the deleted id was shown as a term name,
- * "(deleted #5671)", with a Mapped badge.
+ * mapped.
  *
  * @return array{wc_term_id:int, wc_term_name:string, missing_term_id:int}
  */
@@ -658,12 +656,10 @@ add_action( 'wp_ajax_mmi_search_wc_terms', function () {
  * mmi_taxmap_scan_all_sources' own handler below, which annotates this raw
  * scan live, every request, against the CURRENT profile scope. Splitting it
  * out this way means a mapping write never needs to invalidate this cache
- * (nothing about "what values exist in the feed" changed), which is what
- * let five separate delete_transient() call sites be removed entirely — see
- * the 2026-08-30 Incident History entry for why the old combined cache
- * (raw scan + Global-only mapping status baked in together) made a
- * profile-scoped mapping invisible in this table no matter how many times
- * the cache was invalidated and rebuilt.
+ * (nothing about "what values exist in the feed" changed), and a
+ * profile-scoped mapping always shows: a cache with Global-only mapping
+ * status baked in would hide it however often it was rebuilt (see the
+ * 2026-08-30 Incident History entry).
  *
  * @param bool $force_refresh
  * @return array<int, array{supplier:string, source_field:string, wc_taxonomy:string, source_file:string, counts:array<string,int>, samples:array<string,array<int,string>>}>
@@ -1278,8 +1274,8 @@ add_action( 'wp_ajax_mmi_scan_all_sources', function () {
 
 /* ── Apply ALL saved mappings to existing products, in the background ────── */
 // Every saved mapping (and every alias rule) onto the products that carry its value, by the source value each product
-// keeps (_mmi_src_*), in timed Action Scheduler slices: Taxonomy_Mapping_Handler::run_heal(), mode 'all'. It used to
-// run here inline, reading every supplier feed for up to 180 s (2026-11-25).
+// keeps (_mmi_src_*), in timed Action Scheduler slices: Taxonomy_Mapping_Handler::run_heal(), mode 'all' (2026-11-25),
+// so the request never reads every supplier feed inline.
 add_action( 'wp_ajax_mmi_apply_all_taxonomy_mappings', function () {
     check_ajax_referer( TAXMAP_NONCE, 'nonce' );
     if ( ! mmi_data_pipeline_user_can() ) {

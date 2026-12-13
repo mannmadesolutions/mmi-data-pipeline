@@ -4,19 +4,18 @@
  * process is taking too long to wait every night"; bulk Read / Scrape on the
  * Vendor pages tab).
  *
- * The nightly read used to go through MMI_Batch_Watchdog_Trait: one page per
- * Action Scheduler tick, and ticks run about once a minute, so 469 pages took
- * five hours (04:08–09:22 on 2026-10-08), mostly waiting. Now every read —
- * nightly (VendorFetcher::start()), a bulk action or "queue all shown" — goes
- * into `wp_mmpt_scrape_queue`, and one WP-CLI runner (`wp mmpt scrape-run`,
- * started detached by kick()) works through it without stopping: products
+ * Every read — nightly (VendorFetcher::start()), a bulk action or "queue all
+ * shown" — goes into `wp_mmpt_scrape_queue`, not one page per Action Scheduler
+ * tick (ticks run about once a minute, so a night's pages took hours, mostly
+ * waiting). One WP-CLI runner (`wp mmpt runner scrape`, started detached by
+ * kick()) works through it without stopping: products
  * are taken host by host in turn, so PageStore's per-host gap and robots.txt
  * still apply but rarely make it wait; it pauses while the server is over its
  * load/RAM limits. A MySQL named lock keeps it to one runner; if it dies the
  * lock goes with its connection and the next kick() starts another.
  *
- * Modes: `read` fetches the page and keeps its copy (what the nightly read
- * always did); `scrape` also builds the product's description and picture
+ * Modes: `read` fetches the page and keeps its copy (the nightly read);
+ * `scrape` also builds the product's description and picture
  * proposals and reads what the page offers, at once, instead of waiting for
  * the daily proposal run.
  *
@@ -48,15 +47,18 @@ class Scraper {
 	 */
 	public static $only = null;
 
+	/** May process_one() write this part in the current call (see $only)? */
 	private static function may( string $part ): bool {
 		return self::$only === null || in_array( $part, self::$only, true );
 	}
 
+	/** The scrape queue table: one row per product, waiting, working or done. */
 	public static function table(): string {
 		global $wpdb;
 		return $wpdb->prefix . 'mmpt_scrape_queue';
 	}
 
+	/** Creates or updates the table when DB_VERSION changes. */
 	public static function maybe_install(): void {
 		if ( get_option( self::DB_OPTION ) === self::DB_VERSION ) {
 			return;
@@ -109,7 +111,7 @@ class Scraper {
 				   queued_at = IF( done_at IS NULL, queued_at, VALUES(queued_at) ),
 				   started_at = IF( done_at IS NULL, started_at, NULL ),
 				   result = IF( done_at IS NULL, result, '' ),
-				   done_at = NULL" // phpcs:ignore WordPress.DB.PreparedSQL
+				   done_at = NULL" // phpcs:ignore WordPress.DB.PreparedSQL -- every VALUES tuple is built by $wpdb->prepare() above; the table name comes from table()
 			);
 			$n += count( $chunk );
 		}
@@ -123,9 +125,10 @@ class Scraper {
 	public static function clear_pending(): int {
 		self::maybe_install();
 		global $wpdb;
-		return (int) $wpdb->query( 'DELETE FROM ' . self::table() . ' WHERE done_at IS NULL AND started_at IS NULL' ); // phpcs:ignore WordPress.DB.PreparedSQL
+		return (int) $wpdb->query( 'DELETE FROM ' . self::table() . ' WHERE done_at IS NULL AND started_at IS NULL' ); // phpcs:ignore WordPress.DB.PreparedSQL -- fixed query; only the table name is joined in
 	}
 
+	/** Is a runner holding the MySQL named lock right now? */
 	public static function runner_alive(): bool {
 		global $wpdb;
 		return $wpdb->get_var( $wpdb->prepare( 'SELECT IS_USED_LOCK(%s)', self::LOCK ) ) !== null;
@@ -139,7 +142,7 @@ class Scraper {
 	public static function kick(): bool {
 		self::maybe_install();
 		global $wpdb;
-		if ( self::runner_alive() || ! (int) $wpdb->get_var( 'SELECT COUNT(*) FROM ' . self::table() . ' WHERE done_at IS NULL' ) ) { // phpcs:ignore WordPress.DB.PreparedSQL
+		if ( self::runner_alive() || ! (int) $wpdb->get_var( 'SELECT COUNT(*) FROM ' . self::table() . ' WHERE done_at IS NULL' ) ) { // phpcs:ignore WordPress.DB.PreparedSQL -- fixed query; only the table name is joined in
 			return false;
 		}
 		if ( ! self::spawn( 'mmpt runner scrape', 'scrape-runner.log' ) ) {
@@ -173,7 +176,7 @@ class Scraper {
 			return false;
 		}
 		foreach ( $pipes as $pipe ) {
-			fclose( $pipe ); // phpcs:ignore WordPress.WP.AlternativeFunctions
+			fclose( $pipe ); // phpcs:ignore WordPress.WP.AlternativeFunctions -- closes proc_open() pipes, not a file; WP_Filesystem has no equivalent
 		}
 		proc_close( $proc ); // the shell returns at once; the runner lives on in its own session
 		return true;
@@ -258,7 +261,7 @@ class Scraper {
 		$wpdb->query( $wpdb->prepare( 'SELECT RELEASE_LOCK(%s)', self::LOCK ) );
 		VendorMaps::queue_refresh( array_keys( $hosts ) ); // the maps list's chips and picture bars follow what was just read
 		self::finish_nightly();
-		$left = (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$t} WHERE done_at IS NULL" ); // phpcs:ignore WordPress.DB.PreparedSQL
+		$left = (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$t} WHERE done_at IS NULL" ); // phpcs:ignore WordPress.DB.PreparedSQL -- fixed query; $t is table()
 		if ( $budget ) {
 			return $out + [ 'more' => $left > 0, 'busy' => $busy ]; // the step queues the next
 		}
@@ -270,20 +273,19 @@ class Scraper {
 
 	/**
 	 * The nightly read (VendorFetcher::start()) is complete once no nightly row waits: its state gets the
-	 * finish time and what the reads came to. Since the queue runner replaced Action Scheduler (2026-10-08)
-	 * nothing did this, so the Applying tab said "queued" for ever.
+	 * finish time and what the reads came to, so the Applying tab stops saying "queued".
 	 */
 	private static function finish_nightly(): void {
 		global $wpdb;
 		$key   = 'mmi_admin_product_titles_fetch_state';
 		$state = Module::state( $key );
 		$t     = self::table();
-		if ( ( $state['status'] ?? '' ) !== 'queued' || (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$t} WHERE done_at IS NULL AND source = 'nightly'" ) ) { // phpcs:ignore WordPress.DB.PreparedSQL
+		if ( ( $state['status'] ?? '' ) !== 'queued' || (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$t} WHERE done_at IS NULL AND source = 'nightly'" ) ) { // phpcs:ignore WordPress.DB.PreparedSQL -- fixed query; $t is table()
 			return;
 		}
 		$totals = [];
 		if ( ! empty( $state['started_gmt'] ) ) {
-			foreach ( $wpdb->get_results( $wpdb->prepare( "SELECT result, COUNT(*) n FROM {$t} WHERE source = 'nightly' AND done_at >= %s GROUP BY result", $state['started_gmt'] ), ARRAY_A ) as $r ) { // phpcs:ignore WordPress.DB.PreparedSQL
+			foreach ( $wpdb->get_results( $wpdb->prepare( "SELECT result, COUNT(*) n FROM {$t} WHERE source = 'nightly' AND done_at >= %s GROUP BY result", $state['started_gmt'] ), ARRAY_A ) as $r ) { // phpcs:ignore WordPress.DB.PreparedSQL -- $t is table(); the start time is bound by prepare()
 				$totals[ $r['result'] !== '' ? $r['result'] : 'unknown' ] = (int) $r['n'];
 			}
 		}
@@ -291,14 +293,6 @@ class Scraper {
 		Module::info( 'Vendor page fetch complete', $totals );
 	}
 
-	/**
-	 * Read (and for `scrape`, propose for) one product: what the nightly read
-	 * does (VendorFetcher), from the page store unless $force. @return string fetch status ('manual', 'no_url', or PageStore's)
-	 */
-	/**
-	 * The vendor's edition comparison for an edition's Product Variants family, read once a day at most
-	 * (Compare::capture() renders the family page; WP-CLI only, the scrape runner).
-	 */
 	/** A page other products share, fetched for one of them minutes ago: the others read that copy (11 Fender products, one page, 11 fetches in 42 s). */
 	private static function just_read( string $url ): bool {
 		if ( ! isset( SharedPages::shared_urls()[ $url ] ) ) {
@@ -313,6 +307,10 @@ class Scraper {
 		do_action( 'mmi_pipeline_edition_page_read', $id );
 	}
 
+	/**
+	 * Read (and for `scrape`, propose for) one product: what the nightly read
+	 * does (VendorFetcher), from the page store unless $force. @return string fetch status ('skipped', 'manual', 'no_url', or PageStore's)
+	 */
 	public static function process_one( int $id, string $mode, bool $force ): string {
 		if ( get_post_status( $id ) !== 'publish' || Exclusions::is_excluded( $id ) ) {
 			return 'skipped';
@@ -389,11 +387,11 @@ class Scraper {
 	}
 
 	/**
-	 * The product's page answered with a redirect to another address (PageStore, 2026-10-11).
-	 * Same site and the new page names the product, or is rated UrlReview::FOLLOW or more (owner 2026-10-27:
-	 * a product rated 95 on its moved page and still waited for a click; 2026-10-28: 75,
-	 * expansion and add-on pages whose titles only lack tagline words): the URL
-	 * follows it (approved, reason `moved`, the old address in the note) and the new page is read.
+	 * The product's page answered with a redirect to another address (PageStore).
+	 * Same site and the new page names the product, or is rated UrlReview::FOLLOW or more (owner 2026-10-28:
+	 * a page rated that high needs no click, as with expansion and add-on pages whose titles only lack
+	 * tagline words): the URL follows it (approved, reason `moved`, the previous address in the note) and
+	 * the new page is read.
 	 * Otherwise a person decides: the new address is proposed (`moved`, or `moved_offsite` for another
 	 * site, never fetched) unless another proposal is waiting or this address was decided before.
 	 *
@@ -437,9 +435,9 @@ class Scraper {
 		self::maybe_install();
 		global $wpdb;
 		$t   = self::table();
-		$c   = $wpdb->get_row( "SELECT SUM(done_at IS NULL AND started_at IS NULL) waiting, SUM(done_at IS NULL AND started_at IS NOT NULL) working, SUM(done_at IS NOT NULL AND done_at > UTC_TIMESTAMP() - INTERVAL 1 DAY) done_today FROM {$t}", ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL
+		$c   = $wpdb->get_row( "SELECT SUM(done_at IS NULL AND started_at IS NULL) waiting, SUM(done_at IS NULL AND started_at IS NOT NULL) working, SUM(done_at IS NOT NULL AND done_at > UTC_TIMESTAMP() - INTERVAL 1 DAY) done_today FROM {$t}", ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL -- fixed query; $t is table()
 		$res = [];
-		foreach ( $wpdb->get_results( "SELECT result, COUNT(*) n FROM {$t} WHERE done_at > UTC_TIMESTAMP() - INTERVAL 1 DAY GROUP BY result", ARRAY_A ) as $r ) { // phpcs:ignore WordPress.DB.PreparedSQL
+		foreach ( $wpdb->get_results( "SELECT result, COUNT(*) n FROM {$t} WHERE done_at > UTC_TIMESTAMP() - INTERVAL 1 DAY GROUP BY result", ARRAY_A ) as $r ) { // phpcs:ignore WordPress.DB.PreparedSQL -- fixed query; $t is table()
 			$res[ $r['result'] ?: '?' ] = (int) $r['n'];
 		}
 		return [
@@ -461,7 +459,7 @@ class Scraper {
 			return [];
 		}
 		$out = [];
-		foreach ( $wpdb->get_results( 'SELECT product_id, started_at, mode FROM ' . self::table() . ' WHERE done_at IS NULL AND product_id IN (' . implode( ',', $ids ) . ')', ARRAY_A ) as $r ) { // phpcs:ignore WordPress.DB.PreparedSQL
+		foreach ( $wpdb->get_results( 'SELECT product_id, started_at, mode FROM ' . self::table() . ' WHERE done_at IS NULL AND product_id IN (' . implode( ',', $ids ) . ')', ARRAY_A ) as $r ) { // phpcs:ignore WordPress.DB.PreparedSQL -- the ids are cast with intval above
 			$out[ (int) $r['product_id'] ] = ( $r['started_at'] ? 'working' : 'waiting' ) . ':' . $r['mode'];
 		}
 		return $out;

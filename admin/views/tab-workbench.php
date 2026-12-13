@@ -5,8 +5,8 @@
  * Find products with the suite's condition builder (plus a quick
  * title/SKU search and any post status), then change them: Once (a preview
  * first and Undo after), or Keep applying as a standing rule that every
- * catalog run applies again. Standing rules and catalog upkeep (the old
- * Catalog Maintenance) are sections of this screen.
+ * catalog run applies again. Standing rules and catalog upkeep are sections
+ * of this screen.
  *
  * The screen is a React app (src/workbench, built to build/workbench.js).
  * This view prints its mount point plus the two shared jQuery components it

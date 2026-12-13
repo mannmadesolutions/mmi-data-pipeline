@@ -28,6 +28,7 @@ class MMI_Export_Preview {
 
     private static ?self $instance = null;
 
+    /** The single instance, created (and its AJAX action hooked) on first call. */
     public static function instance(): self {
         if ( is_null( self::$instance ) ) {
             self::$instance = new self();
@@ -35,10 +36,12 @@ class MMI_Export_Preview {
         return self::$instance;
     }
 
+    /** Hooks the preview AJAX action. */
     private function __construct() {
         add_action( 'wp_ajax_mmi_generate_export_preview', [ $this, 'handle_generate_preview' ] );
     }
 
+    /** AJAX: one batch of preview rows (at most MAX_BATCH_LIMIT) for the posted export profile, from the posted offset. */
     public function handle_generate_preview(): void {
         check_ajax_referer( 'mmi_pipeline_nonce', 'nonce' );
 
@@ -109,18 +112,18 @@ class MMI_Export_Preview {
         }
     }
 
+    /** One batch of export preview rows for a profile, with the column list and every schema field's config for the Columns popover. */
     public function generate_preview( MMI_Data_Type_Handler $handler, string $profile_id, string $data_type, array $scope, int $limit = 200, int $offset = 0 ): array {
         $field_mappings = MMI_Pipeline_Field_Schema_Resolver::get_effective( $profile_id, $data_type, 'export' );
         $columns        = array_keys( array_filter( $field_mappings, fn( $c ) => ! empty( $c['enabled'] ) ) );
         $id_field       = $handler->get_id_field();
 
         // Every schema field (enabled or not), for the preview's "Columns"
-        // popover — which now doubles as the field-mapping editor formerly
-        // known as Step 2 (see export-preview.js). $columns above only
-        // covers currently-enabled fields, since that's all this request
-        // needs to fetch/transform real row values for; a disabled field's
-        // row data isn't fetched until the user re-enables it and the
-        // preview refetches.
+        // popover, which is also the export field-mapping editor (see
+        // export-preview.js). $columns above only covers currently-enabled
+        // fields, since that's all this request needs to fetch/transform real
+        // row values for; a disabled field's row data isn't fetched until the
+        // user re-enables it and the preview refetches.
         $field_config = [];
         foreach ( $field_mappings as $field => $config ) {
             $field_config[ $field ] = [

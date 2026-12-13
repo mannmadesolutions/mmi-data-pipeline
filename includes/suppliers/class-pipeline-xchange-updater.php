@@ -21,23 +21,22 @@ class MMI_Pipeline_Xchange_Updater
     /** @var string */
     protected $json_dir;
 
+    /** Sets up the HTTP client, loads the XChange credentials and resolves the shared JSON feed folder. */
     public function __construct()
     {
         $this->http = new HTTPClient();
         $this->creds = $this->load_xchange_credentials();
-        // Suite-wide JSON feed directory — see mmi_shared_lib_json_dir()
-        // for why every reader/writer of these files must resolve the same
-        // path (they previously didn't; see changelog).
+        // Suite-wide JSON feed directory: every reader and writer of these
+        // files must resolve the same path (see mmi_shared_lib_json_dir()).
         $this->json_dir = mmi_shared_lib_json_dir();
     }
 
     /**
      * Load Xchange credentials, preferring mmi-xchange-integration's facade
-     * when that plugin is installed and licensed (see
-     * mmi-hub/docs/XCHANGE_INTEGRATION_AUDIT.md §10) so a key rotated
-     * through its settings page is reflected here immediately. Falls back
-     * to the legacy wp_mmi vault, unchanged, for standalone pipeline
-     * installs that don't have mmi-xchange-integration.
+     * when that plugin is installed and licensed, so a key rotated through
+     * its settings page is reflected here immediately. Falls back to the
+     * wp_mmi credentials vault for standalone pipeline installs that don't
+     * have mmi-xchange-integration.
      *
      * @throws Exception
      * @return array
@@ -187,14 +186,12 @@ class MMI_Pipeline_Xchange_Updater
     }
 
     /**
-     * Timed tokens are deprecated per Xchange's own API docs (Reseller API
-     * 2.2r6, confirmed live 2026-08-14 — see mmi-hub/docs/XCHANGE_INTEGRATION_AUDIT.md
-     * §3): the token-fetch HTTP call is no longer required, and empirical
-     * testing against /version/ and /vendors/ confirmed the second half of
-     * the Basic-Auth header isn't validated at all anymore — only the API
-     * key is checked. No HTTP round-trip anymore; token_key is used
-     * directly. Halves real request volume against Xchange's per-call-type
-     * rate limit (every operation previously cost 2 requests instead of 1).
+     * Xchange's own API docs (Reseller API 2.2r6, confirmed live 2026-08-14)
+     * deprecate timed tokens, and testing against /version/ and /vendors/
+     * shows only the API key in the Basic-Auth header is checked. So no
+     * token-fetch call is made and token_key is used directly, which keeps
+     * each operation at one request against Xchange's per-call-type rate
+     * limit.
      *
      * @return string
      */

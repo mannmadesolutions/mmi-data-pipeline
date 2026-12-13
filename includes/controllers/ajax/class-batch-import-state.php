@@ -2,10 +2,9 @@
 /**
  * Batch Import State
  *
- * Lock/progress/history plumbing for the JS-driven batch-import loop —
- * extracted from ProductImportController as part of the god-class
- * decomposition. The controller's AJAX handlers no longer need to know the
- * literal job-state keys or TTL values; they call into this class instead.
+ * Lock/progress/history plumbing for the JS-driven batch-import loop, so
+ * ProductImportController's AJAX handlers don't need to know the literal
+ * job-state keys or TTL values; they call into this class instead.
  *
  * @package MannMade\DataPipeline\AJAX
  */
@@ -40,6 +39,7 @@ class Batch_Import_State {
      */
     const MAX_FAILURE_DETAILS = 25;
 
+    /** Release the manual-import processing lock. */
     public static function release_lock(): void {
         MMI_DB::delete_job_state( self::LOCK_KEY );
     }

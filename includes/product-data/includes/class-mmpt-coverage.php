@@ -36,7 +36,7 @@ class Coverage {
 	const DB_VERSION = '2'; // 2: `description` (the cleaned page description, VendorPage::description_html())
 	const BUDGET_S   = 3.0; // page reads per list request
 	const MIN_PAGE_DESCRIPTION = 300;
-	const OFFERS_VERSION = 20; // 20: pictures in a section about people (testimonials, reviews) aren't the product's (VendorPage::PEOPLE); a page several products share gives each product its own block and the common parts, never another's block (SharedPages::html_for()). 19: screen-reader-only text and WooCommerce price amounts out (VendorPage::dom()); a JSON-LD picture given as an @id reference is the node it names (2026-11-11.11). 18: the gallery reader leaves out other products (VendorPage::other_product()). 17: a video's poster isn't a picture (VendorPage::in_video()).  2: share image no longer hides a page's own pictures; image formats kept. 3: <br><br> paragraphs, tab bars out, description kept. 4: calls to action and vendor store/install parts out, per-site lines left out (2026-10-14). 5: VendorPage::fields(): videos and audio from embeds and links only, manuals, version from structured data, weight and size (2026-10-16). 6: lists of social profile links out. 7: the vendor's own voice, calls to action, prices, breadcrumbs and shop meta lines out (2026-10-21). 8: sale promotions and cart text out. 9: copyright lines and price-widget pieces out. 10: media-player prompts, redirect notices, press and goodies sections out. 11: a page with a SoundCloud player counts what it plays, not its credit links. 12: a meta-description summary is cleaned too; comment forms and Need help out. 13: a description's opening no longer repeats the product's name or a section label (Overview, Summary…); a headline split over two lines is joined (VendorPage::opening()) 14: a site's header, menu and banners built from plain elements are left out by their names (VendorPage::CHROME_NAME), as is program text a broken script leaves and a tab bar's labels. 15: breadcrumbs too. 16: cards found by a product's code; every picture of a card is the product's; bundle price claims left out.
+	const OFFERS_VERSION = 20; // 20: pictures in a section about people (testimonials, reviews) aren't the product's (VendorPage::PEOPLE); a page several products share gives each product its own block and the common parts, never another's block (SharedPages::html_for()). 19: screen-reader-only text and WooCommerce price amounts out (VendorPage::dom()); a JSON-LD picture given as an @id reference is the node it names (2026-11-11.11). 18: the gallery reader leaves out other products (VendorPage::other_product()). 17: a video's poster isn't a picture (VendorPage::in_video()).  2: a share image doesn't hide a page's own pictures; image formats kept. 3: <br><br> paragraphs, tab bars out, description kept. 4: calls to action and vendor store/install parts out, per-site lines left out (2026-10-14). 5: VendorPage::fields(): videos and audio from embeds and links only, manuals, version from structured data, weight and size (2026-10-16). 6: lists of social profile links out. 7: the vendor's own voice, calls to action, prices, breadcrumbs and shop meta lines out (2026-10-21). 8: sale promotions and cart text out. 9: copyright lines and price-widget pieces out. 10: media-player prompts, redirect notices, press and goodies sections out. 11: a page with a SoundCloud player counts what it plays, not its credit links. 12: a meta-description summary is cleaned too; comment forms and Need help out. 13: a description's opening doesn't repeat the product's name or a section label (Overview, Summary…); a headline split over two lines is joined (VendorPage::opening()) 14: a site's header, menu and banners built from plain elements are left out by their names (VendorPage::CHROME_NAME), as is program text a broken script leaves and a tab bar's labels. 15: breadcrumbs too. 16: cards found by a product's code; every picture of a card is the product's; bundle price claims left out.
 
 	/** Attribute → [label, dashicon, core, digital only]. Order = icon order. */
 	const ATTRS = [
@@ -54,11 +54,13 @@ class Coverage {
 	/** Missing core attribute = 2, missing extra or any warning = 1: the sort key. */
 	const WEIGHT = [ 'missing_core' => 2, 'other' => 1 ];
 
+	/** The page offers table: what the reader found on each stored page, keyed by URL hash. */
 	public static function table(): string {
 		global $wpdb;
 		return $wpdb->prefix . 'mmpt_page_offers';
 	}
 
+	/** Creates or upgrades the page offers table when its stored schema version is behind. */
 	public static function maybe_install(): void {
 		if ( get_option( self::DB_OPTION ) === self::DB_VERSION ) {
 			return;
@@ -139,6 +141,10 @@ class Coverage {
 		return $out;
 	}
 
+	/**
+	 * The product's own side, per attribute: [state, label], state one of ok, warn, missing or na.
+	 * $R is the content registry class, or null when it isn't loaded (counts are then 0).
+	 */
 	private static function product( int $id, bool $digital, ?string $R ): array {
 		$count = static fn( string $concept ) => $R && $R::exists( $concept ) ? $R::count( $id, $concept ) : 0;
 		$s     = [];
@@ -242,7 +248,7 @@ class Coverage {
 		$have = [];
 		$in   = "'" . implode( "','", array_map( 'esc_sql', array_keys( $hashes ) ) ) . "'";
 		// audit-ok: $in is quoted, esc_sql'd md5() hex keys
-		foreach ( $wpdb->get_results( 'SELECT url_hash, content_hash, offers FROM ' . self::table() . " WHERE url_hash IN ({$in})", ARRAY_A ) as $r ) { // phpcs:ignore WordPress.DB.PreparedSQL
+		foreach ( $wpdb->get_results( 'SELECT url_hash, content_hash, offers FROM ' . self::table() . " WHERE url_hash IN ({$in})", ARRAY_A ) as $r ) { // phpcs:ignore WordPress.DB.PreparedSQL -- the table name is the class's own and $in holds quoted, esc_sql()'d md5 hex keys
 			$have[ $r['url_hash'] ] = $r;
 		}
 		$start = microtime( true );

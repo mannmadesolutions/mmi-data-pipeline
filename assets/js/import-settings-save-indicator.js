@@ -25,13 +25,15 @@ jQuery(document).ready(function($) {
     
     // Note: beforeunload is handled centrally by import-settings.js to respect
     // the isProfileSwitching flag. A second handler here would fire even during
-    // intentional profile switches, so it has been removed.
+    // intentional profile switches, so this file adds none.
     
+    /** Marks the save button and says there are unsaved changes. */
     function showUnsavedIndicator() {
         $('.mmi-pipeline-save-buttons button').addClass('unsaved-changes');
         $('.mmi-pipeline-save-buttons p').html('<strong class="mmi-text-error">⚠️ You have unsaved changes!</strong> Click the button above to save.');
     }
     
+    /** Clears the unsaved mark and puts back the save button's usual note. */
     function hideUnsavedIndicator() {
         $('.mmi-pipeline-save-buttons button').removeClass('unsaved-changes');
         $('.mmi-pipeline-save-buttons p').html('<strong>Note:</strong> Some field mappings auto-save as you change them. Click this button to save Import Rules, Scheduling, and other settings.');

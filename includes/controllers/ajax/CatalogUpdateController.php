@@ -2,20 +2,16 @@
 /**
  * Catalog Update Controller — Phased Execution
  *
- * Thin AJAX surface over MannMade\DataPipeline\Catalog\Catalog_Phase_Runner —
+ * Thin AJAX surface over MannMade\DataPipeline\Catalog\Catalog_Phase_Runner,
  * the single execution path also used by the scheduled cron/Action Scheduler
- * chain and `wp mmi catalog`. This controller no longer builds or gates the
- * phase list itself (that used to disagree with the client-built list the
- * old JS assembled from window.mmiCatalogRules, and disagreed AGAIN with
- * what the scheduled cron ran) — it only starts a run, executes one phase of
- * an already-persisted run, and finalizes it.
+ * chain and `wp mmi catalog`, so a run from the screen, the schedule and the
+ * CLI always has the same phases. This controller never builds or gates the
+ * phase list itself: it only starts a run, executes one phase of an
+ * already-persisted run, and finalizes it.
  *
- * Capability: manage_woocommerce, not manage_options — this endpoint's
- * effect is entirely WooCommerce catalog data (stock status, categories,
- * brands), and manage_woocommerce is the narrower of the two capabilities
- * already used across this feature's three controllers (Stock Overrides
- * used manage_woocommerce, Catalog Rules and this controller used
- * manage_options) — standardized here rather than left disagreeing.
+ * Capability: manage_woocommerce (the default of mmi_data_pipeline_user_can()),
+ * not manage_options: this endpoint's effect is entirely WooCommerce catalog
+ * data (stock status, categories, brands).
  *
  * @package MannMade\DataPipeline
  */
@@ -81,9 +77,9 @@ add_action( 'wp_ajax_mmi_catalog_start_run', function () {
 
 /**
  * Execute one phase, addressed by index into the run's own persisted phase
- * list — the browser can no longer inject a phase, a supplier, or a
- * brand_oos_rules payload; every input for what a phase does was already
- * decided server-side at start time.
+ * list. The browser can't inject a phase, a supplier, or a brand_oos_rules
+ * payload; every input for what a phase does was decided server-side at
+ * start time.
  */
 add_action( 'wp_ajax_mmi_catalog_run_phase', function () {
     check_ajax_referer( 'mmi_pipeline_import_settings', 'nonce' );

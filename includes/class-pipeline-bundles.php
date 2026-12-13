@@ -4,8 +4,8 @@
  * plugin that asks.
  *
  * A bundle is a product sold as a set of other products. WooCommerce has no
- * such idea beyond grouped products, so plugins used to answer "is it a
- * bundle?" each their own way. This is the one answer:
+ * such idea beyond grouped products. This is the one answer to "is it a
+ * bundle?" for every plugin:
  *
  *   is_bundle( $id )  a grouped product, or one with confirmed members, unless
  *                     a store's own rules (filter 'mmi_pipeline_is_bundle')
@@ -21,8 +21,8 @@
  * Loaded outside the license gate: product pages read bundle contents, and a
  * lapsed license must not blank them.
  *
- * Product Data migration phase 4 (2026-11-09). Table names are the ones the
- * data was first written under, so nothing is copied or renamed.
+ * Table names keep the mmpt_ prefix the data is stored under, so nothing is
+ * copied or renamed.
  *
  * @package MannMade\DataPipeline
  */
@@ -37,11 +37,13 @@ final class MMI_Pipeline_Bundles {
     const DB_VERSION = '1';
     const STATUSES   = [ 'confirmed', 'proposed', 'rejected' ];
 
+    /** The per-bundle summary table. */
     public static function table(): string {
         global $wpdb;
         return $wpdb->prefix . 'mmpt_bundles';
     }
 
+    /** The bundle members table, one row per bundle and member. */
     public static function members_table(): string {
         global $wpdb;
         return $wpdb->prefix . 'mmpt_bundle_members';
@@ -94,6 +96,7 @@ final class MMI_Pipeline_Bundles {
         }
     }
 
+    /** True once the members table exists (installing it first if needed); cached per request. */
     private static function ready(): bool {
         static $ok = null;
         if ( $ok === null ) {

@@ -2,55 +2,46 @@
 /**
  * Shared Partial: Import Profile Wizard — inline section (multi-step)
  *
- * Inline replacement for the old #new-profile-modal overlay — see
- * IMPORT_WIZARD_INLINE_SECTION_HANDOFF.md for the full rationale/build
- * order this partial implements. Lives in normal page flow as a sibling of
+ * Lives in normal page flow as a sibling of
  * the Import Profiles section (tab-pipeline.php), hidden by default
  * (.mmi-wizard-section's own display:none — see import-settings.css'
  * "WIZARD SECTION (INLINE)" block) and expanded via slideDown() +
  * scrollIntoView() in openProfileWizardShow() (import-settings.js) when
  * #new-profile-btn / #edit-profile-btn / #no-profiles-create-btn is
- * clicked. The container keeps the SAME id, #new-profile-modal, it had as
- * a modal — every autosave-scoping/close-flush function that reads
+ * clicked. The container's id is #new-profile-modal even though it isn't a
+ * modal: every autosave-scoping/close-flush function reads
  * `$('#new-profile-modal').is(':visible')` (see autosaveScopeProfile() and
- * flushAllPendingWizardAutosaves()'s call sites) keeps working unchanged,
- * since jQuery's :visible check depends only on the element actually being
- * on-screen, not on it being a modal overlay specifically.
+ * flushAllPendingWizardAutosaves()'s call sites), and jQuery's :visible
+ * check depends only on the element being on-screen.
  *
  * Steps:
  *   1 – Type (which kind of data this profile imports). CREATE-only — the
  *       whole step (not just its content) is skipped when editing an
  *       existing profile: excluded from wizardSteps() and its breadcrumb
  *       crumb hidden, both keyed off _wizardEditProfileId in
- *       import-settings.js. Nothing downstream branches on data_type yet
- *       (Field Mapping, Attributes, Preview, and the real importer are all
- *       still product-only), so letting an existing profile's type be
- *       changed after creation would silently point a fully product-shaped
- *       wizard/importer at a non-product profile. See
- *       DATA_PIPELINE_PHASE2_SCOPING.md Milestone 1.
+ *       import-settings.js. Changing an existing profile's type after
+ *       creation would silently point a wizard, saved mappings and importer
+ *       shaped for one data type at another. See mmi-admin changelog 1.64.0.
  *   2 – Name & Source (Profile Name + which Data Source(s) this profile
  *       pulls from — checkbox list only; the per-source Primary Key editor
- *       is Step 3, see below). Split out from Step 1 so a CREATE-only radio
+ *       is Step 3, see below). Separate from Step 1 so a CREATE-only radio
  *       pick doesn't share a step with fields an edit-mode user still needs.
  *   3 – Sources & Keys (the Primary Key editor for each source checked in
- *       Step 2 — its own step since screen width is no longer constrained
- *       by a fixed 1500px modal box; see wizard-sources-pk-editor.php).
+ *       Step 2, with the full section width to itself; see
+ *       wizard-sources-pk-editor.php).
  *   4 – Field Mapping (reuses panel-field-mapping.php's table content
- *       directly — same markup/JS/autosave, previously a separate slide-out
- *       panel, now relocated inline. Curated fields visible by default; a
- *       "Show Advanced Fields" toggle reveals the rest via CSS, not a
- *       second copy of the row template.)
+ *       directly — same markup/JS/autosave. Curated fields visible by
+ *       default; a "Show Advanced Fields" toggle reveals the rest via CSS,
+ *       not a second copy of the row template.)
  *   5 – Attributes & Variations (reuses panel-attribute-mapping.php's 5
- *       sections directly, same markup/JS/autosave, previously a separate
- *       slide-out panel, now relocated inline.)
+ *       sections directly, same markup/JS/autosave.)
  *   6 – Product Scope (all_products | by_identifier | new_only). Choosing
  *       "by_identifier" reveals its taxonomy-term/post-meta filter config
  *       inline, right under that card — it's a sub-configuration of this
  *       one choice, not an independent step. (Not a primary-key/matching
  *       concern — that's supplier-scoped and lives in Step 3 instead.)
  *   7 – Import Mode + Missing-product action (shares Step 6's panel — see
- *       the note on #mmi-wizard-mode-section below for why these two never
- *       got their own separate steps).
+ *       the note on Panel 6 below for why these aren't separate steps).
  *
  * Used on both the Import Pipeline tab and the Import Settings tab.
  * Triggered by #new-profile-btn or #no-profiles-create-btn.
@@ -141,15 +132,11 @@ $_mmi_import_type_icon = static function ( string $key ): string {
          skipped when editing an existing profile: excluded from
          wizardSteps() and its breadcrumb crumb (#mmi-wizard-crumb-type)
          hidden, both keyed off _wizardEditProfileId in
-         openProfileWizardShow() (import-settings.js) — so there's no
-         separate visibility toggle needed on this inner div the way there
-         used to be when Type shared a panel with Name/Source (which DO
-         still apply in edit mode). Nothing downstream branches on
-         data_type yet (Field Mapping, Attributes, Preview, and the real
-         importer are all still product-only), so letting an existing
-         profile's type be changed after creation would silently point a
-         fully product-shaped wizard/importer at a non-product profile. See
-         DATA_PIPELINE_PHASE2_SCOPING.md Milestone 1. */ ?>
+         openProfileWizardShow() (import-settings.js) — so this inner div
+         needs no visibility toggle of its own. Changing an existing
+         profile's type after creation would silently point a wizard, saved
+         mappings and importer shaped for one data type at another. See
+         mmi-admin changelog 1.64.0. */ ?>
     <div class="mmi-wizard-panel" id="mmi-wizard-p1" data-panel="1">
         <div id="mmi-wizard-datatype-section">
             <p class="mmi-wizard-panel-intro"><strong class="mmi-wizard-panel-intro-text">What do you want to import?</strong></p>
@@ -173,10 +160,9 @@ $_mmi_import_type_icon = static function ( string $key ): string {
     </div>
 
     <!-- ── Panel 2 : Name & Source ─────────────────────────────── -->
-    <?php /* Split out of the old combined Type & Source step so a CREATE-only
-         radio pick (now Step 1) doesn't share a step with fields an
-         edit-mode user still needs — Name and Source apply whether creating
-         or editing. */ ?>
+    <?php /* Separate from Step 1 so a CREATE-only radio pick doesn't share a
+         step with fields an edit-mode user still needs — Name and Source
+         apply whether creating or editing. */ ?>
     <div class="mmi-wizard-panel mmi-hidden" id="mmi-wizard-p2" data-panel="2">
         <div id="mmi-wizard-name-source-section">
 
@@ -255,12 +241,11 @@ $_mmi_import_type_icon = static function ( string $key ): string {
     </div>
 
     <!-- ── Panel 3 : Sources & Keys ───────────────────────────── -->
-    <?php /* Split out of the old combined Name & Source step — the
-         per-source Primary Key editor now has room to breathe since it's no
-         longer sharing a fixed 1500px modal box with the source checklist.
+    <?php /* Its own step so the per-source Primary Key editor has room,
+         rather than sharing a panel with the source checklist.
          No required-field gate here (confirmed with the user): a source
-         with no Primary Key set yet is still just a soft warning, same as
-         before this split — advancing past this step never blocks on it. */ ?>
+         with no Primary Key set yet is just a soft warning — advancing
+         past this step never blocks on it. */ ?>
     <div class="mmi-wizard-panel mmi-hidden" id="mmi-wizard-p3" data-panel="3">
         <p class="mmi-wizard-panel-intro"><strong class="mmi-wizard-panel-intro-text">Configure how each selected source is matched to your catalog.</strong></p>
         <p class="description mmi-pipeline-mb-14">
@@ -304,9 +289,8 @@ $_mmi_import_type_icon = static function ( string $key ): string {
              here, on an element neither the page-load render nor the
              AJAX-swapped content ever replaces, so
              wizardMaybeLoadFieldMappingPanel()'s .html() swap
-             (import-settings.js) can never silently stop finding its
-             target the way the old .replaceWith() did once the
-             placeholder's own id got swapped away. */ ?>
+             (import-settings.js) always finds its target (a .replaceWith()
+             of an element carrying the id would swap the id away). */ ?>
         <div id="mmi-wizard-field-mapping-container">
             <?php include __DIR__ . '/panel-field-mapping.php'; ?>
         </div>
@@ -323,9 +307,8 @@ $_mmi_import_type_icon = static function ( string $key ): string {
     </div>
 
     <!-- ── Panel 6 : Scope & Mode ─────────────────────────────── -->
-    <?php /* Combined from what used to be two separate steps — like Panel 2's
-         Name + Source merge, both Scope and Mode are quick, single-click
-         card choices, so splitting them across another Next click added a
+    <?php /* Scope and Mode share one step: both are quick, single-click card
+         choices, so splitting them across another Next click would add a
          step for no real benefit. The Mode sub-section is hidden and
          replaced with a read-only explanatory notice (#mmi-wizard-mode-locked-notice,
          below) when scope = new_only, whose behavior is fixed (create new,

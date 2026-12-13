@@ -263,7 +263,7 @@ class MMI_Pipeline_Config_Validator {
 
         $is_critical_field = in_array( $field_name, self::CRITICAL_FIELDS, true );
 
-        // Case A: a legacy (scalar) constant value is configured — it applies
+        // Case A: a scalar constant value is configured — it applies
         // to all suppliers regardless of the per-supplier enabled flag
         // (mirrors update_product()'s bypass for this shape). A per-source
         // constant (use_constant_value is an array) is scoped per supplier
@@ -298,9 +298,8 @@ class MMI_Pipeline_Config_Validator {
         // is only an issue for a critical field on a create-capable profile
         // (new products would miss a title/SKU/price), never a warning to
         // "review" for an optional field. An 'enabled' => true inherited from
-        // DEFAULTS (a field added after the profile was saved) used to warn
-        // for every assigned supplier the default has no source for
-        // (2026-10-06, _mmi_linux_requirements on New Products).
+        // DEFAULTS (a field added after the profile was saved) is no warning
+        // either, for a supplier the default has no source for.
         $source       = $mapping['source'] ?? null;
         $missing_for  = [];
         $not_found_for = []; // supplier => mapped source string not present in that supplier's actual feed
@@ -429,9 +428,8 @@ class MMI_Pipeline_Config_Validator {
      * Validated supplier IDs — mirrors ProductImportController::get_enabled_suppliers().
      *
      * A source counts here the moment it's validated — there is no separate
-     * manual "enabled" step (see AGENTS.md's "Enabled Toggle Eliminated"
-     * entry). The `enabled` column is no longer read for this decision
-     * anywhere in the plugin.
+     * manual "enabled" step, and the `enabled` column is not read for this
+     * decision anywhere in the plugin.
      *
      * @return string[]
      */
@@ -581,7 +579,7 @@ class MMI_Pipeline_Config_Validator {
      * path: calculate_filterable_fields() is also fired eagerly right after
      * an upload/API source is fetched or validated (see
      * MMI_Pipeline_Upload_Source_Fetcher::fetch() and
-     * DataSourceController::mark_source_validated()), but a scheduled cron
+     * mmi_pipeline_trigger_filterable_fields_calc() in DataSourceController.php), but a scheduled cron
      * re-fetch (Xchange/SkuPort updaters) doesn't go through either of those
      * hooks — reading here always self-heals instead of silently serving a
      * schema built from a now-stale feed.

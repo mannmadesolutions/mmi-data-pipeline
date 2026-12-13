@@ -1,8 +1,7 @@
 <?php
 /**
  * Product pages: the products whose maker page needs a person's decision, a page at a time (Product Workbench →
- * Maker pages, and the old Product Data page's section 2). Moved out of the Product Data screen (OnePage) in phase 8
- * of the Product Data migration, so the list keeps working when that screen is gone; OnePage's routes call it.
+ * Maker pages). It belongs to no one screen: the Workbench's counts and other routes' scopes (scope_of()) call it.
  *
  * Groups: open (a proposed page waits), broken (its page is gone, moved or refused), none (no page and nothing
  * proposed), wrong (its address plainly isn't a product page: a login, home or support page), approved and rejected
@@ -14,7 +13,7 @@
  *   GET  /page-list?…&all=1                                                                every matching ID (≤ 5,000)
  *   POST /page-list/{id}/keep   a "not a product page" address is the product's page after all: kept
  *
- * Every other change goes through the routes the old screens used (UrlQueue's /urls/*, PageReview's /pages/queue).
+ * Every other change goes through UrlQueue's /urls/* and PageReview's /pages/queue routes.
  *
  * @package MannMade\DataPipeline\ProductData
  */
@@ -33,10 +32,12 @@ class PageList {
 	const CONF_BANDS  = [ 'high', 'mid', 'low', 'bad', 'unrated' ];
 	const RATE_BUDGET = 2.5; // seconds a request spends rating; the rest is rated in the background
 
+	/** Registers the REST routes. */
 	public static function register_hooks(): void {
 		add_action( 'rest_api_init', [ __CLASS__, 'routes' ] );
 	}
 
+	/** GET /page-list and POST /page-list/{id}/keep, for anyone with Module::CAP. */
 	public static function routes(): void {
 		$admin = static fn() => current_user_can( Module::CAP );
 		register_rest_route( Module::NS, '/page-list', [ 'methods' => 'GET', 'permission_callback' => $admin, 'callback' => [ __CLASS__, 'pages' ] ] );
@@ -257,7 +258,7 @@ class PageList {
 			}
 		}
 		$sql = "SELECT DISTINCT p.ID FROM {$wpdb->posts} p{$join} WHERE {$where} ORDER BY p.ID";
-		$ids = array_map( 'intval', $wpdb->get_col( $args ? $wpdb->prepare( $sql, $args ) : $sql ) ); // phpcs:ignore WordPress.DB.PreparedSQL
+		$ids = array_map( 'intval', $wpdb->get_col( $args ? $wpdb->prepare( $sql, $args ) : $sql ) ); // phpcs:ignore WordPress.DB.PreparedSQL -- $sql is built from fixed clauses (statuses through esc_sql()); every request value is a placeholder filled by prepare()
 		if ( $site !== '' ) {
 			// LIKE matches a sub-domain's address too; keep the products whose page is on exactly this site.
 			$urls = self::meta( $ids, 'vendor_product_url' );

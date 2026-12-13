@@ -75,10 +75,12 @@
     const fmt = (n) => Number(n || 0).toLocaleString();
     const fill = (tpl, vars) => tpl.replace(/%(\w+)%/g, (m, k) => (k in vars ? vars[k] : m));
 
+    /** A source's display name from the run's names map, or its id when it has none. */
     function supplierLabel(id, names) {
         return (names && names[id]) || id;
     }
 
+    /** A MySQL datetime as a local date and time ('—' when empty; the raw value when it doesn't parse). */
     function formatDate(mysqlDate) {
         if (!mysqlDate) { return '—'; }
         const d = new Date(mysqlDate.replace(' ', 'T'));
@@ -89,6 +91,7 @@
 
     /* ── Rendering ────────────────────────────────────────────────────── */
 
+    /** One stat box (label and formatted count); modifier is the box's colour class. */
     function renderStat(label, value, modifier) {
         return `<div class="mmi-stat-box ${modifier || ''} inline">
             <div class="mmi-stat-label">${esc(label)}</div>
@@ -96,6 +99,7 @@
         </div>`;
     }
 
+    /** The By source table of created / updated / skipped / failed counts ('' when the run has no rows). */
     function renderPerSupplier(rows, names) {
         if (!rows.length) { return ''; }
         const body = rows.map((r) => `<tr>
@@ -113,6 +117,7 @@
             </table></div>`;
     }
 
+    /** The store products linked to a failed record's key, with their tags, or a note when none is linked. */
     function renderProducts(products) {
         if (!products.length) {
             return '<span class="mmi-run-insights-muted">No store product is linked to this key.</span>';
@@ -130,6 +135,7 @@
         }).join('') + '</ul>';
     }
 
+    /** One failed record's row: key, source, diagnosis with its fix, linked products, and View source record when the key is known. */
     function renderFailureRow(f, names) {
         const d = f.diagnosis || {};
         const canViewSource = f.key && f.key !== '(unknown)' && d.code !== 'batch';
@@ -151,6 +157,10 @@
         </tr>`;
     }
 
+    /**
+     * The Failed records section: reasons with counts, a note when more failed than were recorded, and the table.
+     * Says so when nothing failed, or when failures were counted but no detail was kept.
+     */
     function renderFailures(data) {
         const total    = data.run.errors;
         const recorded = data.failures.length;
@@ -185,6 +195,7 @@
         return html;
     }
 
+    /** Fills the modal with a run: its title and meta, any abandoned/aborted/error callout, the stats, sources and failures. */
     function render(data) {
         const run = data.run;
         $(SELECTORS.TITLE).text(fill(MESSAGES.TITLE, { id: run.id, profile: run.profile_name }));
@@ -218,6 +229,7 @@
 
     let currentRunId = 0;
 
+    /** Opens the modal for an import history row and loads its insights. */
     function open(historyId) {
         currentRunId = parseInt(historyId, 10) || 0;
         if (!currentRunId) { return; }

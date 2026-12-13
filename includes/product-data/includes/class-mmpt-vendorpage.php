@@ -144,6 +144,9 @@ class VendorPage {
 	];
 
 	/**
+	 * Reads a stored vendor page: its description, the product's pictures, its name, brand and identifiers, and
+	 * flags such as a page about another version.
+	 *
 	 * @return array{
 	 *   description_html:string, text_chars:int, method:string, removed:string[],
 	 *   images:array<int,array{url:string,width:int,height:int,source:string}>,
@@ -235,8 +238,8 @@ class VendorPage {
 			foreach ( self::gallery_images( $dom, $base ) as $i ) {
 				$imgs[] = $i + [ 'source' => 'gallery' ];
 			}
-			// The page's own pictures when nothing but the share image (og:image) was found: one social banner
-			// used to hide them all (owner 2026-10-08: reasonstudios.com/reason has 8 product AVIFs, we saw 1).
+			// The page's own pictures when nothing but the share image (og:image) was found, so one social banner
+			// can't hide them all (owner 2026-10-08: reasonstudios.com/reason has 8 product AVIFs beside its share image).
 			$structured = array_filter( $imgs, static fn( $i ) => $i['source'] !== 'og' );
 			if ( ! $structured && $product_name !== '' ) {
 				// A product's card is all about the product, so its pictures are the product's whatever their files are called
@@ -388,6 +391,11 @@ class VendorPage {
 		return $r;
 	}
 
+	/**
+	 * The page as a DOM with its chrome removed: scripts, menus, header, footer, forms, buttons, tab bars, screen-reader
+	 * text, price amounts and elements named as chrome (CHROME_NAME). $embeds keeps known video and audio iframes
+	 * (emptied); $landmarks keeps a header, footer or aside inside the content. Null when the HTML is empty or unreadable.
+	 */
 	private static function dom( string $html, bool $embeds = false, bool $landmarks = false ): ?\DOMDocument {
 		if ( ! class_exists( 'DOMDocument' ) || trim( $html ) === '' ) {
 			return null;
@@ -721,10 +729,9 @@ class VendorPage {
 
 	/* ── For vendor maps (VendorMaps) ───────────────────────────────────── */
 
-	/** The page as the reader sees it (scripts, menus, header, footer, forms and tab bars removed; pictures a script would draw, drawn). */
 	/**
 	 * The page without its <script> and <style> blocks, before libxml reads it. libxml ends a script by HTML 4's rule, at the
-	 * first "</" and a letter, so a script whose strings hold HTML spilled its code into the page's text: SKU 1143-1600's
+	 * first "</" and a letter, so a script whose strings hold HTML would spill its code into the page's text: SKU 1143-1600's
 	 * description carried ikmultimedia.com/registration's `",go_to_ua); } else { tracking_pars=…` (owner 2026-10-27). JSON-LD
 	 * is read from the raw page (ld()), and script_content() works on the raw page before this.
 	 */
@@ -733,6 +740,7 @@ class VendorPage {
 		return is_string( $out ) ? $out : $html;
 	}
 
+	/** The page as the reader sees it (scripts, menus, header, footer, forms and tab bars removed; pictures a script would draw, drawn). */
 	public static function parse( string $html ): ?\DOMDocument {
 		$doc = self::dom( self::script_content( $html ), true );
 		if ( $doc && preg_match( self::LANDMARK_TAG, $html ) ) {
@@ -1015,6 +1023,7 @@ class VendorPage {
 		return array_values( $out );
 	}
 
+	/** A page's link or picture address made absolute against the page's own address (absolute(), for other classes). */
 	public static function absolute_url( string $u, string $base ): string {
 		return self::absolute( $u, $base );
 	}
@@ -1073,6 +1082,10 @@ class VendorPage {
 		return $out;
 	}
 
+	/**
+	 * Pictures whose file path holds a distinctive word of the product's name (offer words, short words and numbers
+	 * left out; backgrounds, awards and portraits skipped). @return array<int,array{url:string,width:int,height:int}>
+	 */
 	private static function named_images( \DOMDocument $doc, string $name ): array {
 		$stop   = [ 'download', 'license', 'upgrade', 'crossgrade', 'bundle', 'edition', 'plugin', 'plug', 'software', 'virtual', 'instrument', 'with', 'from', 'student', 'teacher', 'boxed', 'cable', 'male', 'female' ];
 		$tokens = array_values( array_filter( preg_split( '/[^\p{L}\p{N}]+/u', mb_strtolower( preg_replace( '/\([^)]*\)/', ' ', $name ) ) ), static fn( $t ) => mb_strlen( $t ) >= 4 && ! ctype_digit( $t ) && ! in_array( $t, $stop, true ) ) );
@@ -1236,6 +1249,7 @@ class VendorPage {
 		return $in >= 0.9 * $all;
 	}
 
+	/** Does the element hold a block-level element (paragraph, div, list, heading, table, section, line break…)? */
 	private static function has_block_child( \DOMElement $el ): bool {
 		foreach ( $el->getElementsByTagName( '*' ) as $d ) {
 			if ( in_array( strtolower( $d->tagName ), [ 'p', 'div', 'ul', 'ol', 'li', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'table', 'section', 'article', 'blockquote', 'br' ], true ) ) {
@@ -1298,6 +1312,11 @@ class VendorPage {
 		return empty( $r['removed'] ) ? $blocks : (array) ( $r['blocks'] ?? [] );
 	}
 
+	/**
+	 * The blocks without chrome: store and delivery sections, other products' cards, pagers and social lists,
+	 * boilerplate, calls to action, the vendor's own voice and the site's skipped text ($skip). $page is the page's
+	 * address, for telling another product's card. @return array{blocks:array,removed:string[]}
+	 */
 	private static function clean_blocks( array $blocks, array $skip = [], string $page = '' ): array {
 		$out     = [];
 		$removed = [];
@@ -1463,6 +1482,7 @@ class VendorPage {
 		return [ trim( implode( ' ', array_diff_key( $sentences, array_filter( $sentences, [ __CLASS__, 'vendor_line' ] ) ) ) ), $gone ];
 	}
 
+	/** Is this block site chrome by its words (LONG_CHROME at any length, BOILERPLATE up to 260 characters)? */
 	private static function is_boilerplate( string $t ): bool {
 		// Long prose that merely mentions a word ("…ships with 40 presets…") is copy, not chrome:
 		// only short-ish blocks are judged by pattern. LONG_CHROME phrases mark a block at any length.
@@ -1577,8 +1597,8 @@ class VendorPage {
 	/**
 	 * The description to propose from an extract(): the page's own blocks, minus a heading that only
 	 * repeats the product name, download/trial/buy lines, and system requirements (those go to the
-	 * requirement fields, PageRequirements::fill_product()) with their heading. Owner 2026-10-08: the old
-	 * reader (VendorFetcher::extract_copy) kept 472 of the Undertone MPEQ-1 page's ~1,900 characters.
+	 * requirement fields, PageRequirements::fill_product()) with their heading. Owner 2026-10-08: the paragraph
+	 * reader (VendorFetcher::extract_copy) keeps too little, 472 of the Undertone MPEQ-1 page's ~1,900 characters.
 	 */
 	public static function description_html( array $x ): string {
 		$name = mb_strtolower( self::text( (string) ( $x['name'] ?? '' ) ) );
@@ -1671,10 +1691,12 @@ class VendorPage {
 		return $n >= 3;
 	}
 
+	/** Entities decoded and whitespace collapsed to single spaces. */
 	private static function text( string $s ): string {
 		return trim( preg_replace( '/\s+/u', ' ', html_entity_decode( $s, ENT_QUOTES | ENT_HTML5, 'UTF-8' ) ) );
 	}
 
+	/** Characters of text in the blocks, headings not counted. */
 	private static function blocks_len( array $blocks ): int {
 		return array_sum( array_map( static fn( $b ) => $b['type'] === 'heading' ? 0 : mb_strlen( $b['text'] ), $blocks ) );
 	}
@@ -1897,6 +1919,7 @@ class VendorPage {
 		return $map[ $u ] ?? $u;
 	}
 
+	/** $u made absolute against $base: protocol-relative gets https, a relative path resolves "." and ".."; '' when $base has no host. */
 	private static function absolute( string $u, string $base ): string {
 		if ( $u === '' ) {
 			return '';

@@ -76,6 +76,7 @@ class MMI_Pipeline_Field_Locks {
         'mmi_unlock_all'       => [ 'label' => 'Unlock all import fields',      'fields' => [] ],
     ];
 
+    /** Hooks the product metabox, its save, and the Products list bulk actions and their notice. */
     public static function init(): void {
         add_action( 'add_meta_boxes', [ __CLASS__, 'register_metabox' ] );
         add_action( 'save_post_product', [ __CLASS__, 'save_metabox' ], 10, 1 );
@@ -112,6 +113,7 @@ class MMI_Pipeline_Field_Locks {
         return $locked && in_array( self::canonical( $field ), $locked, true );
     }
 
+    /** Whether imports must leave this field alone on this product. Reads the meta each call; use in_list() inside loops. */
     public static function is_locked( int $product_id, string $field ): bool {
         return self::in_list( $field, self::get( $product_id ) );
     }
@@ -134,10 +136,12 @@ class MMI_Pipeline_Field_Locks {
         update_post_meta( $product_id, self::META_KEY, array_keys( $clean ) );
     }
 
+    /** Adds one field to a product's lock list. */
     public static function lock( int $product_id, string $field ): void {
         self::set( $product_id, array_merge( self::get( $product_id ), [ $field ] ) );
     }
 
+    /** Removes one field from a product's lock list. */
     public static function unlock( int $product_id, string $field ): void {
         $key = self::canonical( $field );
         self::set( $product_id, array_filter( self::get( $product_id ), static fn( $f ) => $f !== $key ) );
@@ -183,6 +187,7 @@ class MMI_Pipeline_Field_Locks {
 
     /* ── Product edit screen ──────────────────────────────────────────────── */
 
+    /** Adds the Import Field Locks box to the product edit screen's sidebar. */
     public static function register_metabox(): void {
         add_meta_box(
             'mmi_field_locks',
@@ -194,6 +199,7 @@ class MMI_Pipeline_Field_Locks {
         );
     }
 
+    /** The metabox: the main fields as checkboxes, the rest under "More fields" (open when any of them is locked). */
     public static function render_metabox( \WP_Post $post ): void {
         $locked   = self::get( $post->ID );
         $lockable = self::lockable_fields();
@@ -223,6 +229,7 @@ class MMI_Pipeline_Field_Locks {
         <?php
     }
 
+    /** One checkbox per lockable field, checked when it is locked. */
     private static function render_checkboxes( array $fields, array $locked ): void {
         foreach ( $fields as $key => $label ) {
             $id = 'mmi_field_lock_' . sanitize_key( $key );
@@ -239,6 +246,7 @@ class MMI_Pipeline_Field_Locks {
         }
     }
 
+    /** Saves the metabox's checked fields as the product's lock list, after the autosave, nonce and capability checks. */
     public static function save_metabox( int $post_id ): void {
         if ( defined( 'DOING_AUTOSAVE' ) && DOING_AUTOSAVE ) {
             return;
@@ -261,13 +269,15 @@ class MMI_Pipeline_Field_Locks {
 
     /* ── Products list bulk actions ───────────────────────────────────────── */
 
+    /** Adds the lock and unlock bulk actions to the Products list. */
     public static function register_bulk_actions( array $actions ): array {
         foreach ( self::BULK_ACTIONS as $key => $def ) {
-            $actions[ $key ] = __( $def['label'], 'mmi-data-pipeline' ); // phpcs:ignore WordPress.WP.I18n.NonSingularStringLiteralText
+            $actions[ $key ] = __( $def['label'], 'mmi-data-pipeline' ); // phpcs:ignore WordPress.WP.I18n.NonSingularStringLiteralText -- labels are the fixed literals in BULK_ACTIONS
         }
         return $actions;
     }
 
+    /** Applies a lock bulk action to the selected products the user can edit, then adds the action and count to the redirect URL for the notice. */
     public static function handle_bulk_action( string $redirect_to, string $action, array $post_ids ): string {
         if ( ! isset( self::BULK_ACTIONS[ $action ] ) ) {
             return $redirect_to;
@@ -295,9 +305,9 @@ class MMI_Pipeline_Field_Locks {
         return add_query_arg( [ 'mmi_field_locks_action' => $action, 'mmi_field_locks_count' => $done ], $redirect_to );
     }
 
+    /** Admin notice after a lock bulk action, from the counts handle_bulk_action() put in the redirect URL. */
     public static function bulk_action_notice(): void {
-        // Display-only echo of our own redirect args — nothing is written here.
-        // phpcs:disable WordPress.Security.NonceVerification.Recommended
+        // phpcs:disable WordPress.Security.NonceVerification.Recommended -- display-only echo of our own redirect args; nothing is written here
         $action = sanitize_key( $_GET['mmi_field_locks_action'] ?? '' );
         $count  = absint( $_GET['mmi_field_locks_count'] ?? 0 );
         // phpcs:enable

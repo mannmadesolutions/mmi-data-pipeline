@@ -79,11 +79,13 @@ class Store {
 		);
 	}
 
+	/** The title proposals table. */
 	public static function table(): string {
 		global $wpdb;
 		return $wpdb->prefix . 'mmpt_title_proposals';
 	}
 
+	/** Creates or updates the proposals table when DB_VERSION changes; the version is saved only once the table exists. */
 	public static function maybe_install(): void {
 		if ( get_option( self::DB_OPTION ) === self::DB_VERSION ) {
 			return;
@@ -151,6 +153,7 @@ class Store {
 		return $out;
 	}
 
+	/** Saves whether a rule may auto-apply, with who decided and when. Unknown rule ids are ignored. */
 	public static function set_rule( string $id, bool $approved ): void {
 		if ( ! isset( TitleRules::pack()->all_rules()[ $id ] ) ) {
 			return;
@@ -177,6 +180,7 @@ class Store {
 		return true;
 	}
 
+	/** The applier's settings over APPLY_DEFAULTS, with batch size held to 1–50 and the confidence floor to 50–100. */
 	public static function apply_settings(): array {
 		$saved = \MMI_Settings::get( self::APPLY_KEY, [] );
 		$s     = array_merge( self::APPLY_DEFAULTS, is_array( $saved ) ? array_intersect_key( $saved, self::APPLY_DEFAULTS ) : [] );
@@ -187,17 +191,20 @@ class Store {
 		return $s;
 	}
 
+	/** Saves the known keys of $in over the current settings; gives back the settings as now read. */
 	public static function save_apply_settings( array $in ): array {
 		$s = array_merge( self::apply_settings(), array_intersect_key( $in, self::APPLY_DEFAULTS ) );
 		\MMI_Settings::set( self::APPLY_KEY, $s );
 		return self::apply_settings();
 	}
 
+	/** A run's saved state (generate, apply, fetch…) under this settings key; empty when none. */
 	public static function state( string $key ): array {
 		$s = \MMI_Settings::get( $key, [] );
 		return is_array( $s ) ? $s : [];
 	}
 
+	/** Merges $patch into a run's saved state and gives back the result. */
 	public static function set_state( string $key, array $patch ): array {
 		$s = array_merge( self::state( $key ), $patch );
 		\MMI_Settings::set( $key, $s );
@@ -231,6 +238,7 @@ class Store {
 
 	/* ── Rows ───────────────────────────────────────────────────────────── */
 
+	/** One product's proposal row, decoded, or null when it has none. */
 	public static function get( int $id ): ?array {
 		global $wpdb;
 		$row = $wpdb->get_row( $wpdb->prepare( 'SELECT * FROM ' . self::table() . ' WHERE product_id = %d', $id ), ARRAY_A );
@@ -252,6 +260,7 @@ class Store {
 		return $out;
 	}
 
+	/** Writes these columns to a product's row; an array `detail` is stored as JSON. */
 	public static function update( int $id, array $fields ): void {
 		global $wpdb;
 		if ( isset( $fields['detail'] ) && is_array( $fields['detail'] ) ) {
@@ -260,6 +269,7 @@ class Store {
 		$wpdb->update( self::table(), $fields, [ 'product_id' => $id ] );
 	}
 
+	/** A raw row with its numbers cast, detail decoded and rules/flags split into lists. */
 	private static function hydrate( array $r ): array {
 		$r['product_id']   = (int) $r['product_id'];
 		$r['confidence']   = (int) $r['confidence'];
@@ -271,12 +281,6 @@ class Store {
 		return $r;
 	}
 
-	/**
-	 * Filtered, paged listing for the review queue.
-	 *
-	 * @return array{rows:array,total:int}
-	 */
-	/** Review-queue stock filter values → WooCommerce stock_status values. */
 	/**
 	 * Inputs the composer needs from the product itself. Without a brand there is
 	 * no brand_prefix; with only the default category the product isn't seen as
@@ -343,6 +347,7 @@ class Store {
 		return $out;
 	}
 
+	/** Review-queue stock filter values → WooCommerce stock_status values. */
 	public const STOCK_FILTERS = [
 		'instock'    => [ 'instock', 'onbackorder' ],
 		'outofstock' => [ 'outofstock' ],
@@ -360,7 +365,7 @@ class Store {
 		if ( ! $ids ) {
 			return [];
 		}
-		$rows = $wpdb->get_results( $wpdb->prepare( "SELECT product_id, stock_status FROM {$wpdb->wc_product_meta_lookup} WHERE product_id IN (" . implode( ',', array_fill( 0, count( $ids ), '%d' ) ) . ')', ...$ids ), ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL
+		$rows = $wpdb->get_results( $wpdb->prepare( "SELECT product_id, stock_status FROM {$wpdb->wc_product_meta_lookup} WHERE product_id IN (" . implode( ',', array_fill( 0, count( $ids ), '%d' ) ) . ')', ...$ids ), ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL -- one %d placeholder per id, all prepared
 		return array_column( $rows, 'stock_status', 'product_id' );
 	}
 
@@ -388,7 +393,7 @@ class Store {
 		if ( ! $ids ) {
 			return [];
 		}
-		$rows = $wpdb->get_results( $wpdb->prepare( "SELECT product_id, min_price, max_price FROM {$wpdb->wc_product_meta_lookup} WHERE product_id IN (" . implode( ',', array_fill( 0, count( $ids ), '%d' ) ) . ')', ...$ids ), ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL
+		$rows = $wpdb->get_results( $wpdb->prepare( "SELECT product_id, min_price, max_price FROM {$wpdb->wc_product_meta_lookup} WHERE product_id IN (" . implode( ',', array_fill( 0, count( $ids ), '%d' ) ) . ')', ...$ids ), ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL -- one %d placeholder per id, all prepared
 		$fmt  = static fn( $p ) => html_entity_decode( wp_strip_all_tags( wc_price( (float) $p ) ), ENT_QUOTES, 'UTF-8' );
 		$out  = [];
 		foreach ( $rows as $r ) {
@@ -447,6 +452,12 @@ class Store {
 		return $out;
 	}
 
+	/**
+	 * Filtered, paged listing for the review queue. With `post_status_counts`, also the rows per product status
+	 * under every other filter.
+	 *
+	 * @return array{rows:array,total:int,post_statuses?:array<string,int>}
+	 */
 	public static function query( array $f ): array {
 		global $wpdb;
 		$where = [ '1=1' . Exclusions::sql_not_excluded() ];
@@ -521,7 +532,7 @@ class Store {
 		if ( ! empty( $f['post_status_counts'] ) ) {
 			// Rows per WooCommerce status under every other filter, for the Product status filter's options.
 			$sql    = "SELECT pst.post_status k, COUNT(*) n FROM {$t} JOIN {$wpdb->posts} pst ON pst.ID = {$t}.product_id WHERE " . implode( ' AND ', $where ) . ' GROUP BY pst.post_status';
-			$counts = array_map( 'intval', array_column( (array) $wpdb->get_results( $args ? $wpdb->prepare( $sql, ...$args ) : $sql, ARRAY_A ), 'n', 'k' ) ); // phpcs:ignore WordPress.DB.PreparedSQL
+			$counts = array_map( 'intval', array_column( (array) $wpdb->get_results( $args ? $wpdb->prepare( $sql, ...$args ) : $sql, ARRAY_A ), 'n', 'k' ) ); // phpcs:ignore WordPress.DB.PreparedSQL -- the WHERE parts are fixed SQL with placeholders, filled by prepare() from $args
 		}
 		if ( $post_status !== '' ) {
 			$where[] = "product_id IN (SELECT ID FROM {$wpdb->posts} WHERE post_type = 'product' AND post_status = %s)";
@@ -551,13 +562,12 @@ class Store {
 		$sql_where  = implode( ' AND ', $where );
 
 		$count_sql = "SELECT COUNT(*) FROM {$t} WHERE {$sql_where}";
-		$total     = (int) ( $args ? $wpdb->get_var( $wpdb->prepare( $count_sql, ...$args ) ) : $wpdb->get_var( $count_sql ) ); // phpcs:ignore WordPress.DB.PreparedSQL
+		$total     = (int) ( $args ? $wpdb->get_var( $wpdb->prepare( $count_sql, ...$args ) ) : $wpdb->get_var( $count_sql ) ); // phpcs:ignore WordPress.DB.PreparedSQL -- the WHERE parts are fixed SQL with placeholders, filled by prepare() from $args
 		$list_sql  = "SELECT * FROM {$t} WHERE {$sql_where} ORDER BY {$orderby} {$order}, product_id ASC LIMIT %d OFFSET %d";
-		$rows      = $wpdb->get_results( $wpdb->prepare( $list_sql, ...array_merge( $args, [ $per, ( $page - 1 ) * $per ] ) ), ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL
+		$rows      = $wpdb->get_results( $wpdb->prepare( $list_sql, ...array_merge( $args, [ $per, ( $page - 1 ) * $per ] ) ), ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL -- WHERE as above; ORDER BY comes from the $order_cols whitelist and ASC/DESC
 		return [ 'rows' => array_map( [ __CLASS__, 'hydrate' ], $rows ), 'total' => $total ] + ( $counts === null ? [] : [ 'post_statuses' => $counts ] );
 	}
 
-	/** Description rows by status plus vendor-page fetch outcomes (two small GROUP BYs on an indexed table). */
 	/** Vendor URL candidates: used automatically, waiting for a person, approved, rejected — plus the last finder run. */
 	public static function url_counts(): array {
 		global $wpdb;
@@ -572,6 +582,7 @@ class Store {
 		return array_map( 'intval', $row ) + [ 'last_run' => self::state( UrlFinder::STATE )['last_run'] ?? '' ];
 	}
 
+	/** Description rows by status plus vendor-page fetch outcomes (two small GROUP BYs on an indexed table). */
 	public static function description_counts(): array {
 		global $wpdb;
 		$t   = Descriptions::table();
@@ -624,7 +635,7 @@ class Store {
 				: (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$t} WHERE flags LIKE %s AND status IN ('proposed','accepted','edited','stale'){$x}", '%' . $wpdb->esc_like( $flag ) . '%' ) );
 		}
 		$brands = $wpdb->get_col( "SELECT brand FROM {$t} WHERE brand <> '' GROUP BY brand ORDER BY brand ASC LIMIT 500" );
-		$auto   = (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$t} WHERE " . self::auto_eligible_sql() . $x ); // phpcs:ignore WordPress.DB.PreparedSQL
+		$auto   = (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$t} WHERE " . self::auto_eligible_sql() . $x ); // phpcs:ignore WordPress.DB.PreparedSQL -- auto_eligible_sql() is built with prepare(); $x is Exclusions' integer id list
 
 		return [
 			'by_status' => $by,

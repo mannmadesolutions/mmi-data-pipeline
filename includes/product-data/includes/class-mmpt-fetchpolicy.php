@@ -2,8 +2,7 @@
 /**
  * Who the module says it is when it reads a maker's site.
  *
- * Part of the module that moves to mmi-data-pipeline (phase 5b,
- * PRODUCT_DATA_MIGRATION_SCOPE.md §5c). A store's own identity and any
+ * A store's own identity and any
  * browser-style request are the store's policy (owner decision 3: a browser
  * user agent doesn't ship), so they come from filter `mmi_pipeline_fetch_policy`
  * ( $policy ) with keys:
@@ -38,18 +37,22 @@ final class FetchPolicy {
 		return $p;
 	}
 
+	/** The user agent for ordinary page reads and robots.txt. */
 	public static function bot_ua(): string {
 		return self::get()['bot_ua'];
 	}
 
+	/** The robots.txt user-agent token this crawler obeys, lowercased for matching. */
 	public static function bot_token(): string {
 		return strtolower( self::get()['bot_token'] );
 	}
 
+	/** The user agent for a site that refuses anything but a browser. */
 	public static function browser_ua(): string {
 		return self::get()['browser_ua'];
 	}
 
+	/** The user agent for downloading pictures. */
 	public static function asset_ua(): string {
 		return self::get()['asset_ua'];
 	}

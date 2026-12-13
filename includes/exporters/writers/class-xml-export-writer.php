@@ -25,6 +25,7 @@ class MMI_XML_Export_Writer implements MMI_Export_Writer {
     /** @var resource|null */
     private $handle = null;
 
+    /** Open the file (truncate when new, else append) and write the XML prolog and <records> opener for a new file. */
     public function open( string $file_path, array $columns, bool $is_new ): void {
         $this->handle = fopen( $file_path, $is_new ? 'w' : 'a' );
         if ( $this->handle === false ) {
@@ -36,6 +37,7 @@ class MMI_XML_Export_Writer implements MMI_Export_Writer {
         }
     }
 
+    /** Write one <record> with a child element per field; array values are joined with ", ". */
     public function append_row( array $row ): void {
         if ( ! $this->handle ) {
             return;
@@ -86,10 +88,12 @@ class MMI_XML_Export_Writer implements MMI_Export_Writer {
         return $tag;
     }
 
+    /** Text escaped for XML element content. */
     private function escape( string $value ): string {
         return htmlspecialchars( $value, ENT_XML1 | ENT_QUOTES, 'UTF-8' );
     }
 
+    /** 'xml'. */
     public function get_extension(): string {
         return 'xml';
     }

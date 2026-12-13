@@ -36,6 +36,7 @@ final class WorkbenchCounts {
 	/** Something this request did makes the stored count stale; written once, at shutdown. */
 	private static bool $dirty = false;
 
+	/** Answers the Workbench's counts filter, rebuilds in the background, and watches the meta and REST writes that make the count stale. */
 	public static function register_hooks(): void {
 		add_filter( 'mmi_pipeline_workbench_counts', [ __CLASS__, 'counts' ] );
 		add_action( self::HOOK, [ __CLASS__, 'rebuild' ] );
@@ -53,7 +54,7 @@ final class WorkbenchCounts {
 		// audit-ok: $x is Exclusions::sql_not_excluded(), an int id list
 		$out['titles'] = (int) $wpdb->get_var( 'SELECT COUNT(*) FROM ' . Store::table() . " WHERE status IN ('proposed','stale','error'){$x}" ); // phpcs:ignore WordPress.DB.PreparedSQL -- table name and a fixed clause
 		$kinds = [ 'content' => 0, 'image' => 0 ];
-		foreach ( $wpdb->get_results( 'SELECT kind, COUNT(*) n FROM ' . Enrichment::table() . " WHERE status = 'proposed' GROUP BY kind", ARRAY_A ) as $r ) { // phpcs:ignore WordPress.DB.PreparedSQL
+		foreach ( $wpdb->get_results( 'SELECT kind, COUNT(*) n FROM ' . Enrichment::table() . " WHERE status = 'proposed' GROUP BY kind", ARRAY_A ) as $r ) { // phpcs:ignore WordPress.DB.PreparedSQL -- Enrichment's own table name and fixed values
 			$kinds[ $r['kind'] ] = (int) $r['n'];
 		}
 		$out['descriptions'] = $kinds['content'];
@@ -64,9 +65,9 @@ final class WorkbenchCounts {
 		$state = Module::state( Pictures::STATE );
 		$since = (string) ( $state['started_at'] ?? '' ); // GMT, as run_at
 		$out['pictures'] = [
-			'waiting' => (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$t} WHERE status IN ('queued','revert')" ), // phpcs:ignore WordPress.DB.PreparedSQL
-			// Still failed from the last run: retried or put right since, they no longer count.
-			'errors'  => $since === '' ? 0 : (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$t} WHERE status = 'error' AND run_at >= %s", $since ) ), // phpcs:ignore WordPress.DB.PreparedSQL
+			'waiting' => (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$t} WHERE status IN ('queued','revert')" ), // phpcs:ignore WordPress.DB.PreparedSQL -- the table name is Pictures' own and the statuses are fixed
+			// Only rows still failed from the last run: one retried or put right since isn't counted.
+			'errors'  => $since === '' ? 0 : (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$t} WHERE status = 'error' AND run_at >= %s", $since ) ), // phpcs:ignore WordPress.DB.PreparedSQL -- the table name is Pictures' own; the run start is prepared
 			'running' => Pictures::runner_alive(),
 		];
 
@@ -124,6 +125,7 @@ final class WorkbenchCounts {
 		return true;
 	}
 
+	/** Post meta hook: a change to a maker-page meta key marks the stored count stale. */
 	public static function meta_changed( $meta_id, $object_id, $meta_key ): void {
 		if ( in_array( $meta_key, self::META, true ) ) {
 			self::mark();
@@ -138,6 +140,7 @@ final class WorkbenchCounts {
 		return $response;
 	}
 
+	/** Marks the stored count stale, once per request; the option is written at shutdown. */
 	private static function mark(): void {
 		if ( self::$dirty ) {
 			return;

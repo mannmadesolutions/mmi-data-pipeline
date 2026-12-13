@@ -2,15 +2,12 @@
 /**
  * Pipeline Field Resolver
  *
- * Single canonical implementation of "resolve a source field value and apply
- * a transform" — previously duplicated, with diverging behavior, across
- * class-dynamic-product-importer.php, class-import-preview.php, and
- * ProductImportController.php. See mmi-data-pipeline refactor notes.
+ * The one implementation of "resolve a source field value and apply a
+ * transform", used by the scheduled importer, the import preview and the
+ * manual import (ProductImportController.php), so the three can't drift.
  *
- * This is a strict superset of all three prior implementations: every
- * transform key and path syntax any of them recognised is recognised here,
- * so migrating a caller to this class cannot silently change behavior for
- * an existing saved field mapping.
+ * Every transform key and path syntax a saved field mapping may use is
+ * recognised here.
  *
  * @package MannMade\DataPipeline\Helpers
  */
@@ -45,7 +42,7 @@ class MMI_Pipeline_Field_Resolver {
      * Field Mapping's "When a value isn't in Taxonomy Mapping" setting
      * (tax_unmapped). 'skip' leaves the product's terms as they are, 'match'
      * assigns an existing term with that ID/slug/name, 'create' also creates
-     * a missing term (the old behavior for every taxonomy).
+     * a missing term.
      */
     public const UNMAPPED_SKIP   = 'skip';
     public const UNMAPPED_MATCH  = 'match';
@@ -166,7 +163,7 @@ class MMI_Pipeline_Field_Resolver {
      * Whether resolve_term_ids_smart() may create a missing term in this
      * taxonomy: only when the loaded profile's setting for it is 'create'.
      * A TAXONOMY_MAPPING_ONLY taxonomy no loaded profile configures is never
-     * created; any other taxonomy keeps the old create-on-miss behavior.
+     * created; any other taxonomy creates a missing term.
      */
     public static function term_creation_allowed( string $taxonomy ): bool {
         if ( isset( self::$unmapped_policies[ $taxonomy ] ) ) {
@@ -213,9 +210,8 @@ class MMI_Pipeline_Field_Resolver {
      * alias rules (both MMI_DB::resolve_tax_mapping()), then the field's
      * "When a value isn't in Taxonomy Mapping" setting
      * (resolve_unmapped_term_ids(); default skip for brands and categories).
-     * Before this the scheduled importer stopped after the alias rules while
-     * the manual import went on to the field's setting, so a brand field set
-     * to "Match an existing term" filled the brand on one path only.
+     * Both the scheduled and the manual import go through here, so a brand
+     * field set to "Match an existing term" fills the brand the same way on each.
      *
      * The source-mapping tiers are skipped when the source's Taxonomy Mapping
      * toggle is off, as if it had no rows; the field's own setting still
@@ -295,9 +291,7 @@ class MMI_Pipeline_Field_Resolver {
      * or foo[key=value] to pick the first item of an array-of-objects whose
      * own `key` equals `value` (e.g. 'requirements[os=mac].cpu' — order
      * -independent and self-documenting, unlike a positional index into a
-     * vendor feed whose item order isn't guaranteed to stay stable). Superset
-     * of the plain dot-walker used by the importer/preview and the
-     * bracket-aware walker previously only in ProductImportController.
+     * vendor feed whose item order isn't guaranteed to stay stable).
      *
      * The dropdown paths MMI_Pipeline_Config_Validator::extract_field_names()
      * generates for an array of objects always use one of these three forms
@@ -538,10 +532,8 @@ class MMI_Pipeline_Field_Resolver {
             case 'to_json':
                 // For an already-resolved array/object value (e.g. a
                 // get_nested_value() match against a filtered sub-record like
-                // requirements[os=mac]) — encodes to a JSON string matching
-                // what MMI_Product_Meta_Boxes::save_json_field() itself
-                // stores when a user edits the same field by hand, so both
-                // writers produce the identical on-disk shape.
+                // requirements[os=mac]): encodes it to the JSON string the
+                // product's JSON meta fields are stored as.
                 return is_array( $value ) || is_object( $value )
                     ? wp_json_encode( $value )
                     : (string) $value;
@@ -553,9 +545,7 @@ class MMI_Pipeline_Field_Resolver {
 
     /**
      * Normalize a wide range of supplier availability formats to WooCommerce's
-     * three stock-status values. Moved here verbatim from
-     * ProductImportController::apply_transform() — the only place this transform
-     * was previously implemented.
+     * three stock-status values.
      *
      * @param mixed $value
      * @return string 'instock' | 'outofstock' | 'onbackorder'
@@ -701,10 +691,8 @@ class MMI_Pipeline_Field_Resolver {
 
     /**
      * Load a supplier's promotions file and index records by SKU/ID for O(1)
-     * lookup. Canonical version of the logic previously duplicated in
-     * class-import-preview.php (indexed) and ProductImportController.php
-     * (indexed) — and reimplemented as a slower O(n) linear scan in
-     * class-dynamic-product-importer.php (find_promotion()).
+     * lookup. The importer, the import preview and the manual import all
+     * read promotions through here.
      *
      * Plugivery's file is a bare array keyed by `prod_id` (the product's
      * `id`); its own `id` is the promotion's ID. Each Plugivery record is
@@ -922,8 +910,9 @@ class MMI_Pipeline_Field_Resolver {
 
     /**
      * Note on the product that an import wrote a sale price below our cost
-     * ($note), or that it no longer does (null). The Product Workbench's
-     * "Sale below cost" health check lists products carrying the note.
+     * ($note), or clears the note once the sale is at or above cost (null).
+     * The Product Workbench's "Sale below cost" health check lists products
+     * carrying the note.
      *
      * @param array{sale:float,floor:float,profile:string,supplier:string}|null $note
      */
@@ -1206,12 +1195,12 @@ class MMI_Pipeline_Field_Resolver {
         }
 
         // Passed through verbatim from the Web Asset API's response (see
-        // MMI_Xchange_Vendors::write_web_assets_json()) — the base product
-        // feed never carries these keys, so there's no collision to guard
-        // against. Merged onto the item root (not nested under a 'webassets'
-        // key) so plain field-mapping source paths like
+        // MMI_Xchange_Vendors::cron_write_web_assets_json() in mmi-distributors).
+        // The base product feed never carries these keys, so there's no
+        // collision to guard against. Merged onto the item root (not nested
+        // under a 'webassets' key) so plain field-mapping source paths like
         // 'requirements[os=mac].cpu' resolve directly via get_nested_value(),
-        // the same way image_url/gallery_urls/descript already do above.
+        // the same way image_url/gallery_urls/descript do above.
         foreach ( [ 'features', 'requirements', 'videos', 'licensing', 'platforms' ] as $key ) {
             if ( isset( $record[ $key ] ) && $record[ $key ] !== null ) {
                 $item[ $key ] = $record[ $key ];
@@ -1223,14 +1212,11 @@ class MMI_Pipeline_Field_Resolver {
 
     /**
      * Find a product's post ID by its configured primary-key field.
-     * Canonical version of the lookup previously duplicated identically in
-     * class-dynamic-product-importer.php, ProductImportController.php, and
-     * class-import-preview.php.
+     * The one lookup the importer, the import preview and the manual import
+     * share.
      *
      * Uses the indexed wc_product_meta_lookup table via wc_get_product_id_by_sku()
-     * when the primary key is _sku (fast path) — previously only the importer
-     * had this optimization; the other two call sites always used the raw
-     * postmeta query, which is correct but slower for the common _sku case.
+     * when the primary key is _sku (fast path); other keys use a postmeta query.
      *
      * @param string $primary_key_wc  The WC match target configured as primary key: '_sku',
      *                                one of the reserved sentinels below ('__post_id',
@@ -1318,7 +1304,7 @@ class MMI_Pipeline_Field_Resolver {
                 $sql  = "SELECT ID FROM {$wpdb->posts}
                           WHERE post_type = 'product' AND post_status != 'trash'
                             AND ID IN ($placeholders)";
-                // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+                // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- $sql holds only table names and %s placeholders; prepare() binds the values
                 $rows = $wpdb->get_col( $wpdb->prepare( $sql, $chunk ) );
                 foreach ( $rows as $id ) {
                     $map[ (string) (int) $id ] = (int) $id;
@@ -1332,7 +1318,7 @@ class MMI_Pipeline_Field_Resolver {
                 $sql  = "SELECT ID, post_title FROM {$wpdb->posts}
                           WHERE post_type = 'product' AND post_status != 'trash'
                             AND post_title IN ($placeholders)";
-                // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+                // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- $sql holds only table names and %s placeholders; prepare() binds the values
                 $rows = $wpdb->get_results( $wpdb->prepare( $sql, $chunk ), ARRAY_A );
                 foreach ( $rows as $row ) {
                     // First match wins, mirroring the singular method's LIMIT 1.
@@ -1353,7 +1339,7 @@ class MMI_Pipeline_Field_Resolver {
                        AND p.post_type IN ('product','product_variation')
                        AND p.post_status != 'trash'
                        AND pm.meta_value IN ($placeholders)";
-            // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+            // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- $sql holds only table names and %s placeholders; prepare() binds the values
             $rows = $wpdb->get_results(
                 $wpdb->prepare( $sql, array_merge( [ $primary_key_wc ], $chunk ) ),
                 ARRAY_A
@@ -1421,7 +1407,7 @@ class MMI_Pipeline_Field_Resolver {
                 $sql  = "SELECT ID, post_title FROM {$wpdb->posts}
                           WHERE post_type = 'product' AND post_status != 'trash'
                             AND post_title IN ($placeholders)";
-                // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+                // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- $sql holds only table names and %s placeholders; prepare() binds the values
                 $rows = $wpdb->get_results( $wpdb->prepare( $sql, $chunk ), ARRAY_A );
                 foreach ( $rows as $row ) {
                     $all_matches[ $row['post_title'] ][] = (int) $row['ID'];
@@ -1439,7 +1425,7 @@ class MMI_Pipeline_Field_Resolver {
                        AND p.post_type IN ('product','product_variation')
                        AND p.post_status != 'trash'
                        AND pm.meta_value IN ($placeholders)";
-            // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+            // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- $sql holds only table names and %s placeholders; prepare() binds the values
             $rows = $wpdb->get_results(
                 $wpdb->prepare( $sql, array_merge( [ $primary_key_wc ], $chunk ) ),
                 ARRAY_A
@@ -1532,13 +1518,9 @@ class MMI_Pipeline_Field_Resolver {
      * string (multi-term, matching wp_set_object_terms()'s own convention)
      * or an already-split array.
      *
-     * Canonical version of the ad hoc numeric-vs-name check previously
-     * duplicated (each slightly differently, and none checking slug) in
-     * class-product-crud-manager.php::map_categories(),
-     * class-variable-product-manager.php's attribute-term assignment,
-     * class-dynamic-product-importer.php's variation-attribute assignment,
-     * and class-wp-post-type-data-type.php::upsert_record()'s generic
-     * tax:{taxonomy} handling.
+     * The scheduled importer, the manual import, the variable-product and
+     * product CRUD managers and the generic post-type data type all resolve
+     * terms through here, so each accepts an ID, a slug or a name.
      *
      * @param string       $taxonomy
      * @param string|array $raw_value
@@ -1548,7 +1530,7 @@ class MMI_Pipeline_Field_Resolver {
      *                     matching every existing call site's current
      *                     behavior; pass false for read-only/preview contexts.
      * @return int[] Resolved term IDs. Entries that don't resolve (and
-     *               weren't created) are silently skipped, same as before.
+     *               weren't created) are silently skipped.
      */
     public static function resolve_term_ids_smart( string $taxonomy, $raw_value, bool $create_missing = true ): array {
         // A scalar value containing a comma is ambiguous: it might be several

@@ -72,11 +72,13 @@ class SharedPages {
 	/** @var array<string,array> page copy → its products' blocks (blocks()) */
 	private static $blocks = [];
 
+	/** The table of kinds a person set, one row per shared page. */
 	public static function table(): string {
 		global $wpdb;
 		return $wpdb->prefix . 'mmpt_shared_pages';
 	}
 
+	/** Creates or upgrades the table when its schema version is behind. */
 	public static function maybe_install(): void {
 		if ( \MMI_Settings::get( self::DB_OPTION ) === self::DB_VERSION ) {
 			return;
@@ -96,10 +98,12 @@ class SharedPages {
 		\MMI_Settings::set( self::DB_OPTION, self::DB_VERSION );
 	}
 
+	/** Registers the REST route. */
 	public static function register_hooks(): void {
 		add_action( 'rest_api_init', [ __CLASS__, 'routes' ] );
 	}
 
+	/** POST /shared-pages, for anyone with Module::CAP. */
 	public static function routes(): void {
 		register_rest_route(
 			Module::NS,
@@ -129,6 +133,7 @@ class SharedPages {
 		return rest_ensure_response( [ 'url' => $url, 'kind' => $kind, 'products' => count( $ids ) ] );
 	}
 
+	/** Saves the kind a person set for a page ('' clears it, so it is decided automatically again), and logs it. */
 	public static function set_kind( string $url, string $kind ): void {
 		self::maybe_install();
 		global $wpdb;
@@ -150,7 +155,7 @@ class SharedPages {
 			self::maybe_install();
 			global $wpdb;
 			self::$set = [];
-			foreach ( $wpdb->get_results( 'SELECT url_hash, kind FROM ' . self::table(), ARRAY_A ) as $x ) { // phpcs:ignore WordPress.DB.PreparedSQL
+			foreach ( $wpdb->get_results( 'SELECT url_hash, kind FROM ' . self::table(), ARRAY_A ) as $x ) { // phpcs:ignore WordPress.DB.PreparedSQL -- table name from table() (prefix + fixed name); the query has no request values
 				self::$set[ $x['url_hash'] ] = $x['kind'];
 			}
 		}
@@ -257,6 +262,7 @@ class SharedPages {
 		return (string) preg_replace( [ '/\b(vol(?:ume)?|part|pt|no|series)\.?\s*(\d+)\b/i', '/#\s*(\d+)\b/' ], [ '$1$2', 'no$1' ], $name );
 	}
 
+	/** The first edition word in a name ("artist", "studio"…), '' when it names none. */
 	private static function edition_in( string $name ): string {
 		foreach ( UrlFinder::tokens( $name ) as $t ) {
 			if ( in_array( $t, VendorCatalog::EDITIONS, true ) || in_array( $t, self::EDITION_WORDS, true ) ) {
@@ -266,6 +272,7 @@ class SharedPages {
 		return '';
 	}
 
+	/** The version number in a name ("Ozone 12" → "12", "v2.5" → "2.5"), '' when it has none. */
 	private static function version_in( string $name ): string {
 		return preg_match( '/\bv?(\d+(?:\.\d+)?)(?:\.x)?\b/i', $name, $m ) ? $m[1] : '';
 	}
@@ -374,6 +381,7 @@ class SharedPages {
 		return false;
 	}
 
+	/** The stored copy's page title, entities decoded; '' when the page isn't stored. */
 	private static function page_title( string $url ): string {
 		global $wpdb;
 		return html_entity_decode( (string) $wpdb->get_var( $wpdb->prepare( 'SELECT title FROM ' . PageStore::table() . ' WHERE url_hash = %s', md5( $url ) ) ), ENT_QUOTES | ENT_HTML5, 'UTF-8' );
@@ -692,6 +700,10 @@ class SharedPages {
 		return ChoiceBundles::described( $id, self::page_description( $id, $url ) ); // a choice bundle: then what can be chosen
 	}
 
+	/**
+	 * The maker description product $id gets from its page: the page's (own, one), its card's (several; '' with no
+	 * card), or the family's when the page is about its version, plus its edition's column (editions).
+	 */
 	private static function page_description( int $id, string $url ): string {
 		$rel = self::relation( $id, $url );
 		if ( $rel['kind'] === 'own' || $rel['kind'] === 'one' ) {
@@ -730,6 +742,7 @@ class SharedPages {
 		return (string) apply_filters( 'mmi_pipeline_edition_html', '', $id ); // a store's product families (this site: Product Variants)
 	}
 
+	/** The page's stored HTML, '' when it isn't stored or its last read failed. */
 	private static function stored_html( string $url ): string {
 		global $wpdb;
 		$row = $wpdb->get_row( $wpdb->prepare( 'SELECT status, html_file FROM ' . PageStore::table() . ' WHERE url_hash = %s', md5( $url ) ), ARRAY_A );
@@ -1006,6 +1019,7 @@ class SharedPages {
 		return $out;
 	}
 
+	/** A node's text, white space collapsed; an image's alt text. */
 	private static function text_of( \DOMNode $n ): string {
 		$t = $n instanceof \DOMElement && $n->nodeName === 'img' ? $n->getAttribute( 'alt' ) : $n->textContent;
 		return trim( (string) preg_replace( '/\s+/u', ' ', html_entity_decode( (string) $t, ENT_QUOTES | ENT_HTML5, 'UTF-8' ) ) );

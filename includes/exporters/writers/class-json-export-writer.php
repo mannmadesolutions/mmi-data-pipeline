@@ -25,6 +25,7 @@ class MMI_JSON_Export_Writer implements MMI_Export_Writer {
     /** @var bool Whether at least one row has been written (controls comma placement). */
     private bool $wrote_row = false;
 
+    /** Opens the file: a new file starts with '['; a resumed one appends after the rows already written. */
     public function open( string $file_path, array $columns, bool $is_new ): void {
         $this->handle = fopen( $file_path, $is_new ? 'w' : 'a' );
         if ( $this->handle === false ) {
@@ -40,6 +41,7 @@ class MMI_JSON_Export_Writer implements MMI_Export_Writer {
         }
     }
 
+    /** Writes one row as a JSON object, comma-separated from the one before. */
     public function append_row( array $row ): void {
         if ( ! $this->handle ) {
             return;
@@ -75,6 +77,7 @@ class MMI_JSON_Export_Writer implements MMI_Export_Writer {
         }
     }
 
+    /** "json". */
     public function get_extension(): string {
         return 'json';
     }

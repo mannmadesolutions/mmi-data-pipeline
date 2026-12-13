@@ -1,6 +1,7 @@
 /**
  * Import Settings Styles
- * Extracted from inline styles in tab-import-settings.php
+ * Base stylesheet loaded on every pipeline tab (tab-pipeline.php,
+ * tab-export.php); per-tab stylesheets depend on it.
  */
 
 /* ===== TOGGLE SWITCHES =====
@@ -10,25 +11,19 @@
    a CSS Ownership violation now that a class used by more than one
    plugin must live in the shared file. */
 
-/* ── Uniform Table Row System (2026-09-01) ────────────────────────────────
+/* ── Uniform Table Row System ─────────────────────────────────────────────
  * One shared visual language for every data table this plugin renders —
  * Supplier Data Sources, Import Profiles (Import + Export tabs), Import
  * History (Import + Export tabs), Review & Compare's preview table, and
- * Export Preview. Before this, every one of those tables had independently
- * grown its own header background, cell padding, row border color, base
- * font-size, and hover behavior — none of them actually matched each other,
- * despite living on the same plugin's own pages one scroll apart. Canonical
- * values are the Supplier Data Sources table's own (the most recently
- * built, most deliberate of the set — see this document's own 2026-08-31
- * button-family/row-selection entries) — every other table's own divergent
- * numbers were removed from its own CSS block in favor of these shared
- * classes, not layered on top of them, so there's exactly one place these
- * values live now, not five slightly-different copies.
+ * Export Preview — so header background, cell padding, row border color,
+ * base font-size and hover behavior match across tables that sit one
+ * scroll apart. Canonical values are the Supplier Data Sources table's
+ * own. No table's own CSS block layers different numbers on top, so
+ * there's exactly one place these values live.
  *
- * Promoted to mmi-suite-common.css 2026-09-14 — mmi-reverb-integration's
- * Logs tab needed this same row/header look for its sync-health tables,
- * the "second plugin actually needs them" trigger this comment used to
- * say hadn't happened yet. This copy is left in place deliberately
+ * mmi-suite-common.css carries the same rules, because
+ * mmi-reverb-integration's Logs tab needs this row/header look for its
+ * sync-health tables. This copy is left in place deliberately
  * (identical rules) rather than risk a cross-plugin removal on this
  * heavily-used page; new consumers should use the shared definition.
  *
@@ -165,8 +160,8 @@
     gap: 8px;
 }
 
-/* .mmi-btn-profile family (+ --primary / --danger / :disabled / .is-active) moved to
-   mmi-suite-common.css ("Profile Buttons", 2026-09-28) — Product Titles is the second consumer. */
+/* .mmi-btn-profile family (+ --primary / --danger / :disabled / .is-active) lives in
+   mmi-suite-common.css ("Profile Buttons") — Product Titles is the second consumer. */
 
 .mmi-profile-description {
     color: rgba(255,255,255,0.9);
@@ -372,7 +367,7 @@
     transform: translateX(20px);
 }
 
-/* Legacy support for checkbox-based toggles */
+/* Checkbox-based toggles */
 .mmi-filter-toggle-input:checked + .mmi-filter-toggle-slider {
     background: #45852C;
 }
@@ -1084,12 +1079,11 @@
 /* Field Mapping Table */
 /* table-layout: fixed — column widths come only from the explicit widths on
    .col-* below, computed once from the header row and never recalculated
-   against later rows' content. table-layout: auto (the previous value) lets
-   the browser re-run its column-width algorithm against whatever happens to
-   be visible, so toggling "Show Advanced Fields", switching single-vs-multi-
+   against later rows' content. table-layout: auto would let the browser
+   re-run its column-width algorithm against whatever happens to be
+   visible, so toggling "Show Advanced Fields", switching single-vs-multi-
    supplier mode, or even flipping a per-field toggle whose label reflows
-   subtly shifted every column's width on every state change (see
-   taxonomy-mapping.css for this project's reference fixed-layout table). */
+   would subtly shift every column's width on every state change. */
 /* Own scrollable container, matching .mmi-attr-table-wrap's pattern
    (attribute-mapping.css) — keeps a horizontal scrollbar, if this table
    ever needs one on a narrow enough viewport, confined to the table itself
@@ -1105,11 +1099,10 @@
 }
 
 /* Generic Field Mapping panel (panel-field-mapping-generic.php, non-Product
-   data types — Milestone 2, DATA_PIPELINE_PHASE2_SCOPING.md) reuses this
-   same wrapper for its own, much simpler table. Its transform <select> had
-   no dedicated styling at all until this rule — rendering as a bare browser
-   default next to a properly-styled .widefat source-path input in the same
-   row. Sized/bordered to match .mmi-export-transform's equivalent control
+   data types) reuses this same wrapper for its own, much simpler table.
+   Its transform <select> is styled here so it doesn't render as a bare
+   browser default next to the styled .widefat source-path input in the
+   same row. Sized/bordered to match .mmi-export-transform's equivalent control
    in the Export side's Columns popover (export.css) rather than inventing a
    third convention for the same "small transform picker" control. */
 .generic-fm-transform {
@@ -1419,12 +1412,10 @@ select.field-transform {
     box-shadow: 0 0 0 1px #45852C;
 }
 
-/* Consolidated with the near-duplicate, differently-styled definition that
-   used to live in import-pipeline.css (Import-tab-only) — that one actually
-   won the cascade on Import (later-loaded, same specificity), so Export's
-   copy of this exact badge markup (tab-export.php's run-status column) was
-   rendering with different padding/shape/colors and was missing four states
-   (aborted/no-data/in-progress/unknown) this one never had.
+/* The one definition of this badge for both tabs: tab-export.php's
+   run-status column uses the same markup as Import's history table, so a
+   second copy in import-pipeline.css (Import-only, later-loaded) would win
+   the cascade there and make the two tabs' badges differ.
 
    Shape/base now the shared .mmi-badge (markup carries a static
    "mmi-badge" class alongside the per-state name at all 3 call sites);
@@ -1432,11 +1423,11 @@ select.field-transform {
    tokens directly rather than a second, hardcoded copy of the same colors.
    aborted/no-data/unknown are genuinely distinct states the shared 4-value
    vocabulary has no equivalent for, so they keep their own bespoke colors.
-   in-progress used to redefine @keyframes mmi-pulse locally — a duplicate
-   of the shared one (mmi-suite-common.css, added for Style Manager's
-   Animations group, 2026-09-20) that silently overrode it for anything else
-   on the same page using .mmi-animate-pulse (later-loaded file, same
-   keyframe name always wins). Now reuses the shared keyframe/class instead. */
+   in-progress reuses the shared @keyframes mmi-pulse / .mmi-animate-pulse
+   (mmi-suite-common.css, Style Manager's Animations group) rather than
+   redefining the keyframe locally — a local copy with the same name would
+   silently override the shared one for anything else on the page using
+   .mmi-animate-pulse (later-loaded file, same keyframe name always wins). */
 .history-status-badge {
     cursor: default;
 }
@@ -1558,9 +1549,8 @@ button.history-status-badge:focus-visible { outline: 2px solid var(--mmi-primary
     margin: 20px 0;
     /* Positioning context for the "Add Custom Field" dropdown (.mmi-field-dropdown,
        appended here by openAddCustomFieldDropdown() in import-settings.js) — an
-       in-flow anchored dropdown instead of the #test-modal overlay this button
-       used to open, so picking a field to add doesn't stack a second popup on
-       top of the wizard modal. */
+       in-flow anchored dropdown rather than a modal overlay, so picking a
+       field to add doesn't stack a second popup on top of the wizard modal. */
     position: relative;
 }
 
@@ -1598,10 +1588,8 @@ button.history-status-badge:focus-visible { outline: 2px solid var(--mmi-primary
 
 /* .mmi-loading — defined in mmi-suite-common.css (18×18, flex-safe) */
 
-/* .mmi-test-result is shared with #mmi-test-result (the Configure modal's
-   Test Connection result box, pipeline-step-1-acquisition.php) — kept even
-   though the Field Mapping Test button that also used to render into this
-   class was removed. */
+/* .mmi-test-result styles #mmi-test-result (the Configure modal's Test
+   Connection result box, pipeline-step-1-acquisition.php). */
 .mmi-test-result {
     background: #f9f9f9;
     border: 1px solid #ddd;
@@ -1620,8 +1608,7 @@ button.history-status-badge:focus-visible { outline: 2px solid var(--mmi-primary
 /* Per-Supplier Source Fields. position:relative anchors
    .mmi-copy-constant-to-all (below); the reserved right-hand padding keeps
    that icon clear of every row's own select/input rather than sitting on top
-   of it — see that rule's own comment for why an in-flow text button here
-   used to overlap the row beneath it. */
+   of it — see that rule's own comment for why it sits out of flow. */
 .supplier-sources {
     /* Layout (label column sized to the widest supplier name, rows on a
        shared subgrid) comes from the suite-wide .mmi-label-grid primitive
@@ -1634,15 +1621,13 @@ button.history-status-badge:focus-visible { outline: 2px solid var(--mmi-primary
 
 /* One-shot convenience action — copies the first source row's Constant
    checkbox + value to every other source row for this field (see
-   import-settings.js). Previously an in-flow "⧉ Copy constant to all
-   sources" text button sitting above the per-supplier row stack: even with
-   an explicit line-height it still visibly crowded/overlapped the first
-   .supplier-source-row beneath it whenever the cell's available width forced
-   the text to wrap. Reduced to a small icon-only button (title carries the
-   full description as a tooltip) and pulled out of the flex-column flow
-   entirely via absolute positioning in the cell's top-right corner — a fixed
-   18×18px target can't wrap, and taking it out of flow means it can never
-   push or crowd the rows stacked below it, regardless of container width. */
+   import-settings.js). A small icon-only button (title carries the full
+   description as a tooltip), taken out of the flex-column flow by absolute
+   positioning in the cell's top-right corner: an in-flow text button above
+   the per-supplier row stack crowds/overlaps the first .supplier-source-row
+   whenever the cell's width forces its text to wrap, while a fixed 18×18px
+   target can't wrap, and out of flow it can never push or crowd the rows
+   stacked below it, regardless of container width. */
 .mmi-copy-constant-to-all {
     position: absolute;
     top: 0;
@@ -1759,22 +1744,20 @@ button.history-status-badge:focus-visible { outline: 2px solid var(--mmi-primary
     flex: 1;
 }
 
-/* Anchored dropdown replacing the old #test-modal field browser for source
-   inputs — opens under the input on click, filters live as the input's own
-   value changes. See openFieldDropdown()/openMetaKeyDropdown() in
-   import-settings.js. Appended as a normal in-flow child of the trigger
-   input's own wrapper (.field-selector-group / .mmi-pipeline-field-meta-key-label,
-   both position:relative below) and positioned with plain position:absolute —
-   NOT appended to <body> with JS-computed viewport coordinates. That used to
-   be viewport-fixed specifically to escape .mmi-panel-content's overflow:auto
-   clipping, but the JS position math that required was the actual source of
-   the "difficult to use" behavior reported inside the wizard modal (stale on
-   scroll, wrong after the modal's own open/close animation). Plain in-flow
-   positioning scrolls with its input for free; the accepted trade-off is a
-   dropdown opened very near the bottom of a scrolled panel can get visually
-   clipped — the same limitation mmi-admin's gen_user_search pattern already
-   has elsewhere in the suite. Reuses the .field-browser/.field-list/.field-item
-   styling the modal shares with #test-modal's own field browser. */
+/* Anchored field-picker dropdown — opens under its trigger on click and
+   filters live as the input's own value changes. See
+   openAddCustomFieldDropdown()/openMetaKeyDropdown() in import-settings.js.
+   Appended as a normal in-flow child of the trigger's own wrapper
+   (.field-selector-group / .mmi-pipeline-field-meta-key-label, both
+   position:relative below) and positioned with plain position:absolute —
+   NOT appended to <body> with JS-computed viewport coordinates, whose
+   position math goes stale on scroll and is wrong after the wizard modal's
+   own open/close animation. Plain in-flow positioning scrolls with its
+   input for free; the accepted trade-off is a dropdown opened very near
+   the bottom of a scrolled panel can get visually clipped by
+   .mmi-panel-content's overflow:auto — the same limitation mmi-admin's
+   gen_user_search pattern already has elsewhere in the suite. Reuses the
+   .field-browser/.field-list/.field-item styling. */
 .mmi-field-dropdown {
     position: absolute;
     top: 100%;
@@ -2026,9 +2009,9 @@ select.primary-key-source-input:disabled {
 
 /* Wraps the cell's contents (.supplier-sources, or the legacy single-input
    fallback below) rather than using display:flex on the <td> itself, which
-   would take it out of normal table-cell layout. Constant-value controls no
-   longer live here — they're inline per supplier row inside .field-selector-group
-   now, swapped in place rather than added as a sibling of this row. */
+   would take it out of normal table-cell layout. Constant-value controls sit
+   inline per supplier row inside .field-selector-group, swapped in place
+   rather than added as a sibling of this row. */
 .mmi-source-field-row {
     display: flex;
     align-items: center;
@@ -2206,7 +2189,8 @@ select.primary-key-source-input:disabled {
     vertical-align: middle;
 }
 
-/* Standalone context (e.g. pipeline-step-3-import.php).
+/* Standalone context (e.g. #manual-import-status in tab-pipeline.php,
+   #manual-export-status in tab-export.php).
    Inside .mmi-topbar-status-row the margin is overridden by import-pipeline.css. */
 .mmi-pipeline-status-panel {
     margin-top: 15px;
@@ -2237,16 +2221,15 @@ select.primary-key-source-input:disabled {
 
 /* Product Import Tab Styles */
 
-/* .mmi-process-section / -header / -description moved to mmi-suite-common.css
-   ("Page Section", 2026-09-28) — now the suite-wide page-section standard. */
+/* .mmi-process-section / -header / -description live in mmi-suite-common.css
+   ("Page Section") — the suite-wide page-section standard. */
 
 /* Section master enable/disable toggle — sits opposite the title/description
    in a section's header row, visible whether the section is expanded or
-   collapsed. .mmi-process-section-header-row's only child until now was the
-   title/description div; adding a second (this one) needs the row itself to
-   actually be a flex container, not just its .mmi-process-section-header
-   h3 — safe to add here since a single-child row lays out identically under
-   space-between as it did as a plain block. */
+   collapsed. .mmi-process-section-header-row holds the title/description
+   div plus this toggle, so the row itself is the flex container, not just
+   its .mmi-process-section-header h3 — a single-child row lays out
+   identically under space-between as it would as a plain block. */
 .mmi-process-section-header-row {
     display: flex;
     align-items: flex-start;
@@ -2286,12 +2269,10 @@ select.primary-key-source-input:disabled {
     font-size: 16px;
 }
 
-/* Taxonomy Mapping toggle button itself now just uses the shared
-   .mmi-btn-profile(.is-active) family (see near the top of this file) —
-   it moved from Review & Compare into .mmi-process-actions on 2026-08-31,
-   which restyled every button in that toolbar to match
-   .mmi-profile-section-bar's own buttons, superseding the bespoke
-   margin/is-active rules this button used to need on its own. */
+/* The Taxonomy Mapping toggle button uses the shared
+   .mmi-btn-profile(.is-active) family (mmi-suite-common.css, see near the
+   top of this file), matching the other buttons in .mmi-process-actions
+   and .mmi-profile-section-bar, so it needs no bespoke rules here. */
 
 /* Standalone bordered box, rendered as a sibling after
    .mmi-supplier-toolbar-card (see pipeline-step-1-acquisition.php's own
@@ -2710,8 +2691,8 @@ select.primary-key-source-input:disabled {
     opacity: 0.7;
 }
 
-/* .mmi-spinner — legacy SVG spinner; use .mmi-loading for buttons instead.
-   Kept here only for any standalone (non-button) usage sites. */
+/* .mmi-spinner — SVG spinner for standalone (non-button) sites; buttons
+   use .mmi-loading instead. */
 .mmi-spinner {
     display: inline-block;
     flex-shrink: 0;
@@ -3011,8 +2992,8 @@ select.primary-key-source-input:disabled {
 }
 
 /* Toggle switches for the per-group supplier toggles in .field-group-header
-   rows (the table's only remaining per-supplier toggle level — the old
-   table-wide master row was removed in favor of these). */
+   rows (the table's only per-supplier toggle level; there is no
+   table-wide master row). */
 .group-supplier-toggle-label .mmi-toggle-switch {
     width: 35px;
     height: 20px;
@@ -3045,7 +3026,7 @@ col-woo-field strong {
    (which file's field names to suggest), not a required routing control,
    and shouldn't visually compete with the value that actually matters.
    Scoped to .supplier-file-row (col-source-file), not .field-selector-group
-   — the file selector no longer lives inside that group, see .supplier-files
+   — the file selector sits outside that group, see .supplier-files
    above. */
 .supplier-file-row .field-file-selector {
     box-sizing: border-box;
@@ -3249,8 +3230,8 @@ col-woo-field strong {
 
 .field-browser .field-list {
     /* min-height keeps the panel a consistent size when a filter narrows the
-       list to one or two rows — it previously collapsed to a sliver, which
-       read as "this file only has 2 fields" rather than "2 matched". */
+       list to one or two rows — a sliver-sized list would read as "this
+       file only has 2 fields" rather than "2 matched". */
     min-height: 260px;
     max-height: 450px;
     overflow-y: auto;
@@ -3399,14 +3380,12 @@ col-woo-field strong {
  * `.mmi-modal` instead) rather than left bare, per CSS Ownership — a bare
  * `.mmi-modal-header`/`-close`/`-body`/`-footer` here collides with real
  * class names mmi-suite-common.css also defines, with different rules
- * (documented collision, MMI Style Schema Audit memory). Scoping instead of
- * renaming was the zero-markup-risk fix: every real usage in this plugin
+ * (documented collision, MMI Style Schema Audit memory). Scoping rather
+ * than renaming keeps the markup untouched: every real usage in this plugin
  * (modal-new-export-profile.php, modal-edit-export-profile.php,
- * import-preview.js's Source Inspect modal) already nests these classes
- * inside `.mmi-modal-box`, confirmed by grep before this change — this is a
- * pure CSS selector edit, no PHP/JS touched, and the higher specificity
- * (two classes vs. one) means this now always wins regardless of stylesheet
- * load order, not just by coincidence of enqueue sequence like before. */
+ * import-preview.js's Source Inspect modal) nests these classes inside
+ * `.mmi-modal-box`, and the higher specificity (two classes vs. one) means
+ * these rules win regardless of stylesheet load order. */
 .mmi-modal-box .mmi-modal-header {
     display: flex;
     flex-direction: column;
@@ -3657,8 +3636,8 @@ ul.mmi-pk-quality-list {
 /* ── Modal box size override for wizard ──
    height (not just max-height) keeps the box the same size across every
    step — .mmi-process-section/.mmi-collapsible-section-style density means
-   a short step (Name & Source) and a tall one (Field Mapping) no longer
-   make the whole modal jump size when switching tabs. padding:0 cancels
+   a short step (Name & Source) and a tall one (Field Mapping) don't make
+   the whole modal jump size when switching tabs. padding:0 cancels
    .mmi-modal-box's own 20px inset so header/body/footer each own a single,
    consistent 20px edge below instead of stacking two insets. */
 .mmi-wizard-modal {
@@ -3815,10 +3794,9 @@ ul.mmi-pk-quality-list {
 }
 
 /* Step 2 required-field feedback (Name input + the source checkbox list) —
-   .mmi-field-error itself had no styling anywhere in the suite before this;
-   both wizardValidatePanel()'s existing name check and its new source check
-   (import-settings.js) rely on it to actually be visible instead of just
-   blocking silently. */
+   the only styling .mmi-field-error has in the suite; wizardValidatePanel()'s
+   name and source checks (import-settings.js) rely on it to be visible
+   instead of just blocking silently. */
 .mmi-field-error {
     border-color: var(--mmi-error-border) !important;
     box-shadow: 0 0 0 1px var(--mmi-error-border);
@@ -4190,13 +4168,12 @@ ul.mmi-pk-quality-list {
 /* WIZARD SECTION (INLINE) — Import Profile Wizard              */
 /* ============================================================ */
 /* Deliberately its own block, not interleaved into NEW PROFILE WIZARD
-   above — every rule in that block still backs the (separate, untouched)
-   Export wizard, which still opens as a real .mmi-modal-backdrop /
-   .mmi-modal-box.mmi-wizard-modal (see modal-new-export-profile.php). The
-   Import wizard converted from that same modal shell to an inline page
-   section — see IMPORT_WIZARD_INLINE_SECTION_HANDOFF.md — so it needs its
-   own header/footer/sizing rules instead, added here rather than by
-   editing the shared modal-chrome classes above. */
+   above — every rule in that block backs the separate Export wizard, which
+   opens as a real .mmi-modal-backdrop / .mmi-modal-box.mmi-wizard-modal
+   (see modal-new-export-profile.php). The Import wizard is an inline page
+   section (section-profile-wizard.php), so it needs its own
+   header/footer/sizing rules, added here rather than by editing the shared
+   modal-chrome classes above. */
 
 .mmi-wizard-section {
     /* Opened via slideDown() + scrollIntoView() in openProfileWizardShow()
@@ -4249,9 +4226,8 @@ ul.mmi-pk-quality-list {
    scroll region — meaningless (and, worse, a potential stray-scrollbar/
    clip risk under some flex edge cases) once the wizard's panels flow in
    the page's own auto height instead. Neutralized here rather than left as
-   dead weight — the old .mmi-wizard-modal override only ever cancelled
-   padding/overflow-x, relying on the fixed modal box's own height for the
-   rest to be inert; nothing here provides that fixed height anymore. */
+   dead weight: unlike the .mmi-wizard-modal box, nothing here provides a
+   fixed height that would keep the rest inert. */
 .mmi-wizard-section .mmi-panel-content {
     flex: initial;
     min-height: auto;
@@ -4276,9 +4252,9 @@ ul.mmi-pk-quality-list {
     border-top: 1px solid #e0e0e0;
 }
 
-/* Compact/vertical breadcrumb fallback at narrow widths — the fixed 1500px
-   modal box used to guarantee room for every crumb on one line; an inline
-   section can now be as narrow as the page's own content column. */
+/* Compact/vertical breadcrumb fallback at narrow widths — an inline section
+   can be as narrow as the page's own content column, so every crumb won't
+   always fit on one line. */
 @media (max-width: 782px) {
     .mmi-wizard-section .mmi-wizard-breadcrumb {
         flex-wrap: wrap;
@@ -4289,9 +4265,9 @@ ul.mmi-pk-quality-list {
     }
 }
 
-/* ── Step 3 (Sources & Keys) row heading — the source name + type pill that
-   used to sit inline with the checkbox now needs its own small heading atop
-   each PK editor row, since the checkbox itself stayed behind in Step 2. ── */
+/* ── Step 3 (Sources & Keys) row heading — the source name + type pill get
+   their own small heading atop each PK editor row, since the source's
+   checkbox lives in Step 2. ── */
 .mmi-source-pk-editor-heading {
     display: flex;
     align-items: center;
@@ -4474,28 +4450,20 @@ ul.mmi-pk-quality-list {
    — one single colspan="4" cell (panel-field-mapping.php) holding both the
    icon+label span and the "N of M mapped" chip span as flex children.
    justify-content:space-between pins the label left and the chip right with
-   nothing in between, replacing an earlier two-cell version (a colspan=3
-   label cell plus a separately-positioned colspan=2 spacer for the chip)
-   that tied the chip's position to wherever that second cell's own colspan
-   happened to start — one fewer moving part now that there's nothing left
-   to render between them. flex-wrap protects a long label like "🎯 Product
+   nothing in between — one cell rather than a label cell plus a spacer
+   cell, so the chip's position never depends on where a second cell's
+   colspan starts. flex-wrap protects a long label like "🎯 Product
    Type (Virtual/Downloadable)" from clipping under table-layout: fixed; the
    chip drops to its own line rather than being clipped if that happens. */
-/* display:flex was deliberately left OFF the <th> itself (its earlier,
-   commented-out state — see the git history on this rule) after it turned
-   out to take the cell out of normal table-cell layout entirely: an author-
-   specified non-table display value on a real table-cell element overrides
-   its UA-default table-cell display, so the browser stops treating it as a
+/* display:flex is deliberately OFF the <th> itself: an author-specified
+   non-table display value on a real table-cell element overrides its
+   UA-default table-cell display, so the browser stops treating it as a
    participant in the row's column grid — its colspan is no longer honored
    for column-counting purposes, which desyncs every other row's columns
-   from this one and is exactly the kind of "the table falls apart" symptom
-   reported against this selector. This file already has a proven-safe
-   pattern for the identical need (flex-align content inside a table cell
-   without flexing the cell itself) two-hundred-ish lines up at
-   .mmi-source-field-row's own comment: flex an INNER wrapper, never the
-   <th>/<td> element. Applied the same way here via
-   .mmi-group-header-label-inner (panel-field-mapping.php) — this rule
-   itself now only needs white-space:normal so a long label can still wrap
+   from this one ("the table falls apart"). As at .mmi-source-field-row
+   (see its comment), the flex goes on an INNER wrapper, never the
+   <th>/<td> element: .mmi-group-header-label-inner (panel-field-mapping.php).
+   This rule only needs white-space:normal so a long label can still wrap
    instead of forcing the fixed-layout column wider. */
 .field-group-header th.mmi-group-header-label {
     white-space: normal;
@@ -4661,7 +4629,8 @@ ul.mmi-pk-quality-list {
     line-height: 1.5;
 }
 
-/* ── Pre-flight Config Issues Panel (pipeline-step-3-import.php) ────────── */
+/* ── Pre-flight Config Issues Panel (renderConfigIssues() /
+   renderWizardFieldIssues() in import-settings.js) ─────────────────────── */
 .mmi-config-issues-panel {
     margin-top: 15px;
     padding: 14px 16px;
@@ -4834,25 +4803,23 @@ ul.mmi-pk-quality-list {
     font-style: italic;
 }
 
-/* .mmi-psb-actions / .mmi-psb-divider moved to mmi-suite-common.css ("Profile Buttons", 2026-09-28). */
+/* .mmi-psb-actions / .mmi-psb-divider live in mmi-suite-common.css ("Profile Buttons"). */
 
 /* ─── Import/Export Profile Table ─────────────────────────────────────────
-   Was a wrapping flex grid of card <div>s — every profile's parameters
-   (mode, sources, schedule) only fit on a card by truncating with ellipsis
-   or wrapping unpredictably. A table keeps one row per profile with a fixed
-   column per parameter, so nothing is ever hidden regardless of how many
+   A table rather than a grid of cards: a card only fits a profile's
+   parameters (mode, sources, schedule) by truncating with ellipsis or
+   wrapping unpredictably, while a table keeps one row per profile with a
+   fixed column per parameter, so nothing is ever hidden regardless of how many
    profiles or how long their names/source lists get. Shared between the
    Import tab (4 columns: name/mode/sources/schedule) and the Export tab
    (3 columns: name/data type/schedule).
    ──────────────────────────────────────────────────────────────────────── */
 
 /* Table shell, header, row border/padding, hover, and the click-to-select
-   accent all now come from .mmi-uniform-table/--hoverable and
-   .mmi-uniform-row--selectable (see that block near the top of this file) —
-   this used to be an independent, slightly-different copy of the identical
-   mechanic .mmi-supplier-row already had (different padding, header
-   background, border colors) despite both existing on the same plugin's
-   pages; see AGENTS.md's 2026-09-01 changelog. Only what's genuinely unique
+   accent all come from .mmi-uniform-table/--hoverable and
+   .mmi-uniform-row--selectable (see that block near the top of this file),
+   the same mechanic .mmi-supplier-row uses, so the two tables match. Only
+   what's genuinely unique
    to this table (column widths, name/badge/pill/schedule styling, the
    empty-state) stays here. */
 .mmi-profile-cards-grid .mmi-pgc-col-name    { width: 18%; }
@@ -4883,15 +4850,14 @@ ul.mmi-pk-quality-list {
 /* Type column's action <select> (Custom Rule rows only) — height/padding/
    border/font-size match .mmi-cog-col-scope select's values exactly
    (below). Qualified with .mmi-catalog-ops-grid .mmi-cog-row--custom-rule
-   (3 classes) rather than the bare .mmi-custom-rule-action (1 class) this
-   used to be: mmi-suite-common.css's shared "COMPACT SELECTS" rule,
+   (3 classes) rather than the bare .mmi-custom-rule-action (1 class):
+   mmi-suite-common.css's shared "COMPACT SELECTS" rule,
    `body.mmi-page.wp-core-ui select { min-height: 30px; font-size: 12px; }`,
-   is 2 classes + 2 elements — its font-size/min-height were silently
-   winning the specificity fight against this rule's own font-size/height
-   regardless of what value was written here or what order the stylesheets
-   loaded in, which is why this select's text rendered at a visibly
-   different size than the Name input/Scope selects beside it even after
-   matching their declared values exactly. 3 classes beats the shared
+   is 2 classes + 2 elements — its font-size/min-height would win the
+   specificity fight against a 1-class rule regardless of what value is
+   written here or what order the stylesheets load in, rendering this
+   select's text at a visibly different size than the Name input/Scope
+   selects beside it. 3 classes beats the shared
    rule's 2 outright, at any element-tier count, guaranteeing OUR values
    win deterministically — the same specificity-escalation approach that
    shared rule's own comment already uses against WP core's bare
@@ -5084,15 +5050,13 @@ ul.mmi-pk-quality-list {
     white-space: nowrap;
 }
 
-/* Centers the stat tile within the full cell width — the refresh/check
-   button used to share this same cell (space-between pinned it to the
-   right edge), which is why this used to need flex: 1 on the stats span
-   itself. Now that the button lives in its own .mmi-pgc-col-refresh
-   column, this cell only ever holds the stat tile, so centering the wrap
-   directly is enough: a short label ("new") no longer sits visibly closer
-   to the left edge than a long one ("changed"), since both are now
-   centered against the same full-width reference point instead of
-   shrink-wrapping to their own content and hugging flex-start. */
+/* Centers the stat tile within the full cell width. The refresh/check
+   button has its own .mmi-pgc-col-refresh column, so this cell only ever
+   holds the stat tile and centering the wrap directly is enough: a short
+   label ("new") doesn't sit visibly closer to the left edge than a long
+   one ("changed"), since both are centered against the same full-width
+   reference point instead of shrink-wrapping to their own content and
+   hugging flex-start. */
 .mmi-pgc-pending-wrap {
     display: flex;
     align-items: center;

@@ -49,7 +49,7 @@ function mmi_pipeline_derive_field_enabled_state( array $mapping ) {
         $has_source = is_array( $source ) && '' !== trim( (string) ( $source[ $sid ] ?? '' ) );
         $has_const  = is_array( $use_const )
             ? ! empty( $use_const[ $sid ] )
-            : ! empty( $use_const ); // legacy field-wide constant, applies to every supplier
+            : ! empty( $use_const ); // field-wide constant, applies to every supplier
         $result[ $sid ] = $has_source || $has_const;
     }
     return $result;
@@ -172,7 +172,7 @@ add_action('wp_ajax_mmi_autosave_field_property', function () {
                     }
                     $mappings[$field_name]['use_constant_value'][$supplier] = $checked;
                 } else {
-                    // Legacy: applies to every supplier (see resolve_constant()).
+                    // Field-wide: applies to every supplier (see resolve_constant()).
                     $mappings[$field_name]['use_constant_value'] = $checked;
                 }
                 break;
@@ -203,7 +203,7 @@ add_action('wp_ajax_mmi_autosave_field_property', function () {
                     }
                     $mappings[$field_name]['source'][$supplier] = $clean_value;
                 } else {
-                    // Legacy single source
+                    // Field-wide single source, used for every supplier.
                     $mappings[$field_name]['source'] = $clean_value;
                 }
                 break;
@@ -653,26 +653,16 @@ add_action('wp_ajax_mmi_pipeline_ensure_source_cache', function () {
 });
 
 /**
- * Extract field names + one sample value per field from a supplier's cached
- * source-data JSON file, entirely server-side — backs the wizard's Source
- * Field browsing dropdown/datalist (loadFieldsFromFile() in
- * import-settings.js).
- *
- * Previously this data was derived by shipping the ENTIRE raw feed file to
- * the browser and parsing it client-side — for Xchange's live catalog cache
- * that's ~17MB transferred on every page load just to list ~40 field names
- * (confirmed via a real HAR capture: this one client-side call accounted for
- * over half the Data Pipeline admin page's total transfer weight). Reading +
- * json_decode()ing the file server-side is comparatively free — local disk
- * I/O, no network hop to the browser — and the small extracted result is
- * cached in a transient keyed by the file's mtime, so a second request for
- * the same unchanged file doesn't even pay the decode cost again.
- */
-/**
  * Field names + one sample value per field for one cached source-data file
  * (see the two AJAX actions below). Returns ['fields' => [...]] on success,
  * or ['message' => ..., 'not_found' => bool] when the file is missing,
- * outside the JSON directory, or unreadable.
+ * outside the JSON directory, or unreadable. Backs the wizard's Source Field
+ * dropdown (loadFieldsFromFile() in import-settings.js).
+ *
+ * Done server-side so the browser never downloads the whole raw feed (about
+ * 17MB for XChange's catalog cache) just to list ~40 field names. The small
+ * result is cached in a transient keyed by the file's mtime, so a repeat
+ * request for an unchanged file skips the decode.
  *
  * @param string $filename Already passed through sanitize_file_name().
  * @return array<string, mixed>
@@ -692,12 +682,11 @@ function mmi_pipeline_extract_fields_from_file( string $filename ): array {
     // returns false for a path that simply doesn't exist yet, which is the
     // normal, expected state for a source that's never been fetched (see
     // loadFieldsFromFile()'s comment in import-settings.js). Resolving the
-    // file's real path first — as this used to do — made that ordinary case
-    // indistinguishable from an actual path-traversal attempt: both hit the
-    // same generic "Invalid filename" response, so the client's `not_found`
-    // check never fired and the auto-fetch-then-retry flow never ran,
-    // permanently starving Upload/URL/Dropbox/Google Drive sources of their
-    // one on-demand cache-rebuild path.
+    // real path first would make that ordinary case look like a
+    // path-traversal attempt: both would get the same generic "Invalid
+    // filename" response, the client's `not_found` check would never fire,
+    // and Upload/URL/Dropbox/Google Drive sources would lose their one
+    // on-demand cache-rebuild path (auto-fetch, then retry).
     if (!file_exists($path)) {
         // Matches loadFieldsFromFile()'s existing "not found" branch, which
         // calls mmi_pipeline_ensure_source_cache then retries once — flagged
@@ -803,10 +792,10 @@ add_action('wp_ajax_mmi_pipeline_get_fields_from_file', function () {
 
 /*
  * Batched form of the action above: every file the wizard needs in one
- * request instead of one request per source. Opening the wizard used to fire
- * one call per enabled source at once, each paying WordPress's ~1 s admin-ajax
- * boot, over the 2-simultaneous-request limit. Per-file results keep the
- * single-file shape so the client can still tell "not fetched yet" apart.
+ * request instead of one request per source. One call per enabled source
+ * would each pay WordPress's ~1 s admin-ajax boot, over the
+ * 2-simultaneous-request limit. Per-file results keep the single-file shape
+ * so the client can still tell "not fetched yet" apart.
  */
 add_action('wp_ajax_mmi_pipeline_get_fields_from_files', function () {
     check_ajax_referer('mmi_pipeline_import_settings', 'nonce');
@@ -858,9 +847,7 @@ add_action('wp_ajax_mmi_save_import_profile', function () {
     // Only a value the registry actually knows about is trusted — anything
     // else (a stale client, a tampered request) silently falls back to the
     // schema default rather than persisting an unrecognized data type no
-    // handler exists for. See DATA_PIPELINE_PHASE2_SCOPING.md Milestone 1 —
-    // this only captures/persists the choice; nothing downstream branches on
-    // it yet, so an invalid value here would otherwise sit inert and unnoticed.
+    // handler exists for.
     if ( ! class_exists( 'MMI_Data_Type_Registry' ) || ! array_key_exists( $data_type, MMI_Data_Type_Registry::get_choices_for_ui() ) ) {
         $data_type = 'product';
     }
@@ -1001,16 +988,13 @@ add_action('wp_ajax_mmi_save_import_profile', function () {
         // Gated to data_type === 'product' — blank_mappings()/fill_blank_gaps()
         // are entirely built around MMI_Pipeline_Field_Mapping_Defaults::DEFAULTS
         // (Product's own static field list with its per-supplier source/enabled
-        // sub-arrays), which has no meaning for a non-Product profile. Before
-        // this fix, every newly-created non-product profile got this full
-        // 28-field Product-shaped blob written into its field_mappings column
-        // regardless — confirmed live via wp eval to corrupt
-        // MMI_Pipeline_Field_Schema_Resolver::get_effective()'s output for
-        // such a profile (each bogus field's array-shaped 'enabled' — e.g.
+        // sub-arrays), which has no meaning for a non-Product profile. Writing
+        // that 28-field Product-shaped blob into a non-product profile's
+        // field_mappings column corrupts
+        // MMI_Pipeline_Field_Schema_Resolver::get_effective()'s output for it:
+        // each bogus field's array-shaped 'enabled' — e.g.
         // {"skuport":false,"xchange":false} — gets appended as a "custom
-        // field" with a non-boolean 'enabled', see that resolver's own
-        // merge()) the moment Milestone 2 gave that function its first real
-        // caller. See DATA_PIPELINE_PHASE2_SCOPING.md.
+        // field" with a non-boolean 'enabled' (see that resolver's merge()).
         $already_saved = MMI_DB::get_field_mappings( $profile_id );
         $already_saved = is_array( $already_saved ) ? $already_saved : [];
         MMI_DB::set_field_mappings(
@@ -1144,12 +1128,12 @@ add_action('wp_ajax_mmi_load_import_profile', function () {
 
     // Load field mappings for this profile — effective (defaults + saved
     // overrides), matching what the initial PHP page render shows via
-    // default-field-mappings.php. Returning only the raw saved rows here
-    // (as before) meant any field/property a profile hadn't explicitly
-    // customized was simply absent from this response; updateFieldMappingsTable()
-    // in import-settings.js then left whatever value the *previously viewed*
-    // profile had sitting in that input, making edits look like they leaked
-    // across profiles even though the stored data was correctly separated.
+    // default-field-mappings.php. With only the raw saved rows, any
+    // field/property a profile hadn't explicitly customized would be absent
+    // from this response, and updateFieldMappingsTable() in
+    // import-settings.js would leave the *previously viewed* profile's value
+    // sitting in that input, so edits would look like they leaked across
+    // profiles even though the stored data is separate.
     $field_mappings = class_exists( 'MMI_Pipeline_Field_Mapping_Defaults' )
         ? MMI_Pipeline_Field_Mapping_Defaults::get_effective( $profile )
         : MMI_DB::get_field_mappings( $profile );
@@ -1162,8 +1146,8 @@ add_action('wp_ajax_mmi_load_import_profile', function () {
         : [];
 
     // Derive allow_create exclusively from the stored import_mode.
-    // The legacy allow_create_products setting is intentionally not consulted here;
-    // migrate_from_wp_options() already migrated it to import_mode on first run.
+    // The old allow_create_products option is not consulted here;
+    // MMI_DB::migrate_from_wp_options() carries it into import_mode.
     $allow_create_products = ( $import_mode === 'create-and-update' );
     
     // Calculate basic statistics (simplified version)
@@ -1226,10 +1210,9 @@ add_action('wp_ajax_mmi_load_import_profile', function () {
             'product_identifier' => $profile_meta['product_identifier'] ?? null,
             'sources'            => $profile_meta['sources']            ?? [],
             // Read by openProfileWizardShow() (import-settings.js) so the
-            // Attributes step correctly stays skipped when editing an
-            // already-non-Product profile — see DATA_PIPELINE_PHASE2_SCOPING.md
-            // Milestone 3. The Data Type step itself stays hidden either way
-            // while editing (Milestone 1); this is purely so the wizard's
+            // Attributes step stays skipped when editing an already
+            // non-Product profile. The Data Type step itself stays hidden
+            // either way while editing; this is purely so the wizard's
             // step LIST reflects the profile's real type, not a hardcoded
             // 'product' default that would silently re-show Attributes for
             // an existing non-Product profile.
@@ -1470,7 +1453,7 @@ add_action('wp_ajax_mmi_pipeline_toggle_profile_link', function () {
     ]);
 });
 
-// Legacy alias: product-import.js (old tab page) sends action=mmi_save_schedule
+// Alias for product-import.js, which sends action=mmi_save_schedule
 // with the value in field 'schedule' instead of 'frequency'.
 add_action('wp_ajax_mmi_save_schedule', function () {
     check_ajax_referer('mmi_pipeline_import_settings', 'nonce');
@@ -1504,8 +1487,8 @@ add_action('wp_ajax_mmi_save_schedule', function () {
     ]);
 });
 
-// Data source save/test handlers have been moved to DataSourceController.php
-// which provides comprehensive data source management via wp_mmi_data_sources table.
+// Data source save/test handlers live in DataSourceController.php
+// (wp_mmi_data_sources table).
 
 /**
  * Update an existing import profile (name, mode, scope, identifier).
@@ -1629,11 +1612,10 @@ add_action('wp_ajax_mmi_update_import_profile', function () {
  */
 // Named mmi_pipeline_get_taxonomy_terms (not the generic mmi_get_taxonomy_terms)
 // to avoid colliding with mmi-hub's MMI_Taxonomy_Filter_Handler, which is
-// registered on the exact same generic action name for the Reverb filter-bar
-// cascade (a different payload shape: {taxonomies: [...]} vs this endpoint's
-// {taxonomy: '...'}). Sharing the name meant mmi-hub's handler — registered
-// first — always ran and wp_die()'d before this one ever got a turn, so the
-// Identifier step's taxonomy-terms dropdown silently never worked.
+// registered on the generic action name for the Reverb filter-bar cascade
+// (a different payload shape: {taxonomies: [...]} vs this endpoint's
+// {taxonomy: '...'}). On a shared name mmi-hub's handler, registered first,
+// runs and wp_die()s before this one gets a turn.
 add_action('wp_ajax_mmi_pipeline_get_taxonomy_terms', function () {
     check_ajax_referer('mmi_pipeline_import_settings', 'nonce');
 
@@ -1913,9 +1895,9 @@ add_action('wp_ajax_mmi_get_product_meta_keys', function () {
  * different source checked — so the wizard's dropdown only ever offers a
  * preset whose data_type matches what's currently selected and whose sources
  * are all currently checked (see refreshPresetDropdownForContext() in JS). A
- * preset saved before this field existed has no data_type/sources of its own;
- * treated as data_type=product, sources=[] (unrestricted by source) rather
- * than silently disappearing — see mmi_get_all_field_mapping_presets() below.
+ * preset with no data_type/sources of its own is treated as
+ * data_type=product, sources=[] (unrestricted by source) rather than
+ * silently disappearing — see mmi_get_all_field_mapping_presets() below.
  *
  * A sibling MMI plugin (e.g. mmi-xchange-integration) can ship its own
  * ready-made presets without ever writing into this settings key directly —
@@ -2129,10 +2111,9 @@ add_action('wp_ajax_mmi_delete_field_mapping_preset', function () {
 // Key editor) sources lists fresh — the page's own inline render is baked in
 // at page load and goes stale the moment a source is added anywhere else
 // (the Data Sources tab, another tab/session) without a full reload. See
-// "Wizard Source List Went Stale" in AGENTS.md. Split into two partials
-// (wizard-sources-checklist.php / wizard-sources-pk-editor.php) since the
-// Primary Key editor is now its own wizard step — see
-// IMPORT_WIZARD_INLINE_SECTION_HANDOFF.md.
+// "Wizard Source List Went Stale" in AGENTS.md. Two partials
+// (wizard-sources-checklist.php / wizard-sources-pk-editor.php) because the
+// Primary Key editor is its own wizard step.
 add_action('wp_ajax_mmi_pipeline_get_wizard_sources_html', function () {
     check_ajax_referer('mmi_pipeline_import_settings', 'nonce');
 

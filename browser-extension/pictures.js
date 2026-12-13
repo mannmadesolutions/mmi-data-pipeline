@@ -303,8 +303,8 @@
 		return [ ...out.values() ];
 	}
 
+	const galleryMemo = new WeakMap(); // img → its galleries, worked out once
 	/** The boxes around a picture that hold more pictures, nearest first: its gallery, then wider ones. */
-	const galleryMemo = new WeakMap();
 	function galleriesOf( img ) {
 		if ( galleryMemo.has( img ) ) {
 			return galleryMemo.get( img );
@@ -322,12 +322,12 @@
 		return out;
 	}
 
+	let seen = new WeakMap(); // img → shown(), cleared by frame() a few times a second
+	let seenAt = 0;
 	/**
 	 * Shown to a person: in the window, visible, and not clipped away by a box that hides its overflow (a carousel's
 	 * other slides sit beside it, hidden). Measured a few times a second, not on every frame.
 	 */
-	let seen = new WeakMap();
-	let seenAt = 0;
 	function shown( img ) {
 		if ( seen.has( img ) ) {
 			return seen.get( img );
@@ -433,10 +433,10 @@
 		return null;
 	}
 
-	/** The page's YouTube videos: embeds, links and the ids players keep in data attributes. */
 	/** An embed's address: src, or the lazy-loading copy a page keeps until it scrolls into view (soundiron). */
 	const embedSrc = ( e ) => e.getAttribute( 'src' ) || e.getAttribute( 'data-src' ) || e.getAttribute( 'data-lazy-src' ) || '';
 
+	/** The page's YouTube videos: embeds, links and the ids players keep in data attributes. */
 	function videosOnPage() {
 		const ids = new Set();
 		document.querySelectorAll( 'iframe[src], iframe[data-src], iframe[data-lazy-src], a[href]' ).forEach( ( e ) => {
@@ -504,6 +504,10 @@
 
 	const pool = [];
 	const tags = [];
+	/**
+	 * Each animation frame: outlines the picks, the hovered picture and the galleries, labels checked pictures with what
+	 * the store said, and keeps the gallery chip in place, until the picker is closed.
+	 */
 	function frame() {
 		if ( ! host.isConnected ) {
 			return;
@@ -565,6 +569,7 @@
 		window.requestAnimationFrame( frame );
 	}
 
+	/** Redraws the bar: the hints and notes, the gallery row, the picks, the videos and sounds, and Save. */
 	function render() {
 		const top = el( 'div', 'top' );
 		top.append( el( 'b', '', ( pickFor.part === 'videos' || pickFor.part === 'audio' ? MESSAGES.titleVideos : MESSAGES.title ).replace( '%t', pickFor.title || 'this product' ) ) );
@@ -881,6 +886,10 @@
 
 	const fromBar = ( e ) => e.composedPath().includes( host );
 
+	/**
+	 * Swallows the page's pointer and click events while picking (not while the person is clicking through the page). A real
+	 * click picks or unpicks the picture under it, Shift-click the gallery's new ones; a video's thumbnail goes to the videos.
+	 */
 	function onPointer( e ) {
 		if ( fromBar( e ) || state.sending || state.through ) {
 			return; // clicking the page: its buttons work, nothing is picked
@@ -927,6 +936,7 @@
 		renderChip();
 	}
 
+	/** Tracks the picture under the pointer and its gallery, for the hover outline and the gallery chip. */
 	function onMove( e ) {
 		if ( fromBar( e ) || state.through ) {
 			state.hover = null; // the chip and the bar: the gallery stays as it was, so its chip can be clicked
@@ -942,6 +952,7 @@
 		}
 	}
 
+	/** Escape on the page closes the picker and opens the panel again. */
 	function onKey( e ) {
 		if ( e.key === 'Escape' && ! fromBar( e ) ) {
 			e.preventDefault();
@@ -951,8 +962,8 @@
 
 	const LISTEN = [ [ 'pointerdown', onPointer ], [ 'mousedown', onPointer ], [ 'pointerup', onPointer ], [ 'mouseup', onPointer ], [ 'click', onPointer ], [ 'mousemove', onMove ], [ 'keydown', onKey ] ];
 
+	let rescan = 0; // the pending rescan's timer
 	/** Players the page drew since the picker opened (a pop-up's): listed, and ticked when the person was clicking the page. */
-	let rescan = 0;
 	function rescanVideos() {
 		rescan = 0;
 		const added = videosOnPage().filter( ( id ) => ! state.videos.includes( id ) );
@@ -972,6 +983,7 @@
 		rescan = rescan || window.setTimeout( rescanVideos, RESCAN_MS );
 	} );
 
+	/** Stops watching and listening and takes the picker away; back opens the panel again. */
 	function close( back ) {
 		watch.disconnect();
 		window.clearTimeout( rescan );
@@ -983,6 +995,10 @@
 		}
 	}
 
+	/**
+	 * Sends the picks, chosen videos and sounds with the page as drawn. On a shared page every pick must say which products
+	 * it goes to; picks for other products go as also. On success the picker closes and the panel shows the answer.
+	 */
 	async function submit() {
 		if ( ! state.picks.length && ! state.chosen.size && ! state.heard.size ) {
 			state.note = MESSAGES.none;

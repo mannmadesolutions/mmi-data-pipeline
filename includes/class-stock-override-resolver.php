@@ -96,9 +96,9 @@ class Stock_Override_Resolver {
      * supplier's raw feed data — the app-data side of a condition, as
      * opposed to every other `source` value (a real supplier id), which is
      * always source-data. `field` holds the taxonomy slug (e.g.
-     * 'product_brand') when this is the source. Retired the old, separate
-     * "Brand out-of-stock rule" row type in favor of this — see
-     * Catalog_Phase_Runner's own note on the same removal.
+     * 'product_brand') when this is the source. Brand rules (for example
+     * a brand out of stock) are conditions with this source, not a
+     * separate rule type.
      */
     const TAXONOMY_SOURCE = 'wp_taxonomy';
 
@@ -293,13 +293,13 @@ class Stock_Override_Resolver {
     }
 
     /* ── Supplier scope resolution (generic — any configured source) ────────
-     * A rule's supplier scope (Product Workbench's supplier <select>)
-     * already loops over every real configured data source, not just Xchange/
-     * SkuPort — these three helpers are the single place that resolves "which
+     * A rule's supplier scope (Product Workbench's supplier <select>) lists
+     * every configured data source, not just XChange/SkuPort. These three
+     * helpers are the single place that resolves "which
      * products belong to supplier X" for every consumer in this class
      * (get_product_ids_by_supplier(), detect_product_supplier(), and the
-     * legacy per-item scan's file lookup), so a rule scoped to any
-     * configured supplier works correctly rather than only the two that happened to exist when this class was first written.
+     * per-item feed scan's file lookup), so a rule scoped to any
+     * configured supplier works.
      */
 
     /**
@@ -346,8 +346,7 @@ class Stock_Override_Resolver {
      * supplier SKU-tracking meta is populated, first match wins in
      * get_all_supplier_ids() order — plus the feed-lookup key/value needed
      * to find that product's raw source record. Single implementation
-     * used by apply_catalog_page(), replacing what used to be separately-
-     * duplicated, Xchange/SkuPort-only inline detection.
+     * used by raw_feed_item() and product_supplier().
      *
      * @param  int $product_id
      * @return array{supplier:string, feed_meta_key:string, supplier_sku_val:string}
@@ -363,28 +362,25 @@ class Stock_Override_Resolver {
         return [ 'supplier' => 'all', 'feed_meta_key' => '', 'supplier_sku_val' => '' ];
     }
 
-    /* ── Rule normalisation (old → new format migration) ─────────────────── */
+    /* ── Rule normalisation (flat → multi-condition format) ──────────────── */
 
     /**
-     * Normalise a single rule from either the old flat format or the new
+     * Normalise a single rule from either the flat format or the
      * multi-condition format so the rest of the class only sees one shape.
      *
-     * Old keys accepted:  condition ('all' | 'flag_match'), flag, flag_value.
-     * New keys:           match_logic ('all' | 'any'), conditions[].
+     * Flat keys:          condition ('all' | 'flag_match'), flag, flag_value.
+     * Multi-condition:    match_logic ('all' | 'any'), conditions[].
      *
      * @param  array $rule
      * @return array  Normalised rule.
      */
     public static function normalize_rule( array $rule ): array {
-        // Already in new format.
+        // Already multi-condition.
         if ( isset( $rule['conditions'] ) ) {
             if ( ! isset( $rule['match_logic'] ) ) {
                 $rule['match_logic'] = 'all';
             }
-            // Migrate the old 'override' key (every rule ever saved before
-            // the Custom Rule action expansion) to 'action' — same
-            // on-the-fly migration pattern as the flat-format migration
-            // below, just for a field rename instead of a shape change.
+            // A rule may carry its action under 'override'; read it as 'action'.
             if ( ! isset( $rule['action'] ) && isset( $rule['override'] ) ) {
                 $rule['action'] = $rule['override'];
             }
@@ -392,15 +388,14 @@ class Stock_Override_Resolver {
                 $rule['action_params'] = [];
             }
             $rule['name']    = isset( $rule['name'] ) ? (string) $rule['name'] : '';
-            // Absent 'enabled' means "saved before this key existed" — treat
-            // as enabled so a pre-existing rule keeps running exactly as it
-            // always has, rather than silently going inert on the next save.
+            // A rule with no 'enabled' key counts as enabled, so it keeps
+            // running rather than going inert on the next save.
             $rule['enabled'] = ! isset( $rule['enabled'] ) || (bool) $rule['enabled'];
             $rule['id']      = isset( $rule['id'] ) ? (string) $rule['id'] : '';
             return $rule;
         }
 
-        // Migrate from old flat format.
+        // Convert the flat format.
         $condition  = $rule['condition'] ?? 'all';
         $conditions = [];
 
@@ -446,7 +441,7 @@ class Stock_Override_Resolver {
      *
      * When conditions use the source-cascade format {source, field, value} each
      * condition is resolved independently; results combined via match_logic.
-     * Old-format conditions {field, operator, value} use the legacy per-item scan.
+     * Flat-format conditions {field, operator, value} use the per-item feed scan.
      *
      * @param  array $rule  Single rule array (new or old format).
      * @return int[]        Array of WooCommerce product IDs.
@@ -495,7 +490,7 @@ class Stock_Override_Resolver {
             return self::filter_ids_by_supplier_scope( self::get_ids_by_source_conditions( $norm ), $supplier );
         }
 
-        // Legacy path: scan the rule-level supplier feed per item.
+        // Flat-format conditions: scan the rule-level supplier feed per item.
         $json_path    = mmi_shared_lib_json_dir();
         $supplier_map = [];
         foreach ( self::get_all_supplier_ids() as $sid ) {
@@ -514,7 +509,7 @@ class Stock_Override_Resolver {
                 continue;
             }
 
-            // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
+            // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- reads a local JSON file in the shared-lib data folder, not a URL
             $data = json_decode( file_get_contents( $file ), true );
             if ( ! is_array( $data ) ) {
                 continue;
@@ -555,7 +550,7 @@ class Stock_Override_Resolver {
 
         $supplier_clause = implode( ' OR ', $or_clauses );
 
-        // phpcs:disable WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+        // phpcs:disable WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- {$supplier_clause} holds only %s markers built above and {$status_sql} is status_sql()'s quoted fixed statuses; every value goes through prepare()
         $sql = $wpdb->prepare(
             "SELECT DISTINCT p.ID
              FROM {$wpdb->posts} p
@@ -605,6 +600,10 @@ class Stock_Override_Resolver {
         return array_values( array_intersect( $ids, $scoped ) );
     }
 
+    /**
+     * Product IDs matching a normalised rule's source-cascade conditions. Each condition
+     * is resolved on its own; "any" takes the union, otherwise AND across the "or" groups.
+     */
     private static function get_ids_by_source_conditions( array $norm ): array {
         $conditions  = array_values( array_filter(
             $norm['conditions'] ?? [],
@@ -701,7 +700,7 @@ class Stock_Override_Resolver {
             return [];
         }
 
-        // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
+        // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- reads a local JSON file in the shared-lib data folder, not a URL
         $data = json_decode( file_get_contents( $json_file ), true );
         if ( ! is_array( $data ) ) {
             return [];
@@ -731,7 +730,7 @@ class Stock_Override_Resolver {
 
         $placeholders = implode( ',', array_fill( 0, count( $skus ), '%s' ) );
 
-        // phpcs:disable WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+        // phpcs:disable WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- {$placeholders} is only %s markers and {$status_sql} is status_sql()'s quoted fixed statuses; the SKUs go through prepare()
         $sql = $wpdb->prepare(
             "SELECT DISTINCT p.ID
              FROM {$wpdb->posts} p
@@ -807,7 +806,7 @@ class Stock_Override_Resolver {
                 // audit-ok: IDs only, filtered in SQL by tax_query; rule matcher needs the full ID set
                 'posts_per_page' => -1,
                 'fields'         => 'ids',
-                'tax_query'      => [ [ // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_tax_query
+                'tax_query'      => [ [ // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_tax_query -- the rule matcher needs a taxonomy filter; the query returns IDs only
                     'taxonomy' => $taxonomy,
                     'operator' => $operator === 'is_not_empty' ? 'EXISTS' : 'NOT EXISTS',
                 ] ],
@@ -838,7 +837,7 @@ class Stock_Override_Resolver {
             // audit-ok: IDs only, filtered in SQL by tax_query; rule matcher needs the full ID set
             'posts_per_page' => -1,
             'fields'         => 'ids',
-            'tax_query'      => [ [ // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_tax_query
+            'tax_query'      => [ [ // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_tax_query -- the rule matcher needs a taxonomy filter; the query returns IDs only
                 'taxonomy'         => $taxonomy,
                 'field'            => 'term_id',
                 'terms'            => $matched_term_ids,
@@ -877,7 +876,7 @@ class Stock_Override_Resolver {
 
         if ( isset( self::POST_FIELD_MAP[ $field ] ) ) {
             $column = self::POST_FIELD_MAP[ $field ];
-            // phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+            // phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- {$column} comes from the fixed POST_FIELD_MAP and {$status_sql_bare} is status_sql()'s quoted fixed statuses
             $rows = $wpdb->get_results(
                 "SELECT ID, {$column} AS val FROM {$wpdb->posts} WHERE post_type = 'product' AND {$status_sql_bare}",
                 ARRAY_A
@@ -891,7 +890,7 @@ class Stock_Override_Resolver {
             // with no row still appears once with val = NULL, so is_empty /
             // is_not_empty can tell "absent" from "empty string" — matching
             // eval_operator()'s null-means-absent convention.
-            // phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+            // phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- {$status_sql_bare} is status_sql()'s quoted fixed statuses
             // audit-ok: status_sql() is esc_sql-quoted statuses intersected with SEARCHABLE_STATUSES
             $ids = $wpdb->get_col( "SELECT ID FROM {$wpdb->posts} WHERE post_type = 'product' AND {$status_sql_bare}" );
             // phpcs:enable
@@ -1164,7 +1163,7 @@ class Stock_Override_Resolver {
             // "Live App Data" — products with no tracked supplier SKU at all.
             $meta_keys = self::native_exclusion_meta_keys();
             if ( empty( $meta_keys ) ) {
-                // phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+                // phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- {$status_sql} is status_sql()'s quoted fixed statuses
                 $ids = $wpdb->get_col(
                     "SELECT p.ID FROM {$wpdb->posts} p
                      WHERE p.post_type = 'product' AND {$status_sql}"
@@ -1173,7 +1172,7 @@ class Stock_Override_Resolver {
                 return array_map( 'intval', $ids ?? [] );
             }
             $placeholders = implode( ',', array_fill( 0, count( $meta_keys ), '%s' ) );
-            // phpcs:disable WordPress.DB.PreparedSQL.NotPrepared
+            // phpcs:disable WordPress.DB.PreparedSQL.NotPrepared -- {$placeholders} is only %s markers and {$status_sql} is status_sql()'s quoted fixed statuses; the meta keys go through prepare()
             $ids = $wpdb->get_col( $wpdb->prepare(
                 "SELECT p.ID FROM {$wpdb->posts} p
                  WHERE p.post_type = 'product' AND {$status_sql}
@@ -1190,7 +1189,7 @@ class Stock_Override_Resolver {
 
         if ( $supplier === 'all' || $supplier === '' ) {
             // Every published product, supplier-tracked or not.
-            // phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+            // phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- {$status_sql} is status_sql()'s quoted fixed statuses
             $ids = $wpdb->get_col(
                 "SELECT p.ID FROM {$wpdb->posts} p
                  WHERE p.post_type = 'product' AND {$status_sql}"
@@ -1201,7 +1200,7 @@ class Stock_Override_Resolver {
 
         // Any real, configured supplier id — generic, not just xchange/skuport.
         $meta_key = self::get_supplier_sku_meta_key( $supplier );
-        // phpcs:disable WordPress.DB.PreparedSQL.NotPrepared
+        // phpcs:disable WordPress.DB.PreparedSQL.NotPrepared -- {$status_sql} is status_sql()'s quoted fixed statuses; the meta key goes through prepare()
         $ids = $wpdb->get_col( $wpdb->prepare(
             "SELECT DISTINCT p.ID FROM {$wpdb->posts} p
              INNER JOIN {$wpdb->postmeta} pm ON pm.post_id = p.ID
@@ -1225,8 +1224,8 @@ class Stock_Override_Resolver {
      * @param  array $raw_item   Raw supplier JSON record.
      * @param  int   $product_id WooCommerce product ID — only needed for
      *                           TAXONOMY_SOURCE conditions; 0 is fine for
-     *                           rules that don't use any (the legacy
-     *                           per-item scan caller never has one to pass).
+     *                           rules that don't use any (the per-item
+     *                           feed scan caller never has one to pass).
      * @return bool
      */
     /**
@@ -1338,8 +1337,8 @@ class Stock_Override_Resolver {
             case 'starts_with':
                 return $field_val !== null && self::str_find( $field_val, $value, $case_sensitive ) === 0;
             case 'ends_with':
-                // Compare the tail directly: the old first-occurrence
-                // position check missed "Bundle Pro Bundle", and mixed a
+                // Compare the tail directly: a first-occurrence position check
+                // misses "Bundle Pro Bundle" and mixes a
                 // multibyte character offset with a byte length.
                 return $field_val !== null && $value !== ''
                     && self::str_compare( self::str_tail( $field_val, $value ), $value, $case_sensitive ) === 0;
@@ -1552,7 +1551,7 @@ class Stock_Override_Resolver {
                 continue;
             }
 
-            // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
+            // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- reads a local JSON file in the shared-lib data folder, not a URL
             $data = json_decode( file_get_contents( $file ), true );
             if ( ! is_array( $data ) ) {
                 continue;

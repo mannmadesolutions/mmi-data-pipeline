@@ -22,7 +22,7 @@ class MMI_Pipeline_Rate_Limiter {
      */
     private static array $limits = [
         'mmi_pipeline_run_manual_import' => [ 5, 3600 ],  // 5 per hour
-        'mmi_run_product_import'          => [ 5, 3600 ],  // legacy alias
+        'mmi_run_product_import'          => [ 5, 3600 ],  // the other product-import action: same limit
         'default'                         => [ 60, 60  ],  // 60 per minute
     ];
 
@@ -79,6 +79,7 @@ class MMI_Pipeline_Rate_Limiter {
 
     // ── Internal helpers ────────────────────────────────────────────────────
 
+    /** Counter key: per user when logged in, else per client IP. */
     private static function get_key( string $action ): string {
         $user_id = get_current_user_id();
         if ( $user_id > 0 ) {
@@ -87,6 +88,7 @@ class MMI_Pipeline_Rate_Limiter {
         return 'ip_' . self::get_ip() . "_{$action}";
     }
 
+    /** Client IP: the Cloudflare header, then the first X-Forwarded-For entry, then REMOTE_ADDR. Headers can be forged, so this only buckets anonymous callers. */
     private static function get_ip(): string {
         foreach ( [ 'HTTP_CF_CONNECTING_IP', 'HTTP_X_FORWARDED_FOR', 'REMOTE_ADDR' ] as $key ) {
             if ( ! empty( $_SERVER[ $key ] ) ) {

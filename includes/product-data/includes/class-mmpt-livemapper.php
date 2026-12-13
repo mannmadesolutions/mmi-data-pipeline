@@ -1,14 +1,13 @@
 <?php
 /**
- * Live mapper (VENDOR_MAPS_HANDOFF.md V3; owner 2026-10-11): map a vendor site's parts on its live
+ * Live mapper (owner 2026-10-11; mmi-admin/docs/PRODUCT_DATA_PROGRAM.md §3.3): map a vendor site's parts on its live
  * page, in the owner's own browser, the way Web Scraper does. The stored-page editor shows the
  * page with scripts off, so a site that builds its pages with JavaScript (some makers) looks
  * different there from what the owner sees.
  *
  * The MannMade Chrome extension loads the mapper panel (assets/js/map-select.js, then
  * assets/js/live-mapper.js) into the page and sends its requests through ExtBridge (/ext/map), which calls hello() and
- * act() here. The old mapping bookmarklet, its mapper window on the store and the /maps/live routes it used
- * were retired 2026-11-03 (owner: the extension replaced them; remove competing features).
+ * act() here. The extension is the only live mapper (owner 2026-11-03: remove competing features).
  *
  * Every test and save first stores the page as the browser shows it (PageStore::capture()), under
  * its own address and every product address that names the same page, so the server tests the
@@ -179,7 +178,7 @@ class LiveMapper {
 		$urls = array_slice( $urls ?: $own, 0, self::READS_PAGES );
 		$hash = array_map( 'md5', $urls );
 		$rows = $wpdb->get_results(
-			$wpdb->prepare( 'SELECT method, COUNT(*) AS n FROM ' . PageStore::table() . " WHERE status = 'ok' AND url_hash IN (" . implode( ',', array_fill( 0, count( $hash ), '%s' ) ) . ') GROUP BY method', $hash ), // phpcs:ignore WordPress.DB.PreparedSQL
+			$wpdb->prepare( 'SELECT method, COUNT(*) AS n FROM ' . PageStore::table() . " WHERE status = 'ok' AND url_hash IN (" . implode( ',', array_fill( 0, count( $hash ), '%s' ) ) . ') GROUP BY method', $hash ), // phpcs:ignore WordPress.DB.PreparedSQL -- table name from PageStore::table(); the IN list is one %s per hash, each bound by prepare()
 			ARRAY_A
 		);
 		$plain = 0;

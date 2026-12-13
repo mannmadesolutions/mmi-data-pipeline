@@ -4,8 +4,8 @@
  * (owner 2026-10-15: a renamed brand kept its old name in 54 proposals,
  * "Acme Kits Acme Drums Snares" after "Acme Kits" became "Acme Drums").
  *
- * Brand rules (a store's rule pack, its own saved rules) are keyed by the brand term's name in lowercase. A rename used to switch them
- * all off silently. Now:
+ * Brand rules (a store's rule pack, its own saved rules) are keyed by the brand term's name in lowercase, so on its
+ * own a rename would switch them all off silently. So:
  *
  * - Renaming a product_brand term records the old name (OPTION, plus filter
  *   mmi_pipeline_brand_former_names for renames before this existed). Lookups try the current name, then the former
@@ -51,11 +51,13 @@ class BrandNames {
 	/** @var array<string,string> brand → {brand} pattern (memoized per request) */
 	private static $rx = [];
 
+	/** Hooks a brand term edit before and after, to catch renames. */
 	public static function register_hooks(): void {
 		add_action( 'edit_terms', [ __CLASS__, 'before_edit' ], 10, 2 );
 		add_action( 'edited_product_brand', [ __CLASS__, 'after_edit' ] );
 	}
 
+	/** A brand name as a lookup key: entities decoded, trimmed, lower case. */
 	public static function norm( string $name ): string {
 		return strtolower( trim( html_entity_decode( $name, ENT_QUOTES | ENT_HTML5, 'UTF-8' ) ) );
 	}
@@ -142,6 +144,7 @@ class BrandNames {
 		return $s;
 	}
 
+	/** Before a term edit: keeps the brand's current name, so after_edit() can tell a rename. */
 	public static function before_edit( $term_id, $taxonomy ): void {
 		if ( $taxonomy !== 'product_brand' ) {
 			return;
@@ -152,7 +155,7 @@ class BrandNames {
 		}
 	}
 
-	/** A brand was renamed: remember the old name, move its custom rules, recompose its products. */
+	/** A brand was renamed: record its former name, move its custom rules, recompose its products. */
 	public static function after_edit( $term_id ): void {
 		$old = self::$before[ (int) $term_id ] ?? '';
 		unset( self::$before[ (int) $term_id ] );

@@ -5,10 +5,10 @@
  * as its dependency. Reuses existing shared classes wherever possible
  * (.mmi-modal-backdrop, .mmi-toggle-switch, .mmi-column-customize-panel,
  * .mmi-pipeline-status-panel, .mmi-preview-table, .mmi-empty-state) —
- * only new, export-specific classes are defined here. There is no longer a
- * standalone field-mapping table/panel on this tab — its Include/Output
- * Column/Transform controls were folded into the export preview's Columns
- * popover (see export-preview.js), so .mmi-export-output-column/
+ * only new, export-specific classes are defined here. The tab has no
+ * standalone field-mapping table: its Include/Output Column/Transform
+ * controls live in the export preview's Columns popover (see
+ * export-preview.js), so .mmi-export-output-column/
  * .mmi-export-transform below are sized to fit inside that shared popover's
  * rows, not a wide standalone table.
  *
@@ -19,12 +19,10 @@
     margin-top: 16px;
 }
 
-/* Format select, inline in the topbar's run-actions group right next to
-   "Run Export Now" — used to live in its own standalone "Step 2: Run
-   Export" section further down the page, which meant picking a format
-   required scrolling away from the Run button and back. Same select
-   (#mmi-export-format), just relocated; export-settings.js's
-   initRunExport() already reads it by that ID, so no JS change was needed. */
+/* Format select (#mmi-export-format), inline in the topbar's run-actions
+   group right next to "Run Export Now", so picking a format never means
+   scrolling away from the Run button. export-settings.js's initRunExport()
+   reads it by that ID. */
 .mmi-topbar-format-label {
     display: inline-flex;
     align-items: center;
@@ -42,12 +40,11 @@
 }
 
 /* ── Two-column layout: filters (left) + live preview (right) ────────────
-   Previously the Data Type select, every scope field, and the taxonomy
-   trees stretched to the full width of .mmi-section-content (effectively
-   the whole page) — reasonable for a single short dropdown, but the
-   checkbox trees ended up rendering as an almost page-wide box with a lot
-   of dead space around narrow content. Capping the left column also fixes
-   that without needing a max-width override on every individual field.
+   Capping the left column keeps the Data Type select, the scope fields and
+   the taxonomy checkbox trees from stretching across the whole of
+   .mmi-section-content, where the trees would render as an almost
+   page-wide box with dead space around narrow content, without needing a
+   max-width override on every individual field.
    The right column holds export-preview-table.php, kept beside the scope
    filters (rather than further down the page) so a filter change is
    visible immediately beside the control that caused it — see
@@ -65,9 +62,9 @@
    usually the filters column, since data types with many taxonomy trees
    (Length, Edition, Level, Line, etc.) can run several thousand px tall.
    #mmi-export-preview-wrap's height:100% (below) then fills that same
-   height instead of being capped at one viewport's worth, which used to
-   leave a large blank gap in this column once the filters list ran past the
-   fold. Sticky positioning still keeps the preview visible while the (much
+   height instead of being capped at one viewport's worth, which would
+   leave a large blank gap in this column once the filters list runs past
+   the fold. Sticky positioning still keeps the preview visible while the (much
    longer) filters column scrolls past it. */
 .mmi-scope-layout-preview {
     position: sticky;
@@ -99,9 +96,8 @@
 
 /* Output-column rename input + transform <select>, appended to each row in
    the Columns popover via MMIColumnCustomizer's renderExtra hook (see
-   export-preview.js) — this is what the old standalone "Step 2: Field
-   Mapping" table's two rightmost columns became once that table was folded
-   into this popover. Compact fixed widths, not flex:1 — the field label
+   export-preview.js): each field's Output Column name and Transform.
+   Compact fixed widths, not flex:1 — the field label
    already claims the remaining row width. */
 .mmi-export-output-column {
     width: 110px;
@@ -216,19 +212,18 @@
 }
 
 /* The Data Type step's scrollable/compact card variant (.mmi-scope-choices--scroll,
-   .mmi-scope-card--compact) moved to import-settings.css — it's shared with
-   the Import wizard's own Data Type step now, and that's the base stylesheet
+   .mmi-scope-card--compact) lives in import-settings.css: it's shared with
+   the Import wizard's own Data Type step, and that's the base stylesheet
    loaded on every pipeline tab, not this one. See the comment there. */
 
 /* Export profile rows reuse .mmi-pgc-mode-badge itself (see
    import-pipeline.css) unmodified for the data-type badge — that rule
    reads --badge-raw-color (an "R, G, B" triplet, not a hex string) so PHP
    must set that exact custom property name for the color to actually
-   apply. The Import side's own mode badges used to set --badge-color (a
-   hex string the rule never read, so the per-mode background silently
-   never applied) — now fixed to set --badge-raw-color with a matching
-   triplet in tab-pipeline.php's $mode_labels and import-settings.js's
-   copies of the same table. */
+   apply (a hex string in --badge-color is never read, so the per-mode
+   background silently doesn't show). The Import side's mode badges set
+   --badge-raw-color too, with matching triplets in tab-pipeline.php's
+   $mode_labels and import-settings.js's copies of the same table. */
 
 .mmi-export-history-table td,
 .mmi-export-history-table th {
@@ -474,9 +469,9 @@
 }
 
 /* ── Export preview table: sort / resize / infinite-scroll ────────────────
-   Brings the Step 1 preview up to CLAUDE.md's Data Tables standard (the
-   canonical reference is taxonomy-mapping.js/css's sortable-header +
-   drag-to-resize pattern), scoped to #mmi-export-preview-table so it
+   Brings the Step 1 preview up to CLAUDE.md's Data Tables standard
+   (sortable headers + drag-to-resize columns, wired in export-preview.js),
+   scoped to #mmi-export-preview-table so it
    doesn't affect .mmi-preview-table's other, simpler uses elsewhere in the
    plugin (e.g. import-pipeline.css's own base rule for the same class). */
 #mmi-export-preview-table {

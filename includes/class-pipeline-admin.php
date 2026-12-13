@@ -14,6 +14,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 class MMI_Pipeline_Admin {
 
+    /** Hooks the menu, the redirects for old addresses, the stock-override metabox and the primary-key default filter. */
     public static function init(): void {
         add_action( 'admin_menu', [ __CLASS__, 'register_menu' ], 20 );
         add_action( 'admin_init', [ __CLASS__, 'redirect_old_addresses' ] );
@@ -62,9 +63,8 @@ class MMI_Pipeline_Admin {
 
     /* ── Menu ─────────────────────────────────────────────────────────────── */
 
+    /** Adds Data Pipeline under the shared 'mmi-dashboard' menu (see mmi-shared/bootstrap.php). */
     public static function register_menu(): void {
-        // Submenu under the shared 'mmi-dashboard' ("MannMade") parent menu
-        // (see mmi-shared/bootstrap.php).
         add_submenu_page(
             'mmi-dashboard',
             __( 'Data Pipeline', 'mmi-data-pipeline' ),
@@ -77,7 +77,7 @@ class MMI_Pipeline_Admin {
 
     /**
      * Addresses of screens that moved, sent on to where they are now. Runs on admin_init: by the time the page
-     * callback runs, the admin header has been sent and a redirect can't go out (they used to sit in main.php).
+     * callback runs, the admin header has been sent and a redirect can't go out.
      */
     public static function redirect_old_addresses(): void {
         // phpcs:disable WordPress.Security.NonceVerification.Recommended -- read-only navigation, no state changes
@@ -113,6 +113,7 @@ class MMI_Pipeline_Admin {
 
     /* ── Page render ──────────────────────────────────────────────────────── */
 
+    /** Renders the Data Pipeline page, or the license/trial panel alone when the plugin is neither licensed nor trialing. */
     public static function render_page(): void {
         // The menu itself is always registered (see mmi-data-pipeline.php's
         // boot), so this can be reached with none of the feature classes
@@ -152,29 +153,23 @@ class MMI_Pipeline_Admin {
 
     /* ── Asset loading ────────────────────────────────────────────────────── */
 
+    /**
+     * Enqueues the current tab's CSS and JS only. main.php renders one
+     * top-level tab per request, so each tab's assets are gated behind the
+     * same $_GET['pipeline_tab'] check: the Export tab, for example, doesn't
+     * download and parse the Import pipeline core and its feature modules
+     * for markup that isn't on the page.
+     */
     private static function enqueue_assets(): void {
-        // main.php routes each top-level tab (Import/Export/Duplicates) to its
-        // own full-page PHP render — only one tab's markup ever reaches the DOM
-        // per request. This used to enqueue all ~15 JS files and 7 stylesheets
-        // from every tab unconditionally regardless of which one was actually
-        // rendered; gating each tab's assets behind the same $_GET['pipeline_tab']
-        // check main.php already uses means a Duplicates view, for example, no
-        // longer downloads and parses the entire Import pipeline core + its 8
-        // feature modules, or the Export bundle, for markup that was never on
-        // the page.
         $valid_tabs  = [ 'import', 'export', 'workbench', 'taxonomy', 'duplicates' ];
         $current_tab = isset( $_GET['pipeline_tab'] ) ? sanitize_text_field( wp_unslash( $_GET['pipeline_tab'] ) ) : 'import';
         if ( ! in_array( $current_tab, $valid_tabs, true ) ) {
             $current_tab = 'import';
         }
-        // 'taxonomy' and 'duplicates' are legacy tab values — main.php
-        // redirects each to ?pipeline_tab=import&open_{taxonomy,duplicates}=1,
-        // but that redirect fires from main.php's own include, which this
-        // method's caller (render_page()) runs AFTER enqueue_assets().
-        // Normalize here too so each one's assets (now part of the Import
-        // tab's bundle — Taxonomy Mapping folded in 2026-08-30, Duplicate
-        // Products 2026-09-02) still load on the very request that's about
-        // to redirect.
+        // 'taxonomy' and 'duplicates' are old tab values that
+        // redirect_old_addresses() sends elsewhere on admin_init. One can still
+        // reach here when the redirect's target isn't loaded; it gets the
+        // Import tab's assets, the tab main.php shows for it.
         if ( 'taxonomy' === $current_tab || 'duplicates' === $current_tab ) {
             $current_tab = 'import';
         }
@@ -228,9 +223,9 @@ class MMI_Pipeline_Admin {
 
         if ( 'import' === $current_tab ) {
             // No wp_enqueue_media(): the Configure Source modal's "Choose File"
-            // (#mmi-upload-choose-btn) now uploads through the same private
+            // (#mmi-upload-choose-btn) uploads through the same private
             // file-input path as Add Source and the wizard, so the ~1 MB media
-            // library stack no longer loads with this tab.
+            // library stack doesn't load with this tab.
 
             self::enqueue_style( 'mmi-pipeline-preview',
                 'assets/css/import-preview.css', [ 'mmi-pipeline-settings' ] );
@@ -364,6 +359,7 @@ class MMI_Pipeline_Admin {
         return $sources ? [ 'url' => MMI_Distributors_Page::url( 'all', 'catalog' ), 'sources' => $sources ] : [];
     }
 
+    /** Localized data for the Export tab's script: the AJAX URL, a nonce, and the export profile to open (the ?profile= one when it exists, else the first). */
     private static function build_export_settings_data(): array {
         $current_profile = isset( $_GET['profile'] ) ? sanitize_text_field( wp_unslash( $_GET['profile'] ) ) : '';
 
@@ -390,7 +386,7 @@ class MMI_Pipeline_Admin {
         $rules = MMI_DB::get_taxmap_alias_rules();
         foreach ( $rules as &$rule ) {
             $tid = (int) ( $rule['wc_term_id'] ?? 0 );
-            // A deleted term: name left empty and the old id flagged, so the
+            // A deleted term: name left empty and the missing id flagged, so the
             // rule panel shows the rule as broken (match_taxmap_alias_rule()
             // already skips it at import).
             $rule['missing_term_id'] = 0;
@@ -413,13 +409,13 @@ class MMI_Pipeline_Admin {
 
     /**
      * Whether WooCommerce is active — the single check every WooCommerce-only
-     * feature in this plugin gates on. Now that Import/Export support any
-     * data type (Posts, taxonomies, orders, arbitrary CPTs — see
-     * MMI_Data_Type_Registry), this plugin is no longer usable on a
-     * WooCommerce site alone; Catalog Maintenance/Stock Overrides/Custom
-     * Rules are WC-product-specific and must degrade gracefully, not fatal
-     * on an undefined wc_get_product()/wc_get_products() call, on a site
-     * running this plugin purely for a non-Product data type.
+     * feature in this plugin gates on. Import/Export support any data type
+     * (Posts, taxonomies, orders, arbitrary CPTs — see MMI_Data_Type_Registry),
+     * so this plugin can run on a site without WooCommerce; Catalog
+     * Maintenance/Stock Overrides/Custom Rules are WC-product-specific and
+     * must degrade gracefully, not fatal on an undefined
+     * wc_get_product()/wc_get_products() call, on a site running this plugin
+     * purely for a non-Product data type.
      *
      * @return bool
      */
@@ -430,19 +426,12 @@ class MMI_Pipeline_Admin {
     /**
      * Known JSON file option sets per built-in supplier_id — the single
      * canonical source for "which files can this source's field-mapping/
-     * primary-key selectors offer to browse." Previously hand-maintained as
-     * three independent, identically-shaped copies (this method's own former
-     * inline array in get_configured_suppliers(), a second copy in
-     * build_import_settings_data(), and a third in import-pipeline-sources.js's
-     * _knownSupplierFiles, whose own comment already said "Mirrors the PHP
-     * $known_supplier_json_files map" — an aspiration the JS copy couldn't
-     * actually enforce) — confirmed live to have already silently drifted:
-     * none of the three ever knew about xchange-web-assets.json once that
-     * file started being written, so neither the Field Mapping panel's
-     * per-supplier file dropdown nor the wizard's primary-key file selector
-     * ever offered it. Consolidated here; build_import_settings_data()
-     * localizes this same array to JS as mmiImportSettings.knownSupplierFiles
-     * so the JS copy was deleted rather than kept in sync by hand.
+     * primary-key selectors offer to browse." build_import_settings_data()
+     * localizes this same array to JS as mmiImportSettings.knownSupplierFiles,
+     * so the PHP and JS lists can't drift apart: a feed file listed here
+     * (xchange-web-assets.json, say) is offered by both the Field Mapping
+     * panel's per-supplier file dropdown and the wizard's primary-key file
+     * selector.
      *
      * @return array<string, array<string, string>>
      */
@@ -713,8 +702,8 @@ class MMI_Pipeline_Admin {
             // Category & brand mapping's address (the Workbench); the scripts add wb_source for one source.
             // TaxonomyMappingController.php defines it: it loads with the other controllers, before any page renders.
             'taxmapUrl'           => mmi_taxmap_url(),
-            // The one integration list (DataSourceController.php) — the JS
-            // used to keep its own copy, which never gained Plugivery.
+            // The one integration list (DataSourceController.php), so the
+            // JS keeps no copy of its own.
             'preconfiguredTemplates' => function_exists( '\\MannMade\\DataPipeline\\Controllers\\AJAX\\mmi_ds_preconfigured_templates_for_js' ) ? \MannMade\DataPipeline\Controllers\AJAX\mmi_ds_preconfigured_templates_for_js() : [],
             // The same canonical per-supplier file-option map known_supplier_json_files()
             // provides server-side, localized so import-pipeline-sources.js's
@@ -1165,6 +1154,7 @@ class MMI_Pipeline_Admin {
         return $panels;
     }
 
+    /** Enqueues a plugin stylesheet, versioned by the file's modified time; does nothing when the file is missing. */
     private static function enqueue_style( string $handle, string $relative_path, array $deps ): void {
         $abs = MMI_PIPELINE_PATH . $relative_path;
         if ( ! file_exists( $abs ) ) {
@@ -1173,6 +1163,7 @@ class MMI_Pipeline_Admin {
         wp_enqueue_style( $handle, MMI_PIPELINE_URL . $relative_path, $deps, filemtime( $abs ) );
     }
 
+    /** Enqueues a plugin script in the footer, versioned by the file's modified time; does nothing when the file is missing. */
     private static function enqueue_script( string $handle, string $relative_path, array $deps ): void {
         $abs = MMI_PIPELINE_PATH . $relative_path;
         if ( ! file_exists( $abs ) ) {

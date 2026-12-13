@@ -166,9 +166,8 @@ $scope_saved     = is_array( $current_profile_meta['product_identifier'] ?? null
         <input type="text" id="mmi-export-scope-post-search" class="widefat mmi-scope-field" data-scope-key="search" placeholder="Title or content…" value="<?php echo esc_attr( $scope_saved['search'] ?? '' ); ?>">
     </div>
     <?php
-    // Every registered taxonomy for this post type gets its own filter —
-    // replaces the old single dropdown+term-text-input combo, which could
-    // only filter by one taxonomy at a time and offered no hierarchy.
+    // Every registered taxonomy for this post type gets its own filter, with
+    // its hierarchy, so a scope can filter by several taxonomies at once.
     MMI_Taxonomy_Tree_Renderer::render_all_for_post_type( $cpt_post_type, [], $scope_saved );
     $meta_key_options = MMI_Meta_Key_Discovery::discover_for_post_type( $cpt_post_type );
     include __DIR__ . '/export-scope-meta-conditions.php';

@@ -37,13 +37,10 @@ $current_data_type     = $current_data_type     ?? 'product';
 <?php if ( $current_data_type !== 'product' ) : ?>
     <?php
     /* Non-Product data types get a plain record count instead of the rich
-     * per-row diff below — see DATA_PIPELINE_PHASE2_SCOPING.md Milestone 5.
-     * Deliberately a bypass, not a generalization: building a second
-     * 1700-line preview system for a data type with no real daily usage yet
-     * is exactly the over-engineering this project's own Business &
-     * Feasibility Judgment section warns against. Revisit once a real
-     * non-Product profile is in daily use and this plain count proves
-     * insufficient.
+     * per-row diff below. Deliberately a bypass, not a generalization: a
+     * second 1700-line preview system for data types with little daily use
+     * would be over-engineering. Revisit once a real non-Product profile is
+     * in daily use and this plain count proves insufficient.
      */
     $mmi_generic_preview_supplier = $current_profile_meta['sources'][0] ?? null;
     $mmi_generic_preview_count    = $mmi_generic_preview_supplier
@@ -183,8 +180,7 @@ $current_data_type     = $current_data_type     ?? 'product';
                 <?php endif; ?>
 
                 <?php if ( class_exists( 'MMI_WC_Product_Filter_Handler' ) ) : ?>
-                <?php /* Combined search — a single input covering both capabilities that
-                     used to live in two separate, confusingly-similar boxes:
+                <?php /* Combined search — a single input covering two kinds of match:
                      1) the shared WC filter bar's server-side search (via the hidden
                         #wc-filter-search value, read by MMI_WcFilterBar), which matches
                         EXISTING WC products by name/SKU/ID — only affects "update" rows,
@@ -244,18 +240,15 @@ $current_data_type     = $current_data_type     ?? 'product';
             <?php endif; ?>
 
             <?php /* Taxonomy term filters (checkboxes/multi-select), one group per
-                 taxonomy — used to render statically for EVERY show_ui product
-                 taxonomy the whole site has registered, regardless of whether
-                 any of it applied to what was actually being previewed (a
-                 profile that only ever creates new products has no existing
-                 product for any of these to filter, since a to-be-created row
-                 has no WC terms yet — every group was dead weight). Now built
-                 entirely client-side by updateFilterBarAvailability() in
-                 import-preview.js, from whichever taxonomies + terms actually
-                 appear in item.current_terms across the loaded preview data —
-                 see that function for the full explanation. This container
-                 starts empty and hidden; JS fills it in (or leaves it hidden)
-                 once real preview data has loaded. */ ?>
+                 taxonomy, built entirely client-side by
+                 updateFilterBarAvailability() in import-preview.js from whichever
+                 taxonomies + terms actually appear in item.current_terms across
+                 the loaded preview data — see that function for the full
+                 explanation. A static group for every show_ui product taxonomy
+                 would be dead weight for a profile that only creates new
+                 products (a to-be-created row has no WC terms yet). This
+                 container starts empty and hidden; JS fills it in (or leaves it
+                 hidden) once real preview data has loaded. */ ?>
             <div class="mmi-filter-row mmi-filter-row--categories mmi-native-filter-group mmi-is-hidden" id="taxonomy-field-filters-container">
                 <span class="mmi-filter-label mmi-filter-row-label">Categories</span>
                 <div id="taxonomy-field-filters" class="mmi-taxonomy-filters-inline"></div>

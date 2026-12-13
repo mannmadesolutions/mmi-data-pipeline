@@ -68,10 +68,8 @@ class Product_Import_Worker {
         }
 
         // Pass through so update_product()/has_product_changes() can keep the
-        // configured primary-key meta (e.g. _mmi_supplier_sku_xchange) in sync —
-        // this is what stock overrides, COGS, and Reverb sync match against,
-        // and previously relied on a separate 'sku_xchange' field mapping that
-        // wrote to the wrong meta key entirely (see class-pipeline-field-mapping-defaults.php).
+        // configured primary-key meta (e.g. _mmi_supplier_sku_xchange) in sync:
+        // this is what stock overrides, COGS, and Reverb sync match against.
         $options['primary_key_wc'] = $primary_key_wc;
         $options['primary_value']  = $primary_value;
 
@@ -131,7 +129,7 @@ class Product_Import_Worker {
             // Product doesn't exist yet — determine whether creation is allowed.
             // Priority: (1) profile import_mode via options['allow_create'],
             //           (2) new_only scope (always creates),
-            //           (3) legacy per-profile setting key.
+            //           (3) the per-profile allow-create setting key.
             $product_scope = $options['product_scope'] ?? 'all_products';
             if ( $product_scope === 'new_only' ) {
                 // new_only scope always creates — that is its entire purpose.
@@ -139,7 +137,7 @@ class Product_Import_Worker {
             } elseif ( isset( $options['allow_create'] ) ) {
                 $allow_create = (bool) $options['allow_create'];
             } else {
-                // Legacy fallback: read from per-profile setting stored via the old UI toggle.
+                // No import_mode given: read the per-profile allow-create setting.
                 $profile                 = $options['profile'] ?? 'default';
                 $allow_create_option_key = $profile === 'default' ? 'mmi_pipeline_import_allow_create_products' : 'mmi_pipeline_import_allow_create_products_' . $profile;
                 $allow_create            = MMI_DB::get_setting( $allow_create_option_key, false );
@@ -225,10 +223,9 @@ class Product_Import_Worker {
         // source field name (_mmi_src_{key}) — written post-save, below,
         // alongside $pending_non_native_terms for the same real-post-ID reason.
         // Matches the convention Taxonomy_Mapping_Handler::apply_taxonomy_mappings()
-        // (the scheduled path) already writes, so a product imported manually is
+        // (the scheduled path) writes, so a product imported manually is
         // just as visible to the "Apply All to Existing Products" batch tool as
-        // one imported by the scheduled pipeline — previously this path wrote
-        // no tracking meta at all.
+        // one imported by the scheduled pipeline.
         $pending_src_meta = [];
 
         // Only ever non-empty for an existing product — see import_single_product().
@@ -245,7 +242,7 @@ class Product_Import_Worker {
             $constant_value = MMI_Pipeline_Field_Mapping_Defaults::resolve_constant( $mapping, $supplier );
             $is_constant    = $constant_value !== null;
 
-            // Legacy (scalar) constants are global overrides — they apply
+            // Scalar constants are global overrides: they apply
             // regardless of the per-supplier enabled flag. Per-source
             // constants are scoped to one supplier same as a source path, so
             // they respect 'enabled' like any other supplier-specific value.
@@ -299,16 +296,13 @@ class Product_Import_Worker {
                 // Taxonomy Mapping tab aliases (coded source values → a specific WC
                 // term, e.g. Xchange's master_category+sub_category codes) take
                 // priority over the raw field-mapping passthrough whenever the admin
-                // has built alias rows for this supplier+taxonomy — this is what
-                // makes those aliases actually apply here instead of only in the
-                // legacy cron importer. Falls back to the raw-value auto-detect
-                // path when no alias rows exist (unchanged behavior for suppliers
-                // that already feed final term names directly). Same precedence
-                // for every taxonomy, native or not. Uses $real_taxonomy, not
-                // $field_name — the alias table is keyed by the real taxonomy slug
+                // has built alias rows for this supplier+taxonomy. Falls back to the
+                // raw-value auto-detect path when no alias rows exist (for suppliers
+                // that feed final term names directly). Same precedence for every
+                // taxonomy, native or not. Uses $real_taxonomy, not $field_name: the
+                // alias table is keyed by the real taxonomy slug
                 // (get_tax_mappings()/resolve_tax_mapping()'s $wc_taxonomy), so a
-                // dynamic 'tax:{slug}' field name never matched any alias row here
-                // before this was fixed.
+                // dynamic 'tax:{slug}' field name would never match an alias row.
                 //
                 // A value Taxonomy Mapping does not resolve follows the field's
                 // "When a value isn't in Taxonomy Mapping" setting; null leaves
@@ -436,14 +430,12 @@ class Product_Import_Worker {
             update_post_meta( $product->get_id(), '_mmi_src_' . $mmi_src_key, $mmi_src_value );
         }
 
-        // Auto-assign distribution taxonomy term based on supplier — moved after
-        // save() (was previously called pre-save, where a brand-new product's
-        // get_id() is still 0, silently no-op'ing wp_set_object_terms() for
-        // every newly-created product from a supplier with a configured
-        // distribution_term_slug). Skips when this product's own Field Mapping
-        // entry for Distribution already resolved a value above, so an admin's
-        // explicit per-product mapping takes priority over this supplier-wide
-        // default rather than being silently overwritten by it.
+        // Auto-assign distribution taxonomy term based on supplier. Runs after
+        // save(): before it, a brand-new product's get_id() is still 0 and
+        // wp_set_object_terms() would do nothing. Skips when this product's own
+        // Field Mapping entry for Distribution already resolved a value above,
+        // so an admin's explicit per-product mapping takes priority over this
+        // supplier-wide default rather than being silently overwritten by it.
         // A locked taxonomy counts as "already handled" for both fallbacks
         // below — neither the supplier-wide Distribution default nor the
         // alias table may assign terms the product has locked.
@@ -661,6 +653,7 @@ class Product_Import_Worker {
         return true;
     }
 
+    /** The product's current value for a mapped field, as a string, for comparing against the feed. Categories and tags give the assigned term names. */
     public static function get_product_field( $product, string $field_name ): string {
         switch ( $field_name ) {
             case 'post_title':     return (string) $product->get_name();
@@ -679,11 +672,10 @@ class Product_Import_Worker {
             case '_length':        return (string) $product->get_length();
             case '_width':         return (string) $product->get_width();
             case '_height':        return (string) $product->get_height();
-            // Categories/tags are a taxonomy, not postmeta — falling through to
-            // get_meta() below always read '' (this plugin never writes a literal
-            // 'product_cat'/'product_tag' meta key), which made has_product_changes()
-            // permanently report "unchanged" for any product whose real assigned
-            // terms differed from the feed, and silently skipped the actual update.
+            // Categories/tags are a taxonomy, not postmeta: get_meta() below
+            // would always read '' (this plugin never writes a literal
+            // 'product_cat'/'product_tag' meta key), so has_product_changes()
+            // would report "unchanged" and skip the update.
             case 'product_cat':
             case 'product_tag':
                 return self::get_product_terms_display( $product->get_id(), $field_name );

@@ -33,8 +33,8 @@
  * the gallery. Products that already have pictures get a vendor-page row
  * too (propose_for_imaged(), CLI): `current_value` holds their pictures as
  * {thumb, gallery}, they can be kept in the pick as "att:ID", and applying
- * replaces the set exactly (revert puts the old set back). Without a pick, an
- * imageless product gets the first 1 + MAX_GALLERY pictures, as before.
+ * replaces the set exactly (revert puts the replaced set back). Without a pick, an
+ * imageless product gets the first 1 + MAX_GALLERY pictures.
  * Every downloaded picture becomes the standard 800×800 JPEG on white under
  * ~100 KB (ImageConvert); AVIF is decoded by Chromium, so a row with AVIF
  * waits for the next CLI run when applied from a web request.
@@ -88,11 +88,13 @@ class Enrichment {
 	const MAX_GALLERY  = 4;
 	const MAX_CANDIDATES = 12; // pictures offered to the picker
 
+	/** The proposals table: one row per product and kind (content, image). */
 	public static function table(): string {
 		global $wpdb;
 		return $wpdb->prefix . 'mmpt_enrichment';
 	}
 
+	/** Creates or updates the table when DB_VERSION changes. */
 	public static function maybe_install(): void {
 		if ( get_option( self::DB_OPTION ) === self::DB_VERSION ) {
 			return;
@@ -124,6 +126,7 @@ class Enrichment {
 		}
 	}
 
+	/** Hooks the writer's batch, the daily run and MMI SEO's two product-data filters. */
 	public static function register_hooks(): void {
 		add_action( self::HOOK, [ __CLASS__, 'run_batch' ] );
 		add_action( self::DAILY_HOOK, [ __CLASS__, 'daily_detached' ] );
@@ -218,6 +221,7 @@ class Enrichment {
 		return $memo;
 	}
 
+	/** Schedules the daily run at 05:10 site time, unless it is already scheduled. */
 	public static function schedule_daily(): void {
 		if ( ! wp_next_scheduled( self::DAILY_HOOK ) ) {
 			// 05:10 site time — after descriptions (04:40) and titles (04:50).
@@ -237,6 +241,7 @@ class Enrichment {
 		}
 	}
 
+	/** The daily run: propose for every product that needs it, start the writer, and queue first pictures when allowed. */
 	public static function daily(): void {
 		self::generate();
 		self::dispatch();
@@ -248,6 +253,7 @@ class Enrichment {
 
 	/* ── Settings ───────────────────────────────────────────────────────── */
 
+	/** Each source's rule: label, approved (never for a retired source), when it was set, and retired. */
 	public static function rules(): array {
 		$saved = \MMI_Settings::get( self::RULES_KEY, [] );
 		$out   = [];
@@ -258,6 +264,7 @@ class Enrichment {
 		return $out;
 	}
 
+	/** Saves a source's approval with who and when; an unknown source, or approving a retired one, is ignored. */
 	public static function set_rule( string $id, bool $approved ): void {
 		if ( ! isset( self::SOURCES[ $id ] ) || ( $approved && in_array( $id, self::RETIRED, true ) ) ) {
 			return;
@@ -267,6 +274,7 @@ class Enrichment {
 		\MMI_Settings::set( self::RULES_KEY, $saved );
 	}
 
+	/** The writer's settings: enabled, and batch_size kept to 1..BATCH_MAX. */
 	public static function settings(): array {
 		$s = (array) \MMI_Settings::get( self::APPLY_KEY, [] );
 		return [
@@ -275,6 +283,7 @@ class Enrichment {
 		];
 	}
 
+	/** Saves the known settings keys from $in and returns the settings as stored. */
 	public static function save_settings( array $in ): array {
 		$s = array_merge( self::settings(), array_intersect_key( $in, self::settings() ) );
 		$s['batch_size'] = max( 1, min( self::BATCH_MAX, (int) $s['batch_size'] ) );
@@ -528,6 +537,10 @@ class Enrichment {
 		);
 	}
 
+	/**
+	 * Stores a proposal: inserts a new row, or refreshes an open one. Applied and reverted rows are left alone;
+	 * a changed proposal goes back to `proposed` and loses its pick.
+	 */
 	private static function put( int $id, string $kind, array $f, ?array $row ): void {
 		global $wpdb;
 		$fields = [
@@ -646,7 +659,7 @@ class Enrichment {
 			return $cached;
 		}
 		$file = mmi_shared_lib_json_dir() . 'plugivery-product-details.json';
-		$data = is_readable( $file ) ? json_decode( (string) file_get_contents( $file ), true ) : null; // phpcs:ignore WordPress.WP.AlternativeFunctions
+		$data = is_readable( $file ) ? json_decode( (string) file_get_contents( $file ), true ) : null; // phpcs:ignore WordPress.WP.AlternativeFunctions -- a local JSON file in the shared lib's data folder, not a remote URL
 		$idx  = [];
 		foreach ( (array) ( $data['products'] ?? [] ) as $id => $r ) {
 			if ( ! is_array( $r ) || ! empty( $r['detail_missing'] ) ) {
@@ -701,7 +714,7 @@ class Enrichment {
 			return $cached;
 		}
 		$dir  = mmi_shared_lib_json_dir();
-		$data = is_readable( $dir . 'xchange-web-assets.json' ) ? json_decode( (string) file_get_contents( $dir . 'xchange-web-assets.json' ), true ) : null; // phpcs:ignore WordPress.WP.AlternativeFunctions
+		$data = is_readable( $dir . 'xchange-web-assets.json' ) ? json_decode( (string) file_get_contents( $dir . 'xchange-web-assets.json' ), true ) : null; // phpcs:ignore WordPress.WP.AlternativeFunctions -- a local JSON file in the shared lib's data folder, not a remote URL
 		$idx  = [];
 		foreach ( (array) ( $data['web_assets'] ?? [] ) as $r ) {
 			if ( empty( $r['sku'] ) ) {
@@ -750,10 +763,10 @@ class Enrichment {
 		return true;
 	}
 
-	/** Rows the applier writes: accepted ones, plus proposals whose source is approved. */
 	/** @var int Unix time a running batch must stop importing pictures by (0 = no limit: CLI, Apply now). */
 	private static $deadline = 0;
 
+	/** Rows the applier writes: accepted ones, plus proposals whose source is approved (product ids, at most $limit). */
 	public static function next( string $kind, int $limit, int $only = 0 ): array {
 		global $wpdb;
 		return array_map( 'intval', $wpdb->get_col( 'SELECT product_id FROM ' . self::table() . ' WHERE ' . self::ready_where( $kind, $only ) . " ORDER BY FIELD(status,'accepted','proposed'), product_id LIMIT " . max( 0, $limit ) ) ); // phpcs:ignore WordPress.DB.PreparedSQL -- ready_where() is prepared; the limit is an int
@@ -809,6 +822,10 @@ class Enrichment {
 		];
 	}
 
+	/**
+	 * One writer batch: up to batch_size rows of each kind within BATCH_S, then the next batch is queued while rows
+	 * wait. Skips when writing is off or the server is under load. @return array<string,int> result → count
+	 */
 	public static function run_batch(): array {
 		$s = self::settings();
 		if ( ! $s['enabled'] ) {
@@ -1117,7 +1134,7 @@ class Enrichment {
 				\MMI_Pipeline_Field_Locks::unlock( $id, 'post_content' );
 			}
 		} elseif ( array_key_exists( 'thumb', (array) json_decode( (string) $row['original_value'], true ) ) ) {
-			// A picked set replaced the product's pictures: put the old set back exactly.
+			// A picked set replaced the product's pictures: put the set it replaced back exactly.
 			$orig = (array) json_decode( (string) $row['original_value'], true );
 			Write::field( $id, '_thumbnail_id', (int) $orig['thumb'], 'product-first-pictures', 'force' );
 			Write::field( $id, '_product_image_gallery', (string) ( $orig['gallery'] ?? '' ) === '' ? null : (string) $orig['gallery'], 'product-first-pictures', 'force' );
@@ -1128,8 +1145,8 @@ class Enrichment {
 				Write::field( $id, '_thumbnail_id', 0, 'product-first-pictures', 'force' );
 			}
 			// Only a gallery this module set, and only while it is still exactly ours: a gallery
-			// that was there before, or that someone changed since, stays. Rows applied before
-			// `gallery_set` was recorded: remove it only if every image in it is one we attached.
+			// that was there before, or that someone changed since, stays. A row with no
+			// `gallery_set` recorded: remove it only if every image in it is one we attached.
 			$now     = array_filter( array_map( 'intval', explode( ',', (string) get_post_meta( $id, '_product_image_gallery', true ) ) ) );
 			$ours    = array_key_exists( 'gallery_set', $detail )
 				? array_filter( array_map( 'intval', explode( ',', (string) $detail['gallery_set'] ) ) )
@@ -1145,6 +1162,10 @@ class Enrichment {
 
 	/* ── Review ─────────────────────────────────────────────────────────── */
 
+	/**
+	 * One page of review rows for a kind, filtered by product, ids, status, source and (pictures) whether the
+	 * product has pictures. @return array{rows:array,total:int,pages:int}
+	 */
 	public static function query( array $f ): array {
 		global $wpdb;
 		$t     = self::table();
@@ -1168,11 +1189,12 @@ class Enrichment {
 		$per   = max( 25, min( 500, (int) ( $f['per_page'] ?? 0 ) ?: 25 ) ); // Rows per page goes up to 500 (owner 2026-12-10)
 		$page  = max( 1, (int) ( $f['page'] ?? 1 ) );
 		// audit-ok: $w joins prepare() outputs, an intval id list and fixed clauses
-		$total = (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$t} WHERE {$w}" ); // phpcs:ignore WordPress.DB.PreparedSQL
-		$rows  = $wpdb->get_results( $wpdb->prepare( "SELECT e.*, p.post_title FROM {$t} e JOIN {$wpdb->posts} p ON p.ID = e.product_id WHERE {$w} ORDER BY e.product_id LIMIT %d OFFSET %d", $per, ( $page - 1 ) * $per ), ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL
+		$total = (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$t} WHERE {$w}" ); // phpcs:ignore WordPress.DB.PreparedSQL -- $w joins prepare() outputs, an intval id list and fixed clauses
+		$rows  = $wpdb->get_results( $wpdb->prepare( "SELECT e.*, p.post_title FROM {$t} e JOIN {$wpdb->posts} p ON p.ID = e.product_id WHERE {$w} ORDER BY e.product_id LIMIT %d OFFSET %d", $per, ( $page - 1 ) * $per ), ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL -- the same $w as above; the paging values are bound by prepare()
 		return [ 'rows' => $rows, 'total' => $total, 'pages' => (int) max( 1, ceil( $total / $per ) ) ];
 	}
 
+	/** Counts by kind:source and status, with the rules, settings and writer state, for the tab's header. */
 	public static function summary(): array {
 		global $wpdb;
 		$counts = [];

@@ -2,8 +2,8 @@
 /**
  * Is a person running a sync, import or fetch right now? (Owner D5,
  * 2026-10-08: the picture runner must "stay out of the way of any manual
- * syncs".) One answer from every place the suite records such work; see
- * PRODUCT_IMAGE_REPLACEMENT_HANDOFF.md §4.9 for where each signal is written.
+ * syncs".) One answer from every place the suite records such work; check()
+ * reads each signal, one block per plugin.
  *
  * `manual`: a person started it — the caller pauses.
  * `busy`:   something heavy runs, whoever started it — the caller slows down.

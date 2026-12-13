@@ -9,12 +9,9 @@
  * (profile cards, wizard modal, schedule toggle) since import and export
  * are two sides of the same coin and should behave like it.
  *
- * Field-mapping (enabled/output-column/transform per field) used to be
- * autosaved from here via a standalone "Step 2" table — that table was
- * folded into export-preview.js's Columns popover (it was redundant with,
- * and could drift out of sync with, the preview's own column controls).
- * That save logic now lives in export-preview.js alongside the popover
- * that drives it.
+ * Field mapping (enabled/output column/transform per field) is not saved
+ * here: export-preview.js's Columns popover owns it, so the preview's
+ * column controls and the saved mapping can't drift apart.
  *
  * @package MannMade\DataPipeline
  */
@@ -90,15 +87,18 @@
     let batchTransportRetries = 0;
     let runTransportRetries = 0;
 
+    /** The localized mmiExportSettings object, or {} when the page didn't print it. */
     function getSettings() {
         return window.mmiExportSettings || {};
     }
 
+    /** POSTs an admin-ajax action with the export nonce; returns the jqXHR. */
     function ajaxPost(action, data) {
         const settings = getSettings();
         return $.post(settings.ajaxUrl, Object.assign({ action: action, nonce: settings.nonce }, data));
     }
 
+    /** Reloads the page on the given export profile, or on none when profileId is empty. */
     function navigateToProfile(profileId) {
         const url = new URL(window.location.href);
         if (profileId) {
@@ -111,6 +111,7 @@
 
     /* ── Data type switching (Step 1 preview-only selector) ───────────── */
 
+    /** Re-renders the scope fields for the selected data type and marks the preview stale. */
     function initDataTypeSwitch() {
         $(document).on('change', SELECTORS.DATA_TYPE_SELECT, function () {
             const dataType = $(this).val();
@@ -125,6 +126,7 @@
 
     /* ── Scope filter autosave ────────────────────────────────────────── */
 
+    /** Reads every scope field into a key → value object, by field kind (taxonomy tree, meta conditions, checkbox, multi-select, plain). */
     function collectScopeValues() {
         const scope = {};
         $(SELECTORS.SCOPE_INNER).find(SELECTORS.SCOPE_FIELD).each(function () {
@@ -169,6 +171,7 @@
         return scope;
     }
 
+    /** Saves the scope filters to the current profile, unless the Data Type select is only previewing another type. */
     function saveScope() {
         const $typeSelect = $(SELECTORS.DATA_TYPE_SELECT);
         // The Data Type <select> can be switched to preview a different type
@@ -195,6 +198,7 @@
         });
     }
 
+    /** Saves the scope 400 ms after the last scope field change. */
     function initScopeAutosave() {
         let debounceTimer = null;
         $(document).on('change', SELECTORS.SCOPE_FIELD, function () {
@@ -203,7 +207,8 @@
         });
     }
 
-    /* ── Hierarchical taxonomy checkbox tree (Category, etc.) ─────────────
+    /**
+     * Hierarchical taxonomy checkbox tree (Category, etc.).
      * Checking/unchecking a parent term cascades to every descendant
      * checkbox in the same <li> subtree — matches the proven pattern in
      * mmi-reverb-integration's admin-bulk-updates.js (bindParentCheckboxes),
@@ -214,7 +219,8 @@
      * save call is needed here. Select All / Clear All set every checkbox's
      * .prop() directly (no per-checkbox 'change' events, avoiding redundant
      * cascades on large trees) then fire one synthetic 'change' on the tree
-     * container itself to trigger a single autosave. */
+     * container itself to trigger a single autosave.
+     */
     function initTaxonomyTreeControls() {
         $(document).on('change', '.mmi-taxonomy-tree-checkbox', function () {
             const $checkbox = $(this);
@@ -235,14 +241,16 @@
         });
     }
 
-    /* ── Custom Field Filters (post meta conditions) ──────────────────────
+    /**
+     * Custom Field Filters (post meta conditions).
      * Repeatable key/operator/value row builder — see
      * export-scope-meta-conditions.php for the markup this drives. A native
      * 'change' on any row's key/operator/value input already bubbles up
      * through .mmi-meta-conditions.mmi-scope-field to the delegated
      * autosave listener in initScopeAutosave(), so only Add/Remove (which
      * mutate the DOM without firing a real 'change' event) need an explicit
-     * trigger here. */
+     * trigger here.
+     */
     function initMetaConditionRows() {
         $(document).on('click', '.mmi-meta-cond-add', function () {
             const $container = $(this).closest('.mmi-modal-field').find('.mmi-meta-conditions');
@@ -270,6 +278,7 @@
 
     /* ── Schedule: toggle panel + autosave ────────────────────────────── */
 
+    /** Opens and closes the Schedules panel from the topbar toggle. */
     function initScheduleToggle() {
         $(document).on('click', SELECTORS.SCHEDULE_TOGGLE, function () {
             const $panel  = $(SELECTORS.SCHEDULE_PANEL);
@@ -280,9 +289,11 @@
         });
     }
 
-    // Deep-link support for the header's "Next scheduled run" link (main.php) —
-    // ?open_schedule=1 opens the Schedules panel and scrolls it into view so a
-    // user arriving from another tab lands directly on it.
+    /**
+     * Deep-link support for the header's "Next scheduled run" link (main.php) —
+     * ?open_schedule=1 opens the Schedules panel and scrolls it into view so a
+     * user arriving from another tab lands directly on it.
+     */
     function maybeOpenScheduleFromUrl() {
         if (new URLSearchParams(window.location.search).get('open_schedule') !== '1') {
             return;
@@ -294,6 +305,7 @@
         });
     }
 
+    /** Saves the export schedule whenever its frequency or format changes. */
     function initScheduleAutosave() {
         $(document).on('change', SELECTORS.SCHEDULE_FREQUENCY + ', ' + SELECTORS.SCHEDULE_FORMAT, function () {
             const profile = $(SELECTORS.SCHEDULE_FREQUENCY).data('profile');
@@ -307,6 +319,7 @@
 
     /* ── Profile card switching ───────────────────────────────────────── */
 
+    /** Clicking a profile card (or Enter/Space on it) reloads the page on that profile. */
     function initProfileCardSwitch() {
         $(document).on('click keydown', SELECTORS.PROFILE_CARD, function (e) {
             if (e.type === 'keydown' && e.key !== 'Enter' && e.key !== ' ') {
@@ -321,6 +334,7 @@
 
     /* ── New export profile wizard ────────────────────────────────────── */
 
+    /** Shows one wizard step and syncs the breadcrumb and the Back/Next/Create buttons to it. */
     function wizardShowPanel(panelId) {
         wizardCurrentPanel = panelId;
         const idx = WIZARD_STEPS.indexOf(panelId);
@@ -346,10 +360,10 @@
         // start with the "mmi-hidden" class in the static markup — same
         // !important-vs-inline-style conflict as the panels above, so a
         // plain .toggle(true) can never reveal them. NEW_PROFILE_NEXT is
-        // given the same class-based hiding here too (previously relied on
-        // the inline style alone, its one footer sibling with no !important
-        // backup) — see the identical hardening + full reasoning on the
-        // Import wizard's own wizardSyncFooterButtons() in import-settings.js.
+        // given the same class-based hiding, so none of the three footer
+        // buttons depends on the inline style alone — see the identical
+        // hardening + full reasoning on the Import wizard's own
+        // wizardSyncFooterButtons() in import-settings.js.
         const isFirst = idx === 0;
         const isLast  = idx === WIZARD_STEPS.length - 1;
         $(SELECTORS.NEW_PROFILE_BACK).toggleClass('mmi-hidden', isFirst).toggle(!isFirst);
@@ -361,6 +375,7 @@
         }
     }
 
+    /** Checks the current wizard step; step 1 needs a profile name. Returns false and flags the field when it's missing. */
     function wizardValidateCurrentPanel() {
         if (wizardCurrentPanel === WIZARD_STEPS[0]) {
             const name = $(SELECTORS.NEW_PROFILE_NAME).val().trim();
@@ -373,6 +388,7 @@
         return true;
     }
 
+    /** Resets the New Profile wizard (empty name, Product data type) and opens it on step 1. */
     function openNewProfileWizard() {
         $(SELECTORS.NEW_PROFILE_NAME).val('').removeClass('mmi-field-error');
         $(SELECTORS.DATA_TYPE_CARD).removeClass('mmi-is-selected');
@@ -382,6 +398,7 @@
         MMIModal.open('new-export-profile-modal');
     }
 
+    /** Binds the New Profile wizard: open, step navigation, data-type cards and Create. */
     function initNewProfileModal() {
         $(document).on('click', SELECTORS.NEW_PROFILE_BTN, function () {
             openNewProfileWizard();
@@ -425,6 +442,7 @@
 
     /* ── Edit export profile modal ────────────────────────────────────── */
 
+    /** Binds the Edit Profile modal: fills it from the topbar and saves the name and data type, then reloads. */
     function initEditProfileModal() {
         $(document).on('click', SELECTORS.EDIT_BTN, function () {
             const settings = getSettings();
@@ -457,6 +475,7 @@
 
     /* ── Duplicate profile ────────────────────────────────────────────── */
 
+    /** Duplicates the current profile and opens the copy. */
     function initDuplicateProfile() {
         $(document).on('click', SELECTORS.DUPLICATE_PROFILE_BTN, function () {
             const settings = getSettings();
@@ -470,6 +489,7 @@
 
     /* ── Delete profile ──────────────────────────────────────────────── */
 
+    /** Deletes the current profile after a confirm, then reloads on no profile. */
     function initDeleteProfile() {
         $(document).on('click', SELECTORS.DELETE_PROFILE_BTN, function () {
             const settings = getSettings();
@@ -486,14 +506,17 @@
 
     /* ── Run export + poll ───────────────────────────────────────────── */
 
+    /** Puts the Run Export button into its running or idle state. */
     function setRunningState($btn, isRunning) {
         $btn.prop('disabled', isRunning)
             .toggleClass('mmi-is-loading', isRunning)
             .html(isRunning ? LABEL_RUNNING : LABEL_IDLE);
     }
 
+    /** HTML-escapes a value for text or a quoted attribute. */
     function escHtml(s){ return String(s == null ? '' : s).replace(/[&<>"']/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
 
+    /** Renders the export progress bar, completion (with Download link) or aborted message; empties the panel when idle. */
     function renderStatus(progress) {
         const $panel = $(SELECTORS.STATUS_PANEL);
         if (!progress || progress.status === 'idle') {
@@ -522,6 +545,11 @@
         }
     }
 
+    /**
+     * Processes one export batch and polls again while the run is still going.
+     * A transport failure is retried up to TRANSPORT_RETRY_LIMIT times; an
+     * expired nonce (403) stops at once and asks for a reload.
+     */
     function pollBatch() {
         ajaxPost('mmi_pipeline_process_export_batch', {}).done(function (resp) {
             if (!resp || !resp.success) {
@@ -567,6 +595,7 @@
         });
     }
 
+    /** Cancels the pending poll, if any. */
     function stopPolling() {
         if (pollTimer) {
             clearTimeout(pollTimer);
@@ -574,6 +603,7 @@
         }
     }
 
+    /** Starts a manual export of the current profile and begins polling its batches, retrying transport failures like pollBatch(). */
     function startExportRun($btn, settings, format) {
         ajaxPost('mmi_pipeline_run_manual_export', { profile: settings.currentProfile, format: format }).done(function (resp) {
             if (!resp || !resp.success) {
@@ -605,6 +635,7 @@
         });
     }
 
+    /** Binds the Run Export Now button. */
     function initRunExport() {
         $(document).on('click', SELECTORS.RUN_EXPORT_BTN, function () {
             const settings = getSettings();

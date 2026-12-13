@@ -1,10 +1,10 @@
 <?php
 /**
- * Pages sent from the owner's browser (Product Content handoff §9, decision D-A): a vendor page the server can't read
+ * Pages sent from the owner's browser (mmi-admin/docs/PRODUCT_DATA_PROGRAM.md §3.9): a vendor page the server can't read
  * (Cloudflare challenge, 403) comes from the owner's own browser instead, through the Chrome extension (/ext/send,
  * ExtBridge::send(), which calls site(), list_post() and store() here). A stored copy goes in the page store like a
  * rendered page, and every reader uses it. No vendor login is stored and nothing gets around a block: the page is what
- * the owner's browser already shows. The old Send bookmark and its send window were retired 2026-11-03.
+ * the owner's browser already shows. The extension is the only way a page arrives from the browser.
  *
  * REST (cookie + nonce, Rest::CAP): GET /capture/needed (the sites that refuse the server, most products first);
  * GET /capture/site?host= (what a site still needs from the browser, and the products to read again).
@@ -30,10 +30,12 @@ class Capture {
 	/** Page-store statuses that mean the server was refused or challenged ("error" is a dead or malformed address: a capture can't fix it). */
 	const REFUSED = [ 'http_403', 'http_401', 'http_429', 'http_503', 'http_202' ];
 
+	/** Registers the REST routes. */
 	public static function register_hooks(): void {
 		add_action( 'rest_api_init', [ __CLASS__, 'routes' ] );
 	}
 
+	/** GET /capture/needed and GET /capture/site, for users with Rest::CAP. */
 	public static function routes(): void {
 		$admin = static fn() => current_user_can( Rest::CAP );
 		register_rest_route( Rest::NS, '/capture/needed', [ 'methods' => 'GET', 'permission_callback' => $admin, 'callback' => [ __CLASS__, 'needed' ] ] );

@@ -29,10 +29,12 @@ class MMI_WP_Post_Type_Data_Type implements MMI_Data_Type_Handler {
 
     private string $post_type;
 
+    /** Set up for one post type: post, page or any registered CPT slug. */
     public function __construct( string $post_type ) {
         $this->post_type = $post_type;
     }
 
+    /** 'post' or 'page' as-is; any other post type as 'cpt:{slug}'. */
     public function get_type_key(): string {
         if ( $this->post_type === 'post' || $this->post_type === 'page' ) {
             return $this->post_type;
@@ -40,6 +42,7 @@ class MMI_WP_Post_Type_Data_Type implements MMI_Data_Type_Handler {
         return 'cpt:' . $this->post_type;
     }
 
+    /** The post type's plural label, marked "(Custom Post Type)" for CPTs. */
     public function get_label(): string {
         $obj = get_post_type_object( $this->post_type );
         $label = $obj ? $obj->labels->name : $this->post_type;
@@ -48,6 +51,7 @@ class MMI_WP_Post_Type_Data_Type implements MMI_Data_Type_Handler {
             : sprintf( '%s (Custom Post Type)', $label );
     }
 
+    /** Core post fields, one field per taxonomy on this post type, and one meta:{key} field per discovered custom-field key. */
     public function get_field_schema(): array {
         $schema = [
             'ID'           => [ 'label' => 'ID',          'type' => 'integer', 'group' => 'core', 'required' => true ],
@@ -74,10 +78,12 @@ class MMI_WP_Post_Type_Data_Type implements MMI_Data_Type_Handler {
         return $schema;
     }
 
+    /** 'ID' — the post ID. */
     public function get_id_field(): string {
         return 'ID';
     }
 
+    /** The post's wp-admin edit screen. */
     public function get_edit_url( $id ): string {
         return admin_url( 'post.php?post=' . absint( $id ) . '&action=edit' );
     }
@@ -100,10 +106,9 @@ class MMI_WP_Post_Type_Data_Type implements MMI_Data_Type_Handler {
      *                      export-scope-fields.php's per-taxonomy tree), and
      *                      'meta_conditions' (array of key/operator/value
      *                      rows, built into a meta_query via
-     *                      MMI_Pipeline_Meta_Query_Builder). The legacy single
-     *                      'taxonomy' + 'term' pair from before every
-     *                      taxonomy got its own filter is still honored for
-     *                      profiles saved before this scope UI existed.
+     *                      MMI_Pipeline_Meta_Query_Builder). A single
+     *                      'taxonomy' + 'term' pair (the shape older saved
+     *                      profiles hold) is still honored.
      */
     public function query_records( array $scope, int $limit, int $offset ): array {
         $args = [
@@ -190,6 +195,7 @@ class MMI_WP_Post_Type_Data_Type implements MMI_Data_Type_Handler {
         return $flat;
     }
 
+    /** Create or update a post of this type from mapped core fields, taxonomy terms and meta:{key} values (post_author is export-only). */
     public function upsert_record( array $data, ?int $existing_id ): array {
         $post_args = [ 'post_type' => $this->post_type ];
 
@@ -246,10 +252,10 @@ class MMI_WP_Post_Type_Data_Type implements MMI_Data_Type_Handler {
                 }
                 // Auto-detects ID vs. slug vs. name per value — see
                 // MMI_Pipeline_Field_Resolver::resolve_term_ids_smart().
-                // Previously this passed the raw comma-split value straight
-                // to wp_set_object_terms(), which treats every non-numeric
-                // entry as a name (creating a term on any miss) and every
-                // numeric entry as an ID without validating it exists.
+                // Passing the raw comma-split value straight to
+                // wp_set_object_terms() would treat every non-numeric entry as
+                // a name (creating a term on any miss) and every numeric entry
+                // as an ID without checking it exists.
                 $term_ids = MMI_Pipeline_Field_Resolver::resolve_term_ids_smart( $taxonomy, $value );
                 wp_set_object_terms( $post_id, $term_ids, $taxonomy );
             } elseif ( strpos( $field, 'meta:' ) === 0 ) {
@@ -265,6 +271,7 @@ class MMI_WP_Post_Type_Data_Type implements MMI_Data_Type_Handler {
         ];
     }
 
+    /** Existing post of this type by 'ID' or 'post_name' (slug); null for any other key or no match. */
     public function find_existing_id( string $primary_key_field, $primary_value ): ?int {
         if ( $primary_value === null || $primary_value === '' ) {
             return null;
@@ -286,6 +293,7 @@ class MMI_WP_Post_Type_Data_Type implements MMI_Data_Type_Handler {
         return null;
     }
 
+    /** This post type's edit_posts capability (edit_posts when it has none). */
     public function required_capability(): string {
         $obj = get_post_type_object( $this->post_type );
         return $obj && $obj->cap->edit_posts ? $obj->cap->edit_posts : 'edit_posts';

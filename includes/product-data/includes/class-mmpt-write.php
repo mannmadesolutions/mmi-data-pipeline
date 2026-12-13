@@ -44,10 +44,12 @@ final class Write {
 		'product-page-fills'     => [ 'Product Data: filled from maker pages', [ '_mmi_features', '_mmi_manuals', '_mmi_youtube_urls', '_mmi_audio', '_mmi_version', '_mmi_disclaimer', '_mmi_mac_requirements', '_mmi_windows_requirements', '_mmi_linux_requirements', '_mmi_platforms', '_weight', '_length', '_width', '_height' ], true ],
 	];
 
+	/** Registers the write sources early on init. */
 	public static function register_hooks(): void {
 		add_action( 'init', [ __CLASS__, 'register_sources' ], 1 );
 	}
 
+	/** Registers each SOURCES entry with the pipeline's write log, when the pipeline is loaded. */
 	public static function register_sources(): void {
 		if ( ! class_exists( '\MMI_Pipeline_Write' ) ) {
 			return;

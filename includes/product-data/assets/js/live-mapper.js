@@ -15,8 +15,7 @@
  * The extension carries this file and map-select.js (ExtBridge::BUNDLED) and gives its bridge
  * (window.mmptLiveMapperBridge, browser-extension/mapper.js): ask( op, payload ) answers through the extension, with
  * the login it holds; pageHtml() is the extension's copy of the page, saved() and closed() tell its panel. Tests and
- * saves send the page as the browser shows it, so the server tests the selector on what you see. (The "Map with
- * store" bookmarklet and its mapper window on the store were retired 2026-11-03: the extension replaced them.)
+ * saves send the page as the browser shows it, so the server tests the selector on what you see.
  *
  * Layouts (the extension's hello names the page's layout, plan §13 S2): picks can be tested and saved for this page's
  * layout only (MapTypes: the layout's own pick, confirmed from the extension's layout section) or for the whole site. A layout of two or
@@ -428,6 +427,7 @@ details.pages a { color: var(--mmi-accent); text-decoration: underline; overflow
 
 	/* ── Judging picks ─────────────────────────────────────────────────── */
 
+	/** What the part gets from the pick: read from what the selector takes when it takes anything, else from the picks themselves. */
 	function gives() {
 		return SEL.givesOf( state.part, state.matched.length ? state.matched : state.picks );
 	}
@@ -445,13 +445,13 @@ details.pages a { color: var(--mmi-accent); text-decoration: underline; overflow
 		return allWarnings().filter( ( x ) => ! state.dismissed.has( x.key ) );
 	}
 
+	const fullWidths = new Map(); // address → width, -1 failed, null loading
+	let measured = 0;
 	/**
 	 * A picture's width as the reader takes it: its full-size copy (SEL.bestSrc(): a zoom link, srcset, the shop's
 	 * full-size address), loaded once to measure; null while it loads. A full-size address that doesn't load: the
-	 * picture as shown.
+	 * picture as shown. Each measurement that arrives redraws the panel.
 	 */
-	const fullWidths = new Map(); // address → width, -1 failed, null loading
-	let measured = 0;
 	function realWidth( img ) {
 		const shown = img.currentSrc || img.src;
 		const full = SEL.bestSrc( img );
@@ -490,13 +490,13 @@ details.pages a { color: var(--mmi-accent); text-decoration: underline; overflow
 		return res.ok ? res.text() : Promise.reject( res.status );
 	}
 
+	let delivered = null;
+	let deliveredState = ''; // '' | loading | ok | none | failed
 	/**
 	 * The page as the reader has it, usually as delivered, before its scripts run (owner 2026-11-03, soundiron: the
 	 * thumbnail list a slider builds matched nothing on the 63 stored pages, found only at Save). Asked once; null
-	 * while it loads or when there is none.
+	 * while it loads or when there is none. Once it arrives, selectors are built only from the classes it has.
 	 */
-	let delivered = null;
-	let deliveredState = ''; // '' | loading | ok | none | failed
 	function deliveredDoc() {
 		if ( deliveredState === '' ) {
 			deliveredState = 'loading';
@@ -598,6 +598,7 @@ details.pages a { color: var(--mmi-accent); text-decoration: underline; overflow
 
 	/** allWarnings() once per pick: the outlines are drawn every frame, and finding shop text walks the picks. */
 	let warnMemo = { key: null, list: [] };
+	/** Every warning for the part as picked, dismissed ones included: findWarnings(), worked out again only when the pick, a picture's measured width or the reader's copy changes. */
 	function allWarnings() {
 		const key = [ state.part, state.sel, state.picks.length, state.matched.length, state.extras.length, measured, deliveredState ].join( '|' );
 		if ( warnMemo.key !== key ) {
@@ -615,6 +616,11 @@ details.pages a { color: var(--mmi-accent); text-decoration: underline; overflow
 		return !! mark && ! mark.closest( CONTENT_AREAS );
 	}
 
+	/**
+	 * Works out what looks wrong with the part as picked: selector parts the reader's copy doesn't have (offering one
+	 * that it does), picks in the site's header, menu or footer, banner, small or logo pictures, a menu picked as
+	 * features, requirements with no system words, too little to read, and elements taken beyond the picks.
+	 */
 	function findWarnings() {
 		const k = state.part;
 		const els = state.matched.length ? state.matched : state.picks;
@@ -727,6 +733,11 @@ details.pages a { color: var(--mmi-accent); text-decoration: underline; overflow
 		return sel;
 	}
 
+	/**
+	 * Works out the selector from the picks (unless it was typed in), what it takes, and which elements beyond the picks
+	 * are read as wanted (alike) or warned of (extras). A test stands only while its selector does. Then asks again what
+	 * the pick would do.
+	 */
 	function recompute() {
 		const read = picksRead();
 		if ( ! state.custom ) {
@@ -770,6 +781,7 @@ details.pages a { color: var(--mmi-accent); text-decoration: underline; overflow
 		return f ? { sel: f.sel, mode: f.mode || '', ...( own ? { layout: state.layout.i } : {} ) } : null;
 	}
 
+	/** Drops the answer about what the pick would do and asks again a moment later, once the server has greeted the mapper and the site has a map. */
 	function effectSoon() {
 		window.clearTimeout( effectTimer );
 		effectRun++;
@@ -780,6 +792,7 @@ details.pages a { color: var(--mmi-accent); text-decoration: underline; overflow
 		}
 	}
 
+	/** Asks the server what committing the pick would do, a slice of products at a time until it's done; stops as soon as a newer pick has started its own look. */
 	async function lookEffect( pick, run ) {
 		for ( let offset = 0; ; ) {
 			const r = await ask( 'effect', { field: state.part, offset, ...pick } );
@@ -796,6 +809,7 @@ details.pages a { color: var(--mmi-accent); text-decoration: underline; overflow
 		}
 	}
 
+	/** Whether el gives the part something by itself (for Requirements, a link to follow counts too). */
 	function pickable( el ) {
 		return SEL.givesOf( state.part, [ el ] ).n > 0 || ( state.part === 'requirements' && SEL.givesOf( 'requirements', [ el ] ).link );
 	}
@@ -817,6 +831,10 @@ details.pages a { color: var(--mmi-accent); text-decoration: underline; overflow
 		return false;
 	}
 
+	/**
+	 * Takes a click on el as a pick: adds it or takes it out again (add), else makes it the only pick. Consent pop-ups and
+	 * elements inside a shadow root are refused; one that gives the part nothing is picked anyway, and the panel says so.
+	 */
 	function onPick( el, add ) {
 		el = SEL.linkFor( state.part, el ); // Manual: the link, not the line around it
 		if ( inOverlay( el ) ) {
@@ -852,6 +870,7 @@ details.pages a { color: var(--mmi-accent); text-decoration: underline; overflow
 		}
 	}
 
+	/** Widens the last pick to its parent (the P key), remembering the child so narrower() can step back. */
 	function wider() {
 		const last = state.picks[ state.picks.length - 1 ];
 		const up = last && last.parentElement;
@@ -865,6 +884,7 @@ details.pages a { color: var(--mmi-accent); text-decoration: underline; overflow
 		render();
 	}
 
+	/** Steps the last pick back to the child wider() left (the C key). */
 	function narrower() {
 		const back = state.stack.pop();
 		if ( ! back ) {
@@ -882,6 +902,7 @@ details.pages a { color: var(--mmi-accent); text-decoration: underline; overflow
 	const frameSheet = new window.CSSStyleSheet();
 	frameSheet.replaceSync( `${ FRAMES } { pointer-events: none !important; }` );
 	let shielded = false;
+	/** Turns on or off the mapper's style sheet that makes frames take no clicks (on while picking, so a frame can be picked). */
 	function shieldFrames( on ) {
 		if ( on !== shielded ) {
 			const others = Array.from( document.adoptedStyleSheets ).filter( ( s ) => s !== frameSheet );
@@ -929,6 +950,10 @@ details.pages a { color: var(--mmi-accent); text-decoration: underline; overflow
 		return c.matches( '[role="tab"], [aria-controls]' ) || document.getElementById( c.getAttribute( 'href' ).slice( 1 ) ) ? c : null;
 	}
 
+	/**
+	 * The page's pointer events while picking (not browsing). A click on a tab control is left to the page, so the tab
+	 * opens; every other event is stopped, and a real click picks what is under it (Shift does the other of add and replace).
+	 */
 	function onPointer( e ) {
 		if ( ! state.picking || state.browse || fromPanel( e ) ) {
 			return;
@@ -950,6 +975,7 @@ details.pages a { color: var(--mmi-accent); text-decoration: underline; overflow
 		}
 	}
 
+	/** Follows the element under the pointer while picking, and fills the tip with its selector, what it gives the part and where its links go. */
 	function onMove( e ) {
 		if ( ! state.picking || state.browse || fromPanel( e ) ) {
 			state.hover = null;
@@ -996,6 +1022,10 @@ details.pages a { color: var(--mmi-accent); text-decoration: underline; overflow
 		return out;
 	}
 
+	/**
+	 * The picking keys: B toggles Browse, P and C widen and narrow the last pick, Escape stops. Keys typed into a form
+	 * field or held with a modifier are left alone, and while browsing only B and Escape count.
+	 */
 	function onKey( e ) {
 		if ( ! state.picking || fromPanel( e ) || e.metaKey || e.ctrlKey || e.altKey || e.target.closest?.( 'input, textarea, select, [contenteditable]' ) ) {
 			return;
@@ -1030,6 +1060,7 @@ details.pages a { color: var(--mmi-accent); text-decoration: underline; overflow
 		return h( 'div', { class: 'row modes', title: MESSAGES.modeTitle }, h( 'span', { class: 'muted', text: MESSAGES.clicks } ), opt( 'add', MESSAGES.modeAdd ), opt( 'replace', MESSAGES.modeReplace ), seg( state.browse, MESSAGES.modeBrowse, () => setBrowse( true ) ) );
 	}
 
+	/** Gives the page its clicks back (on) or takes them for picking again (off). */
 	function setBrowse( on ) {
 		state.browse = on;
 		state.hover = null;
@@ -1038,6 +1069,7 @@ details.pages a { color: var(--mmi-accent); text-decoration: underline; overflow
 		render();
 	}
 
+	/** Starts picking: clicks on the page become picks for the part, and the saved pick's outlines step aside. */
 	function startPicking() {
 		state.picking = true;
 		state.browse = false;
@@ -1046,6 +1078,7 @@ details.pages a { color: var(--mmi-accent); text-decoration: underline; overflow
 		render();
 	}
 
+	/** Stops picking; the note goes back to what this page is, unless keepNote is true. */
 	function stopPicking( keepNote ) {
 		state.picking = false;
 		state.browse = false;
@@ -1059,6 +1092,10 @@ details.pages a { color: var(--mmi-accent); text-decoration: underline; overflow
 
 	/* ── Server work (through the window) ──────────────────────────────── */
 
+	/**
+	 * Greets the server through the extension: the site's map, this page's products and layout, Claude's proposals and the
+	 * parts that can be undone. Opened from the extension panel's row for a part, it goes on picking that part.
+	 */
 	async function hello() {
 		const r = await ask( 'hello' );
 		state.greeted = true;
@@ -1115,6 +1152,7 @@ details.pages a { color: var(--mmi-accent); text-decoration: underline; overflow
 
 	const scopeOf = ( p ) => ( p.scope === 'site' ? MESSAGES.propSite : fill( MESSAGES.propLayout, { l: String.fromCharCode( 65 + p.layout ) } ) );
 
+	/** Approves or rejects Claude's proposal p. Once done, the map and the layout's own picks are updated, the picks cleared and the extension's panel told. */
 	async function decide( p, decision ) {
 		state.busy = true;
 		state.note = { text: MESSAGES.deciding, type: 'info', busy: true };
@@ -1220,6 +1258,7 @@ details.pages a { color: var(--mmi-accent); text-decoration: underline; overflow
 				open ? h( 'button', { type: 'button', class: 'btn quiet', disabled: state.busy || undefined, onclick: () => decide( p, 'reject' ), text: MESSAGES.reject } ) : null ) );
 	}
 
+	/** The note about this page: how many of our products use it, and its layout. */
 	function thisPage() {
 		const n = state.products;
 		const lay = state.layout ? ` ${ fill( MESSAGES.layoutPage, { l: state.layout.letter, n: state.layout.pages } ) }` : '';
@@ -1279,6 +1318,7 @@ details.pages a { color: var(--mmi-accent); text-decoration: underline; overflow
 		render();
 	}
 
+	/** How the server reads Requirements for this pick: 'page' (one page for every product), 'follow' (the picked link), 'text' (the picked text). '' for every other part. */
 	function mode() {
 		const k = state.part;
 		if ( k !== 'requirements' ) {
@@ -1290,6 +1330,7 @@ details.pages a { color: var(--mmi-accent); text-decoration: underline; overflow
 		return gives().link ? 'follow' : 'text';
 	}
 
+	/** Tests the selector on the site's stored pages, sending this page as shown (which stores it too), then checks the pick across the site. */
 	async function test() {
 		state.busy = true;
 		state.note = { text: MESSAGES.testing, type: 'info', busy: true };
@@ -1324,6 +1365,10 @@ details.pages a { color: var(--mmi-accent); text-decoration: underline; overflow
 		render();
 	}
 
+	/**
+	 * Saves the pick, with its warnings, for this layout or the whole site, then shows it as the saved pick. A refusal
+	 * shows the pages it was read on; one about reading a single page for Requirements offers each product's own instead.
+	 */
 	async function save() {
 		const warn = warnings();
 		state.busy = true;
@@ -1389,6 +1434,10 @@ details.pages a { color: var(--mmi-accent); text-decoration: underline; overflow
 	document.documentElement.append( host );
 
 	const pool = [];
+	/**
+	 * The outlines to draw, as [ element, kind, colour, label ]: the saved pick, alike and extra elements, the warnings'
+	 * spots, a flashed spot, the picks, the hovered element and anything hovered in the panel. At most LIMITS.boxes.
+	 */
 	function boxes() {
 		const list = [];
 		const k = state.part;
@@ -1413,11 +1462,11 @@ details.pages a { color: var(--mmi-accent); text-decoration: underline; overflow
 		return list.slice( 0, LIMITS.boxes );
 	}
 
+	const clippers = new WeakMap();
 	/**
 	 * The ancestors that clip an element (overflow other than visible), found once per element. A slider keeps its
-	 * other slides in a strip beside the one shown; their outlines were drawn over the header (owner 2026-11-03).
+	 * other slides in a strip beside the one shown; without this their outlines would cover the header (owner 2026-11-03).
 	 */
-	const clippers = new WeakMap();
 	function clipsOf( el ) {
 		if ( ! clippers.has( el ) ) {
 			const list = [];
@@ -1446,6 +1495,7 @@ details.pages a { color: var(--mmi-accent); text-decoration: underline; overflow
 		return rr - l < 1 || b - t < 1 ? null : { left: l, top: t, width: rr - l, height: b - t };
 	}
 
+	/** Draws the outlines on the layer from a pool of boxes, every animation frame until the panel leaves the page. */
 	function frame() {
 		if ( ! host.isConnected ) {
 			return;
@@ -1475,6 +1525,7 @@ details.pages a { color: var(--mmi-accent); text-decoration: underline; overflow
 		window.requestAnimationFrame( frame );
 	}
 
+	/** Places the tip beside the pointer, kept inside the window; shown only while picking over something. */
 	function tipAt( x, y ) {
 		tip.hidden = ! state.picking || ! state.hover;
 		tip.style.setProperty( '--x', `${ Math.min( x + 14, window.innerWidth - 390 ) }px` );
@@ -1482,6 +1533,7 @@ details.pages a { color: var(--mmi-accent); text-decoration: underline; overflow
 	}
 
 	let noteTimer = 0;
+	/** Shows a note for 2.5 seconds, then puts the earlier note back unless another has taken its place. */
 	function flash( text, type ) {
 		const keep = state.note;
 		const shown = { text, type };
@@ -1535,6 +1587,7 @@ details.pages a { color: var(--mmi-accent); text-decoration: underline; overflow
 		}
 	}
 
+	/** Whether any of el's box is inside the window. */
 	function inView( el ) {
 		const r = el.getBoundingClientRect();
 		return r.bottom > 0 && r.top < window.innerHeight && r.right > 0 && r.left < window.innerWidth;
@@ -1576,6 +1629,10 @@ details.pages a { color: var(--mmi-accent); text-decoration: underline; overflow
 		return node;
 	}
 
+	/**
+	 * The panel row for part k: its name, where its saved pick comes from and the pages it works on, Claude's proposal
+	 * and any saved warning. A button that chooses the part, or a plain row when the mapper was opened on one part.
+	 */
 	function partRow( k ) {
 		const f = savedField( k );
 		const own = state.layout && state.layout.own ? state.layout.own[ k ] : null;
@@ -1593,6 +1650,7 @@ details.pages a { color: var(--mmi-accent); text-decoration: underline; overflow
 		return row;
 	}
 
+	/** Switches to part k: the picks are cleared and Claude's open proposal, or the saved pick, is shown for it. */
 	function choose( k ) {
 		if ( k === state.part ) {
 			return;
@@ -1614,6 +1672,7 @@ details.pages a { color: var(--mmi-accent); text-decoration: underline; overflow
 		render();
 	}
 
+	/** Shows or hides the saved pick's outlines. */
 	function toggleSaved() {
 		const f = savedField( state.part );
 		state.showSaved = ! state.showSaved && !! f;
@@ -1662,6 +1721,7 @@ details.pages a { color: var(--mmi-accent); text-decoration: underline; overflow
 		return h( 'div', { class: 'thumbs' }, shown, pics.length > shown.length ? h( 'span', { class: 'more', text: fill( MESSAGES.morePictures, { n: pics.length - shown.length } ) } ) : null );
 	}
 
+	/** One pick in the panel's list: its tag, what it gives (pictures, items, links, addresses or text) and × to remove it. Hovering outlines it on the page. */
 	function pickItem( el, i ) {
 		const d = SEL.describe( state.part, el );
 		const urls = d.videos || d.audio || []; // the addresses a video or audio pick gives
@@ -1680,6 +1740,10 @@ details.pages a { color: var(--mmi-accent); text-decoration: underline; overflow
 		return peekOn( li, [ el ] );
 	}
 
+	/**
+	 * The panel's work area for the chosen part: Pick, the saved pick, Claude's proposal and, once there are picks, the
+	 * picks, the selector, what it gives, the scope and Requirements choices, warnings, test results, Test and Save.
+	 */
 	function workArea() {
 		const k = state.part;
 		const f = savedField( k );
@@ -1790,7 +1854,7 @@ details.pages a { color: var(--mmi-accent); text-decoration: underline; overflow
 						window.clearTimeout( state.editTimer ); // a selector still being typed doesn't come back over it
 						state.sel = x.use.sel;
 						state.custom = true;
-						// What it takes becomes the picks: the old picks would make its own slides "unlike your picks".
+						// What it takes replaces the picks, so its own slides aren't marked "unlike your picks".
 						state.picks = topOnly( SEL.matchAll( document, x.use.sel ) || [] ).slice( 0, LIMITS.picks );
 						state.stack = [];
 						recompute();
@@ -1829,8 +1893,8 @@ details.pages a { color: var(--mmi-accent); text-decoration: underline; overflow
 
 	/**
 	 * One question with its answers spelled out, one of them chosen: each answer says in a line what it does (owner
-	 * 2026-11-16: "What does 'the whole site' refer to and how is it different than 'Layout A only'?"). A new answer
-	 * drops the test made under the old one.
+	 * 2026-11-16: "What does 'the whole site' refer to and how is it different than 'Layout A only'?"). Choosing an
+	 * answer clears the test, which answered for the choice before.
 	 */
 	function choices( legend, name, chosen, options, onPick ) {
 		return h( 'fieldset', { class: 'choices' },
@@ -1873,6 +1937,7 @@ details.pages a { color: var(--mmi-accent); text-decoration: underline; overflow
 			h( 'span', { class: 'muted', text: r.found ? r.read : MESSAGES.rows.nothing } ) ) ) ) );
 	}
 
+	/** Redraws the panel; keepFocus puts focus and the caret back in the selector box. Frames take no clicks while picking. */
 	function render( keepFocus ) {
 		shieldFrames( state.picking && ! state.browse );
 		const active = keepFocus ? root.activeElement : null;
@@ -1911,6 +1976,7 @@ details.pages a { color: var(--mmi-accent); text-decoration: underline; overflow
 	const LISTEN = [ [ 'pointerdown', onPointer ], [ 'mousedown', onPointer ], [ 'pointerup', onPointer ], [ 'mouseup', onPointer ], [ 'click', onPointer ], [ 'mousemove', onMove ], [ 'keydown', onKey ] ];
 	LISTEN.forEach( ( [ type, fn ] ) => window.addEventListener( type, fn, true ) );
 
+	/** Closes the mapper: stops listening, takes the panel off the page and tells the extension. */
 	function teardown() {
 		effectRun++;
 		window.clearTimeout( effectTimer );

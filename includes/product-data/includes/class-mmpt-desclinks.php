@@ -38,6 +38,7 @@ final class DescLinks {
 	/** @var array<string,array> a site's products, for this request */
 	private static $sites = [];
 
+	/** On display, unwraps off-site links and draws a bundle's links; on save, unwraps links in a product's content. */
 	public static function register_hooks(): void {
 		add_filter( 'post_content', [ __CLASS__, 'render_field' ], 20, 2 ); // get_post_field() for display: Bricks' Product content element, which never runs the_content
 		add_filter( 'the_content', [ __CLASS__, 'render' ], 19 ); // WooCommerce's description tab; before "What's included" (BundleInherit, 20)
@@ -113,6 +114,7 @@ final class DescLinks {
 		return $out;
 	}
 
+	/** The link sits in a nav, header, footer, sidebar or related-products block, not in the page's own text. */
 	private static function outside( \DOMElement $a ): bool {
 		for ( $n = $a->parentNode; $n instanceof \DOMElement; $n = $n->parentNode ) {
 			if ( in_array( strtolower( $n->tagName ), [ 'nav', 'header', 'footer', 'aside' ], true ) || preg_match( self::OUTSIDE, $n->getAttribute( 'class' ) . ' ' . $n->getAttribute( 'id' ) ) ) {
@@ -122,6 +124,7 @@ final class DescLinks {
 		return false;
 	}
 
+	/** The text holds these words as whole words (no letter or digit either side). */
 	private static function has_words( string $text, string $words ): bool {
 		return (bool) preg_match( '/(?<![\p{L}\p{N}])' . preg_quote( $words, '/' ) . '(?![\p{L}\p{N}])/u', $text );
 	}

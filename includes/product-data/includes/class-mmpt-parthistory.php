@@ -145,11 +145,13 @@ class PartHistory {
 
 	/* ── Internals ─────────────────────────────────────────────────────── */
 
+	/** Every stored history entry, keyed by key(). */
 	private static function all(): array {
 		$all = get_option( self::OPTION, [] );
 		return is_array( $all ) ? $all : [];
 	}
 
+	/** The history key of one target: part, kind, and the ref (an array ref by its JSON hash). */
 	private static function key( string $kind, $ref, string $part ): string {
 		return $part . '|' . $kind . ( $ref === null ? '' : ':' . ( is_array( $ref ) ? md5( (string) wp_json_encode( $ref ) ) : (string) $ref ) );
 	}

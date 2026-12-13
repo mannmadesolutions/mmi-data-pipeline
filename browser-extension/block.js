@@ -84,6 +84,7 @@
 	root.append( el( 'style', '', THEME + CSS ), layer, bar );
 	document.documentElement.appendChild( host );
 
+	/** Moves an outline box over target, or hides it when target is gone or has no size. */
 	function place( box, target ) {
 		const r = target && target.isConnected ? target.getBoundingClientRect() : null;
 		box.hidden = ! r || ( ! r.width && ! r.height );
@@ -95,6 +96,7 @@
 		}
 	}
 
+	/** Each animation frame: keeps the hover and chosen outlines on their boxes as the page scrolls, until the bar is closed. */
 	function frame() {
 		if ( ! host.isConnected ) {
 			return;
@@ -104,6 +106,7 @@
 		window.requestAnimationFrame( frame );
 	}
 
+	/** Redraws the bar: the title and how-to, the chosen box's selector, any note, and Mark it / Take the mark away / Cancel. */
 	function render() {
 		const title = pickFor.title || '';
 		const sel = state.chosen ? selectorOf( state.chosen ) : '';
@@ -222,6 +225,7 @@
 
 	const fromBar = ( e ) => e.composedPath().includes( host );
 
+	/** Swallows the page's own pointer and click events while marking; a real click outside the bar chooses the box under it. */
 	function onPointer( e ) {
 		if ( fromBar( e ) || state.sending ) {
 			return;
@@ -240,10 +244,12 @@
 		}
 	}
 
+	/** Tracks the box under the pointer for the hover outline. */
 	function onMove( e ) {
 		state.hover = fromBar( e ) ? null : boxAt( e.clientX, e.clientY );
 	}
 
+	/** Escape closes; P takes the box around the chosen one; C goes back in to the one chosen before. */
 	function onKey( e ) {
 		if ( fromBar( e ) ) {
 			return;
@@ -268,6 +274,7 @@
 
 	const LISTEN = [ [ 'pointerdown', onPointer ], [ 'mousedown', onPointer ], [ 'pointerup', onPointer ], [ 'mouseup', onPointer ], [ 'click', onPointer ], [ 'mousemove', onMove ], [ 'keydown', onKey ] ];
 
+	/** Stops listening and takes the bar away; back opens the panel again. */
 	function close( back ) {
 		LISTEN.forEach( ( [ type, fn ] ) => window.removeEventListener( type, fn, true ) );
 		host.remove();

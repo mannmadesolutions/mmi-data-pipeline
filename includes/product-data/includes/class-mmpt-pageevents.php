@@ -3,8 +3,8 @@
  * What the maker-page block hands to the rest of Product Data, and the small
  * page facts it needs from them.
  *
- * Part of the block that moves to mmi-data-pipeline (Product Data migration
- * phase 5a, PRODUCT_DATA_MIGRATION_SCOPE.md §5c). The block reads and maps
+ * Part of the maker-page block in mmi-data-pipeline (where the code runs:
+ * mmi-admin/docs/PRODUCT_DATA_PROGRAM.md §3.10). The block reads and maps
  * maker pages; what follows a read (proposing a description, giving a product
  * its first pictures, dropping proposals for a page that was cleared) is other
  * modules' work. It is asked for here, through neutral hooks, instead of the
@@ -15,9 +15,8 @@
  *   filter 'mmi_pipeline_maker_page_cleared' ( $dropped, $id ) → proposals dropped
  *
  * The module answers them itself (register_hooks(), below: what follows a read is the module's own Enrichment and
- * Pictures work, moved from the site plugin's PageFollowUps in migration phase 10d, when a store without it was found
- * to propose nothing after a read). A store adds to them through the same hooks; this site's Product Variants and
- * Product Paths answers stay in mmi-admin.
+ * Pictures work, so a store without the site plugin still gets proposals after a read). A store adds to them through
+ * the same hooks; this site's Product Variants and Product Paths answers stay in mmi-admin.
  *
  * @package MannMade\DataPipeline\ProductData
  */
@@ -33,6 +32,7 @@ final class PageEvents {
 	/** A description shorter than this (plain text) is thin: maker copy may fill it. */
 	const THIN_CHARS = 200;
 
+	/** Answers the module's own hooks: follow-ups after a read, picture queueing, cleared pages, exclusion changes. */
 	public static function register_hooks(): void {
 		add_action( 'mmi_pipeline_maker_page_read', [ __CLASS__, 'after_read' ], 10, 2 );
 		add_filter( 'mmi_pipeline_queue_pictures', [ __CLASS__, 'enqueue_pictures' ], 10, 4 );
@@ -65,7 +65,7 @@ final class PageEvents {
 	/** Proposals made from the product's maker page that a person hasn't applied. */
 	public static function drop_proposals( $dropped, $id ): int {
 		global $wpdb;
-		return (int) $dropped + (int) $wpdb->query( $wpdb->prepare( 'DELETE FROM ' . Enrichment::table() . " WHERE product_id = %d AND source = 'vendor_page' AND status IN ('proposed','accepted','stale','error')", (int) $id ) ); // phpcs:ignore WordPress.DB.PreparedSQL
+		return (int) $dropped + (int) $wpdb->query( $wpdb->prepare( 'DELETE FROM ' . Enrichment::table() . " WHERE product_id = %d AND source = 'vendor_page' AND status IN ('proposed','accepted','stale','error')", (int) $id ) ); // phpcs:ignore WordPress.DB.PreparedSQL -- the table name is Enrichment::table() (prefix + fixed name); the id goes through prepare()
 	}
 
 	/** Exclusions changed: the newly excluded parked, the restored refreshed, titles recomposed. @return int rows removed */
@@ -126,7 +126,7 @@ final class PageEvents {
 	}
 
 	/**
-	 * Whether the code this long-running process started with was replaced on disk (a deploy): it should
+	 * Whether the code this long-running process started with has changed on disk (a deploy): it should
 	 * stop so a fresh process runs the new code. Asked of filter mmi_pipeline_product_data_code_changed;
 	 * the plugin hosting the module compares its version (this site: mmi-admin's).
 	 */

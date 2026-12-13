@@ -37,13 +37,12 @@ if (!defined('ABSPATH')) {
  * Deliberately NOT built on top of wp_ajax_mmi_add_data_source: that handler
  * always inserts config_status='unconfigured', pending a separate "Test
  * Connection" step to reach 'validated' (the one state that makes a source
- * eligible for imports — see AGENTS.md's "Enabled Toggle Eliminated" entry).
- * Special-casing that shared endpoint for this wizard would risk the existing
- * 5-tile Add Source modal's own flow, so this is a dedicated endpoint instead
- * — inserting config_status='validated' directly is safe here because the
- * file has already been synchronously parsed by mmi_analyze_uploaded_file in
- * the step before this one, which is strictly more verification than a Test
- * Connection would add.
+ * eligible for imports). Special-casing that shared endpoint for this wizard
+ * would risk the Add Source modal's own flow, so this is a dedicated endpoint
+ * instead — inserting config_status='validated' directly is safe here because
+ * the file has already been synchronously parsed by mmi_analyze_uploaded_file
+ * in the step before this one, which is strictly more verification than a
+ * Test Connection would add.
  */
 add_action('wp_ajax_mmi_pipeline_quick_create_source', function () {
     check_ajax_referer('mmi_pipeline_import_settings', 'nonce');

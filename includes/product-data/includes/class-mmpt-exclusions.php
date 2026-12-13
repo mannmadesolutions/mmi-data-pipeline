@@ -12,7 +12,7 @@
  * title, an accepted image) is never written either. Removing an exclusion
  * makes the products eligible again and recomposes them.
  *
- * ids() also holds the products the store no longer sells (NotSold, worked
+ * ids() also holds the products the store doesn't sell (NotSold, worked
  * out from the supplier feeds, 2026-10-08); manual_ids() is the Rules-tab
  * list alone, plus the store's own brand.
  *
@@ -58,10 +58,10 @@ class Exclusions {
 		];
 	}
 
-	/** Every product left out: the Rules-tab exclusions plus the products no longer sold. @return int[] */
+	/** Every product left out: the Rules-tab exclusions plus the products not sold. @return int[] */
 	public static function ids(): array {
 		if ( self::$ids === null ) {
-			// Plus what the store says is left out besides (filter mmi_pipeline_left_out_ids; this site: products no longer sold, NotSold).
+			// Plus what the store says is left out besides (filter mmi_pipeline_left_out_ids; this site: products not sold, NotSold).
 			$more      = apply_filters( 'mmi_pipeline_left_out_ids', [] );
 			self::$ids = array_values( array_unique( array_merge( self::manual_ids(), array_map( 'intval', is_array( $more ) ? $more : [] ) ) ) );
 		}
@@ -123,6 +123,7 @@ class Exclusions {
 		return $out;
 	}
 
+	/** Whether Product Data leaves this product alone (ids()). */
 	public static function is_excluded( int $id ): bool {
 		return in_array( $id, self::ids(), true );
 	}
@@ -142,7 +143,7 @@ class Exclusions {
 	/**
 	 * Replace the exclusion lists, then tidy the module's own tables: open
 	 * title and Phase 5 proposals for newly excluded products are removed and
-	 * their description rows parked; products no longer excluded get their
+	 * their description rows parked; products taken off the lists get their
 	 * description rows refreshed. A recomposition is queued either way.
 	 *
 	 * @return array{brands:int[],products:int[],excluded:int,removed:int,restored:int}

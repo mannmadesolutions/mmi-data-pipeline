@@ -7,9 +7,8 @@
  * through Enrichment (compose_feed() first) and first pictures through the picture runner
  * (Pictures::feed_pictures() first). Each is recorded in `_mmi_feed_filled` with its source.
  *
- * Features, videos, system requirements and plugin formats, platforms and licensing are no longer filled
- * here (owner 2026-11-09, Product Data migration phase 3b): mmi-data-pipeline's Web Assets import profile
- * fills them, XChange then Plugivery, "Only fill when empty", with features cleaned the same way
+ * Features, videos, system requirements and plugin formats, platforms and licensing aren't filled here
+ * (owner 2026-11-09): mmi-data-pipeline's Web Assets import profile fills them, XChange then Plugivery, "Only fill when empty", with features cleaned the same way
  * (VendorPage::clean_import_value()). Drafts included.
  *
  * New products are filled within minutes of the import that made them (woocommerce_new_product → one WP-Cron
@@ -31,7 +30,7 @@ final class FeedFill {
 	const NEW_DAYS = 7;                   // run_queue() looks at products made this recently
 	const BATCH    = 100;
 
-
+	/** Fills new products, products that gain their first brand, and the queued WP-Cron run. */
 	public static function register_hooks(): void {
 		add_action( 'woocommerce_new_product', [ __CLASS__, 'noted' ], 20 );
 		add_action( 'set_object_terms', [ __CLASS__, 'brand_arrived' ], 20, 6 );
@@ -181,7 +180,7 @@ final class FeedFill {
 		if ( ! is_array( $idx ) ) {
 			$idx  = [];
 			$file = mmi_shared_lib_json_dir() . 'xchange-web-assets.json';
-			$data = is_readable( $file ) ? json_decode( (string) file_get_contents( $file ), true ) : null; // phpcs:ignore WordPress.WP.AlternativeFunctions
+			$data = is_readable( $file ) ? json_decode( (string) file_get_contents( $file ), true ) : null; // phpcs:ignore WordPress.WP.AlternativeFunctions -- a local JSON file in the shared lib, not a remote URL
 			foreach ( (array) ( $data['web_assets'] ?? [] ) as $r ) {
 				if ( ! empty( $r['sku'] ) ) {
 					$idx[ (string) $r['sku'] ] = array_intersect_key( $r, array_flip( [ 'features', 'videos', 'requirements', 'licensing', 'platforms' ] ) )
@@ -203,7 +202,7 @@ final class FeedFill {
 		if ( ! is_array( $rows ) ) {
 			$rows = [];
 			$file = mmi_shared_lib_json_dir() . 'xchange-products.json';
-			foreach ( (array) ( is_readable( $file ) ? json_decode( (string) file_get_contents( $file ), true ) : [] ) as $r ) { // phpcs:ignore WordPress.WP.AlternativeFunctions
+			foreach ( (array) ( is_readable( $file ) ? json_decode( (string) file_get_contents( $file ), true ) : [] ) as $r ) { // phpcs:ignore WordPress.WP.AlternativeFunctions -- a local JSON file in the shared lib, not a remote URL
 				if ( is_array( $r ) && ! empty( $r['sku'] ) && ! empty( $r['youtube'] ) ) {
 					$rows[ (string) $r['sku'] ] = [ 'youtube' => (string) $r['youtube'] ];
 				}

@@ -2,16 +2,13 @@
 /**
  * Wizard Step 2 — Data Sources Checklist
  *
- * Split off from the old wizard-sources-list.php (see
- * IMPORT_WIZARD_INLINE_SECTION_HANDOFF.md, "Step regrouping") — this half
- * is JUST the checkbox + name + at-a-glance Primary Key status per source;
- * the actual Primary Key editor controls moved to their own Step 3, see
- * wizard-sources-pk-editor.php. Both halves are rendered from the SAME
- * $configured_suppliers loop so a source's row always exists in both
- * places, matched up by data-supplier — the Step 3 editor row starts
- * hidden and is revealed by the Step 2 checkbox's own change handler (see
- * import-settings.js), not by DOM nesting, since the two rows no longer
- * share a common ancestor the way the combined row used to.
+ * The checkbox + name + at-a-glance Primary Key status per source; the
+ * Primary Key editor controls are Step 3, in wizard-sources-pk-editor.php.
+ * Both are rendered from the SAME $configured_suppliers loop so a source's
+ * row always exists in both places, matched up by data-supplier — the
+ * Step 3 editor row starts hidden and is revealed by the Step 2 checkbox's
+ * own change handler (see import-settings.js), not by DOM nesting, since
+ * the two rows don't share a common ancestor.
  *
  * Rendered TWICE from the exact same markup: once inline at page load (via
  * section-profile-wizard.php), and once again on demand via AJAX
@@ -39,7 +36,7 @@ if (!isset($configured_suppliers) || !is_array($configured_suppliers)) {
 // Group by source type — matches the "Add New Data Source" modal's own
 // tile order, and wizard-sources-pk-editor.php's identical grouping, so all
 // three surfaces read as one consistent system. 'other' is a safety net for
-// any legacy/unrecognized source_type value, never a real label choice.
+// any unrecognized source_type value, never a real label choice.
 $mmi_type_labels = [
     'upload'  => 'Upload File',
     'url'     => 'Direct URL',

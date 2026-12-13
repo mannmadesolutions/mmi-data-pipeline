@@ -26,6 +26,7 @@
 	/** Outermost markers only: a loop inside a marked container is the same place. */
 	const places = () => [ ...document.querySelectorAll( SELECTORS.part ) ].filter( ( m ) => ! m.parentElement.closest( SELECTORS.part ) );
 
+	/** Redraws one outline per place the page shows the part, and returns the outline elements. */
 	function draw() {
 		document.querySelectorAll( `.${ BOX_CLASS }` ).forEach( ( b ) => b.remove() );
 		const boxes = places().map( rectOf ).filter( Boolean ).map( ( r ) => {
@@ -42,6 +43,7 @@
 		return boxes;
 	}
 
+	/** Draws the outlines and scrolls the first into view, or tells the label the page shows the part nowhere. */
 	function start() {
 		const boxes = draw();
 		const label = document.querySelector( SELECTORS.label );

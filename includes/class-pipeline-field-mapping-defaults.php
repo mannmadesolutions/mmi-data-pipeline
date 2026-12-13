@@ -10,13 +10,12 @@
  *  - ProductImportController::process_import_batch_cron() (actual import)
  *  - MMI_Pipeline_Config_Validator (pre-flight validation)
  *
- * IMPORTANT: Before this class existed, the UI merged these defaults in
- * purely for display, while the importer read MMI_DB::get_field_mappings()
- * raw (no defaults). Fields like post_title/_sku/_regular_price therefore
- * appeared "configured" in the UI but had no 'source' for the importer,
- * which silently skipped them — producing empty placeholder products
- * (post_title="Product", _sku=NULL). get_effective() is now the single
- * source of truth for both the UI and the importer/validator.
+ * IMPORTANT: get_effective() is the single source of truth for both the UI
+ * and the importer/validator. If the UI merged these defaults for display
+ * while the importer read MMI_DB::get_field_mappings() raw, fields like
+ * post_title/_sku/_regular_price would look "configured" in the UI but have
+ * no 'source' for the importer, which would silently skip them and produce
+ * empty placeholder products (post_title="Product", _sku=NULL).
  *
  * @package MannMade\DataPipeline
  */
@@ -332,25 +331,22 @@ class MMI_Pipeline_Field_Mapping_Defaults {
             'type'     => 'taxonomy',
             'group'    => 'taxonomy',
             'required' => false,
-            // No static 'enabled' override (removed 2026-09-15) — it was a
-            // leftover from when this field had no 'source' concept at all
-            // (pre-2026-08-30) and needed a scalar switch of its own. Once it
-            // gained a real per-supplier 'source' above, that scalar became a
-            // second, disagreeing signal: merge()'s shape guard (see its own
-            // docblock) treated any per-supplier 'enabled' array a virgin
-            // profile saved via blank_mappings() as stale legacy data and
-            // silently discarded it, letting this scalar `true` win even on a
-            // brand-new profile with a genuinely blank source — the exact
-            // "activated on virgin creation" bug. Removing it makes brand
-            // fall through to the same auto-derived-from-source 'enabled'
-            // every other multi-supplier taxonomy field already uses (see
-            // merge()'s backfill block below) — a virgin profile's blanked
-            // source now correctly reads as unmapped, and an existing
+            // No static 'enabled' override (2026-09-15): with a real
+            // per-supplier 'source' above, a scalar 'enabled' would be a
+            // second, disagreeing signal — merge()'s shape guard (see its own
+            // docblock) would treat the per-supplier 'enabled' array a virgin
+            // profile saves via blank_mappings() as stale and discard it,
+            // letting the scalar `true` win on a brand-new profile with a
+            // genuinely blank source. Without it, brand falls through to the
+            // same auto-derived-from-source 'enabled' every other
+            // multi-supplier taxonomy field uses (see merge()'s backfill block
+            // below) — a virgin profile's blanked source reads as unmapped,
+            // and an existing
             // profile whose source already resolves for real (the common
             // case — see panel-field-mapping.php's Taxonomy Mapping
             // enable/disable toggle, which is what actually populates
-            // 'source' for this field now that it has no free-text input of
-            // its own) keeps reading as mapped exactly as before.
+            // 'source' for this field, which has no free-text input of its
+            // own) keeps reading as mapped.
         ],
 
         // Enrichment (Xchange Web Asset API — see mmi-xchange-integration's
@@ -441,15 +437,12 @@ class MMI_Pipeline_Field_Mapping_Defaults {
             // been confirmed against real data yet; don't guess a
             // URL-to-ID extraction regex blind.
         ],
-        // The three fields ADR-0004 (mmi-admin/docs/decisions/) originally
-        // hard-wired straight into WC postmeta from mmi-xchange-integration,
-        // bypassing this wizard entirely — reversed per ADR-0005 at the
-        // user's explicit direction ("the option for users to customize it
-        // if they wish" outweighs the wizard-complexity concern ADR-0004 was
-        // built around). Same shape/source file as requirements.*/videos
-        // above; MMI_Xchange_Vendors::sync_enrichment_meta_to_products()
-        // (the old direct-write path) is deleted, not left dormant, once
-        // these entries are verified against the same real data it wrote.
+        // Three fields mapped through this wizard rather than written
+        // straight into WC postmeta by mmi-xchange-integration — ADR-0005
+        // (mmi-admin/docs/decisions/), at the user's explicit direction ("the
+        // option for users to customize it if they wish" outweighs the
+        // wizard-complexity concern ADR-0004 was built around). Same
+        // shape/source file as requirements.*/videos above.
         '_mmi_features' => [
             'label'    => 'Product Features',
             'source'   => [
@@ -647,10 +640,8 @@ class MMI_Pipeline_Field_Mapping_Defaults {
                 // There is no stale-shape scenario to guard against here, so unlike
                 // those two, dropping the `! array_key_exists( 'file', $defaults )`
                 // branch below is correct, not just "still passes today's data":
-                // that branch used to be unconditionally true for every field and
-                // silently discarded a just-autosaved file selection on every single
-                // merge()/get_effective() call — the exact bug shape already fixed
-                // for 'enabled' below, just missed for 'file' in that same pass.
+                // that branch would be true for every field and silently discard a
+                // just-autosaved file selection on every merge()/get_effective() call.
                 if ( is_array( $defaults['file'] ?? null ) && ! is_array( $saved['file'] ?? null ) ) {
                     unset( $saved['file'] );
                 }
@@ -659,30 +650,20 @@ class MMI_Pipeline_Field_Mapping_Defaults {
                 } elseif ( array_key_exists( 'enabled', $defaults ) && ! is_array( $defaults['enabled'] ) && is_array( $saved['enabled'] ?? null ) ) {
                     // Mirror image of the check above: the default declares a plain
                     // scalar 'enabled' (one on/off switch, not per-supplier), so a
-                    // stale per-supplier array from before this field had a real
-                    // DEFAULTS entry must not silently override it — a non-empty
+                    // stale saved per-supplier array must not silently override it — a non-empty
                     // array is always truthy in PHP, so leaving it in place would
                     // make every consumer that does `$mapping['enabled'] ?? true`
                     // read "enabled" regardless of what the stale array actually says.
                     //
-                    // Bug fixed here: this used to be `! is_array( $defaults['enabled'] ?? null )`,
-                    // which is also true when 'enabled' is simply ABSENT from
-                    // $defaults — the normal case for every field except
-                    // sku_xchange (post_title, post_content, _sku,
-                    // post_excerpt, and most others declare no 'enabled' key at
-                    // all). For every one of those, a genuinely-saved, live,
-                    // correctly-per-profile per-supplier 'enabled' array was being
-                    // silently stripped on every get_effective() call — not a
-                    // stale-shape guard at all, since there was never a scalar
-                    // default to guard against. The stripped mapping then had no
-                    // 'enabled' key whatsoever, so updateFieldMappingsTable() in
-                    // import-settings.js fell through to a selector
-                    // (.field-enabled-toggle) that doesn't exist on a
-                    // multi-supplier row and silently matched nothing — the
-                    // checkboxes were never reset on a profile switch, leaving
-                    // whichever profile was displayed first looking identical
-                    // everywhere. Requiring `array_key_exists( 'enabled', $defaults )`
-                    // scopes this guard to the two fields that actually need it.
+                    // Requiring `array_key_exists( 'enabled', $defaults )` matters:
+                    // most fields (post_title, post_content, _sku, post_excerpt, …)
+                    // declare no 'enabled' key at all, and for them a saved,
+                    // per-profile per-supplier 'enabled' array is live data, not a
+                    // stale shape. Stripping it would leave the mapping with no
+                    // 'enabled' key, and updateFieldMappingsTable() in
+                    // import-settings.js would then fail to reset the checkboxes on
+                    // a profile switch. This scopes the guard to the two fields
+                    // that actually need it.
                     unset( $saved['enabled'] );
                 }
 
@@ -781,15 +762,15 @@ class MMI_Pipeline_Field_Mapping_Defaults {
     /**
      * Resolve the constant value (if any) configured for one supplier on a
      * field mapping. 'use_constant_value'/'constant_value' can each be either
-     * a legacy scalar (applies to every supplier — pre-dates per-source
-     * constants) or an array keyed by supplier ID (independent per source,
+     * a scalar (one global constant that applies to every supplier) or an
+     * array keyed by supplier ID (independent per source,
      * configured per row in the Field Mapping panel). This is the single
      * choke point every caller (import worker, preview, validator, dynamic
      * importer) resolves through, so the two shapes are only ever handled
      * once.
      *
      * @param array  $mapping  One field's effective mapping.
-     * @param string $supplier Supplier ID (ignored for legacy scalar constants).
+     * @param string $supplier Supplier ID (ignored for scalar constants).
      * @return string|null The constant value to use, or null if constant mode
      *                      isn't active for this supplier (caller should fall
      *                      back to resolving 'source' instead).
@@ -811,9 +792,8 @@ class MMI_Pipeline_Field_Mapping_Defaults {
     }
 
     /**
-     * Whether this mapping's constant (if active) is a legacy global override
-     * that applies regardless of the per-supplier 'enabled' flag — the
-     * behavior every caller already had before per-source constants existed.
+     * Whether this mapping's constant (if active) is a global (scalar)
+     * override that applies regardless of the per-supplier 'enabled' flag.
      * A per-source constant (use_constant_value is an array) is scoped to one
      * supplier the same as a source path, so it respects 'enabled' like any
      * other supplier-specific value instead of bypassing it.
@@ -1045,11 +1025,9 @@ class MMI_Pipeline_Field_Mapping_Defaults {
      * with a real, non-empty source — the single derivation Taxonomy Mapping's
      * UI/backend uses in place of a hardcoded xchange/skuport/plugivery list.
      *
-     * Previously TaxonomyMappingController.php and section-taxonomy-mapping.php
-     * each hardcoded the same 3 (supplier, field, taxonomy) rows independently,
-     * so a source added after those lists were written — an uploaded/custom
+     * A hardcoded list would leave any later source — an uploaded/custom
      * source like "Mogami Packaged Dealer," not just a new API integration —
-     * was invisible to Taxonomy Mapping's scan/preset-pill/custom-source-picker
+     * invisible to Taxonomy Mapping's scan/preset-pill/custom-source-picker
      * UI even once its own profile had a working taxonomy field mapping. This
      * walks every real import profile's own get_effective() output (which
      * already includes both DEFAULTS-derived and fully custom/dynamic 'tax:'

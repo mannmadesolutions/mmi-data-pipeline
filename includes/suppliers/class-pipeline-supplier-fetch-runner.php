@@ -31,10 +31,8 @@ class MMI_Pipeline_Supplier_Fetch_Runner {
     private function updatersFor(string $supplierId, bool $plugiveryFull): array {
         switch ($supplierId) {
             case 'xchange':
-                // Previously gated behind a 'vip' feature tier — removed along
-                // with the whole tier/feature-license system in favor of a
-                // plain max_activations model. Any valid mmi-data-pipeline
-                // license now includes this supplier integration.
+                // No feature tier: any valid mmi-data-pipeline license
+                // includes this supplier integration.
                 return [MMI_Pipeline_Xchange_Vendors::class, MMI_Pipeline_Xchange_Updater::class];
 
             case 'skuport':
@@ -85,7 +83,7 @@ class MMI_Pipeline_Supplier_Fetch_Runner {
         // Build updater list based on enabled suppliers
         $updaters = [];
         foreach (self::SUPPORTED_SUPPLIERS as $supplierId) {
-            // audit-ok: loop and haystack are the 3 fixed legacy supplier IDs
+            // audit-ok: loop and haystack are the 3 built-in supplier IDs
             if (in_array($supplierId, $enabled_suppliers)) {
                 $updaters = array_merge($updaters, $this->updatersFor($supplierId, $plugiveryFull));
             }

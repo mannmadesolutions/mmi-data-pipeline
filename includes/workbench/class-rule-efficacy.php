@@ -167,7 +167,7 @@ final class Rule_Efficacy {
     /**
      * Matched products feed sync reverses every run: no per-product override
      * (which feed sync respects), and the supplier's feed still lists the
-     * product (Force Out) or no longer does (Force In).
+     * product (Force Out) or doesn't list it (Force In).
      */
     private static function feed_sync_fight( array $ids, string $action ): int {
         $n = 0;
@@ -301,6 +301,7 @@ final class Rule_Efficacy {
     /** A stored grade older than this is worked out again: the catalog moves. */
     const SNAPSHOT_TTL = DAY_IN_SECONDS;
 
+    /** Hooks the background refresh (HOOK) to refresh(). */
     public static function register(): void {
         add_action( self::HOOK, [ self::class, 'refresh' ] );
     }
@@ -375,10 +376,12 @@ final class Rule_Efficacy {
 
     /* ── Helpers ───────────────────────────────────────────────────────── */
 
+    /** One finding: code, severity, text, suggested fix and how many products it concerns. */
     private static function finding( string $code, string $severity, string $text, string $fix, int $count = 0 ): array {
         return [ 'code' => $code, 'severity' => $severity, 'text' => $text, 'fix' => $fix, 'count' => $count ];
     }
 
+    /** A grade from findings: the worst severity among them (OK when none), findings sorted worst first. */
     private static function result( array $findings, int $matched, int $will_change ): array {
         $grade = self::OK;
         foreach ( $findings as $f ) {
@@ -396,11 +399,13 @@ final class Rule_Efficacy {
         return count( Stock_Override_Resolver::find_product_ids( [ 'supplier' => $scope['supplier'], 'match_logic' => 'all', 'conditions' => [] ], $scope['statuses'] ) );
     }
 
+    /** Whether two rules search the same products (same filter_for() scope and conditions). */
     private static function same_search( array $a, array $b ): bool {
         $key = static fn( array $r ) => wp_json_encode( Standing_Rules::filter_for( $r ) );
         return $key( $a ) === $key( $b );
     }
 
+    /** Whether two rules' change settings match, ignoring key order. */
     private static function same_params( array $a, array $b ): bool {
         $pa = (array) ( $a['action_params'] ?? [] );
         $pb = (array) ( $b['action_params'] ?? [] );
@@ -409,6 +414,7 @@ final class Rule_Efficacy {
         return $pa == $pb; // phpcs:ignore Universal.Operators.StrictComparisons -- loose: '5' and 5 are the same setting.
     }
 
+    /** Whether any condition reads a supplier's feed rather than the product's terms or post data. */
     private static function uses_feed( array $rule ): bool {
         foreach ( (array) ( $rule['conditions'] ?? [] ) as $c ) {
             $source = (string) ( $c['source'] ?? '' );
@@ -419,6 +425,7 @@ final class Rule_Efficacy {
         return false;
     }
 
+    /** What a change writes: stock (an override), terms, meta, or a full product save. */
     private static function write_kind( string $action ): string {
         if ( Custom_Rule_Actions::is_stock_action( $action ) ) {
             return 'stock';
@@ -432,6 +439,7 @@ final class Rule_Efficacy {
         return 'save';
     }
 
+    /** Plain name of what a change sets, for finding texts: stock status, post status or prices. */
     private static function what_it_changes( string $action ): string {
         if ( Custom_Rule_Actions::is_stock_action( $action ) ) {
             return 'stock status';

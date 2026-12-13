@@ -2,8 +2,7 @@
 /**
  * Attribute & Variation Mapping — step content, reused inline as the unified
  * Import Profile wizard's Attributes step (see section-profile-wizard.php).
- * Previously wrapped in its own slide-out .mmi-config-panel; that chrome was
- * retired along with the standalone panel this session. Initial values come
+ * It has no panel chrome of its own. Initial values come
  * from $current_profile at PHP render time (matching the page's active
  * profile); import-pipeline-attributes.js's loadConfigIntoUI() repopulates
  * these fields via AJAX when the wizard is edited for a different profile
@@ -56,7 +55,11 @@ if ( function_exists( 'wc_get_attribute_taxonomies' ) ) {
     }
 }
 
-// Helper: render the WC attribute selector for one attribute row
+/**
+ * Renders the WooCommerce attribute picker for one attribute row: every
+ * registered global attribute plus "Create new attribute…", the row's status
+ * note, and the name field and button for creating one now.
+ */
 function mmi_render_wc_attr_select( string $row_id, string $current_slug, array $wc_attributes ): void {
     $is_new = $current_slug === '__new__';
     ?>

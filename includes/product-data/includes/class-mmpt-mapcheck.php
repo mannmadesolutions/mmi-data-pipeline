@@ -52,11 +52,13 @@ class MapCheck {
 	const STANDARD    = 800;  // the product picture standard (ImageConvert)
 	const LIST_MAX    = 40;
 
+	/** The stored-checks table: one result per site and map part. */
 	public static function table(): string {
 		global $wpdb;
 		return $wpdb->prefix . 'mmpt_map_checks';
 	}
 
+	/** Creates or updates the checks table when DB_VERSION changes. */
 	public static function maybe_install(): void {
 		if ( get_option( self::DB_OPTION ) === self::DB_VERSION ) {
 			return;
@@ -75,6 +77,7 @@ class MapCheck {
 		update_option( self::DB_OPTION, self::DB_VERSION, false );
 	}
 
+	/** Registers the REST routes. */
 	public static function register_hooks(): void {
 		add_action( 'rest_api_init', [ __CLASS__, 'routes' ] );
 	}
@@ -597,7 +600,7 @@ class MapCheck {
 		self::maybe_install();
 		global $wpdb;
 		$h   = VendorMaps::host( $host );
-		$raw = $wpdb->get_var( $wpdb->prepare( 'SELECT result FROM ' . self::table() . ' WHERE host = %s AND field = %s', $h, $field ) ); // phpcs:ignore WordPress.DB.PreparedSQL
+		$raw = $wpdb->get_var( $wpdb->prepare( 'SELECT result FROM ' . self::table() . ' WHERE host = %s AND field = %s', $h, $field ) ); // phpcs:ignore WordPress.DB.PreparedSQL -- the table name is our own constant; the values are prepared
 		$r   = $raw ? json_decode( (string) $raw, true ) : null;
 		$row = VendorMaps::get( $h );
 		if ( ! is_array( $r ) || ! $row || (string) ( $row['fields'][ $field ]['sel'] ?? '' ) !== (string) ( $r['sel'] ?? '' ) || self::skip_stamp( $h ) !== (string) ( $r['skip_stamp'] ?? '' ) || VendorMaps::pages_sig( $h ) !== (string) ( $r['pages_sig'] ?? '' ) ) {
@@ -628,7 +631,7 @@ class MapCheck {
 		$t  = Scraper::table();
 		$in = implode( ',', array_keys( $linked ) );
 		if ( ! preg_match( '/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/', $since ) ) {
-			$since = (string) $wpdb->get_var( "SELECT MIN( queued_at ) FROM {$t} WHERE done_at IS NULL AND product_id IN ({$in})" ); // phpcs:ignore WordPress.DB.PreparedSQL
+			$since = (string) $wpdb->get_var( "SELECT MIN( queued_at ) FROM {$t} WHERE done_at IS NULL AND product_id IN ({$in})" ); // phpcs:ignore WordPress.DB.PreparedSQL -- $t is our own table; $in is the site's product ids, integer keys
 		}
 		if ( $since === '' ) {
 			return $out; // nothing waiting and no batch to follow
@@ -637,7 +640,7 @@ class MapCheck {
 			$wpdb->prepare(
 				"SELECT SUM( done_at IS NULL AND started_at IS NULL ) waiting, SUM( done_at IS NULL AND started_at IS NOT NULL ) working,
 				        SUM( done_at >= %s ) done, SUM( done_at >= %s AND result IN ('ok','no_copy','manual') ) read_ok
-				 FROM {$t} WHERE product_id IN ({$in}) AND queued_at >= %s - INTERVAL 1 MINUTE", // phpcs:ignore WordPress.DB.PreparedSQL
+				 FROM {$t} WHERE product_id IN ({$in}) AND queued_at >= %s - INTERVAL 1 MINUTE", // phpcs:ignore WordPress.DB.PreparedSQL -- $t is our own table; $in is integer product ids; $since is prepared
 				$since,
 				$since,
 				$since
@@ -652,7 +655,7 @@ class MapCheck {
 		$out['failed']  = $out['done'] - $out['read'];
 		$out['why']     = [];
 		if ( $out['failed'] ) {
-			foreach ( $wpdb->get_results( $wpdb->prepare( "SELECT result, COUNT(*) n FROM {$t} WHERE product_id IN ({$in}) AND queued_at >= %s - INTERVAL 1 MINUTE AND done_at >= %s AND result NOT IN ('ok','no_copy','manual') GROUP BY result", $since, $since ), ARRAY_A ) as $w ) { // phpcs:ignore WordPress.DB.PreparedSQL
+			foreach ( $wpdb->get_results( $wpdb->prepare( "SELECT result, COUNT(*) n FROM {$t} WHERE product_id IN ({$in}) AND queued_at >= %s - INTERVAL 1 MINUTE AND done_at >= %s AND result NOT IN ('ok','no_copy','manual') GROUP BY result", $since, $since ), ARRAY_A ) as $w ) { // phpcs:ignore WordPress.DB.PreparedSQL -- $t is our own table; $in is integer product ids; $since is prepared
 				$out['why'][ (string) $w['result'] ] = (int) $w['n'];
 			}
 		}
@@ -661,6 +664,7 @@ class MapCheck {
 
 	/* ── REST ──────────────────────────────────────────────────────────── */
 
+	/** The site-map check routes, for admins: how reading a site's pages is going, repeated-text suggestions, and the text skip list. */
 	public static function routes(): void {
 		$admin = static fn() => current_user_can( Module::CAP );
 		$host  = [ 'host' => [ 'validate_callback' => static fn( $v ) => (bool) preg_match( '/^[a-z0-9.-]+$/', (string) $v ) ] ];

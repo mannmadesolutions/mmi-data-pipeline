@@ -364,6 +364,7 @@ class PictureMath {
 		return $im;
 	}
 
+	/** Brightness of one pixel, 0–255 (Rec. 601 weights). */
 	protected static function luma( $im, int $x, int $y ): float {
 		$c = imagecolorat( $im, $x, $y );
 		return 0.299 * ( ( $c >> 16 ) & 255 ) + 0.587 * ( ( $c >> 8 ) & 255 ) + 0.114 * ( $c & 255 );
@@ -373,8 +374,8 @@ class PictureMath {
 	protected static function load( string $file, int $type ) {
 		$im = match ( $type ) {
 			IMAGETYPE_JPEG => @imagecreatefromjpeg( $file ), // phpcs:ignore WordPress.PHP.NoSilencedErrors -- libjpeg warns on recoverable corruption
-			IMAGETYPE_PNG  => @imagecreatefrompng( $file ), // phpcs:ignore WordPress.PHP.NoSilencedErrors
-			IMAGETYPE_WEBP => function_exists( 'imagecreatefromwebp' ) ? @imagecreatefromwebp( $file ) : false, // phpcs:ignore WordPress.PHP.NoSilencedErrors
+			IMAGETYPE_PNG  => @imagecreatefrompng( $file ), // phpcs:ignore WordPress.PHP.NoSilencedErrors -- libpng warns on bad chunks; a failed load returns false and is handled
+			IMAGETYPE_WEBP => function_exists( 'imagecreatefromwebp' ) ? @imagecreatefromwebp( $file ) : false, // phpcs:ignore WordPress.PHP.NoSilencedErrors -- libwebp warns on bad files; a failed load returns false and is handled
 			default        => false,
 		};
 		return $im ?: null;
@@ -385,6 +386,7 @@ class PictureMath {
 		return [ ( $c >> 16 ) & 255, ( $c >> 8 ) & 255, $c & 255, ( $c >> 24 ) & 127 ];
 	}
 
+	/** Whether a colour's r, g and b are each within $tol of the reference's. */
 	protected static function near( array $p, array $ref, int $tol ): bool {
 		return abs( $p[0] - $ref[0] ) <= $tol && abs( $p[1] - $ref[1] ) <= $tol && abs( $p[2] - $ref[2] ) <= $tol;
 	}

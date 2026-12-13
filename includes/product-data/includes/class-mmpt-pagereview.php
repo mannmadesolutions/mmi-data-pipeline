@@ -1,12 +1,12 @@
 <?php
 /**
- * Vendor pages (Product Content → "Vendor pages" tab): one row per product
- * with a vendor URL or a proposed one. Owner 2026-10-08: "the Vendor URLs and
- * Vendor Pages tabs are the same thing, really" — so this is both:
+ * Vendor pages: one row per product with a vendor URL or a proposed one.
+ * Owner 2026-10-08: "the Vendor URLs and Vendor Pages tabs are the same thing,
+ * really" — so this is both:
  *
  * - the URL decision: the proposed URL a source holds for a person (UrlFinder
  *   candidates, reason, score), approved / rejected / edited here through
- *   UrlQueue's routes. "Needs a URL decision" is the old Vendor URLs queue;
+ *   UrlQueue's routes. "Needs a URL decision" is UrlQueue's queue of them;
  * - the page: what reading it got (Descriptions.fetch_status), when, how much
  *   copy was kept, the content icons (Coverage: colour = what the product has,
  *   dot = what the page offers — the proposed page while a decision waits, else
@@ -78,10 +78,12 @@ class PageReview {
 		'coverage'  => '',
 	];
 
+	/** Registers the REST routes. */
 	public static function register_hooks(): void {
 		add_action( 'rest_api_init', [ __CLASS__, 'routes' ] );
 	}
 
+	/** GET /pages, GET and POST /pages/queue, POST /pages/queue/stop and POST /pages/{id}/read, for anyone with Module::CAP. */
 	public static function routes(): void {
 		$admin = static fn() => current_user_can( Module::CAP );
 		register_rest_route( Module::NS, '/pages', [ 'methods' => 'GET', 'permission_callback' => $admin, 'callback' => [ __CLASS__, 'list' ] ] );
@@ -117,7 +119,7 @@ class PageReview {
 
 	/**
 	 * The page the content dots describe: the proposed one while a decision waits, else the product's
-	 * vendor URL as it is now (not the last page read: after a URL change that is the old page).
+	 * vendor URL as it is now (not the last page read: after a URL change that is the previous page).
 	 */
 	private static function offer_url_sql(): string {
 		return "CASE WHEN c.status = 'candidate' AND c.url <> '' THEN c.url WHEN LEFT( u.meta_value, 4 ) = 'http' THEN u.meta_value ELSE " . self::url_sql() . ' END';
@@ -287,14 +289,14 @@ class PageReview {
 		$order             = strtolower( (string) $r->get_param( 'order' ) ) === 'asc' ? 'ASC' : 'DESC';
 		$from              = self::from();
 		[ $where, $args ]  = self::filters( $r );
-		$prep              = static fn( string $sql ) => $args ? $wpdb->prepare( $sql, $args ) : $sql; // phpcs:ignore WordPress.DB.PreparedSQL
+		$prep              = static fn( string $sql ) => $args ? $wpdb->prepare( $sql, $args ) : $sql; // phpcs:ignore WordPress.DB.PreparedSQL -- the closure runs prepare() whenever there are arguments; the SQL it gets is from() and filters(), as below
 		// audit-ok: $from is self::from(); $where is filters(): %-placeholders run through prepare
-		$total             = (int) $wpdb->get_var( $prep( "SELECT COUNT(*) {$from}{$where}" ) ); // phpcs:ignore WordPress.DB.PreparedSQL
+		$total             = (int) $wpdb->get_var( $prep( "SELECT COUNT(*) {$from}{$where}" ) ); // phpcs:ignore WordPress.DB.PreparedSQL -- $from is from() (table names, fixed SQL, Exclusions' int ID list); filters() puts every request value in a %-placeholder that prepare() fills
 
 		if ( $orderby === 'coverage' ) {
 			// Most missing first: every matching product scored (cached 15 min), then one page read.
 			// audit-ok: $from is self::from(); $where is filters(): %-placeholders run through prepare
-			$all    = array_map( 'intval', $wpdb->get_col( $prep( "SELECT p.ID {$from}{$where}" ) ) ); // phpcs:ignore WordPress.DB.PreparedSQL
+			$all    = array_map( 'intval', $wpdb->get_col( $prep( "SELECT p.ID {$from}{$where}" ) ) ); // phpcs:ignore WordPress.DB.PreparedSQL -- $from is from() (table names, fixed SQL, Exclusions' int ID list); filters() puts every request value in a %-placeholder that prepare() fills
 			$scores = Coverage::scores( $all );
 			usort( $all, static fn( $a, $b ) => ( $order === 'ASC' ? $scores[ $a ] <=> $scores[ $b ] : $scores[ $b ] <=> $scores[ $a ] ) ?: $b <=> $a );
 			$ids  = array_slice( $all, ( $page - 1 ) * $per_page, $per_page );
@@ -305,7 +307,7 @@ class PageReview {
 				: self::ORDER[ $orderby ];
 			$ids  = $wpdb->get_col(
 				$wpdb->prepare(
-					'SELECT p.ID, ( ' . self::result_sql() . " ) result {$from}{$where} ORDER BY {$sort} {$order}, p.ID DESC LIMIT %d OFFSET %d", // phpcs:ignore WordPress.DB.PreparedSQL
+					'SELECT p.ID, ( ' . self::result_sql() . " ) result {$from}{$where} ORDER BY {$sort} {$order}, p.ID DESC LIMIT %d OFFSET %d", // phpcs:ignore WordPress.DB.PreparedSQL -- $from is from() (table names, fixed SQL, Exclusions' int ID list); filters() puts every request value in a %-placeholder that prepare() fills; $sort comes from the ORDER whitelist and $order is ASC or DESC
 					array_merge( $args, [ $per_page, ( $page - 1 ) * $per_page ] )
 				)
 			);
@@ -344,7 +346,7 @@ class PageReview {
 		$res = self::result_sql();
 		$n   = [];
 		// audit-ok: $res is the fixed result_sql() CASE; $from is self::from() (tables, ints)
-		foreach ( $wpdb->get_results( "SELECT ( {$res} ) k, COUNT(*) n {$from} GROUP BY k", ARRAY_A ) as $x ) { // phpcs:ignore WordPress.DB.PreparedSQL
+		foreach ( $wpdb->get_results( "SELECT ( {$res} ) k, COUNT(*) n {$from} GROUP BY k", ARRAY_A ) as $x ) { // phpcs:ignore WordPress.DB.PreparedSQL -- $res is the fixed result_sql() CASE and $from is from(): no request values
 			$n[ $x['k'] ] = (int) $x['n'];
 		}
 		$results = [];
@@ -352,16 +354,16 @@ class PageReview {
 			$results[] = [ 'key' => $key, 'label' => $label, 'n' => $n[ $key ] ?? 0 ];
 		}
 		// audit-ok: $from is self::from() and not_stored_sql() is fixed SQL with table names
-		$results[] = [ 'key' => self::NOT_STORED[0], 'label' => self::NOT_STORED[1], 'n' => (int) $wpdb->get_var( "SELECT COUNT(*) {$from} AND " . self::not_stored_sql() ) ]; // phpcs:ignore WordPress.DB.PreparedSQL
+		$results[] = [ 'key' => self::NOT_STORED[0], 'label' => self::NOT_STORED[1], 'n' => (int) $wpdb->get_var( "SELECT COUNT(*) {$from} AND " . self::not_stored_sql() ) ]; // phpcs:ignore WordPress.DB.PreparedSQL -- $from is from() and not_stored_sql() is fixed SQL: no request values
 		$dec = [];
 		// audit-ok: $from is self::from(): table names, fixed SQL and Exclusions' int id list
-		foreach ( $wpdb->get_results( "SELECT c.status k, COUNT(*) n {$from} AND c.status IS NOT NULL GROUP BY k", ARRAY_A ) as $x ) { // phpcs:ignore WordPress.DB.PreparedSQL
+		foreach ( $wpdb->get_results( "SELECT c.status k, COUNT(*) n {$from} AND c.status IS NOT NULL GROUP BY k", ARRAY_A ) as $x ) { // phpcs:ignore WordPress.DB.PreparedSQL -- $from is from(): table names, fixed SQL and Exclusions' int ID list; no request values
 			$dec[ $x['k'] ] = (int) $x['n'];
 		}
 		$reasons = [];
 		$open    = [];
 		// audit-ok: $from is self::from(): table names, fixed SQL and Exclusions' int id list
-		foreach ( $wpdb->get_results( "SELECT c.reason k, COUNT(*) n {$from} AND c.status = 'candidate' GROUP BY k", ARRAY_A ) as $x ) { // phpcs:ignore WordPress.DB.PreparedSQL
+		foreach ( $wpdb->get_results( "SELECT c.reason k, COUNT(*) n {$from} AND c.status = 'candidate' GROUP BY k", ARRAY_A ) as $x ) { // phpcs:ignore WordPress.DB.PreparedSQL -- $from is from(): table names, fixed SQL and Exclusions' int ID list; no request values
 			$open[ $x['k'] ] = (int) $x['n'];
 		}
 		foreach ( UrlQueue::REASONS as $key => $label ) {
@@ -388,7 +390,7 @@ class PageReview {
 		// One row per product, brands looked up apart: a brand join in from() made the first load 5 s.
 		// `site`, not `host`: the URL table has a `host` column and GROUP BY took it over the alias.
 		$sites = [];
-		foreach ( $wpdb->get_results( 'SELECT p.ID id, ' . self::host_sql() . ' site ' . self::from(), ARRAY_A ) as $x ) { // phpcs:ignore WordPress.DB.PreparedSQL
+		foreach ( $wpdb->get_results( 'SELECT p.ID id, ' . self::host_sql() . ' site ' . self::from(), ARRAY_A ) as $x ) { // phpcs:ignore WordPress.DB.PreparedSQL -- host_sql() and from() are fixed SQL and table names: no request values
 			if ( (string) $x['site'] !== '' ) {
 				$sites[ (int) $x['id'] ] = (string) $x['site'];
 			}
@@ -435,7 +437,7 @@ class PageReview {
 			return [];
 		}
 		$got = [];
-		foreach ( $wpdb->get_results( 'SELECT ' . self::columns() . ' ' . self::from( true, $any ) . ' AND p.ID IN (' . implode( ',', $ids ) . ')', ARRAY_A ) as $x ) { // phpcs:ignore WordPress.DB.PreparedSQL
+		foreach ( $wpdb->get_results( 'SELECT ' . self::columns() . ' ' . self::from( true, $any ) . ' AND p.ID IN (' . implode( ',', $ids ) . ')', ARRAY_A ) as $x ) { // phpcs:ignore WordPress.DB.PreparedSQL -- columns() and from() are fixed SQL; the IN list is int-cast IDs
 			$got[ (int) $x['id'] ] = $x;
 		}
 		return array_values( array_filter( array_map( static fn( $id ) => $got[ $id ] ?? null, $ids ) ) );
@@ -446,7 +448,7 @@ class PageReview {
 
 	/**
 	 * The products among $ids that pass this tab's filters in $r (result, reason, verified, pictures, description…),
-	 * with or without a URL: One page's section 2 narrows its own lists with them (ONE_PAGE_COMMIT_HANDOFF.md §4.3).
+	 * with or without a URL: PageList::pages() narrows its groups with them.
 	 * @return int[] in $ids' order
 	 */
 	public static function matching( array $ids, \WP_REST_Request $r ): array {
@@ -506,14 +508,14 @@ class PageReview {
 			 LEFT JOIN {$wpdb->postmeta} u ON u.post_id = p.ID AND u.meta_key = 'vendor_product_url'
 			 LEFT JOIN " . Descriptions::table() . ' d ON d.product_id = p.ID
 			 LEFT JOIN ' . UrlFinder::table() . " c ON c.product_id = p.ID
-			 WHERE btt.taxonomy = 'product_brand' AND btt.term_id IN ({$in}) AND p.post_type = 'product' AND p.post_status = 'publish'", // phpcs:ignore WordPress.DB.PreparedSQL
+			 WHERE btt.taxonomy = 'product_brand' AND btt.term_id IN ({$in}) AND p.post_type = 'product' AND p.post_status = 'publish'", // phpcs:ignore WordPress.DB.PreparedSQL -- table names from table() methods and $wpdb; $in is int-cast term IDs
 			ARRAY_A
 		);
 		$flags = [];
 		if ( $rows ) {
 			$pids = implode( ',', array_unique( array_map( static fn( $x ) => (int) $x['id'], $rows ) ) );
 			// audit-ok: $pids is implode of (int)-cast product ids
-			foreach ( $wpdb->get_results( "SELECT post_id, meta_value FROM {$wpdb->postmeta} WHERE meta_key = 'vendor_product_url_verified' AND post_id IN ({$pids})", ARRAY_A ) as $x ) { // phpcs:ignore WordPress.DB.PreparedSQL
+			foreach ( $wpdb->get_results( "SELECT post_id, meta_value FROM {$wpdb->postmeta} WHERE meta_key = 'vendor_product_url_verified' AND post_id IN ({$pids})", ARRAY_A ) as $x ) { // phpcs:ignore WordPress.DB.PreparedSQL -- $pids is int-cast product IDs
 				$flags[ (int) $x['post_id'] ] = strtoupper( (string) $x['meta_value'] ); // SQL compares it case-blind ('true' is stored too)
 			}
 		}
@@ -561,7 +563,7 @@ class PageReview {
 			$out[ $t ]['hosts'] = array_map( static fn( $h, $n ) => [ 'host' => (string) $h, 'n' => $n ], array_keys( $top ), array_values( $top ) );
 		}
 		Scraper::maybe_install();
-		foreach ( $wpdb->get_results( 'SELECT btt.term_id t, COUNT(*) n FROM ' . Scraper::table() . " q JOIN {$wpdb->term_relationships} btr ON btr.object_id = q.product_id JOIN {$wpdb->term_taxonomy} btt ON btt.term_taxonomy_id = btr.term_taxonomy_id AND btt.taxonomy = 'product_brand' AND btt.term_id IN ({$in}) WHERE q.done_at IS NULL GROUP BY t", ARRAY_A ) as $x ) { // phpcs:ignore WordPress.DB.PreparedSQL
+		foreach ( $wpdb->get_results( 'SELECT btt.term_id t, COUNT(*) n FROM ' . Scraper::table() . " q JOIN {$wpdb->term_relationships} btr ON btr.object_id = q.product_id JOIN {$wpdb->term_taxonomy} btt ON btt.term_taxonomy_id = btr.term_taxonomy_id AND btt.taxonomy = 'product_brand' AND btt.term_id IN ({$in}) WHERE q.done_at IS NULL GROUP BY t", ARRAY_A ) as $x ) { // phpcs:ignore WordPress.DB.PreparedSQL -- Scraper::table() and $wpdb's tables; $in is int-cast term IDs
 			$out[ (int) $x['t'] ]['queued'] = (int) $x['n'];
 		}
 		return $out;
@@ -601,7 +603,7 @@ class PageReview {
 			$wpdb->get_col(
 				"SELECT u.post_id FROM {$wpdb->postmeta} u JOIN {$wpdb->postmeta} v ON v.post_id = u.post_id AND v.meta_key = 'vendor_product_url_verified' AND UPPER( v.meta_value ) IN ('TRUE','1')
 				 WHERE u.meta_key = 'vendor_product_url' AND LEFT( u.meta_value, 4 ) = 'http' AND u.post_id IN ({$in})
-				 UNION SELECT product_id FROM " . UrlFinder::table() . " WHERE status = 'approved' AND product_id IN ({$in})" // phpcs:ignore WordPress.DB.PreparedSQL
+				 UNION SELECT product_id FROM " . UrlFinder::table() . " WHERE status = 'approved' AND product_id IN ({$in})" // phpcs:ignore WordPress.DB.PreparedSQL -- UrlFinder::table() and $wpdb's tables; $in is int-cast product IDs
 			)
 		);
 	}
@@ -610,7 +612,7 @@ class PageReview {
 	public static function brand_products( int $term_id ): array {
 		global $wpdb;
 		$join = " JOIN {$wpdb->term_relationships} btr ON btr.object_id = p.ID JOIN {$wpdb->term_taxonomy} btt ON btt.term_taxonomy_id = btr.term_taxonomy_id AND btt.taxonomy = 'product_brand' AND btt.term_id = " . (int) $term_id;
-		return array_map( 'intval', $wpdb->get_col( 'SELECT p.ID ' . self::from( false, true, $join ) ) ); // phpcs:ignore WordPress.DB.PreparedSQL
+		return array_map( 'intval', $wpdb->get_col( 'SELECT p.ID ' . self::from( false, true, $join ) ) ); // phpcs:ignore WordPress.DB.PreparedSQL -- from() is fixed SQL and $join holds an int-cast term ID
 	}
 
 	/** Raw rows → the table's shape: URL decision, read result, content icons, proposals, queue state. */
@@ -627,12 +629,12 @@ class PageReview {
 		);
 		$ids   = implode( ',', array_map( static fn( $r ) => (int) $r['id'], $rows ) );
 		$props = [];
-		foreach ( $wpdb->get_results( 'SELECT product_id, kind, status, source, current_value FROM ' . Enrichment::table() . " WHERE product_id IN ({$ids})", ARRAY_A ) as $e ) { // phpcs:ignore WordPress.DB.PreparedSQL
+		foreach ( $wpdb->get_results( 'SELECT product_id, kind, status, source, current_value FROM ' . Enrichment::table() . " WHERE product_id IN ({$ids})", ARRAY_A ) as $e ) { // phpcs:ignore WordPress.DB.PreparedSQL -- Enrichment::table(); $ids is int-cast product IDs
 			$props[ (int) $e['product_id'] ][ $e['kind'] ] = [ 'status' => $e['status'], 'source' => $e['source'], 'has_images' => $e['kind'] === 'image' && (string) $e['current_value'] !== '' ];
 		}
 		$queued = Scraper::states( array_map( static fn( $r ) => (int) $r['id'], $rows ) );
 		$pics   = [];
-		foreach ( $wpdb->get_results( 'SELECT product_id, status, mode, reason, pics_before, pics_after, bytes_before, bytes_after, run_at FROM ' . Pictures::table() . " WHERE product_id IN ({$ids})", ARRAY_A ) as $l ) { // phpcs:ignore WordPress.DB.PreparedSQL
+		foreach ( $wpdb->get_results( 'SELECT product_id, status, mode, reason, pics_before, pics_after, bytes_before, bytes_after, run_at FROM ' . Pictures::table() . " WHERE product_id IN ({$ids})", ARRAY_A ) as $l ) { // phpcs:ignore WordPress.DB.PreparedSQL -- Pictures::table(); $ids is int-cast product IDs
 			$pics[ (int) $l['product_id'] ] = [
 				'status'       => $l['status'],
 				'mode'         => $l['mode'],
@@ -645,7 +647,7 @@ class PageReview {
 		}
 		$maps = VendorMaps::map_times(); // confirmed sites → when what the reader does there last changed
 		$brand = []; // each product's brand, for its brand chip (Brands & sites drawer)
-		foreach ( $wpdb->get_results( "SELECT tr.object_id id, t.term_id, t.name FROM {$wpdb->term_relationships} tr JOIN {$wpdb->term_taxonomy} tt ON tt.term_taxonomy_id = tr.term_taxonomy_id AND tt.taxonomy = 'product_brand' JOIN {$wpdb->terms} t ON t.term_id = tt.term_id WHERE tr.object_id IN ({$ids})", ARRAY_A ) as $x ) { // phpcs:ignore WordPress.DB.PreparedSQL
+		foreach ( $wpdb->get_results( "SELECT tr.object_id id, t.term_id, t.name FROM {$wpdb->term_relationships} tr JOIN {$wpdb->term_taxonomy} tt ON tt.term_taxonomy_id = tr.term_taxonomy_id AND tt.taxonomy = 'product_brand' JOIN {$wpdb->terms} t ON t.term_id = tt.term_id WHERE tr.object_id IN ({$ids})", ARRAY_A ) as $x ) { // phpcs:ignore WordPress.DB.PreparedSQL -- $wpdb's tables; $ids is int-cast product IDs
 			$brand[ (int) $x['id'] ] = $brand[ (int) $x['id'] ] ?? [ 'id' => (int) $x['term_id'], 'name' => html_entity_decode( (string) $x['name'], ENT_QUOTES | ENT_HTML5, 'UTF-8' ) ];
 		}
 		// Why the last read failed, and where a moved page lives now (the page store row of the URL read).
@@ -655,7 +657,7 @@ class PageReview {
 			$why[ $x['url_hash'] ] = $x;
 		}
 		$bundles = [];
-		foreach ( $wpdb->get_results( 'SELECT b.bundle_id id, SUM( m.status = \'confirmed\' ) confirmed, SUM( m.status = \'proposed\' ) proposed FROM ' . \MMI_Pipeline_Bundles::table() . ' b LEFT JOIN ' . \MMI_Pipeline_Bundles::members_table() . " m ON m.bundle_id = b.bundle_id WHERE b.bundle_id IN ({$ids}) GROUP BY b.bundle_id", ARRAY_A ) as $x ) { // phpcs:ignore WordPress.DB.PreparedSQL
+		foreach ( $wpdb->get_results( 'SELECT b.bundle_id id, SUM( m.status = \'confirmed\' ) confirmed, SUM( m.status = \'proposed\' ) proposed FROM ' . \MMI_Pipeline_Bundles::table() . ' b LEFT JOIN ' . \MMI_Pipeline_Bundles::members_table() . " m ON m.bundle_id = b.bundle_id WHERE b.bundle_id IN ({$ids}) GROUP BY b.bundle_id", ARRAY_A ) as $x ) { // phpcs:ignore WordPress.DB.PreparedSQL -- the bundle tables' names from their table() methods; $ids is int-cast product IDs
 			$bundles[ (int) $x['id'] ] = [ 'confirmed' => (int) $x['confirmed'], 'proposed' => (int) $x['proposed'] ];
 		}
 		// Each product's picture and SKU for the row's head (product-row.js): its meta and its pictures' meta read once for the list.
@@ -747,7 +749,7 @@ class PageReview {
 			$r->set_param( 'ids', [] );
 			[ $where, $args ] = self::filters( $r );
 			$sql              = 'SELECT p.ID ' . self::from() . $where;
-			$ids              = array_map( 'intval', $args ? $wpdb->get_col( $wpdb->prepare( $sql, $args ) ) : $wpdb->get_col( $sql ) ); // phpcs:ignore WordPress.DB.PreparedSQL
+			$ids              = array_map( 'intval', $args ? $wpdb->get_col( $wpdb->prepare( $sql, $args ) ) : $wpdb->get_col( $sql ) ); // phpcs:ignore WordPress.DB.PreparedSQL -- $from is from() (table names, fixed SQL, Exclusions' int ID list); filters() puts every request value in a %-placeholder that prepare() fills
 		} else {
 			$ids = array_slice( array_map( 'intval', (array) $r->get_param( 'ids' ) ), 0, 5000 );
 		}

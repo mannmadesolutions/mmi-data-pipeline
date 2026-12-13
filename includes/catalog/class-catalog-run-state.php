@@ -157,6 +157,7 @@ class Catalog_Run_State {
         return is_array( $value ) ? $value : null;
     }
 
+    /** Whether a catalog run holds the lock now. */
     public static function is_locked(): bool {
         return self::get_lock_row() !== null;
     }
@@ -170,11 +171,13 @@ class Catalog_Run_State {
         MMI_DB::set_job_state( self::STATE_KEY . '_' . $run_id, $state, self::LOCK_TTL );
     }
 
+    /** A run's saved phase list and progress, or null once it has expired or been deleted. */
     public static function get_state( string $run_id ): ?array {
         $value = MMI_DB::get_job_state( self::STATE_KEY . '_' . $run_id );
         return is_array( $value ) ? $value : null;
     }
 
+    /** Deletes a run's saved state. */
     public static function delete_state( string $run_id ): void {
         MMI_DB::delete_job_state( self::STATE_KEY . '_' . $run_id );
     }

@@ -72,6 +72,7 @@ class Data_Export_Worker {
         return $progress;
     }
 
+    /** Nonced admin-post.php link that downloads a finished export file (MMI_Export_File_Manager::handle_download()). */
     public static function build_download_url( string $run_id, string $format ): string {
         return add_query_arg(
             [

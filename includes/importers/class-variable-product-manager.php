@@ -41,6 +41,7 @@ class Variable_Product_Manager {
         $this->logger           = $logger;
     }
 
+    /** Passes a message to the importer's logger. */
     private function log( string $message, string $type = 'info' ): void {
         ( $this->logger )( $message, $type );
     }
@@ -90,10 +91,9 @@ class Variable_Product_Manager {
             $this->ensure_wc_global_attribute( $slug, $def['label'] ?? ucwords( str_replace( '_', ' ', ltrim( $slug, 'pa_' ) ) ) );
 
             // Auto-detects ID vs. slug vs. name per value — see
-            // MMI_Pipeline_Field_Resolver::resolve_term_ids_smart(). Previously
-            // this only ever matched by exact name, creating a new term on
-            // any miss (including a value that was actually meant as an ID
-            // or slug from a re-imported export).
+            // MMI_Pipeline_Field_Resolver::resolve_term_ids_smart() — so a
+            // value meant as an ID or slug (from a re-imported export)
+            // matches its term instead of creating a new one.
             $term_ids = \MMI_Pipeline_Field_Resolver::resolve_term_ids_smart( $slug, $values );
             if ( empty( $term_ids ) ) {
                 continue;

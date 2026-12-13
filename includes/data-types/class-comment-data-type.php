@@ -11,14 +11,17 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 class MMI_Comment_Data_Type implements MMI_Data_Type_Handler {
 
+    /** The key saved as a profile's data_type. */
     public function get_type_key(): string {
         return 'comment';
     }
 
+    /** The type's label in the Data Type picker. */
     public function get_label(): string {
         return __( 'Comments', 'mmi-data-pipeline' );
     }
 
+    /** The comment fields import and export can map, keyed by WP_Comment property. */
     public function get_field_schema(): array {
         return [
             'comment_ID'           => [ 'label' => 'Comment ID',  'type' => 'integer', 'group' => 'core', 'required' => true ],
@@ -34,10 +37,12 @@ class MMI_Comment_Data_Type implements MMI_Data_Type_Handler {
         ];
     }
 
+    /** Comments are keyed by comment_ID. */
     public function get_id_field(): string {
         return 'comment_ID';
     }
 
+    /** The admin edit screen for one comment. */
     public function get_edit_url( $id ): string {
         return admin_url( 'comment.php?action=editcomment&c=' . absint( $id ) );
     }
@@ -94,6 +99,7 @@ class MMI_Comment_Data_Type implements MMI_Data_Type_Handler {
         ];
     }
 
+    /** Updates the comment with $existing_id, or inserts a new one (needs comment_post_ID and comment_content). */
     public function upsert_record( array $data, ?int $existing_id ): array {
         $args = [];
         $map  = [
@@ -134,6 +140,7 @@ class MMI_Comment_Data_Type implements MMI_Data_Type_Handler {
         return [ 'success' => true, 'id' => (int) $comment_id, 'message' => 'created', 'action' => 'create' ];
     }
 
+    /** The comment with this ID, or null; only comment_ID can be a primary key. */
     public function find_existing_id( string $primary_key_field, $primary_value ): ?int {
         if ( $primary_value === null || $primary_value === '' || $primary_key_field !== 'comment_ID' ) {
             return null;
@@ -142,6 +149,7 @@ class MMI_Comment_Data_Type implements MMI_Data_Type_Handler {
         return $comment ? (int) $comment->comment_ID : null;
     }
 
+    /** Comment import and export need moderate_comments. */
     public function required_capability(): string {
         return 'moderate_comments';
     }

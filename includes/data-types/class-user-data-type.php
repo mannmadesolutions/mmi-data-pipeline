@@ -19,14 +19,17 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 class MMI_User_Data_Type implements MMI_Data_Type_Handler {
 
+    /** 'user'. */
     public function get_type_key(): string {
         return 'user';
     }
 
+    /** Picker label: WordPress users of every role. */
     public function get_label(): string {
         return __( 'WordPress Users (all roles)', 'mmi-data-pipeline' );
     }
 
+    /** Core user fields plus first/last name and roles. */
     public function get_field_schema(): array {
         return [
             'ID'              => [ 'label' => 'User ID',        'type' => 'integer', 'group' => 'core', 'required' => true ],
@@ -40,10 +43,12 @@ class MMI_User_Data_Type implements MMI_Data_Type_Handler {
         ];
     }
 
+    /** 'ID' — the user ID. */
     public function get_id_field(): string {
         return 'ID';
     }
 
+    /** The user's wp-admin user-edit screen. */
     public function get_edit_url( $id ): string {
         return admin_url( 'user-edit.php?user_id=' . absint( $id ) );
     }
@@ -100,6 +105,7 @@ class MMI_User_Data_Type implements MMI_Data_Type_Handler {
         ];
     }
 
+    /** Update an existing user (email, names) or create one with a random password; creating needs user_email, and user_login falls back to it. */
     public function upsert_record( array $data, ?int $existing_id ): array {
         if ( $existing_id ) {
             $user_id = wp_update_user( array_filter( [
@@ -136,6 +142,7 @@ class MMI_User_Data_Type implements MMI_Data_Type_Handler {
         ];
     }
 
+    /** Existing user by 'user_email', 'user_login' or 'ID'; null for any other key or no match. */
     public function find_existing_id( string $primary_key_field, $primary_value ): ?int {
         if ( $primary_value === null || $primary_value === '' ) {
             return null;
@@ -155,6 +162,7 @@ class MMI_User_Data_Type implements MMI_Data_Type_Handler {
         return null;
     }
 
+    /** list_users. */
     public function required_capability(): string {
         return 'list_users';
     }

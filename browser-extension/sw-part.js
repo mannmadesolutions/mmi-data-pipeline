@@ -1,5 +1,6 @@
 /**
- * Product Data's part of the extension's service worker (loaded by the shell's sw.js through parts.js; the shell is
+ * Product Data's part of the extension's service worker (loaded by the shell's sw.js through parts.js, which
+ * MMI_Browser_Extension::parts_js() writes into each download; the shell is
  * MMI_Browser_Extension's browser-extension/ in the shared library). The panel on a maker's page and on our own product
  * pages, the live mapper, the picture picker, Send this site, Next and the product in hand, map steps, and the reference
  * library. Every call goes to Product Data's routes through the shell (mmiExt.api), which holds the store and the key.
@@ -136,6 +137,7 @@
 	const sendTabs = async () => ( await chrome.storage.session.get( SEND_KEY ) )[ SEND_KEY ] || {};
 	const keepSends = ( tabs ) => chrome.storage.session.set( { [ SEND_KEY ]: tabs } );
 
+	/** Opens a maker's site in a new tab for Send, marks the toolbar button there, and says whether Chrome already lets the extension onto it. */
 	async function openSend( host ) {
 		const s = await storeNow();
 		if ( ! /^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test( host ) || ( s && host === new URL( s.origin ).hostname ) ) {
@@ -310,6 +312,7 @@
 	 */
 	const LIB = { refreshMs: 10 * 60 * 1000, againMs: 30 * 60 * 1000, settleMs: 1500, maxBytes: 7500000, remember: 300, badgeMs: 3000 };
 
+	/** The store's reference sites, from the copy kept in local storage unless it is older than LIB.refreshMs or force is set. */
 	async function libSites( force ) {
 		const { lib } = await chrome.storage.local.get( 'lib' );
 		if ( ! force && lib && Date.now() - lib.at < LIB.refreshMs ) {
@@ -323,7 +326,7 @@
 		if ( r.ok && Array.isArray( r.data.sites ) ) {
 			sites = r.data.sites.map( String );
 		} else if ( r.status === 404 || r.status === 401 ) {
-			sites = []; // a store without the library, or this browser no longer connected: nothing is kept
+			sites = []; // a store without the library, or a browser the store has disconnected: nothing is kept
 		}
 		await chrome.storage.local.set( { lib: { sites, at: Date.now() } } );
 		return sites;

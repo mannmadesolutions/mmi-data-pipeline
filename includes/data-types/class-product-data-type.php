@@ -22,10 +22,12 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 class MMI_Product_Data_Type implements MMI_Data_Type_Handler {
 
+    /** 'product'. */
     public function get_type_key(): string {
         return 'product';
     }
 
+    /** Picker label: WooCommerce products. */
     public function get_label(): string {
         return __( 'WooCommerce Products', 'mmi-data-pipeline' );
     }
@@ -65,7 +67,7 @@ class MMI_Product_Data_Type implements MMI_Data_Type_Handler {
         $schema['ID'] = [ 'label' => 'Product ID', 'type' => 'integer', 'group' => 'core', 'required' => true ];
         $schema['post_status'] = [ 'label' => 'Status', 'type' => 'string', 'group' => 'core', 'required' => false ];
 
-        // Term-ID companions for the two legacy unprefixed taxonomy fields
+        // Term-ID companions for the two unprefixed taxonomy fields
         // above — same reasoning as MMI_Taxonomy_Field_Helper's ':id' fields:
         // a re-import that reassigns categories/tags from a prior export
         // needs an unambiguous value (a name can be renamed or collide; the
@@ -76,17 +78,19 @@ class MMI_Product_Data_Type implements MMI_Data_Type_Handler {
 
         // Every other taxonomy registered on 'product' — brand, attribute
         // taxonomies (pa_*), and any custom ones — not just the two above,
-        // which predate this and are kept as unprefixed keys for backward
-        // compatibility with profiles that already reference them.
+        // which keep their unprefixed keys because saved profiles already
+        // reference them.
         $schema += MMI_Taxonomy_Field_Helper::schema_fields( 'product', [ 'product_cat', 'product_tag' ] );
 
         return $schema;
     }
 
+    /** 'ID' — the product (post) ID. */
     public function get_id_field(): string {
         return 'ID';
     }
 
+    /** The product's wp-admin edit screen. */
     public function get_edit_url( $id ): string {
         return admin_url( 'post.php?post=' . absint( $id ) . '&action=edit' );
     }
@@ -251,11 +255,13 @@ class MMI_Product_Data_Type implements MMI_Data_Type_Handler {
         ];
     }
 
+    /** Existing product by the profile's primary-key field, through the same lookup the product importer uses; null when none matches. */
     public function find_existing_id( string $primary_key_field, $primary_value ): ?int {
         $id = MMI_Pipeline_Field_Resolver::find_product_id_by_primary_key( $primary_key_field, $primary_value );
         return $id > 0 ? $id : null;
     }
 
+    /** manage_options. */
     public function required_capability(): string {
         return 'manage_options';
     }

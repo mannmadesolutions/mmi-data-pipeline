@@ -32,7 +32,7 @@ final class ExtensionCli {
 			\WP_CLI::error( $tmp->get_error_message() );
 		}
 		$file = $dir . '/mannmade-extension-' . sanitize_file_name( \MMI_Browser_Extension::version() ) . '.zip';
-		if ( ! rename( $tmp, $file ) ) { // phpcs:ignore WordPress.WP.AlternativeFunctions
+		if ( ! rename( $tmp, $file ) ) { // phpcs:ignore WordPress.WP.AlternativeFunctions -- a local move inside the server's own disk; WP_Filesystem adds nothing in a WP-CLI command
 			\WP_CLI::error( 'The package couldn’t be moved to ' . $file );
 		}
 		\WP_CLI::success( sprintf( '%s (version %s, build %s, %d bytes)', $file, \MMI_Browser_Extension::version(), \MMI_Browser_Extension::build(), (int) filesize( $file ) ) );

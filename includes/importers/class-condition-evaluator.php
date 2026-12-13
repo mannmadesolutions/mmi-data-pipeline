@@ -34,8 +34,8 @@ class Condition_Evaluator {
      * 'mmi_field_value' tests $value itself; supplier sources read $item;
      * WP sources read the existing product ($product_id, 0 for a new one).
      *
-     * Legacy (the retired own-value-only builder; nothing saved in it on
-     * mannmade.us as of 2026-09-30, kept so an older install keeps working):
+     * Own-value-only shape (still read, so conditions saved in it on any
+     * install keep working):
      * [
      *   'operator'  => 'is_not_empty' | 'is_empty' | 'equals' | 'not_equals'
      *                  | 'contains' | 'not_contains' | 'greater_than' | 'less_than',

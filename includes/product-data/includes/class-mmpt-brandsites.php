@@ -77,11 +77,13 @@ class BrandSites {
 	/** @var array<int,bool>|null products that are bundles or collections (Bundles), id → true */
 	private static $bundles = null;
 
+	/** The saved site roles table: one row per brand and site. */
 	public static function table(): string {
 		global $wpdb;
 		return $wpdb->prefix . 'mmpt_brand_sites';
 	}
 
+	/** Creates or updates the table when DB_VERSION changes. */
 	public static function maybe_install(): void {
 		if ( get_option( self::DB_OPTION ) === self::DB_VERSION ) {
 			return;
@@ -102,6 +104,7 @@ class BrandSites {
 		update_option( self::DB_OPTION, self::DB_VERSION, false );
 	}
 
+	/** Hooks the REST routes, MMI SEO's page fetch and website suggestion, and the hooks that mark the cache stale. */
 	public static function register_hooks(): void {
 		add_action( 'rest_api_init', [ __CLASS__, 'routes' ] );
 		add_filter( 'mmi_seo_fetch_page', [ __CLASS__, 'seo_fetch' ], 10, 2 );
@@ -159,7 +162,7 @@ class BrandSites {
 			self::maybe_install();
 			global $wpdb;
 			self::$roles = [];
-			foreach ( $wpdb->get_results( 'SELECT term_id, host, role FROM ' . self::table(), ARRAY_A ) as $r ) { // phpcs:ignore WordPress.DB.PreparedSQL
+			foreach ( $wpdb->get_results( 'SELECT term_id, host, role FROM ' . self::table(), ARRAY_A ) as $r ) { // phpcs:ignore WordPress.DB.PreparedSQL -- fixed query; only the table name is joined in
 				self::$roles[ (int) $r['term_id'] ][ $r['host'] ] = $r['role'];
 			}
 		}
@@ -175,6 +178,7 @@ class BrandSites {
 		return self::$gone;
 	}
 
+	/** Did a person set this brand aside as having no maker site? */
 	public static function is_gone( int $term_id ): bool {
 		return isset( self::gone_ids()[ $term_id ] );
 	}
@@ -184,7 +188,7 @@ class BrandSites {
 		if ( self::$bundles === null ) {
 			global $wpdb;
 			\MMI_Pipeline_Bundles::install();
-			self::$bundles = array_fill_keys( array_map( 'intval', $wpdb->get_col( 'SELECT bundle_id FROM ' . \MMI_Pipeline_Bundles::table() ) ), true ); // phpcs:ignore WordPress.DB.PreparedSQL
+			self::$bundles = array_fill_keys( array_map( 'intval', $wpdb->get_col( 'SELECT bundle_id FROM ' . \MMI_Pipeline_Bundles::table() ) ), true ); // phpcs:ignore WordPress.DB.PreparedSQL -- fixed query; only the table name is joined in
 		}
 		return self::$bundles;
 	}
@@ -228,7 +232,6 @@ class BrandSites {
 		return class_exists( 'MMI_Brand_Website' ) ? self::host( \MMI_Brand_Website::get( $term_id ) ) : '';
 	}
 
-	/** A guess at a site's role for a brand, from the domain, for a person to confirm. */
 	/**
 	 * Has a person said this site is one of the product's brand's own (saved official or partner, or its
 	 * Brand website)? Bulk approve takes a page that moved there only then (UrlQueue::decide()).
@@ -244,6 +247,7 @@ class BrandSites {
 		return false;
 	}
 
+	/** A guess at a site's role for a brand, from the domain, for a person to confirm. */
 	public static function suggest( string $brand, string $website, string $host ): string {
 		return self::guess( $brand, $website, $host )[0];
 	}
@@ -467,7 +471,7 @@ class BrandSites {
 			'host'       => self::host( $url ),
 			'state'      => in_array( $res, [ 'read', 'manual', 'no_copy' ], true ) ? 'read' : ( in_array( $res, [ 'not_read', 'changed' ], true ) ? 'unread' : 'failed' ),
 			'unverified' => ! UrlFinder::is_verified( $v ),
-			// Its page now redirects to another site and that address is proposed: the site it moved to.
+			// Its page redirects to another site and that address is proposed: the site it moved to.
 			'to'         => $open && (string) $x['fs'] === 'moved_offsite' && (string) $x['cr'] === 'moved_offsite' ? self::host( (string) $x['ch'] ) : '',
 		];
 	}
@@ -572,7 +576,7 @@ class BrandSites {
 			global $wpdb;
 			$maps = [];
 			VendorMaps::maybe_install();
-			foreach ( $wpdb->get_col( 'SELECT host FROM ' . VendorMaps::table() ) as $h ) { // phpcs:ignore WordPress.DB.PreparedSQL
+			foreach ( $wpdb->get_col( 'SELECT host FROM ' . VendorMaps::table() ) as $h ) { // phpcs:ignore WordPress.DB.PreparedSQL -- fixed query; only the table name is joined in
 				$m = VendorMaps::get( (string) $h );
 				if ( $m ) {
 					$maps[ (string) $h ] = VendorMaps::status_of( $m );
@@ -582,10 +586,6 @@ class BrandSites {
 		return $maps;
 	}
 
-	/**
-	 * These brands' rows (null: every brand), and which brands have pages on each site.
-	 * @return array{brands:array<int,array>,hosts:array<string,array<int,bool>>}
-	 */
 	/**
 	 * A brand logo's small size, from the attachment's stored sizes. Not wp_get_attachment_image_url(): its filters
 	 * include a Code Snippets snippet ("Woo Product Fallback Image") that runs a term-meta query for every
@@ -601,6 +601,10 @@ class BrandSites {
 		return trailingslashit( wp_upload_dir( null, false )['baseurl'] ) . ( $file !== '' ? ( $dir !== '.' ? $dir . '/' : '' ) . $file : (string) $meta['file'] );
 	}
 
+	/**
+	 * These brands' rows (null: every brand), and which brands have pages on each site.
+	 * @return array{brands:array<int,array>,hosts:array<string,array<int,bool>>}
+	 */
 	private static function build( ?array $terms ): array {
 		$args = [ 'taxonomy' => 'product_brand', 'hide_empty' => false ];
 		if ( $terms !== null ) {
@@ -681,7 +685,7 @@ class BrandSites {
 				$b['sites'][ $h ]['saved'] = $saved !== '';
 				$b['sites'][ $h ]['map']   = $maps[ $h ] ?? '';
 			}
-			// A site whose pages moved to another site, two or more of them: one decision moves them all (move()).
+			// A site whose pages redirect to another site, two or more of them: one decision moves them all (move()).
 			$moves = [];
 			foreach ( $b['moves'] as $pair => $n ) {
 				[ $from, $to ] = explode( ' ', $pair );
@@ -801,6 +805,7 @@ class BrandSites {
 		set_transient( self::DIRTY, $d, self::CACHE_S );
 	}
 
+	/** Drops the cached landscape, its pending changes and this request's memos, so the next read rebuilds. */
 	public static function forget(): void {
 		delete_transient( self::CACHE );
 		delete_transient( self::DIRTY );
@@ -869,6 +874,7 @@ class BrandSites {
 
 	/* ── REST ──────────────────────────────────────────────────────────── */
 
+	/** Registers the Brands & sites routes (/brand-sites and its per-brand actions); each needs Module::CAP. */
 	public static function routes(): void {
 		$admin = static fn() => current_user_can( Module::CAP );
 		register_rest_route( Module::NS, '/brand-sites', [ 'methods' => 'GET', 'permission_callback' => $admin, 'callback' => static fn( \WP_REST_Request $r ) => rest_ensure_response( self::landscape( (bool) $r->get_param( 'fresh' ) ) + [ 'find' => (object) self::finds() ] ) ] );
@@ -1191,11 +1197,10 @@ class BrandSites {
 		return [ 'url' => $m['url'], 'name' => $m['full'] ?? $m['name'], 'score' => (int) $m['score'], 'why' => (string) $m['why'] ];
 	}
 
-	/** POST /brand-sites/{id} {website?, roles: {host: role}, find?: bool} */
 	/**
 	 * POST /brand-sites/{id}/move {from, to} — one of the brand's sites moved to another (owner 2026-10-13:
 	 * safaripedals.com → safariaudio.com, fixable only one row at a time). Every product whose page on `from`
-	 * now redirects to `to`, with that address proposed, takes it: approved and scraped, as Approve does.
+	 * redirects to `to`, with that address proposed, takes it: approved and scraped, as Approve does.
 	 * `to` is saved as an official site (unless it has a role), and becomes the Brand website when that was
 	 * `from`. One person's decision about one site, so the bulk approve guard doesn't apply.
 	 */
@@ -1320,6 +1325,7 @@ class BrandSites {
 		return rest_ensure_response( [ 'done' => count( $had ), 'brand' => self::brand_row( $id ) ] );
 	}
 
+	/** POST /brand-sites/{id} {website?, roles: {host: role}, gone?, find?: bool}, or {remove: host, bundles_none?} to drop a site. */
 	public static function post( \WP_REST_Request $r ): \WP_REST_Response {
 		$id = (int) $r['id'];
 		if ( ! term_exists( $id, 'product_brand' ) ) {
@@ -1412,7 +1418,7 @@ class BrandSites {
 	/**
 	 * `wp mmpt runner brand-pages --term=<id>` (or a Background step): the brand's catalog (Shopify / WooCommerce) or
 	 * sitemap, matched to its products with no verified vendor URL (VendorCatalog, then UrlFinder), and what the
-	 * proposed pages can fill worked out (Coverage). Moved from the site plugin's screens (migration phase 10d).
+	 * proposed pages can fill worked out (Coverage).
 	 * @return array<string,mixed>
 	 */
 	public static function find_pages( int $term_id ): array {
@@ -1433,7 +1439,7 @@ class BrandSites {
 		Coverage::precompute( 300 );
 		$found = (int) $wpdb->get_var(
 			$wpdb->prepare(
-				'SELECT COUNT(*) FROM ' . UrlFinder::table() . " c JOIN {$wpdb->term_relationships} tr ON tr.object_id = c.product_id JOIN {$wpdb->term_taxonomy} tt ON tt.term_taxonomy_id = tr.term_taxonomy_id AND tt.taxonomy = 'product_brand' AND tt.term_id = %d WHERE c.status = 'candidate' AND c.found_at >= %s", // phpcs:ignore WordPress.DB.PreparedSQL
+				'SELECT COUNT(*) FROM ' . UrlFinder::table() . " c JOIN {$wpdb->term_relationships} tr ON tr.object_id = c.product_id JOIN {$wpdb->term_taxonomy} tt ON tt.term_taxonomy_id = tr.term_taxonomy_id AND tt.taxonomy = 'product_brand' AND tt.term_id = %d WHERE c.status = 'candidate' AND c.found_at >= %s", // phpcs:ignore WordPress.DB.PreparedSQL -- table names from UrlFinder::table() and $wpdb; the values are bound by prepare()
 				$term_id,
 				$since
 			)

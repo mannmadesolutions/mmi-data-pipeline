@@ -1,6 +1,6 @@
 <?php
 /**
- * Page types within a site's vendor map (VENDOR_MAPS_PAGE_TYPES_DESIGN.md; owner's answers 2026-10-25).
+ * Page types within a site's vendor map (owner's answers 2026-10-25; site maps: mmi-admin/docs/PRODUCT_DATA_PROGRAM.md §3.3).
  *
  * A site whose product pages come in several kinds (uaudio.com: 9 page designs) can't be read by one set of
  * parts. A type is a named part of the site's map:
@@ -44,15 +44,18 @@ class MapTypes {
 	private static ?array $confirmed = null;
 	private static array $memo       = [];
 
+	/** The page-types table: one row per type of a site's map. */
 	public static function table(): string {
 		global $wpdb;
 		return $wpdb->prefix . 'mmpt_vendor_map_types';
 	}
 
+	/** Whether the table is at the current schema version. */
 	public static function installed(): bool {
 		return get_option( self::DB_OPTION ) === self::DB_VERSION;
 	}
 
+	/** Creates or upgrades the table when its schema version is behind. */
 	public static function maybe_install(): void {
 		if ( self::installed() ) {
 			return;
@@ -93,6 +96,7 @@ class MapTypes {
 		self::$memo      = [];
 	}
 
+	/** A table row with its JSON columns decoded to arrays and position as an int. */
 	private static function decode( array $r ): array {
 		foreach ( [ 'fields', 'inherited', 'reading', 'sig' ] as $k ) {
 			$r[ $k ] = (array) json_decode( (string) ( $r[ $k ] ?? '' ), true );
@@ -107,15 +111,16 @@ class MapTypes {
 			return [];
 		}
 		global $wpdb;
-		return array_map( [ __CLASS__, 'decode' ], $wpdb->get_results( $wpdb->prepare( 'SELECT * FROM ' . self::table() . ' WHERE host = %s ORDER BY position, id', VendorMaps::host( $host ) ), ARRAY_A ) ); // phpcs:ignore WordPress.DB.PreparedSQL
+		return array_map( [ __CLASS__, 'decode' ], $wpdb->get_results( $wpdb->prepare( 'SELECT * FROM ' . self::table() . ' WHERE host = %s ORDER BY position, id', VendorMaps::host( $host ) ), ARRAY_A ) ); // phpcs:ignore WordPress.DB.PreparedSQL -- the table names come from table() methods (prefix + fixed name); the host goes through prepare()
 	}
 
+	/** One type of a site by its key, decoded; null when there is none. */
 	public static function get( string $host, string $key ): ?array {
 		if ( ! self::installed() ) {
 			return null;
 		}
 		global $wpdb;
-		$r = $wpdb->get_row( $wpdb->prepare( 'SELECT * FROM ' . self::table() . ' WHERE host = %s AND type_key = %s', VendorMaps::host( $host ), $key ), ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL
+		$r = $wpdb->get_row( $wpdb->prepare( 'SELECT * FROM ' . self::table() . ' WHERE host = %s AND type_key = %s', VendorMaps::host( $host ), $key ), ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL -- the table names come from table() methods (prefix + fixed name); host and key go through prepare()
 		return $r ? self::decode( $r ) : null;
 	}
 
@@ -166,7 +171,7 @@ class MapTypes {
 			return self::$confirmed;
 		}
 		global $wpdb;
-		$rows = $wpdb->get_results( 'SELECT t.*, m.status map_status, m.render map_render, m.fields map_fields FROM ' . self::table() . ' t JOIN ' . VendorMaps::table() . " m ON m.host = t.host WHERE t.status = 'confirmed' OR ( t.status <> 'off' AND t.fields LIKE '%\"live\"%' ) ORDER BY t.host, t.position, t.id", ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL
+		$rows = $wpdb->get_results( 'SELECT t.*, m.status map_status, m.render map_render, m.fields map_fields FROM ' . self::table() . ' t JOIN ' . VendorMaps::table() . " m ON m.host = t.host WHERE t.status = 'confirmed' OR ( t.status <> 'off' AND t.fields LIKE '%\"live\"%' ) ORDER BY t.host, t.position, t.id", ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL -- the table names come from table() methods (prefix + fixed name); the query has no request values
 		foreach ( $rows as $r ) {
 			$t       = self::decode( $r );
 			$site_ok = $r['map_status'] === 'confirmed';
@@ -295,7 +300,7 @@ class MapTypes {
 	public static function layout_pages( string $host ): array {
 		global $wpdb;
 		$out = [];
-		foreach ( $wpdb->get_results( $wpdb->prepare( 'SELECT layout, url, sig FROM ' . SiteGaps::table() . ' WHERE host = %s AND product_id = 0 AND layout >= 0 ORDER BY layout, url', VendorMaps::host( $host ) ), ARRAY_A ) as $r ) { // phpcs:ignore WordPress.DB.PreparedSQL
+		foreach ( $wpdb->get_results( $wpdb->prepare( 'SELECT layout, url, sig FROM ' . SiteGaps::table() . ' WHERE host = %s AND product_id = 0 AND layout >= 0 ORDER BY layout, url', VendorMaps::host( $host ) ), ARRAY_A ) as $r ) { // phpcs:ignore WordPress.DB.PreparedSQL -- the table names come from table() methods (prefix + fixed name); the host goes through prepare()
 			$i         = (int) $r['layout'];
 			$out[ $i ] = $out[ $i ] ?? [ 'urls' => [], 'sig' => array_values( (array) json_decode( (string) $r['sig'], true ) ) ];
 			$out[ $i ]['urls'][] = (string) $r['url'];
@@ -324,7 +329,7 @@ class MapTypes {
 				$ways[] = $scheme . $h . $path . '/';
 			}
 		}
-		$i = $wpdb->get_var( $wpdb->prepare( 'SELECT layout FROM ' . SiteGaps::table() . ' WHERE host = %s AND product_id = 0 AND layout >= 0 AND url IN (' . implode( ',', array_fill( 0, count( $ways ), '%s' ) ) . ') LIMIT 1', $host, ...$ways ) ); // phpcs:ignore WordPress.DB.PreparedSQL
+		$i = $wpdb->get_var( $wpdb->prepare( 'SELECT layout FROM ' . SiteGaps::table() . ' WHERE host = %s AND product_id = 0 AND layout >= 0 AND url IN (' . implode( ',', array_fill( 0, count( $ways ), '%s' ) ) . ') LIMIT 1', $host, ...$ways ) ); // phpcs:ignore WordPress.DB.PreparedSQL -- the table names come from table() methods (prefix + fixed name); one %s placeholder per address, all filled by prepare()
 		if ( $i !== null && isset( $all[ (int) $i ] ) ) {
 			return [ 'i' => (int) $i, 'pages' => count( $all[ (int) $i ]['urls'] ), 'how' => 'stored' ];
 		}

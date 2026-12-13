@@ -16,8 +16,7 @@
  * with Undo, as a Fill is. Refused, as Confirm is for this part, when it finds nothing or would take something away.
  *
  * The Chrome extension commits a part to a product or a layout (layout_plan(), layout_write()). Writing a part to the
- * whole site has no screen since the drawer's Map mode went (2026-11-03): plan() and write() stay for the extension's
- * "to the whole site" commit (docs/SITE_MAPS_EXTENSION_GAPS.md).
+ * whole site has no screen of its own: plan() and write() serve the extension's "to the whole site" commit.
  *
  * REST (Module::CAP): GET /maps/{host}/part?part=&offset= · POST /maps/{host}/part {part, ids}
  *
@@ -39,10 +38,12 @@ class PartFill {
 	/** A map part → its field in the editor's preview (ProductPreview::plan()). */
 	const PLAN_FIELD = [ 'description' => 'description', 'pictures' => 'pictures', 'requirements' => 'requirements', 'manual' => 'manual', 'videos' => 'videos', 'disclaimer' => 'disclaimer' ];
 
+	/** Registers the REST routes. */
 	public static function register_hooks(): void {
 		add_action( 'rest_api_init', [ __CLASS__, 'routes' ] );
 	}
 
+	/** GET (plan) and POST (write) /maps/{host}/part, for users with Module::CAP. */
 	public static function routes(): void {
 		$admin = static fn() => current_user_can( Module::CAP );
 		$args  = [ 'host' => [ 'sanitize_callback' => 'sanitize_text_field' ] ];
@@ -51,6 +52,7 @@ class PartFill {
 		register_rest_route( Module::NS, $route, [ 'methods' => 'POST', 'permission_callback' => $admin, 'args' => $args, 'callback' => static fn( \WP_REST_Request $r ) => self::answer( self::write( (string) $r['host'], sanitize_key( (string) $r->get_param( 'part' ) ), array_map( 'intval', (array) $r->get_param( 'ids' ) ) ) ) ] );
 	}
 
+	/** A plan or write result as a REST response; a WP_Error becomes its message with its status (409 by default). */
 	private static function answer( $out ): \WP_REST_Response {
 		return is_wp_error( $out ) ? new \WP_REST_Response( [ 'message' => $out->get_error_message() ], (int) ( $out->get_error_data()['status'] ?? 409 ) ) : rest_ensure_response( $out );
 	}
