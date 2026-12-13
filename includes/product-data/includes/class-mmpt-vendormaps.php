@@ -694,6 +694,9 @@ class VendorMaps {
 				$links = [];
 				foreach ( $list as $el ) {
 					foreach ( $el->nodeName === 'a' ? [ $el ] : $x->query( './/a[@href]', $el ) as $a ) {
+						if ( ! $a instanceof \DOMElement ) {
+							continue;
+						}
 						$href  = VendorPage::absolute_url( html_entity_decode( trim( (string) $a->getAttribute( 'href' ) ), ENT_QUOTES | ENT_HTML5, 'UTF-8' ), $url );
 						$label = $clean( $a->textContent );
 						if ( ! preg_match( '#^https?://#i', $href ) || ! preg_match( self::MANUAL_TEXT, $label . ' ' . $href ) || isset( $links[ $href ] ) ) {
@@ -1208,7 +1211,10 @@ class VendorMaps {
 		return preg_match( '/\.(?:pdf|zip|docx?|txt|rtf|epub)$/i', $f ) ? $f : '';
 	}
 
-	/** A features / version / manual / videos / audio reading as a preview cell. */
+	/**
+	 * A features / version / manual / videos / audio reading as a preview cell.
+	 * @param array|string $v The values read_part() or part_values() found ('' or [] for none).
+	 */
 	private static function values_cell( string $field, $v ): array {
 		$n    = is_array( $v ) ? count( $v ) : ( $v !== '' ? 1 : 0 );
 		$many = static fn( int $n, string $one ) => $n . ' ' . $one . ( $n === 1 ? '' : 's' );
@@ -1375,7 +1381,7 @@ class VendorMaps {
 		foreach ( $nodes as $el ) {
 			if ( $mode === 'follow' ) {
 				$a    = $el->nodeName === 'a' ? $el : ( $x->query( './/a[@href]', $el )->item( 0 ) ?: null );
-				$href = $a ? trim( (string) $a->getAttribute( 'href' ) ) : '';
+				$href = $a instanceof \DOMElement ? trim( (string) $a->getAttribute( 'href' ) ) : '';
 				if ( $href === '' || ! preg_match( self::REQ_TEXT, $el->textContent . ' ' . $href ) ) {
 					continue;
 				}
@@ -1404,8 +1410,10 @@ class VendorMaps {
 			$seen[ spl_object_id( $el ) ] = true;
 			$html .= (string) $doc->saveHTML( $el );
 			$text .= ' ' . $el->textContent;
-			foreach ( $el->nodeName === 'img' ? [ $el ] : $el->getElementsByTagName( 'img' ) as $img ) {
-				$text .= ' ' . self::icon_text( $img->getAttribute( 'alt' ), $img->getAttribute( 'title' ) );
+			foreach ( $el instanceof \DOMElement ? ( $el->nodeName === 'img' ? [ $el ] : $el->getElementsByTagName( 'img' ) ) : [] as $img ) {
+				if ( $img instanceof \DOMElement ) {
+					$text .= ' ' . self::icon_text( $img->getAttribute( 'alt' ), $img->getAttribute( 'title' ) );
+				}
 			}
 		}
 		$text = trim( (string) preg_replace( '/\s+/', ' ', $text ) );
@@ -1486,7 +1494,7 @@ class VendorMaps {
 	 * The stored pages behind a host's published products with a verified URL.
 	 * @return array<int,array{id:int,title:string,url:string,status:string,method:string,file:string,hash:string}>
 	 */
-	public static function pages( string $host, int $max = 0 ): array {
+	public static function pages( string $host ): array {
 		global $wpdb;
 		$h    = self::host( $host );
 		$rows = $wpdb->get_results(
@@ -1503,8 +1511,7 @@ class VendorMaps {
 			),
 			ARRAY_A
 		);
-		$out  = [];
-		$seen = [];
+		$out = [];
 		foreach ( $rows as $r ) {
 			$r['title'] = html_entity_decode( (string) $r['title'], ENT_QUOTES | ENT_HTML5, 'UTF-8' );
 			$r['id']    = (int) $r['id'];
@@ -1758,19 +1765,6 @@ class VendorMaps {
 		return array_slice( array_map( static fn( $b ) => mb_substr( is_array( $b['items'] ?? null ) ? implode( ' ', $b['items'] ) : (string) ( $b['text'] ?? '' ), 0, 2000 ), VendorPage::elements_blocks( $nodes ) ), 0, 60 );
 	}
 
-	/* ── Data preview (the editor's grid) ──────────────────────────────── */
-
-	/** Whether a page's compact reading (Coverage::read_page()) has a part, as tally() counts found or partly. */
-	private static function reads( string $k, array $o ): bool {
-		return match ( $k ) {
-			'pictures'     => (int) ( $o['images'] ?? 0 ) >= 1,
-			'description'  => (int) ( $o['description'] ?? 0 ) > 0,
-			'features'     => (int) ( $o['features'] ?? 0 ) >= 3,
-			'requirements' => ! empty( $o['os'] ),
-			default        => ! empty( $o[ $k ] ),
-		};
-	}
-
 	/* ── Drafting ──────────────────────────────────────────────────────── */
 
 	/**
@@ -1792,7 +1786,7 @@ class VendorMaps {
 		$render = (int) ( $row['render'] ?? 0 );
 		if ( $n && $shells >= $n / 2 ) {
 			$render = 1;
-			if ( defined( 'WP_CLI' ) && WP_CLI ) {
+			if ( defined( 'WP_CLI' ) && constant( 'WP_CLI' ) ) {
 				foreach ( self::readable( $all, self::RENDER_SAMPLE ) as $p ) {
 					if ( $p['method'] === 'http' && ! PageStore::server_busy() ) {
 						PageStore::render( (string) $p['url'] );
@@ -1828,7 +1822,7 @@ class VendorMaps {
 			}
 			unset( $fields[ $f ] ); // the generic reader does as well or better
 		}
-		$stats = self::stats( $h, $all ) + [ 'shells' => $shells, 'at' => current_time( 'mysql', true ) ];
+		$stats = self::stats( $all ) + [ 'shells' => $shells, 'at' => current_time( 'mysql', true ) ];
 		// A person's save while this measured (a pick, a clear, Confirm) stands: the row as it is now, only the drafter's
 		// own parts redrafted (customer-site 2026-11-23: a Videos pick saved during a draft was written over).
 		$now = self::get( $h );
@@ -2081,7 +2075,7 @@ class VendorMaps {
 			return [ 'host' => $row['host'], 'skipped' => 'no stored pages' ];
 		}
 		$seen = (array) get_option( self::RENDER_OPTION, [] );
-		if ( defined( 'WP_CLI' ) && WP_CLI && ! (int) $row['render'] && (int) ( $seen[ $row['host'] ] ?? 0 ) < time() - self::RENDER_EVERY && ! PageStore::server_busy() ) {
+		if ( defined( 'WP_CLI' ) && constant( 'WP_CLI' ) && ! (int) $row['render'] && (int) ( $seen[ $row['host'] ] ?? 0 ) < time() - self::RENDER_EVERY && ! PageStore::server_busy() ) {
 			self::render_check( $row['host'] ); // a site that draws its pages with scripts is read in the browser from now on
 		}
 		self::$confirmed = null;
@@ -2108,7 +2102,7 @@ class VendorMaps {
 		[ $gcov, $gn, $shells ] = $generic ?? self::measure( $all );
 		$cols = [ 'reading' => wp_json_encode( $reading ), 'coverage' => wp_json_encode( $gcov + [ '_of' => $gn, '_at' => $at ] ) ];
 		if ( $with_stats ) {
-			$stats         = self::stats( $row['host'], $all ) + [ 'shells' => $shells, 'at' => $at ];
+			$stats         = self::stats( $all ) + [ 'shells' => $shells, 'at' => $at ];
 			$cols['stats'] = wp_json_encode( $stats );
 		}
 		self::update( $row['host'], $cols );
@@ -2121,7 +2115,7 @@ class VendorMaps {
 	 * the site answers 404 or 410 for is gone (moved or removed), not refused: Send this site can't bring it back, a new
 	 * page linked can (2026-12-13, plugandmix.com: 10 pages moved to /products/pNNN-Name/ read as "Refuses the server").
 	 */
-	private static function stats( string $h, array $all ): array {
+	private static function stats( array $all ): array {
 		$urls = [];
 		$s    = [ 'products' => count( $all ), 'pages' => 0, 'read' => 0, 'refused' => 0, 'gone' => 0, 'rendered' => 0 ];
 		foreach ( $all as $p ) {
@@ -2206,6 +2200,9 @@ class VendorMaps {
 			$worth = []; // manual: a link with words 2, to a file 1 (owner 2026-11-03: judge links by where they go)
 			if ( $field === 'pictures' ) {
 				foreach ( $x->query( '//img' ) as $img ) {
+					if ( ! $img instanceof \DOMElement ) {
+						continue;
+					}
 					$u = VendorPage::img_src( $img, $pg['url'] );
 					if ( $u === '' || preg_match( VendorPage::IMAGE_SKIP, $u ) ) {
 						continue;
@@ -2283,6 +2280,9 @@ class VendorMaps {
 				}
 			} elseif ( $field === 'manual' ) {
 				foreach ( $x->query( '//a[@href and not(' . self::CHROME_AXIS . ')]' ) as $a ) {
+					if ( ! $a instanceof \DOMElement ) {
+						continue;
+					}
 					$label = trim( (string) preg_replace( '/\s+/', ' ', $a->textContent ) );
 					$href  = (string) $a->getAttribute( 'href' );
 					if ( mb_strlen( $label ) < 80 && preg_match( self::MANUAL_TEXT, $label . ' ' . $href ) && ( $sig = self::signature( $a ) ) !== '' ) {
@@ -2304,6 +2304,9 @@ class VendorMaps {
 			} elseif ( $field === 'audio' ) {
 				// SoundCloud players and links, audio elements and audio files (VendorPage::fields()' audio demos).
 				foreach ( $x->query( '//iframe[contains(@src,"soundcloud.com") or contains(@data-src,"soundcloud.com")]|//a[contains(@href,"soundcloud.com/")]|//audio|//source[contains(@src,".mp3") or contains(@src,".m4a") or contains(@src,".ogg")]|//a[contains(@href,".mp3")]' ) as $el ) {
+					if ( ! $el instanceof \DOMElement ) {
+						continue;
+					}
 					$v  = (string) ( $el->getAttribute( 'src' ) ?: $el->getAttribute( 'data-src' ) ?: $el->getAttribute( 'href' ) );
 					$at = $el->nodeName === 'source' && $el->parentNode instanceof \DOMElement ? $el->parentNode : $el;
 					if ( $v !== '' && ! preg_match( self::CHROME_SIG, $v ) && ( $sig = self::signature( $at ) ) !== '' ) {
@@ -2312,15 +2315,22 @@ class VendorMaps {
 				}
 			} else { // requirements
 				foreach ( $x->query( '//h2|//h3|//h4|//h5|//strong|//*[@data-mmi-tab]' ) as $hd ) {
-					$t = trim( (string) ( $hd instanceof \DOMElement && $hd->hasAttribute( 'data-mmi-tab' ) ? $hd->getAttribute( 'data-mmi-tab' ) : $hd->textContent ) );
+					if ( ! $hd instanceof \DOMElement ) {
+						continue;
+					}
+					$tab = $hd->hasAttribute( 'data-mmi-tab' );
+					$t   = trim( (string) ( $tab ? $hd->getAttribute( 'data-mmi-tab' ) : $hd->textContent ) );
 					if ( mb_strlen( $t ) < 60 && preg_match( self::REQ_TEXT, $t ) && $hd->parentNode instanceof \DOMElement ) {
-						$sig = self::signature( $hd->hasAttribute( 'data-mmi-tab' ) ? $hd : $hd->parentNode );
+						$sig = self::signature( $tab ? $hd : $hd->parentNode );
 						if ( $sig !== '' ) {
 							$found[ 'text|' . $sig ][] = md5( mb_substr( $hd->parentNode->textContent, 0, 400 ) );
 						}
 					}
 				}
 				foreach ( $x->query( '//a[@href]' ) as $a ) {
+					if ( ! $a instanceof \DOMElement ) {
+						continue;
+					}
 					if ( preg_match( self::REQ_TEXT, $a->textContent ) && mb_strlen( trim( $a->textContent ) ) < 60 ) {
 						$sig = self::signature( $a );
 						if ( $sig !== '' ) {
@@ -3016,7 +3026,7 @@ class VendorMaps {
 	/** Screenshot one product page of the site with its mapped parts' boxes (CLI, Chromium). */
 	public static function shot( string $host ): array {
 		$row = self::get( $host );
-		if ( ! $row || ! ( defined( 'WP_CLI' ) && WP_CLI ) ) {
+		if ( ! $row || ! ( defined( 'WP_CLI' ) && constant( 'WP_CLI' ) ) ) {
 			return [ 'status' => 'not_cli' ];
 		}
 		$pages = self::readable( self::pages( $host ), 0 );
