@@ -1076,14 +1076,15 @@ function ReviewTable({ rows, rule, prefs, busy, brand, brands, brandName, onBran
   rows: Row[]; rule: KeepRule; prefs: BrandPicks; busy: boolean; brand: string; brands: [string, string][]; brandName: string;
   onBrand: (brand: string) => void; onBrandPick: (pick: string) => void; onOpenRow: (key: string) => void; onBack: () => void; onSettle: (items: SettleItem[], from: Row[]) => void;
 }) {
-  const two = rows.filter(twoPrices);
-  const same = rows.filter((r) => !twoPrices(r));
+  const two = useMemo(() => rows.filter(twoPrices), [rows]);
+  const same = useMemo(() => rows.filter((r) => !twoPrices(r)), [rows]);
   const [which, setWhich] = useState<"two" | "same">(two.length ? "two" : "same");
-  // Another brand may have pairs only at one price, or only at two: open on the side that has some.
-  useEffect(() => { setWhich((w) => (w === "two" ? (two.length || !same.length ? w : "same") : (same.length || !two.length ? w : "two"))); }, [brand]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Another brand, or a settle that empties one side, may leave pairs only at one price or only at two: show the side that has some.
+  useEffect(() => { setWhich((w) => (w === "two" ? (two.length || !same.length ? w : "same") : (same.length || !two.length ? w : "two"))); }, [brand, two.length, same.length]);
   const shown = which === "two" ? two : same;
   const [picks, setPicks] = useState<Record<string, number>>({});
-  const pickOf = (r: Row) => picks[r.group_key] ?? defaultPick(r, rule, prefs).id;
+  const defaults = useMemo(() => new Map(shown.map((r) => [r.group_key, defaultPick(r, rule, prefs).id])), [shown, rule, prefs]);
+  const pickOf = (r: Row) => picks[r.group_key] ?? defaults.get(r.group_key) ?? defaultPick(r, rule, prefs).id;
   const [applied, setApplied] = useState<string | null>(null);
   const [ticked, setTicked] = useState<Set<string>>(() => new Set());
   const [armed, setArmed] = useState(false);
@@ -1132,7 +1133,7 @@ function ReviewTable({ rows, rule, prefs, busy, brand, brands, brandName, onBran
       </>
     );
   };
-  const choices = choicesFor(shown);
+  const choices = useMemo(() => choicesFor(shown), [shown]);
   const brandOwn = brandName ? prefs[brandKey(brandName)] ?? "" : "";
   const defaultKey = brandOwn || rule;
   const mine = totalsOf(shown, pickOf);

@@ -453,16 +453,13 @@ export const isKeepRule = (v: string): v is KeepRule => KEEP_RULES.some((k) => k
 /** The listing a group opens with and why: the brand's own supplier or rule, else the default rule. */
 export function defaultPick(g: Group, rule: KeepRule, prefs: BrandPicks): { id: number; reason: string } {
   const own = brandPickOf(g, prefs);
-  if (isKeepRule(own)) {
-    const id = preselectCanonical(g, own);
-    return { id, reason: `${pickReason(g, id, own, "")}, your choice for this brand` };
-  }
-  const id = preselectCanonical(g, rule, own);
+  const id = isKeepRule(own) ? preselectCanonical(g, own) : preselectCanonical(g, rule, own);
   return { id, reason: pickReason(g, id, rule, own) };
 }
 
-/** Why a group opens with the listing it does: the brand's supplier, else the rule. */
+/** Why a group opens with the listing it does: the brand's own rule or supplier, else the default rule. */
 export function pickReason(g: Group, first: number, rule: KeepRule, prefer: string): string {
+  if (isKeepRule(prefer)) return `${KEEP_RULES.find((k) => k.value === prefer)!.reason}, your choice for this brand`;
   const m = g.members.find((x) => x.wc_product_id === first);
   return prefer && m?.supplier === prefer ? `the ${SUPPLIER_LABELS[prefer] ?? prefer} listing, your choice for this brand` : KEEP_RULES.find((k) => k.value === rule)!.reason;
 }
