@@ -66,7 +66,7 @@ class MMI_Pipeline_Catalog_Updater
         return count( $post_ids );
     }
 
-    /** Memo for held_ids_sql(): one read per run. */
+    /** Memo for held_ids_sql(): one read per run(), or per supplier sync. */
     private ?string $held_ids_sql_cache = null;
 
     /**
@@ -250,6 +250,7 @@ class MMI_Pipeline_Catalog_Updater
     private function run_internal(): void
     {
         $this->log('Run: CatalogUpdater::run() started');
+        $this->held_ids_sql_cache = null;
 
         // Clean up any duplicate stock status entries before processing
         $this->cleanup_duplicate_stock_meta();
@@ -1423,6 +1424,9 @@ class MMI_Pipeline_Catalog_Updater
     public function sync_supplier_feed_public( string $supplier ): array
     {
         global $wpdb;
+        // The phase runner reuses one instance across a run's phases; re-read
+        // held duplicates per supplier so a hold changed in between counts.
+        $this->held_ids_sql_cache = null;
 
         $feeds = [
             'xchange'     => ['term_slug' => 'x',          'file' => 'xchange-products.json',         'key' => 'products', 'sku_meta' => '_mmi_supplier_sku_xchange', 'sku_field' => 'sku'],
