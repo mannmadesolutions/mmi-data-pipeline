@@ -43,6 +43,7 @@ class MMI_Pipeline_Catalog_Updater
     protected function ensure_restock_quantity( string $quoted, string $sku_meta ): int
     {
         global $wpdb;
+        $held     = $this->held_ids_sql();
         $post_ids = $wpdb->get_col( "
             SELECT DISTINCT pm_sku.post_id
             FROM {$wpdb->postmeta} pm_sku
@@ -50,6 +51,7 @@ class MMI_Pipeline_Catalog_Updater
                 ON pm_qty.post_id = pm_sku.post_id AND pm_qty.meta_key = '_stock'
             WHERE pm_sku.meta_key   = '{$sku_meta}'
               AND pm_sku.meta_value IN ({$quoted})
+              AND pm_sku.post_id NOT IN ({$held})
               AND ( pm_qty.meta_id IS NULL OR pm_qty.meta_value = '' OR CAST(pm_qty.meta_value AS DECIMAL(20,4)) <= 0 )
               AND NOT EXISTS (
                   SELECT 1 FROM {$wpdb->postmeta} pm_ov
@@ -62,6 +64,26 @@ class MMI_Pipeline_Catalog_Updater
             update_post_meta( (int) $pid, '_stock', self::RESTOCK_QUANTITY );
         }
         return count( $post_ids );
+    }
+
+    /** Memo for held_ids_sql(): one read per run. */
+    private ?string $held_ids_sql_cache = null;
+
+    /**
+     * Held duplicates (suppressed_duplicate_ids(), the one rule) as a SQL id list,
+     * for the restock writes below. Restock eligibility is decided per SKU, but
+     * the writes match by SKU value, so a held listing sharing a supplier key with
+     * its kept twin was put back on sale with it: Premier Sound Factory #12469-#12473
+     * share XChange keys 1232-2…5 with #18607-#18610 and went back in stock, and
+     * live on Reverb, every hourly run (2026-12-13).
+     */
+    protected function held_ids_sql(): string
+    {
+        if ( $this->held_ids_sql_cache === null ) {
+            $ids = array_map( 'intval', array_keys( self::suppressed_duplicate_ids() ) );
+            $this->held_ids_sql_cache = $ids ? implode( ',', $ids ) : '0';
+        }
+        return $this->held_ids_sql_cache;
     }
 
     /**
@@ -609,7 +631,8 @@ class MMI_Pipeline_Catalog_Updater
             }
             if ($eligibleSkusBack) {
                 $quoted = "'" . implode("','", array_map('esc_sql', $eligibleSkusBack)) . "'";
-                
+                $held   = $this->held_ids_sql();
+
                 // Update stock status to instock
                 $updated = $wpdb->query("
                     UPDATE {$wpdb->postmeta} pm_status
@@ -619,6 +642,7 @@ class MMI_Pipeline_Catalog_Updater
                       AND pm_sku.meta_key       = '{$sku_meta}'
                       AND pm_sku.meta_value     IN ({$quoted})
                       AND pm_status.meta_value != 'instock'
+                      AND pm_status.post_id NOT IN ({$held})
                 ");
                 
                 $restocked_qty = $this->ensure_restock_quantity($quoted, $sku_meta);
@@ -632,6 +656,7 @@ class MMI_Pipeline_Catalog_Updater
                     WHERE pm_sku.meta_key = '{$sku_meta}'
                       AND pm_sku.meta_value IN ({$quoted})
                       AND pm_status.meta_id IS NULL
+                      AND pm_sku.post_id NOT IN ({$held})
                 ");
                 foreach ($post_ids_status as $pid) {
                     update_post_meta($pid, '_stock_status', 'instock');
@@ -643,6 +668,7 @@ class MMI_Pipeline_Catalog_Updater
                     FROM {$wpdb->postmeta}
                     WHERE meta_key = '{$sku_meta}'
                       AND meta_value IN ({$quoted})
+                      AND post_id NOT IN ({$held})
                 ");
                 foreach ($ids_back_instock as $pid) {
                     $this->set_catalog_visibility_visible((int) $pid);
@@ -1507,6 +1533,7 @@ class MMI_Pipeline_Catalog_Updater
         }
         if ( ! empty( $eligibleBack ) ) {
             $quoted = "'" . implode( "','", array_map( 'esc_sql', $eligibleBack ) ) . "'";
+            $held   = $this->held_ids_sql();
             // Exclude products that have a per-product stock override set to force_outofstock.
             // Without this guard the SQL bypasses the Stock_Override_Resolver entirely,
             // causing any flag_match or per-product override to be silently undone.
@@ -1518,6 +1545,7 @@ class MMI_Pipeline_Catalog_Updater
                   AND pm_sku.meta_key       = '{$sku_meta}'
                   AND pm_sku.meta_value     IN ({$quoted})
                   AND pm_status.meta_value != 'instock'
+                  AND pm_status.post_id NOT IN ({$held})
                   AND NOT EXISTS (
                       SELECT 1 FROM {$wpdb->postmeta} pm_ov
                       WHERE pm_ov.post_id   = pm_status.post_id
@@ -1555,6 +1583,7 @@ class MMI_Pipeline_Catalog_Updater
                     WHERE pm_sku.meta_key = '{$sku_meta}'
                       AND pm_sku.meta_value IN ({$backfillQuoted})
                       AND pm_status.meta_id IS NULL
+                      AND pm_sku.post_id NOT IN ({$held})
                 " );
                 foreach ( $post_ids_status as $pid ) {
                     update_post_meta( (int) $pid, '_stock_status', 'instock' );
@@ -1577,6 +1606,7 @@ class MMI_Pipeline_Catalog_Updater
                 JOIN {$wpdb->terms} t ON t.term_id = tt.term_id AND t.slug = %s
                 WHERE pm_sku.meta_key = '{$sku_meta}'
                   AND pm_sku.meta_value IN ({$quoted})
+                  AND pm_sku.post_id NOT IN ({$held})
             ", 'exclude-from-search' ) );
             foreach ( $ids_back_instock as $pid ) {
                 $this->set_catalog_visibility_visible( (int) $pid );
