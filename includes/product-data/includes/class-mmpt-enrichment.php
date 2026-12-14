@@ -348,8 +348,8 @@ class Enrichment {
 					if ( $c && $replace && ( $c['source'] !== 'vendor_page' || trim( $c['proposed_value'] ) === trim( (string) $p['post_content'] ) ) ) {
 						$c = null; // only the maker's own words replace a full description, and only when they differ
 					}
-					if ( $c && $c['source'] === 'vendor_page' && self::is_home( (string) ( $c['source_url'] ?? '' ) ) ) {
-						$c = null; // a site's home page isn't this product's page: its copy is the site's (bitwig.com, 2026-10-21)
+					if ( $c && $c['source'] === 'vendor_page' && self::is_home( (string) ( $c['source_url'] ?? '' ) ) && ! UrlFinder::kept_page( $id, (string) ( $c['source_url'] ?? '' ) ) ) {
+						$c = null; // a site's home page isn't this product's page: its copy is the site's (bitwig.com, 2026-10-21), unless a person linked the product there (a one-page site)
 					}
 					if ( $c && $ours ) {
 						if ( trim( $c['proposed_value'] ) !== trim( (string) $was['proposed_value'] ) ) {

@@ -285,7 +285,7 @@ class ExtBridge {
 		if ( $old ) {
 			return $old;
 		}
-		return rest_ensure_response( self::panel( (string) $r->get_param( 'url' ), (int) $r->get_param( 'product' ), self::client( $r ) + [ 'site' => (bool) $r->get_param( 'site' ), 'look' => (bool) $r->get_param( 'look' ) ] ) );
+		return rest_ensure_response( self::panel( (string) $r->get_param( 'url' ), (int) $r->get_param( 'product' ), self::client( $r ) + [ 'site' => (bool) $r->get_param( 'site' ), 'look' => (bool) $r->get_param( 'look' ), 'title' => sanitize_text_field( (string) $r->get_param( 'title' ) ) ] ) );
 	}
 
 	/** The extension asking: its protocol and the download it came from. @return array{protocol:int,build:string} */
@@ -439,6 +439,10 @@ class ExtBridge {
 		$linked = self::linked_section( array_values( array_filter( array_merge( $ids, $propos ), static fn( $id ) => (int) $id !== $focus ) ), $ids, $focus, $v2, $focus ? [] : $shares, ! $focus && (int) $client['protocol'] >= 3 && $brands && trim( (string) wp_parse_url( $url, PHP_URL_PATH ), '/' ) !== '' ); // the field on a page that may be a product's, not the maker's home
 		if ( $linked ) {
 			$sections[] = $linked;
+		}
+		$onepage = $v3 && $brands ? self::onepage_section( $url, $ids, $focus, (string) ( $client['title'] ?? '' ) ?: (string) ( $stored['title'] ?? '' ), self::fresh( $client ) ) : null;
+		if ( $onepage ) {
+			$sections[] = $onepage;
 		}
 		if ( $tmpl ) {
 			$sections[] = $tmpl; // protocol 12: this page's layout's map, with its commit and the site's steps for it
@@ -2723,6 +2727,44 @@ class ExtBridge {
 	}
 
 	/**
+	 * Owner 2026-12-14 (pluginstation.app keeps every Plugin Station edition on its home page): the site's brands'
+	 * products with no maker page whose titles share words with this page's ($title, else its address), each linked here
+	 * with its row's button, and all of them with one ($all: a current download, which sends `products`). Folded on a
+	 * product's page; open on a home, listing or unused page and on one several products share. A home page no product
+	 * uses lists them with no word shared too: a one-page site's home page is every product's page.
+	 * @param int[] $ids The products using this page already.
+	 */
+	private static function onepage_section( string $url, array $ids, int $focus, string $title, bool $all ): ?array {
+		$near = $title !== '' ? $title : str_replace( [ '-', '_', '/' ], ' ', (string) wp_parse_url( $url, PHP_URL_PATH ) );
+		$list = UrlQueue::pageless( self::brand_terms( VendorMaps::host( $url ) ), $near, $ids, ! $ids && PageEvents::is_home( $url ) );
+		if ( ! $list ) {
+			return null;
+		}
+		$rows = array_map(
+			static fn( $p ) => [
+				'label' => $p['title'],
+				'value' => '#' . $p['id'] . ' · no maker page yet',
+				'state' => 'missing',
+				'href'  => Module::workbench_url( [ 'q' => (string) $p['id'] ] ),
+				'also'  => [ 'label' => 'Link to this page', 'action' => [ 'kind' => 'link', 'product' => $p['id'] ] ],
+			],
+			$list
+		);
+		$sec  = [
+			'id'      => 'onepage',
+			'fold'    => (bool) $focus,
+			'title'   => sprintf( 'Products with no maker page yet (%d)', count( $rows ) ),
+			'summary' => 'One page may be the page of several products',
+			'rows'    => $rows,
+			'text'    => 'Some makers keep several products on one page: every edition of a product, or a whole site on its home page. Link each product this page is about; each then takes its own block of the page and the parts they share.',
+		];
+		if ( $all && count( $rows ) >= 2 ) {
+			$sec['actions'] = [ [ 'id' => 'linkall', 'label' => sprintf( 'Link all %d to this page', count( $rows ) ), 'help' => 'Makes this page the vendor page of every product listed here.', 'kind' => 'link', 'products' => array_column( $list, 'id' ) ] ];
+		}
+		return $sec;
+	}
+
+	/**
 	 * One product as a panel row: its title, brand and whether this page is its verified page or a proposal. Protocol 2:
 	 * a verified one shows its before/after when clicked (focus).
 	 */
@@ -3440,10 +3482,16 @@ class ExtBridge {
 		return rest_ensure_response( [ 'rows' => $rows ] );
 	}
 
+	/** The most products one Link links to this page at once. */
+	const LINK_MANY = 50;
+
 	/**
 	 * POST /ext/link {url, product, confirm, html, dry}: this page becomes the product's vendor URL, decided by a
 	 * person (UrlQueue::set_one(), the Product pages Save). A verified page that isn't this one is replaced only with
 	 * confirm (the panel's second click). The page as drawn is stored for it and the product is read from it.
+	 * {products: [ids]} in place of product (owner 2026-12-14: several products may have only one page, one maker's
+	 * home page for all its editions): each becomes this page's, one stored copy and one audit event for all; a product
+	 * whose verified page is another is left as it is and named.
 	 */
 	public static function link( \WP_REST_Request $r ): \WP_REST_Response {
 		$old = self::too_old( $r );
@@ -3454,10 +3502,14 @@ class ExtBridge {
 		if ( is_wp_error( $url ) ) {
 			return new \WP_REST_Response( [ 'message' => $url->get_error_message() ], 400 );
 		}
-		$id    = (int) $r->get_param( 'product' );
+		$many  = array_slice( array_values( array_unique( array_filter( array_map( 'intval', (array) $r->get_param( 'products' ) ) ) ) ), 0, self::LINK_MANY );
+		$id    = $many ? 0 : (int) $r->get_param( 'product' );
 		$terms = self::brand_terms( VendorMaps::host( $url ) );
-		$mine  = $terms && get_post_type( $id ) === 'product' && array_intersect( $terms, array_map( 'intval', (array) wp_get_post_terms( $id, 'product_brand', [ 'fields' => 'ids' ] ) ) );
-		if ( ! $mine ) {
+		$mine  = static fn( int $p ) => $terms && get_post_type( $p ) === 'product' && array_intersect( $terms, array_map( 'intval', (array) wp_get_post_terms( $p, 'product_brand', [ 'fields' => 'ids' ] ) ) );
+		if ( $many ) {
+			return self::link_many( $r, $url, array_values( array_filter( $many, $mine ) ) );
+		}
+		if ( ! $mine( $id ) ) {
 			return new \WP_REST_Response( [ 'message' => 'That product isn’t one of this site’s brands.' ], 400 );
 		}
 		$was = (string) get_post_meta( $id, 'vendor_product_url', true );
@@ -3476,11 +3528,10 @@ class ExtBridge {
 		if ( $r->get_param( 'dry' ) ) {
 			return rest_ensure_response( [ 'dry' => true, 'message' => 'Checked, nothing changed: this page would become the vendor URL of #' . $id . ( $was !== '' ? ' in place of ' . self::short_url( $was ) : '' ) . '.' ] );
 		}
-		$err = UrlQueue::set_one( $id, $url );
+		$err = self::link_one( $id, $url );
 		if ( $err !== '' ) {
 			return new \WP_REST_Response( [ 'message' => $err ], 400 );
 		}
-		update_post_meta( $id, self::LINK_META, [ 'url' => (string) get_post_meta( $id, 'vendor_product_url', true ), 'was' => $was, 'was_verified' => $ver, 'at' => current_time( 'mysql', true ) ] );
 		if ( $html !== '' ) {
 			self::store( $url, $html ); // under its own address and the product's, now that it names this page
 		}
@@ -3488,6 +3539,68 @@ class ExtBridge {
 			\MMI_Audit_Log::record( 'mmi-admin', 'vendor_url.set', [ 'object_type' => 'product', 'object_id' => $id, 'details' => [ 'host' => VendorMaps::host( $url ), 'was' => $was, 'via' => 'extension' ] ] );
 		}
 		return rest_ensure_response( [ 'message' => 'Linked: this page is the product’s vendor URL now. Nothing is written to it until you commit.', 'panel' => self::panel( $url, $id, self::client( $r ) ) ] );
+	}
+
+	/** Make $url product $id's vendor URL, with what it had kept for the panel's Undo. '' when done, else why not. */
+	private static function link_one( int $id, string $url ): string {
+		$was = (string) get_post_meta( $id, 'vendor_product_url', true );
+		$ver = (string) get_post_meta( $id, 'vendor_product_url_verified', true );
+		$err = UrlQueue::set_one( $id, $url );
+		if ( $err === '' ) {
+			update_post_meta( $id, self::LINK_META, [ 'url' => (string) get_post_meta( $id, 'vendor_product_url', true ), 'was' => $was, 'was_verified' => $ver, 'at' => current_time( 'mysql', true ) ] );
+		}
+		return $err;
+	}
+
+	/**
+	 * link() for several products ($ids: the site's brands' only): each becomes this page's, but a product whose
+	 * verified page is another keeps it (replacing one is a decision of its own, the single Link's second click).
+	 * @param int[] $ids
+	 */
+	private static function link_many( \WP_REST_Request $r, string $url, array $ids ): \WP_REST_Response {
+		if ( ! $ids ) {
+			return new \WP_REST_Response( [ 'message' => 'None of those products is one of this site’s brands.' ], 400 );
+		}
+		$html = (string) $r->get_param( 'html' );
+		$bad  = $html !== '' ? self::bad_html( $html ) : '';
+		if ( $bad !== '' ) {
+			return new \WP_REST_Response( [ 'message' => $bad ], 400 );
+		}
+		$todo = [];
+		$kept = [];
+		foreach ( $ids as $id ) {
+			$was  = (string) get_post_meta( $id, 'vendor_product_url', true );
+			$ver  = UrlFinder::is_verified( get_post_meta( $id, 'vendor_product_url_verified', true ) );
+			$same = $was !== '' && UrlFinder::same_url( $was, $url );
+			if ( $was !== '' && ! $same && $ver ) {
+				$kept[] = html_entity_decode( get_the_title( $id ), ENT_QUOTES, 'UTF-8' );
+			} elseif ( ! ( $same && $ver ) ) { // already its verified page: nothing to do
+				$todo[] = $id;
+			}
+		}
+		$left = $kept ? sprintf( ' %s kept the verified page it has: Link each on its own to replace it.', implode( ', ', $kept ) ) : '';
+		if ( $r->get_param( 'dry' ) ) {
+			return rest_ensure_response( [ 'dry' => true, 'message' => sprintf( 'Checked, nothing changed: this page would become the vendor URL of %d products.', count( $todo ) ) . $left ] );
+		}
+		$done   = [];
+		$errors = [];
+		foreach ( $todo as $id ) {
+			$err = self::link_one( $id, $url );
+			if ( $err === '' ) {
+				$done[] = $id;
+			} else {
+				$errors[] = $err;
+			}
+		}
+		if ( $done && $html !== '' ) {
+			self::store( $url, $html );
+		}
+		if ( $done && class_exists( 'MMI_Audit_Log' ) ) {
+			\MMI_Audit_Log::record( 'mmi-admin', 'vendor_url.set', [ 'object_type' => 'product', 'details' => [ 'host' => VendorMaps::host( $url ), 'count' => count( $done ), 'ids' => $done, 'via' => 'extension' ] ] );
+		}
+		$said = $done ? sprintf( 'Linked %d products: this page is their vendor URL now. Each takes its own block of it and the parts they share; nothing is written to them until you commit.', count( $done ) ) : 'Nothing linked.';
+		$out  = [ 'message' => $said . $left . ( $errors ? ' ' . implode( ' ', array_unique( $errors ) ) : '' ), 'panel' => self::panel( $url, 0, self::client( $r ) ) ];
+		return $done ? rest_ensure_response( $out ) : new \WP_REST_Response( $out, 400 );
 	}
 
 	/**

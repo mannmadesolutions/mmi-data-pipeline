@@ -474,6 +474,16 @@ class UrlFinder {
 	];
 	const PAGE_OK_META = '_mmpt_page_ok'; // the maker URL a person kept as the product's page anyway
 
+	/**
+	 * Did a person keep $url as product $id's page although it looks like a home or info page (PAGE_OK_META)? A maker
+	 * may keep several products on one page, its home page the only one (owner 2026-12-14, pluginstation.app): what a
+	 * person linked there is read for the product like any product page.
+	 */
+	public static function kept_page( int $id, string $url ): bool {
+		$kept = (string) get_post_meta( $id, self::PAGE_OK_META, true );
+		return $kept !== '' && $url !== '' && self::same_url( $kept, $url );
+	}
+
 	/** The NOT_PRODUCT_WHY key for this maker URL, or '' when it may be the product's page. */
 	public static function not_product_why( string $url ): string {
 		if ( self::is_not_product_page( $url ) ) {

@@ -2817,7 +2817,7 @@
 			busy( MESSAGES.loading );
 		}
 		const href = location.href;
-		const res = await ask( { type: 'page', url: href, product: state.product, site: state.site ? 1 : 0, look: state.look ? 1 : 0 } );
+		const res = await ask( { type: 'page', url: href, product: state.product, site: state.site ? 1 : 0, look: state.look ? 1 : 0, title: document.title } );
 		if ( href !== location.href ) {
 			return; // the page moved on while this was asked: follow's own load() draws the new one
 		}
@@ -3162,13 +3162,16 @@
 		return box;
 	}
 
-	/** Link this page to a product; a verified page is replaced only after the second click the server asks for. */
+	/**
+	 * Link this page to a product, or to several (`products`: one page for several products); a verified page is
+	 * replaced only after the second click the server asks for.
+	 */
 	async function linkPage( a, b, confirm ) {
 		const html = pageCopy();
 		if ( ! html ) {
 			return;
 		}
-		const res = await working( b, MESSAGES.linking, () => ask( { type: 'link', url: location.href, product: a.product, confirm: confirm ? 1 : 0, html } ) );
+		const res = await working( b, MESSAGES.linking, () => ask( { type: 'link', url: location.href, product: a.product || 0, products: a.products || [], confirm: confirm ? 1 : 0, html } ) );
 		const d = ( res && res.data ) || {};
 		if ( res && res.status === 409 && d.confirm ) {
 			const n = notice( 'warn', d.confirm, { label: d.label || MESSAGES.linking, run: ( e ) => linkPage( a, e.currentTarget, true ) } );
@@ -3180,7 +3183,7 @@
 			}
 			return;
 		}
-		if ( res && res.ok ) {
+		if ( res && res.ok && a.product ) {
 			state.product = a.product;
 		}
 		answered( res );

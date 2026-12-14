@@ -198,6 +198,23 @@ test("an alert's pill lists its products and opens its fixes for all of them: Fi
   expect(errors).toEqual([]);
 });
 
+test("One maker page for several products: the drawer offers the brand's other products with no page, and the ticked ones get it too", async ({ page }) => {
+  const { api, errors } = await open(page);
+  api.makerPageOf[2009] = { url: "", verified: false, site: "maker.example", none: false, others: [{ id: 3101, title: "Model 9 Pro" }, { id: 3102, title: "Model 9 Studio" }] };
+  await row(page, 2009).click();
+  const part = drawer(page).locator('[data-part="maker-page"]');
+  await expect(part.getByRole("group", { name: "The same page for other products" })).toBeVisible();
+  await part.getByRole("checkbox", { name: /Model 9 Studio/ }).check();
+  await part.locator("#mmi-wb-dr-maker-url").fill("https://maker.example/");
+  await part.getByRole("button", { name: "Save" }).click();
+  await expect(drawer(page).locator(".mmi-wb-dr-note")).toContainText("Maker page saved for 2 products");
+  expect(api.callsTo("urls/set-many").at(-1)!.body).toEqual({ items: [{ id: 2009, url: "https://maker.example/" }, { id: 3102, url: "https://maker.example/" }] });
+  expect(api.callsTo("urls/2009/set")).toHaveLength(0);
+  // With its page set, the list is gone.
+  await expect(part.getByRole("group", { name: "The same page for other products" })).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
 test("No picture leads to the maker page: set it from the drawer, then open it in the MannMade extension", async ({ page }) => {
   const { api, errors } = await open(page);
   // The extension's bridge (bridge.js) answers the Workbench's ping: connected, and it can open a page with its panel.

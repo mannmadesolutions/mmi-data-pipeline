@@ -3214,6 +3214,28 @@ tr.mmi-wb-mp-gone.is-leaving {
     margin: 0;
 }
 
+/* The brand's other products with no page, offered the same one: a ticked list under the field. */
+.mmi-wb-dr-others {
+    display: grid;
+    gap: 4px;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    min-width: 0;
+}
+
+.mmi-wb-dr-others legend {
+    padding: 0;
+    font-weight: 600;
+}
+
+.mmi-wb-dr-others label {
+    display: flex;
+    gap: 6px;
+    align-items: baseline;
+    overflow-wrap: anywhere;
+}
+
 /* Narrower: the drawer opens under the table. */
 @media (max-width: 1200px) {
     .mmi-wb-dc.has-drawer {

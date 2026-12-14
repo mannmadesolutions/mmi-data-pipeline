@@ -346,7 +346,69 @@ class UrlQueue {
 			[ 'product_id' => $id, 'url' => mb_substr( $url, 0, 500 ), 'host' => $host, 'score' => 100, 'status' => 'approved', 'reason' => 'manual', 'note' => mb_substr( 'set by a person' . ( $old !== '' && ! UrlFinder::same_url( $old, $url ) ? '; was ' . $old : '' ), 0, 255 ), 'vendor_name' => '', 'image' => '', 'found_at' => current_time( 'mysql' ) ]
 		);
 		UrlFinder::adopt( $id, $url, true );
+		if ( UrlFinder::not_product_why( $url ) !== '' ) { // a home or info page a person chose: the product's page (one page for several products, a one-page site)
+			update_post_meta( $id, UrlFinder::PAGE_OK_META, (string) get_post_meta( $id, 'vendor_product_url', true ) );
+		}
 		return '';
+	}
+
+	/** How many products with no maker page pageless() looks through, and how many it hands back. */
+	const PAGELESS_SCAN = 500;
+	const PAGELESS_MAX  = 12;
+
+	/**
+	 * Products of these brands with no maker page yet, the ones whose titles share the most words with $near first
+	 * (owner 2026-12-14: several products may have only one page, pluginstation.app's home page for all of Plugin
+	 * Station's editions). Products a person marked as having no page are left out, as are $skip. $any: products
+	 * sharing no word with $near are listed too (after the others); otherwise they are left out.
+	 *
+	 * @param int[] $terms product_brand term ids.
+	 * @param int[] $skip  Product ids to leave out.
+	 * @return array<int,array{id:int,title:string,shared:int}>
+	 */
+	public static function pageless( array $terms, string $near, array $skip = [], bool $any = false ): array {
+		global $wpdb;
+		$terms = array_values( array_filter( array_map( 'intval', $terms ) ) );
+		if ( ! $terms ) {
+			return [];
+		}
+		$rows = $wpdb->get_results( // audit-ok: one indexed query (term_relationships + postmeta by key), capped at PAGELESS_SCAN
+			$wpdb->prepare(
+				"SELECT p.ID, p.post_title FROM {$wpdb->posts} p
+				JOIN {$wpdb->term_relationships} tr ON tr.object_id = p.ID
+				JOIN {$wpdb->term_taxonomy} tt ON tt.term_taxonomy_id = tr.term_taxonomy_id AND tt.taxonomy = 'product_brand'
+				LEFT JOIN {$wpdb->postmeta} m ON m.post_id = p.ID AND m.meta_key = 'vendor_product_url' AND m.meta_value LIKE %s
+				WHERE p.post_type = 'product' AND p.post_status IN ('publish','draft','pending','private') AND m.post_id IS NULL
+				AND tt.term_id IN (" . implode( ',', array_fill( 0, count( $terms ), '%d' ) ) . ')
+				GROUP BY p.ID ORDER BY p.post_title LIMIT %d',
+				array_merge( [ 'http%' ], $terms, [ self::PAGELESS_SCAN ] )
+			),
+			ARRAY_A
+		);
+		$brands = [];
+		foreach ( $terms as $t ) {
+			$term = get_term( $t, 'product_brand' );
+			if ( $term instanceof \WP_Term ) {
+				$brands = array_merge( $brands, UrlFinder::tokens( html_entity_decode( $term->name, ENT_QUOTES, 'UTF-8' ) ) );
+			}
+		}
+		$want = array_flip( UrlFinder::tokens( $near, $brands ) );
+		$none = UrlFinder::no_page_ids();
+		$skip = array_flip( array_map( 'intval', $skip ) );
+		$out  = [];
+		foreach ( $rows as $r ) {
+			$id = (int) $r['ID'];
+			if ( isset( $none[ $id ] ) || isset( $skip[ $id ] ) ) {
+				continue;
+			}
+			$title  = html_entity_decode( (string) $r['post_title'], ENT_QUOTES, 'UTF-8' );
+			$shared = count( array_filter( UrlFinder::tokens( $title, $brands ), static fn( $t ) => isset( $want[ $t ] ) ) );
+			if ( $shared || $any ) {
+				$out[] = [ 'id' => $id, 'title' => $title, 'shared' => $shared ];
+			}
+		}
+		usort( $out, static fn( $a, $b ) => $b['shared'] <=> $a['shared'] ?: strnatcasecmp( $a['title'], $b['title'] ) );
+		return array_slice( $out, 0, self::PAGELESS_MAX );
 	}
 
 	/**

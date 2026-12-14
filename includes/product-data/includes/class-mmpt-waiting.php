@@ -442,14 +442,18 @@ final class Waiting {
 	 * The product's maker page for the drawer (owner 2026-11-30: a product with no picture opens its maker page in the
 	 * MannMade extension from there, to pick pictures or map the layout for every page like it): the page ('' when it has
 	 * none), whether a person or the extension confirmed it, its brand's maker site to look on, and whether it is marked
-	 * as having no page.
+	 * as having no page. With no page: `others`, the brand's other products with no page whose titles share words with
+	 * this one's, offered for the same page (owner 2026-12-14: several products may have only one page, as Plugin
+	 * Station's editions all have pluginstation.app's home page).
 	 *
 	 * @param array{id:int,name:string}|null $brand The product's first brand.
 	 */
 	private static function maker_page( int $id, ?array $brand ): array {
 		$url = (string) get_post_meta( $id, 'vendor_product_url', true );
+		$has = str_starts_with( $url, 'http' );
 		return [
-			'url'      => str_starts_with( $url, 'http' ) ? $url : '',
+			'others'   => ! $has && $brand ? array_map( static fn( $p ) => [ 'id' => $p['id'], 'title' => $p['title'] ], UrlQueue::pageless( [ (int) $brand['id'] ], html_entity_decode( get_the_title( $id ), ENT_QUOTES, 'UTF-8' ), [ $id ] ) ) : [],
+			'url'      => $has ? $url : '',
 			'verified' => UrlFinder::is_verified( get_post_meta( $id, 'vendor_product_url_verified', true ) ),
 			'site'     => $brand ? (string) ( UrlFinder::brand_sites( [ (int) $brand['id'] => (string) $brand['name'] ] )[ (int) $brand['id'] ]['host'] ?? '' ) : '',
 			'none'     => UrlFinder::is_no_page( $id ),

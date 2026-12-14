@@ -116,8 +116,11 @@ export interface DrawerProduct {
   maker_page?: MakerPageInfo;
 }
 
-/** The product's maker page, as the drawer's Maker page part shows it ('' url: none; site: its brand's maker site to look on). */
-export interface MakerPageInfo { url: string; verified: boolean; site: string; none: boolean }
+/**
+ * The product's maker page, as the drawer's Maker page part shows it ('' url: none; site: its brand's maker site to look
+ * on; others: with no page, the brand's other products with none whose titles share words with this one's).
+ */
+export interface MakerPageInfo { url: string; verified: boolean; site: string; none: boolean; others?: { id: number; title: string }[] }
 
 export const OPEN_TITLE = ["proposed", "stale", "error"];
 

@@ -152,7 +152,7 @@ export class TitleRulesMock {
 
   /** A product's groups in Duplicates, for its drawer (Waiting::product() `duplicates`). */
   /** The drawer's Maker page per product (Waiting::maker_page()): none set, its brand's site known, unless a test says otherwise. */
-  makerPageOf: Record<number, { url: string; verified: boolean; site: string; none: boolean }> = {};
+  makerPageOf: Record<number, { url: string; verified: boolean; site: string; none: boolean; others?: { id: number; title: string }[] }> = {};
   duplicatesOf: Record<number, { groups: { key: string; source: string; others: number[] }[]; linked: number[] }> = {};
   /** Duplicate groups waiting at the last scan (the Duplicates pill's count). */
   duplicatesWaiting = 3;
@@ -310,6 +310,12 @@ export class TitleRulesMock {
       if (!/^https?:\/\//.test(String(body.url))) return this.json(route, { message: "That address can't be read." }, 400);
       this.makerPageOf[Number(us[1])] = { url: String(body.url), verified: true, site: "maker.example", none: false };
       return this.json(route, { rows: [], queue: null });
+    }
+    // Several products given the same maker page at once (urls/set-many): the drawer's ticked "same page" products.
+    if (path === "urls/set-many") {
+      const items = (body.items as { id: number; url: string }[]) ?? [];
+      items.forEach((it) => { this.makerPageOf[it.id] = { url: it.url, verified: true, site: "maker.example", none: false }; });
+      return this.json(route, { done: items.map((it) => it.id), errors: {}, queue: null });
     }
     const pw = path.match(/^products\/(\d+)\/workbench$/);
     if (pw) {

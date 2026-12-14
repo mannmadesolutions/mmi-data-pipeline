@@ -446,7 +446,7 @@
 			}
 		},
 		messages: {
-			page: async ( msg, sender ) => api( 'ext/page', { url: String( msg.url || '' ), product: Number( msg.product ) || ( await takeFocus( sender, String( msg.url || '' ) ) ), site: msg.site ? 1 : 0, look: msg.look ? 1 : 0 } ),
+			page: async ( msg, sender ) => api( 'ext/page', { url: String( msg.url || '' ), product: Number( msg.product ) || ( await takeFocus( sender, String( msg.url || '' ) ) ), site: msg.site ? 1 : 0, look: msg.look ? 1 : 0, title: String( msg.title || '' ).slice( 0, 300 ) } ),
 			scrape: ( msg, sender ) => api( 'ext/scrape', { url: String( msg.url || '' ), product: Number( msg.product ) || 0 } ),
 			snapshot: ( msg, sender ) => api( 'ext/snapshot', { url: String( msg.url || '' ), html: String( msg.html || '' ), product: Number( msg.product ) || 0 } ),
 			map: ( msg, sender ) => api( 'ext/map', { url: String( msg.url || '' ), op: String( msg.op || '' ), field: String( msg.field || '' ), sel: String( msg.sel || '' ), mode: String( msg.mode || '' ), html: String( msg.html || '' ), warn: String( msg.warn || '' ), where: String( msg.where || '' ), layout: Number.isInteger( msg.layout ) ? msg.layout : '', lines: ( msg.lines || [] ).slice( 0, 20 ).map( String ), offset: Number( msg.offset ) || 0, proposal: Number( msg.proposal ) || 0, decision: String( msg.decision || '' ) } ),
@@ -456,7 +456,7 @@
 			block: ( msg, sender ) => api( 'ext/block', { url: String( msg.url || '' ), product: Number( msg.product ) || 0, sel: String( msg.sel || '' ), html: String( msg.html || '' ) } ),
 			veto: ( msg, sender ) => api( 'ext/veto', { url: String( msg.url || '' ), product: Number( msg.product ) || 0, picture: String( msg.picture || '' ) } ),
 			products: ( msg, sender ) => api( 'ext/products', { url: String( msg.url || '' ), q: String( msg.q || '' ) } ),
-			link: ( msg, sender ) => api( 'ext/link', { url: String( msg.url || '' ), product: Number( msg.product ) || 0, confirm: msg.confirm ? 1 : 0, html: String( msg.html || '' ) } ),
+			link: ( msg, sender ) => api( 'ext/link', { url: String( msg.url || '' ), product: Number( msg.product ) || 0, products: ( msg.products || [] ).slice( 0, 50 ).map( Number ), confirm: msg.confirm ? 1 : 0, html: String( msg.html || '' ) } ),
 			next: ( msg, sender ) => api( 'ext/next', { url: String( msg.url || '' ), product: Number( msg.product ) || 0 } ),
 			send: ( msg, sender ) => api( 'ext/send', { url: String( msg.url || '' ), op: String( msg.op || '' ), urls: ( msg.urls || [] ).map( String ), page: String( msg.page || '' ), html: String( msg.html || '' ), gone: Number( msg.gone ) || 0, ids: ( msg.ids || [] ).map( Number ), mode: String( msg.mode || '' ) } ),
 			site: ( msg, sender ) => api( 'ext/site', { url: String( msg.url || '' ), op: String( msg.op || '' ), product: Number( msg.product ) || 0 } ),

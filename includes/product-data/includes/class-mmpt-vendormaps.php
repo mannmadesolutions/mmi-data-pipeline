@@ -3309,7 +3309,7 @@ class VendorMaps {
 			return [];
 		}
 		$vals = array_filter( self::extras( $url, $html, $fetch ) );
-		if ( ! empty( Enrichment::rules()['fields:vendor_page']['approved'] ) && ! PageEvents::is_home( $url ) ) { // a home page's media are the site's, not this product's
+		if ( ! empty( Enrichment::rules()['fields:vendor_page']['approved'] ) && ( ! PageEvents::is_home( $url ) || UrlFinder::kept_page( $pid, $url ) ) ) { // a home page's media are the site's, not this product's, unless a person linked the product there (a one-page site)
 			$vals += self::generic_fills( $pid, $url, $html ); // a mapped part wins; the generic reader gives the rest
 		}
 		$out = [];

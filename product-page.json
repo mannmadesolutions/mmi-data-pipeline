@@ -72,7 +72,7 @@
         },
         {
             "id": "shared-maker-pages",
-            "text": "Maker pages that serve several products: each product takes only its own part of the page, one picture pick can go to several products at once, and you can mark a product's part when it's missed",
+            "text": "Maker pages that serve several products, even a maker's whole site on one page: link them all to it in one click from the Chrome extension or the Workbench, each product takes only its own part of the page, one picture pick can go to several products at once, and you can mark a product's part when it's missed",
             "anchor": "file:browser-extension/block.js",
             "since": "3.8.0"
         },

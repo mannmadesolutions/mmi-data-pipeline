@@ -6,7 +6,9 @@
  * With a page: it opens in the MannMade extension with its panel (openPick with no part), where the product's pictures
  * are picked and the Layout switch maps every page laid out like it; without the extension the page opens in a plain
  * tab. Without one: paste the page (POST urls/{id}/set, the route Maker pages uses, which reads it at once), or look on
- * the brand's maker site in the extension's site overview.
+ * the brand's maker site in the extension's site overview. Owner 2026-12-14 (Plugin Station's editions all have
+ * pluginstation.app's home page): the brand's other products with no page are listed under the field, and the ticked
+ * ones get the same page (POST urls/set-many).
  */
 import { forwardRef, useEffect, useState } from "react";
 import { ApiError } from "./api";
@@ -20,6 +22,10 @@ const MESSAGES = {
   panel: "With the MannMade extension connected, its panel opens there: pick this product's pictures, or switch it to Layout to map every page laid out like this one.",
   none: "Marked as having no maker page. Saving one here undoes that.",
   noSite: "No maker site is known for its brand.",
+  savedMany: "Maker page saved for %n products. They are read now, and the picture runner then tries their pictures.",
+  notSaved: "The maker page wasn't saved.",
+  othersHead: "The same page for other products",
+  othersHelp: "Some makers keep several products on one page (every edition of a product, or a whole site on its home page). Tick the ones this page is also for.",
 };
 
 const msg = (e: unknown) => (e instanceof ApiError ? e.message : e instanceof Error ? e.message : String(e));
@@ -37,16 +43,32 @@ export const DrawerMakerPage = forwardRef<HTMLInputElement, {
   const [url, setUrl] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [also, setAlso] = useState<Set<number>>(new Set());
+  const others = page.url ? [] : page.others ?? [];
   useEffect(watchExtension, []);
-  useEffect(() => { setEditing(!page.url); setUrl(""); setError(""); }, [productId, page.url]);
+  useEffect(() => { setEditing(!page.url); setUrl(""); setError(""); setAlso(new Set()); }, [productId, page.url]);
+
+  const tick = (id: number, on: boolean) => setAlso((set) => {
+    const next = new Set(set);
+    if (on) next.add(id); else next.delete(id);
+    return next;
+  });
 
   const save = async () => {
     if (!url.trim()) return;
     setBusy(true);
     setError("");
     try {
-      await rest(cfg, "POST", `urls/${productId}/set`, { url: url.trim() });
-      onSaved(MESSAGES.saved);
+      if (also.size) {
+        const ids = [productId, ...others.filter((o) => also.has(o.id)).map((o) => o.id)];
+        const res = await rest<{ done: number[]; errors: Record<string, string> }>(cfg, "POST", "urls/set-many", { items: ids.map((id) => ({ id, url: url.trim() })) });
+        const failed = Object.values(res.errors ?? {});
+        if (!res.done.includes(productId)) throw new Error(res.errors?.[productId] ?? failed[0] ?? MESSAGES.notSaved);
+        onSaved([MESSAGES.savedMany.replace("%n", String(res.done.length)), ...new Set(failed)].join(" "));
+      } else {
+        await rest(cfg, "POST", `urls/${productId}/set`, { url: url.trim() });
+        onSaved(MESSAGES.saved);
+      }
     } catch (e) { setError(msg(e)); } finally { setBusy(false); }
   };
 
@@ -77,6 +99,18 @@ export const DrawerMakerPage = forwardRef<HTMLInputElement, {
             ? <button type="button" className="button" data-maker-site={page.site} onClick={() => openSite(page.site)}><Dashicon name="search" /> Look on {page.site} ↗</button>
             : <span className="description">{MESSAGES.noSite}</span>)}
         </div>
+      )}
+      {editing && others.length > 0 && (
+        <fieldset className="mmi-wb-dr-others">
+          <legend>{MESSAGES.othersHead}</legend>
+          <p className="description">{MESSAGES.othersHelp}</p>
+          {others.map((o) => (
+            <label key={o.id}>
+              <input type="checkbox" checked={also.has(o.id)} onChange={(e) => tick(o.id, e.target.checked)} />
+              <span>{o.title} <span className="description">#{o.id}</span></span>
+            </label>
+          ))}
+        </fieldset>
       )}
       {error && <div className="notice notice-error inline"><p>{error}</p></div>}
     </div>

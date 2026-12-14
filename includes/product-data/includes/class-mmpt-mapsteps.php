@@ -225,7 +225,7 @@ class MapSteps {
 	private static function unmapped( string $host ): array {
 		$stored = count( array_filter( VendorMaps::pages( $host ), static fn( $p ) => ( $p['status'] ?? '' ) === 'ok' ) );
 		if ( ! $stored ) {
-			return [ [ 'key' => 'pages', 'title' => 'Find its products’ pages', 'why' => 'A map starts from our products’ stored pages on the site, and none is stored yet. Decide them under Makers → Pages, or Store this page on one.', 'done' => false, 'where' => 'makers', 'tab' => 'products' ] ];
+			return [ [ 'key' => 'pages', 'title' => 'Find its products’ pages', 'why' => 'A map starts from our products’ stored pages on the site, and none is stored yet. Decide them under Makers → Pages, or Store this page on one. When one page is several products’ page (a site with a single page), link them to it under Products with no maker page yet.', 'done' => false, 'where' => 'makers', 'tab' => 'products' ] ];
 		}
 		return [ [ 'key' => 'start', 'title' => 'Start this site’s map', 'why' => sprintf( 'It reads our products’ %d stored pages for where the site keeps each part, and groups them into layouts.', $stored ), 'done' => false, 'where' => 'start' ] ];
 	}
