@@ -144,7 +144,7 @@
 		stepRow: 'It’s the part tagged %t below.',
 		allSteps: 'All steps',
 		hideSteps: 'Hide the steps',
-		fieldOpen: 'Open this part: undo, redo, or say it isn’t here',
+		fieldOpen: 'Open this part: put back the last change, or say it isn’t here',
 		pickReader: 'Reader',
 		pickMine: 'My pick',
 		pickSwitch: 'What reads this part',
@@ -388,7 +388,6 @@
 		.fc button.b { min-height: 26px; padding: 0 10px; font-size: 12px; }
 		.fc button.b.on { border-color: #8c8f94; color: #50575e; }
 		.fc .hs { flex-basis: 100%; color: #50575e; font-size: 12px; }
-		.fc button.b:disabled { border-color: #c3c4c7; border-style: dashed; background: #f6f7f7; color: #8c8f94; opacity: 1; cursor: not-allowed; }
 		.shh .pv { display: inline-block; margin-top: 4px; color: var(--mmi-accent); font-size: 13px; text-decoration: none; }
 		.shh .pv:hover { text-decoration: underline; }
 		.tag { flex: none; margin-left: auto; padding: 1px 6px; border-radius: 10px; background: var(--mmi-accent); color: #fff; font-size: 11px; font-weight: 600; line-height: 16px; }
@@ -2383,7 +2382,7 @@
 		return box;
 	}
 
-	/** Protocol 14: an open part's controls: pick it (the mapper or the picker), say it isn't here, Undo, Redo. */
+	/** Protocol 14: an open part's controls: pick it (the mapper or the picker), say it isn't here, Put back. */
 	function fieldControls( r ) {
 		const box = el( 'div', 'fc' );
 		const add = ( c, cls, run ) => {
@@ -2392,7 +2391,6 @@
 			if ( c.help ) {
 				b.title = c.help;
 			}
-			b.disabled = !! c.off;
 			b.addEventListener( 'click', () => run( b ) );
 			box.append( b );
 			return b;
@@ -2424,11 +2422,13 @@
 		if ( ctl.go && ctl.go.action ) { // a part the scope doesn't pick: where it is picked
 			add( ctl.go, 'b pr', ( b ) => act( ctl.go.action, b ) );
 		}
-		[ ctl.undo, ctl.redo ].filter( Boolean ).forEach( ( c ) => add( c, 'b', ( b ) => act( c.action, b ) ) );
+		if ( ctl.back && ctl.back.action ) { // owner 2026-12-14: Undo and Redo were one choice, to go back to what it was
+			add( ctl.back, 'b', ( b ) => act( ctl.back.action, b ) );
+		}
 		if ( left ) {
 			box.append( el( 'div', 'hs', MESSAGES.rowLeftOut ) );
 		}
-		if ( ctl.note ) { // what Undo and Redo would take back, or why they can't (owner 2026-11-16: greyed buttons said it only in a tooltip)
+		if ( ctl.note ) { // what Put back would change (owner 2026-11-16: a tooltip alone went unread)
 			box.append( el( 'div', 'hs', ctl.note ) );
 		}
 		return box;

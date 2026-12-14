@@ -151,7 +151,7 @@ final class ProductPreview {
 				$req = class_exists( PageRequirements::class ) ? PageRequirements::extract( VendorMaps::requirements_html( $url, $own ) ) : null;
 				return [
 					'x'        => $x,
-					'desc'     => in_array( $rel['kind'], [ 'own', 'one' ], true ) ? ChoiceBundles::described( $id, VendorPage::description_html( $x ) ) : SharedPages::description_for( $id, $url ), // an edition: its family's text and its own column; a choice bundle: then what can be chosen
+					'desc'     => in_array( $rel['kind'], [ 'own', 'one' ], true ) ? ChoiceBundles::described( $id, VendorPage::description_html( $x ) ) : SharedPages::description_for( $id, $url, $rel['kind'] === 'editions' ? $x : null ), // an edition: its family's text and its own column; a choice bundle: then what can be chosen
 					'fields'   => VendorPage::fields( $own, $url, $x ),
 					'mapped'   => VendorMaps::extras( $url, $own ),
 					'fills'    => VendorMaps::plan_fill( $id, $url, $own ),

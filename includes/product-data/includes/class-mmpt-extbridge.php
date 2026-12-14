@@ -655,7 +655,7 @@ class ExtBridge {
 	/**
 	 * Protocol 14 (owner 2026-11-15: "committed sitemapping should remain visible and in order at all times … The product
 	 * meta template is a form which must be brought into compliance"): each part keeps its place whatever its outcome,
-	 * its chip says the outcome, and its row carries Undo, Redo and "not here" for its scope (part_controls()).
+	 * its chip says the outcome, and its row carries Put back and "not here" for its scope (part_controls()).
 	 */
 	private static function as_form( array $parts, string $host, int $id, ?array $here, ?array $view, string $name ): array {
 		$sig     = $here ? (array) ( MapTypes::layout_pages( $host )[ (int) $here['i'] ]['sig'] ?? [] ) : null;
@@ -726,10 +726,10 @@ class ExtBridge {
 			}
 		} else {
 			$key = (string) ( $s['key'] ?? '' );
-			if ( isset( self::RED[ $key ] ) ) {
-				$red = [ self::RED[ $key ][0], self::RED[ $key ][1], 'hand' ];
-			} elseif ( ! empty( $row['pick']['missed'] ) ) {
+			if ( ! empty( $row['pick']['missed'] ) && ( $key === 'missing' || ! isset( self::RED[ $key ] ) ) ) { // owner 2026-12-14: "Not found … Pick it" read as if the pick hadn't been made
 				$red = [ 'Pick missed', 'Your pick finds nothing on this page, so the general reader reads it here. Pick again, or switch to Reader.', 'hand' ];
+			} elseif ( isset( self::RED[ $key ] ) ) {
+				$red = [ self::RED[ $key ][0], self::RED[ $key ][1], 'hand' ];
 			}
 		}
 		if ( $red ) {
@@ -2190,18 +2190,20 @@ class ExtBridge {
 	}
 
 	/**
-	 * Protocol 14: a part's row as a form field. `ctl`: Undo and Redo (PartHistory, the newest change this page reads the
-	 * part through), and "not here" for the scope ($none: the action, or null when the part can't be marked).
+	 * Protocol 14: a part's row as a form field. `ctl`: one Put back (PartHistory, the newest change this page reads the
+	 * part through, or the newest one taken back), and "not here" for the scope ($none: the action, or null when the part
+	 * can't be marked). Owner 2026-12-14 ("Redo/Undo kind of are the same thing"): Undo and Redo were one choice, to go
+	 * back to what it was; the row shows it only when there is something to go back to.
 	 */
 	private static function part_controls( string $host, string $part, ?array $sig, int $id, ?array $none ): array {
 		$h   = PartHistory::state( $host, $part, $sig, $id );
+		$way = $h['redo'] && ( ! $h['undo'] || (float) $h['redo']['seq'] > (float) $h['undo']['seq'] ) ? 'redo' : ( $h['undo'] ? 'undo' : '' );
 		$ctl = [];
-		foreach ( [ 'undo' => 'Undo', 'redo' => 'Redo' ] as $way => $word ) {
-			$ctl[ $way ] = $h[ $way ]
-				? [ 'label' => $word, 'help' => sprintf( '%s %s', $word, $h[ $way ]['said'] ), 'action' => [ 'kind' => 'partstep', 'op' => $way, 'part' => $part ] ]
-				: [ 'label' => $word, 'help' => $way === 'undo' ? 'Nothing to undo: no change to this part was kept.' : 'Nothing to redo.', 'off' => true ];
+		if ( $way !== '' ) {
+			$said        = sprintf( $way === 'undo' ? 'Takes back %s.' : 'Brings back %s.', $h[ $way ]['said'] );
+			$ctl['back'] = [ 'label' => 'Put back', 'help' => $said, 'action' => [ 'kind' => 'partstep', 'op' => $way, 'part' => $part ] ];
+			$ctl['note'] = $said; // said under the button too (owner 2026-11-16: a tooltip alone went unread)
 		}
-		$ctl['note'] = self::history_note( $part, $h );
 		if ( $none ) {
 			$ctl['none'] = $none;
 		}
@@ -2209,29 +2211,13 @@ class ExtBridge {
 	}
 
 	/**
-	 * Owner 2026-11-16 ("'Undo' and 'Redo' are unresponsive upon click"): what Undo and Redo would put back, said under them,
-	 * so a greyed-out button says why it does nothing instead of only in its tooltip.
-	 */
-	private static function history_note( string $part, array $h ): string {
-		$label = VendorMaps::FIELDS[ $part ][0] ?? $part;
-		if ( ! $h['undo'] && ! $h['redo'] ) {
-			return sprintf( 'Nothing to undo or redo yet for %s.', $label );
-		}
-		$said = [];
-		foreach ( [ 'undo' => 'Undo', 'redo' => 'Redo' ] as $way => $word ) {
-			$said[] = $h[ $way ] ? sprintf( '%s takes back %s.', $word, $h[ $way ]['said'] ) : ( $way === 'undo' ? 'Nothing older to undo.' : 'Nothing to redo.' );
-		}
-		return implode( ' ', $said );
-	}
-
-	/**
-	 * Owner 2026-11-16: a part that isn't in the layout's map had Undo and Redo that could never do anything there. Its row
+	 * Owner 2026-11-16: a part that isn't in the layout's map had controls that could never do anything there. Its row
 	 * takes you to the part under This product, where it is picked.
 	 */
 	private static function only_controls( string $part, string $name ): array {
 		return [
 			'go'   => [ 'label' => 'Pick it under This product', 'help' => 'Switches to This product and opens this part there.', 'action' => [ 'kind' => 'field', 'scope' => 'product', 'part' => $part ] ],
-			'note' => sprintf( 'Not in %s’s map, so there is nothing to pick, undo or redo here: each product’s %s is picked under This product and committed with it.', $name, VendorMaps::FIELDS[ $part ][0] ?? $part ),
+			'note' => sprintf( 'Not in %s’s map, so there is nothing to pick or put back here: each product’s %s is picked under This product and committed with it.', $name, VendorMaps::FIELDS[ $part ][0] ?? $part ),
 		];
 	}
 

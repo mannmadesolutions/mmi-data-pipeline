@@ -696,18 +696,24 @@ class SharedPages {
 	 * The description a product's page gives it ('' = none): the page's, its card's, or for an edition the
 	 * page's family text (when the page is about its version) and its own edition's comparison.
 	 */
-	public static function description_for( int $id, string $url ): string {
-		return ChoiceBundles::described( $id, self::page_description( $id, $url ) ); // a choice bundle: then what can be chosen
+	public static function description_for( int $id, string $url, ?array $now = null ): string {
+		return ChoiceBundles::described( $id, self::page_description( $id, $url, $now ) ); // a choice bundle: then what can be chosen
 	}
 
 	/**
 	 * The maker description product $id gets from its page: the page's (own, one), its card's (several; '' with no
 	 * card), or the family's when the page is about its version, plus its edition's column (editions).
+	 * $now: the whole page as read now (VendorPage::extract() with this product's title). Owner 2026-12-14: a pick on a
+	 * page several editions share showed "this page gives none" because the site's cached reading waits for Read pages
+	 * again; the product's own view reads the page as it is, as it does for a page of its own.
 	 */
-	private static function page_description( int $id, string $url ): string {
+	private static function page_description( int $id, string $url, ?array $now = null ): string {
 		$rel = self::relation( $id, $url );
 		if ( $rel['kind'] === 'own' || $rel['kind'] === 'one' ) {
-			return Coverage::description_for( $url );
+			return $now ? VendorPage::description_html( $now ) : Coverage::description_for( $url );
+		}
+		if ( $now && $rel['kind'] === 'editions' ) {
+			return ( in_array( 'page_version_differs', (array) $now['flags'], true ) ? '' : VendorPage::description_html( $now ) ) . self::edition_html( $id );
 		}
 		$html = self::stored_html( $url );
 		if ( $rel['kind'] === 'several' ) {
