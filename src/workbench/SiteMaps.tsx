@@ -85,9 +85,10 @@ export function SitePanel({ cfg, site, proposals, tab, onTab, onChanged, focus }
     } catch (e) { setNotice({ text: msg(e), kind: "error" }); }
   }, [cfg, host]);
   useEffect(() => { void load(); }, [load]);
-  // While pages are being checked or read, the numbers aren't final: ask again.
+  // While pages are being checked or read, the numbers aren't final: ask again. Pages held for Read pages again don't move by themselves.
+  const unread = gaps ? gaps.pending - (gaps.reread ? 0 : gaps.held ?? 0) : 0;
   useEffect(() => {
-    if (!gaps || (!gaps.pending && !reading)) return;
+    if (!gaps || (unread <= 0 && !reading)) return;
     const t = window.setTimeout(async () => {
       if (reading) {
         try {
@@ -98,7 +99,8 @@ export function SitePanel({ cfg, site, proposals, tab, onTab, onChanged, focus }
       void load();
     }, POLL_MS);
     return () => window.clearTimeout(t);
-  }, [gaps, reading, cfg, host, load]);
+  }, [gaps, unread, reading, cfg, host, load]);
+  const recheck = (op: "start" | "stop") => void post(`recheck-${op}`, `maps/${enc(host)}/recheck`, { op }, (d) => String(d.message ?? ""));
 
   const lastPost = useRef(0); // the action sent last: an earlier one's saved line never covers a later one's
   const post = async (key: string, path: string, body: Record<string, unknown>, done: (d: Record<string, unknown>) => string) => {
@@ -214,7 +216,10 @@ export function SitePanel({ cfg, site, proposals, tab, onTab, onChanged, focus }
         {showFill && plan && plan.why !== "" && <p className="mmi-wb-split-why is-blocked" id="mmi-wb-sm-why">{plan.why}</p>}
         {showMap && waiting.length > 0 && <p className="mmi-wb-split-why is-info" id="mmi-wb-sm-parts-hint">{partsHint(waiting.length)}</p>}
         {focus === "fill" && waiting.length > 0 && <p className="mmi-wb-split-why is-info" id="mmi-wb-sm-fill-waits">{plural(waiting.length, "proposed part")} {waiting.length === 1 ? "waits" : "wait"} under Map: a Fill reads with the map as it is now, so approve them first.</p>}
-        {gaps && gaps.pending > 0 && <p className="description" role="status"><span className="mmi-loading" aria-hidden="true" /> {gaps.pending} page{gaps.pending === 1 ? " is" : "s are"} being checked with the map as it is now</p>}
+        {gaps && unread > 0 && <p className="description" role="status"><span className="mmi-loading" aria-hidden="true" /> {unread} page{unread === 1 ? " is" : "s are"} being checked with the map as it is now
+          {gaps.reread && <> <button type="button" className="button button-small" id="mmi-wb-sm-recheck-stop" disabled={busy !== null} title="Stops it within a second. What's read so far stays." onClick={() => recheck("stop")}>Stop</button></>}</p>}
+        {gaps && !gaps.reread && (gaps.held ?? 0) > 0 && <p className="mmi-wb-split-why is-info" id="mmi-wb-sm-held">The map changed since {plural(gaps.held ?? 0, "page")} {(gaps.held ?? 0) === 1 ? "was" : "were"} read: they're read again with it when you start it, in the background while the server isn't busy.
+          {" "}<button type="button" className="button button-small" id="mmi-wb-sm-recheck" disabled={busy !== null} onClick={() => recheck("start")}>Read pages again ({gaps.held})</button></p>}
         {reading?.r && <p className="description" role="status"><span className="mmi-loading" aria-hidden="true" /> Reading: {reading.r.done} done, {reading.r.working} now, {reading.r.waiting} waiting</p>}
       </div>
       {notice && <div className={`notice notice-${notice.kind === "error" ? "error" : "success"} inline`} role="status" id="mmi-wb-sm-notice"><p>{notice.text}</p></div>}

@@ -598,11 +598,18 @@ class ExtBridge {
 			}
 			if ( $view && ! empty( $view['recheck'] ) ) {
 				$out['wait'] = self::recheck_wait( $host, (array) $view['recheck'] );
-				$out['poll'] = self::SITE_POLL_MS; // the bar moves as the runner reads
+				if ( ! $out['wait']['held'] ) {
+					$out['poll'] = self::SITE_POLL_MS; // the bar moves as the runner reads; a held re-read moves only when a person starts it
+				}
 				if ( isset( $out['commit']['layout'] ) ) {
 					$out['commit']['layout']['wait']  = $out['wait'];
-					$out['commit']['layout']['label'] = sprintf( 'Commit opens after the re-read (%d of %d pages)', $out['wait']['done'], $out['wait']['of'] );
+					$out['commit']['layout']['label'] = $out['wait']['held']
+						? sprintf( 'Commit opens after Read pages again (%d pages)', $out['wait']['left'] )
+						: sprintf( 'Commit opens after the re-read (%d of %d pages)', $out['wait']['done'], $out['wait']['of'] );
 				}
+				// Read pages again / Stop at the foot too, where every copy of the panel draws a primary button (older ones
+				// don't draw the bar's own); `wait` tells a panel that draws them in the bar it may leave these out.
+				$out['actions'] = array_merge( (array) $out['actions'], array_map( static fn( $a ) => $a + [ 'wait' => true ], $out['wait']['actions'] ) );
 			}
 		}
 		$out['subtitle'] = $host . ( $lay ? sprintf( ' · %s, one of its %d pages', $name, (int) $lay['pages'] ) : ( $here ? ' · a layout of its own' : '' ) );
@@ -754,27 +761,48 @@ class ExtBridge {
 	 * Protocol 14: the re-read a layout's commit waits on, as the panel's progress bar says it (owner 2026-11-15: "Why not?
 	 * What needs to happen …? What's happening in the background? … show me a progress bar"). Owner 2026-12-13: when it's
 	 * slow, say why and how slow, so a slow read doesn't look frozen: the server's load against the limit it reads under,
-	 * pages read lately and when the last one was, and a warning when none has been read for a while. A re-read that
-	 * stopped part way (the runner gave up on a busy server, or was stopped) is queued again here.
+	 * pages read lately and when the last one was, and a warning when none has been read for a while. Owner 2026-12-14: a
+	 * pick no longer starts it ("runs too often without admin input"); it waits for Read pages again, and Stop stops it
+	 * (`actions`, SiteGaps::reread_op()). A re-read a person started that stopped part way is queued again here.
 	 */
 	private static function recheck_wait( string $host, array $re ): array {
+		$of   = max( 1, (int) $re['of'] );
+		$left = (int) $re['left'];
+		$on   = SiteGaps::reread_on( $host );
+		if ( ! $on && (int) ( $re['held'] ?? 0 ) > 0 ) { // the map changed and nobody started the re-read yet
+			return [
+				'title'   => 'The map changed: its pages wait to be read again',
+				'why'     => sprintf( 'How this site’s pages are read changed since they were read (a pick, or the reader itself). Its %d stored pages are read again with the map as it is now when you press Read pages again, so Commit’s review shows what committing really writes. It reads while the server isn’t busy, goes on if you close this panel, and Stop stops it; what’s read stays.', $of ),
+				'done'    => $of - $left,
+				'of'      => $of,
+				'left'    => $left,
+				'now'     => sprintf( 'Waiting for you: %d %s to read again. Make your other picks first, then read them once.', $left, $left === 1 ? 'page' : 'pages' ),
+				'pace'    => '',
+				'stalled' => false,
+				'held'    => true,
+				'actions' => [ self::reread_action( 'start', $left ) ],
+			];
+		}
 		$rs    = VendorMaps::runner_state();
 		$ended = $rs['finished_at'] !== '' ? time() - (int) strtotime( $rs['finished_at'] . ' UTC' ) : PHP_INT_MAX;
-		$again = ! $rs['running'] && ! $rs['waiting'] && $ended > self::RECHECK_AGAIN_S; // not every poll: a page that won't read fresh would read the site over and over
+		$again = $on && ! $rs['running'] && ! $rs['waiting'] && $ended > self::RECHECK_AGAIN_S; // not every poll: a page that won't read fresh would read the site over and over
 		if ( $again ) {
 			VendorMaps::queue( 'gaps', $host ); // the unread pages only: the refresh before it already measured the site
 		}
-		$note = (string) $rs['note'];
-		$load = function_exists( 'sys_getloadavg' ) ? (float) ( sys_getloadavg()[0] ?? 0 ) : 0.0;
-		$now  = match ( true ) {
+		$note  = (string) $rs['note'];
+		$load  = function_exists( 'sys_getloadavg' ) ? (float) ( sys_getloadavg()[0] ?? 0 ) : 0.0;
+		$ahead = count( array_diff( $rs['tasks'], [ 'gaps:' . $host, 'refresh:' . $host ] ) ); // its own pass isn't ahead of it
+		$now   = match ( true ) {
 			$again                              => 'It had stopped part-way, so it was started again just now.',
 			str_starts_with( $note, 'waiting' ) => sprintf( 'Paused: the server is busy (load %.1f; pages are read while it’s under %.1f). It carries on by itself when the load drops.', $load, PageStore::MAX_LOAD ),
 			$rs['running'] && $note !== ''      => 'Reading now.',
-			$rs['waiting'] > 0                  => sprintf( 'Queued: %d %s ahead of it.', $rs['waiting'], $rs['waiting'] === 1 ? 'job' : 'jobs' ),
+			$ahead > 0                          => sprintf( 'Queued: %d %s ahead of it.', $ahead, $ahead === 1 ? 'job' : 'jobs' ),
+			$rs['waiting'] > 0                  => 'Starting.',
 			default                             => 'Between passes: the next one starts within two minutes.',
 		};
-		$of   = max( 1, (int) $re['of'] );
-		$left = (int) $re['left'];
+		if ( $on && $on['by'] !== '' ) {
+			$now .= sprintf( ' Started by %s %s ago.', $on['by'], human_time_diff( (int) strtotime( $on['at'] . ' UTC' ) ) );
+		}
 		$p    = SiteGaps::pace( $host );
 		$ago  = $p['last'] !== '' ? time() - (int) strtotime( $p['last'] . ' UTC' ) : PHP_INT_MAX;
 		$pace = '';
@@ -791,14 +819,23 @@ class ExtBridge {
 		}
 		return [
 			'title'   => 'Reading the site’s pages again',
-			'why'     => sprintf( 'A pick changed how this site’s pages are read, so its %d stored pages are read again with the map as it is now. Commit opens when that’s done, so its review shows what committing really writes. Nothing for you to do: it goes on even if you close this panel.', $of ),
+			'why'     => sprintf( 'A pick changed how this site’s pages are read, so its %d stored pages are read again with the map as it is now. Commit opens when that’s done, so its review shows what committing really writes. It goes on even if you close this panel; Stop stops it, and what’s read so far stays.', $of ),
 			'done'    => $of - $left,
 			'of'      => $of,
 			'left'    => $left,
 			'now'     => $now,
 			'pace'    => $pace,
 			'stalled' => $stalled,
+			'held'    => false,
+			'actions' => $on ? [ self::reread_action( 'stop', $left ) ] : [], // pages that changed copy are read by themselves: nothing to stop
 		];
+	}
+
+	/** Read pages again / Stop, as the panel's buttons (op `reread`, `reread_stop` of ext/sitepart). */
+	private static function reread_action( string $op, int $left ): array {
+		return $op === 'stop'
+			? [ 'id' => 'reread-stop', 'kind' => 'sitepart', 'op' => 'reread_stop', 'label' => 'Stop the re-read', 'help' => 'Stops it within a second. What’s read so far stays; Read pages again goes on from there.', 'primary' => true ]
+			: [ 'id' => 'reread', 'kind' => 'sitepart', 'op' => 'reread', 'label' => sprintf( 'Read pages again (%d)', $left ), 'help' => 'Reads the site’s stored pages again with the map as it is now, in the background, while the server isn’t busy.', 'primary' => true ];
 	}
 
 	/** The panel on another page of a choice bundle's list ("…?…[page]=2"): its list section only. null when no choice bundle lists here. */
@@ -2163,7 +2200,8 @@ class ExtBridge {
 		}
 		$m      = $map ? SiteGaps::matrix( $host, false ) : null;
 		$stored = count( array_filter( VendorMaps::pages( $host ), static fn( $p ) => ( $p['status'] ?? '' ) === 'ok' ) );
-		if ( $m && $m['pending'] && $busy === '' ) {
+		$unread = $m ? (int) $m['pending'] - (int) $m['held'] : 0; // held pages wait for Read pages again
+		if ( $unread > 0 && $busy === '' ) {
 			VendorMaps::queue( 'refresh', $host ); // pages read since the last grouping, or never grouped
 			$busy = self::site_busy( $host );
 		}
@@ -2185,7 +2223,7 @@ class ExtBridge {
 			$sec['actions'][] = [ 'id' => 'list', 'label' => 'Read its page list in this browser', 'kind' => 'readlist' ];
 		}
 		if ( $busy !== '' ) {
-			$sec['busy'] = $m && $m['pending'] && ! str_starts_with( $busy, 'Starting' ) ? sprintf( '%s %d of our products’ pages still to read.', $busy, (int) $m['pending'] ) : $busy;
+			$sec['busy'] = $unread > 0 && ! str_starts_with( $busy, 'Starting' ) ? sprintf( '%s %d of our products’ pages still to read.', $busy, $unread ) : $busy;
 			$poll        = $poll ? min( $poll, self::SITE_POLL_MS ) : self::SITE_POLL_MS;
 			return $sec; // not kept: the next look shows the progress
 		}
@@ -3731,6 +3769,7 @@ class ExtBridge {
 	 * POST /ext/sitepart {url, op, part, offset, fresh, batch, dry}: a part of the site's map committed to all the site's
 	 * products, for sites whose pages don't group into layouts (moforte.com: 2 pages). As /ext/layout: plan in slices (kept
 	 * per pick and stored pages), write to the products the plan writes to (PartFill::write(): one batch, one Undo), undo.
+	 * reread / reread_stop: the site's re-read with the map as it is now, started or stopped (SiteGaps::reread_op()).
 	 */
 	/** A person's answer on a choice bundle (ChoiceBundles): it is one, it isn't, or its list starts again. */
 	private static function choice_op( \WP_REST_Request $r, string $url, string $op ): \WP_REST_Response {
@@ -3771,6 +3810,10 @@ class ExtBridge {
 		}
 		if ( ! $map ) {
 			return $fail( 'This site has no map yet.', 404 );
+		}
+		if ( $op === 'reread' || $op === 'reread_stop' ) { // the re-read's own buttons (recheck_wait())
+			$said = SiteGaps::reread_op( $host, $op === 'reread' ? 'start' : 'stop' );
+			return rest_ensure_response( [ 'message' => $said, 'panel' => self::panel( $url, (int) $r->get_param( 'product' ), self::client( $r ) ) ] );
 		}
 		$rk = self::layout_run_key( $host, 'site' );
 		if ( $op === 'undo' ) {

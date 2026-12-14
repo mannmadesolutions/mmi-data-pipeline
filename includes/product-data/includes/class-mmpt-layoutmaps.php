@@ -149,7 +149,7 @@ class LayoutMaps {
 			'pictures'  => $pics,
 			'blocked'   => array_values( $why ),
 			'losses'    => $losses,
-			'recheck'   => ! empty( $m['pending'] ) ? [ 'left' => (int) $m['pending'], 'of' => max( (int) $m['pending'], (int) ( $m['ready']['read'] ?? 0 ) ) ] : null, // the re-read a commit waits on
+			'recheck'   => ! empty( $m['pending'] ) ? [ 'left' => (int) $m['pending'], 'of' => max( (int) $m['pending'], (int) ( $m['ready']['read'] ?? 0 ) ), 'held' => (int) ( $m['held'] ?? 0 ) ] : null, // the re-read a commit waits on; held: pages waiting for a person to start it
 			'status'    => ! $commit ? 'draft' : ( (string) ( $commit['stamp'] ?? '' ) === $stamp && ( $t['status'] ?? '' ) === 'confirmed' ? 'committed' : 'changed' ),
 			'committed' => $commit,
 			'stamp'     => $stamp,
@@ -263,6 +263,9 @@ class LayoutMaps {
 	private static function blockers( string $host, ?array $m, array $urls, int $max ): array {
 		if ( ! empty( $m['pending'] ) ) {
 			$of = max( (int) $m['pending'], (int) ( $m['ready']['read'] ?? 0 ) );
+			if ( ! empty( $m['held'] ) && empty( $m['reread'] ) ) {
+				return [ 'pending' => sprintf( 'The map changed since the site’s pages were read: %d of %d wait to be read again with it, so the review can show what committing really writes. Press Read pages again; Commit opens when they’re done.', (int) $m['pending'], $of ) ];
+			}
 			return [ 'pending' => sprintf( 'The site’s pages are being read again with the map as it is now (%d of %d left), so the review can show what committing really writes. Commit opens when they’re done.', (int) $m['pending'], $of ) ];
 		}
 		$key  = 'mmpt_layout_loss_' . md5( (string) wp_json_encode( [ $host, SiteGaps::stamp( $host ), $urls, $max ] ) );

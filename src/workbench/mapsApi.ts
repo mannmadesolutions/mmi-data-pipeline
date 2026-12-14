@@ -37,6 +37,10 @@ export interface FillPlan { confirm: boolean; products: number; fields: number; 
 export interface Gaps {
   host: string; status: MapStatus; products: number; ready: { read: number; blocked: number; unread: number; broken: number };
   pending: number; rows: GapRow[]; totals: Record<string, Record<string, number>>; fill: FillPlan; at: string;
+  /** Of the pending pages, those read with an older map: they wait for Read pages again (SiteGaps::reread_start()). */
+  held?: number;
+  /** A person let the re-read run: who and when (null when it isn't running). */
+  reread?: { by: string; at: string } | null;
   /** The map's parts as saved, by part (pictures, requirements…): its element and whether it stopped matching. PHP's empty list is []. */
   parts?: Record<string, { sel: string; mode: string; broken: boolean }> | [];
   /** What the map needs next (MapSteps), as the extension's panel on the site says it. */

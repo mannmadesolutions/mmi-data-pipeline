@@ -14,6 +14,10 @@
  * - matrix() (a web request): the site's products (VendorMaps::site_products()) joined with those readings
  *   and each product's current state (Coverage::products()). A reading made under another stamp, or of an
  *   older copy of the page, is never shown: its cells say "being checked" and the runner is asked to read it.
+ * - A re-read because the map changed (the same copy of a page, another stamp) waits for a person (owner 2026-12-13:
+ *   every pick re-read overloud.com's 345 pages, for hours on a busy server, with no way to stop it or start it):
+ *   reread_start() lets it run until it is done, reread_stop() stops it within a second. A new or changed copy of a
+ *   page is still read by itself. Each page keeps its reading from the stamp before, so an Undo reads nothing.
  *
  * Cell codes: H has it · K has some (only empty fields are filled) · A filling writes it · Q pictures a fill queued (the
  * picture runner writes them; not offered again) · P the page has it
@@ -34,10 +38,12 @@ if ( ! defined( 'ABSPATH' ) ) {
 class SiteGaps {
 
 	const DB_OPTION  = 'mmpt_site_pages_db_version';
-	const DB_VERSION = '1';
-	const VERSION    = 3;    // the reading's shape: a change re-reads every site (2: seen(), and the Features reader's cards. 3: Features and Version have no map part, VendorMaps::NOT_MAPPED)
+	const DB_VERSION = '2';   // 2: prev_stamp, prev_reading (the reading from the stamp before, for an Undo)
+	const VERSION    = 3;    // the reading's shape: a change re-reads every site once a person starts it (2: seen(), and the Features reader's cards. 3: Features and Version have no map part, VendorMaps::NOT_MAPPED)
 	const BUDGET_S   = 600.0; // seconds one read() may spend (the runner)
 	const PACE_S     = 600;   // pace(): the window "pages read lately" counts over
+	const REREADS    = 'mmi_admin_vendor_site_rereads'; // host → { by, at }: a person let the site's re-read run (reread_start())
+	const STOP_EVERY = 1.0;   // seconds between read()'s looks at whether the re-read was stopped
 	const LAYOUT_SIM = 0.8;  // pages whose main content shares this much structure are one layout
 	const SKEL_DEPTH = 5;
 	const SKEL_MAX   = 400;  // structure tokens kept per page
@@ -103,6 +109,8 @@ class SiteGaps {
   url varchar(500) NOT NULL DEFAULT '',
   content_hash char(32) NOT NULL DEFAULT '',
   stamp varchar(16) NOT NULL DEFAULT '',
+  prev_stamp varchar(16) NOT NULL DEFAULT '',
+  prev_reading longtext,
   layout smallint(6) NOT NULL DEFAULT -1,
   sig longtext,
   reading longtext,
@@ -127,6 +135,61 @@ class SiteGaps {
 		return substr( md5( implode( '|', [ $map, MapCheck::text_stamp( $host ), MapCheck::skip_stamp( $host ), Coverage::OFFERS_VERSION, self::VERSION ] ) ), 0, 12 );
 	}
 
+	/* ── The re-read a person starts and stops ─────────────────────────── */
+
+	/**
+	 * Whether a person let this site's re-read run: read from the table, not the request's cache, so the runner sees a
+	 * Stop pressed while it works. @return array{by:string,at:string}|null
+	 */
+	public static function reread_on( string $host ): ?array {
+		\MMI_Settings::clear_cache();
+		$on = Module::state( self::REREADS )[ VendorMaps::host( $host ) ] ?? null;
+		return is_array( $on ) ? $on : null;
+	}
+
+	/** A person's Read pages again ('start') or Stop ('stop'), from the panel or the Makers screen: what it did, in words. */
+	public static function reread_op( string $host, string $op ): string {
+		if ( $op === 'stop' ) {
+			self::reread_stop( $host );
+			return 'Stopped. The pages read so far keep their reading; Read pages again goes on from there.';
+		}
+		self::reread_start( $host );
+		return PageStore::server_busy()
+			? sprintf( 'Started. The server is busy now (load over %.1f), so its pages are read when the load drops.', PageStore::MAX_LOAD )
+			: 'Started: its pages are read again in the background. Stop stops it within a second.';
+	}
+
+	/** Let the site's pages be read again with the map as it is now, until they all are (or reread_stop()). */
+	public static function reread_start( string $host ): void {
+		$host = VendorMaps::host( $host );
+		$u    = wp_get_current_user();
+		\MMI_Settings::clear_cache();
+		Module::set_state( self::REREADS, [ $host => [ 'by' => $u && $u->exists() ? (string) $u->display_name : '', 'at' => current_time( 'mysql', true ) ] ] );
+		VendorMaps::queue( 'gaps', $host );
+		self::audit( 'vendor_maps.reread_start', $host );
+	}
+
+	/** Stop the site's re-read: the runner leaves it within STOP_EVERY, and the pages read so far keep their reading. */
+	public static function reread_stop( string $host ): void {
+		self::reread_off( $host );
+		VendorMaps::unqueue( 'gaps', $host );
+		self::audit( 'vendor_maps.reread_stop', $host );
+	}
+
+	private static function audit( string $action, string $host ): void {
+		if ( class_exists( 'MMI_Audit_Log' ) ) {
+			\MMI_Audit_Log::record( 'mmi-admin', $action, [ 'object_type' => 'vendor_site', 'object_id' => VendorMaps::host( $host ) ] );
+		}
+	}
+
+	/** The re-read is done or stopped: the next map change waits for a person again. */
+	private static function reread_off( string $host ): void {
+		\MMI_Settings::clear_cache();
+		$all = Module::state( self::REREADS );
+		unset( $all[ VendorMaps::host( $host ) ] );
+		\MMI_Settings::set( self::REREADS, $all );
+	}
+
 	/** Where a product's page stands: read / blocked / broken / unread. */
 	public static function page_state( array $p ): string {
 		$st = (string) $p['st'];
@@ -144,7 +207,10 @@ class SiteGaps {
 	/**
 	 * Read every page of the site that has no current reading, then group the pages into layouts and keep the
 	 * site's summary for the list. Pages read before the budget runs out stay; the next refresh reads the rest.
-	 * @return array{host:string,read:int,pending:int,layouts:int,busy:bool} busy: it stopped for a busy server, not its budget
+	 * A page whose copy is unchanged but was read under another stamp (the map changed) is read again only while a
+	 * person lets the re-read run (reread_on()): otherwise it is counted as held. Its reading from the stamp before
+	 * comes back without a read when the stamp returns to it (an Undo).
+	 * @return array{host:string,read:int,pending:int,held:int,layouts:int,busy:bool} busy: it stopped for a busy server, not its budget
 	 */
 	public static function read( string $host, float $budget = self::BUDGET_S ): array {
 		self::maybe_install();
@@ -155,54 +221,100 @@ class SiteGaps {
 		$products = VendorMaps::site_products( $host );
 		$rel      = self::relations( $products );
 		$units    = self::units( $products, $rel );
-		$have     = [];
-		$layout   = []; // each page's layout until cluster() groups them again: a re-read must not leave the panel thinking a page has none
+		$have     = []; // page key → [ stamp, content hash, the stamp before ]
 		if ( $units ) {
 			$in = "'" . implode( "','", array_keys( $units ) ) . "'";
 			// audit-ok: $in is md5 hex page keys from SiteGaps::key()
-			foreach ( $wpdb->get_results( 'SELECT page_key, content_hash, stamp, layout FROM ' . self::table() . " WHERE page_key IN ({$in})", ARRAY_A ) as $r ) { // phpcs:ignore WordPress.DB.PreparedSQL -- md5 hex only
-				$have[ $r['page_key'] ]    = $r['stamp'] . '|' . $r['content_hash'];
-				$layout[ $r['page_key'] ] = (int) $r['layout'];
+			foreach ( $wpdb->get_results( 'SELECT page_key, content_hash, stamp, prev_stamp FROM ' . self::table() . " WHERE page_key IN ({$in})", ARRAY_A ) as $r ) { // phpcs:ignore WordPress.DB.PreparedSQL -- md5 hex only
+				$have[ $r['page_key'] ] = [ $r['stamp'], $r['content_hash'], $r['prev_stamp'] ];
 			}
 		}
+		$go      = self::reread_on( $host ) !== null;
+		$looked  = microtime( true );
 		$read    = 0;
+		$back    = 0;
 		$pending = 0;
+		$held    = 0;
 		$busy    = false;
 		foreach ( $units as $key => $u ) {
-			if ( ( $have[ $key ] ?? '' ) === $stamp . '|' . $u['hash'] ) {
+			$h = $have[ $key ] ?? null;
+			if ( $h && $h[0] === $stamp && $h[1] === $u['hash'] ) {
+				continue;
+			}
+			$same = $h && $h[1] === $u['hash']; // the same copy, read under another stamp: a re-read for the map
+			if ( $same && $h[2] === $stamp ) { // read under this stamp before (an Undo): its reading comes back, nothing is read
+				self::swap( $key, $h[0] );
+				$back++;
+				continue;
+			}
+			if ( $same && $go && microtime( true ) - $looked > self::STOP_EVERY ) {
+				$go     = self::reread_on( $host ) !== null; // stopped from the panel while this pass reads
+				$looked = microtime( true );
+			}
+			if ( $same && ! $go ) {
+				$held++;
 				continue;
 			}
 			if ( $pending || microtime( true ) - $start > $budget || ( $busy = PageStore::server_busy() ) ) {
 				$pending++; // once stopped, stays stopped: the rest are counted, not read
 				continue;
 			}
-			$reading = self::read_unit( $host, $u );
-			$wpdb->replace(
-				self::table(),
-				[
-					'page_key'     => $key,
-					'host'         => $host,
-					'product_id'   => $u['card_of'],
-					'url'          => mb_substr( $u['url'], 0, 500 ),
-					'content_hash' => $u['hash'],
-					'stamp'        => $stamp,
-					'layout'       => $layout[ $key ] ?? -1,
-					'sig'          => wp_json_encode( $reading['sig'] ),
-					'reading'      => wp_json_encode( array_diff_key( $reading, [ 'sig' => 1 ] ) ),
-					'read_at'      => current_time( 'mysql', true ),
-				]
-			);
+			self::keep( $key, $host, $u, $stamp, self::read_unit( $host, $u ), $h !== null );
 			$read++;
+		}
+		if ( $go && ! $pending && ! $held ) {
+			self::reread_off( $host ); // done: the next map change waits for a person again
 		}
 		// Pages the site's products no longer use.
 		$keys = $units ? "'" . implode( "','", array_keys( $units ) ) . "'" : "''";
 		$wpdb->query( $wpdb->prepare( 'DELETE FROM ' . self::table() . " WHERE host = %s AND page_key NOT IN ({$keys})", $host ) ); // phpcs:ignore WordPress.DB.PreparedSQL -- md5 hex only
 		$layouts = self::cluster( $host );
-		$summary = $pending ? null : self::summary( self::matrix( $host, false ) );
+		$summary = $pending || $held ? null : self::summary( self::matrix( $host, false ) ); // pages still to read: the list keeps its last whole count
 		$gaps    = [ 'stamp' => $stamp, 'at' => current_time( 'mysql', true ), 'layouts' => $layouts, 'rel' => $rel ] + ( $summary ? [ 'summary' => $summary ] : [ 'summary' => ( VendorMaps::get( $host )['gaps']['summary'] ?? null ) ] );
 		VendorMaps::update( $host, [ 'gaps' => wp_json_encode( $gaps ) ] );
-		Module::info( 'Vendor site gaps read', [ 'host' => $host, 'read' => $read, 'pending' => $pending, 'busy' => $busy, 'layouts' => count( $layouts ), 'ms' => (int) round( ( microtime( true ) - $start ) * 1000 ) ] );
-		return [ 'host' => $host, 'read' => $read, 'pending' => $pending, 'layouts' => count( $layouts ), 'busy' => $busy ];
+		Module::info( 'Vendor site gaps read', [ 'host' => $host, 'read' => $read, 'back' => $back, 'pending' => $pending, 'held' => $held, 'busy' => $busy, 'layouts' => count( $layouts ), 'ms' => (int) round( ( microtime( true ) - $start ) * 1000 ) ] );
+		return [ 'host' => $host, 'read' => $read, 'pending' => $pending, 'held' => $held, 'layouts' => count( $layouts ), 'busy' => $busy ];
+	}
+
+	/**
+	 * Store a page's reading under $stamp. A page already stored keeps its layout until cluster() groups the pages again
+	 * (a re-read must not leave the panel thinking a page has none), and keeps the reading it replaces when the copy is
+	 * the same (an Undo of the pick brings it back, swap()).
+	 */
+	private static function keep( string $key, string $host, array $u, string $stamp, array $reading, bool $stored ): void {
+		global $wpdb;
+		$sig  = (string) wp_json_encode( $reading['sig'] );
+		$body = (string) wp_json_encode( array_diff_key( $reading, [ 'sig' => 1 ] ) );
+		$now  = current_time( 'mysql', true );
+		if ( ! $stored ) {
+			$wpdb->insert( self::table(), [ 'page_key' => $key, 'host' => $host, 'product_id' => $u['card_of'], 'url' => mb_substr( $u['url'], 0, 500 ), 'content_hash' => $u['hash'], 'stamp' => $stamp, 'layout' => -1, 'sig' => $sig, 'reading' => $body, 'read_at' => $now ] );
+			return;
+		}
+		// MySQL sets left to right: prev_* take the old stamp and reading before they are replaced, and only for the same copy.
+		$wpdb->query(
+			$wpdb->prepare(
+				'UPDATE ' . self::table() . ' SET prev_stamp = IF( content_hash = %s, stamp, \'\' ), prev_reading = IF( content_hash = %s, reading, NULL ), content_hash = %s, stamp = %s, sig = %s, reading = %s, read_at = %s WHERE page_key = %s', // phpcs:ignore WordPress.DB.PreparedSQL -- table name only
+				$u['hash'],
+				$u['hash'],
+				$u['hash'],
+				$stamp,
+				$sig,
+				$body,
+				$now,
+				$key
+			)
+		);
+	}
+
+	/** An Undo: the page's reading from the stamp before comes back, and the one it had becomes the one before. */
+	private static function swap( string $key, string $was ): void {
+		global $wpdb;
+		$t   = self::table();
+		$row = $wpdb->get_row( $wpdb->prepare( "SELECT stamp, reading, prev_stamp, prev_reading FROM {$t} WHERE page_key = %s", $key ), ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL -- table name only
+		if ( ! $row || $row['stamp'] !== $was ) {
+			return; // read meanwhile by another pass
+		}
+		$wpdb->update( $t, [ 'stamp' => $row['prev_stamp'], 'reading' => $row['prev_reading'], 'prev_stamp' => $row['stamp'], 'prev_reading' => $row['reading'], 'read_at' => current_time( 'mysql', true ) ], [ 'page_key' => $key ] );
 	}
 
 	/**
@@ -561,8 +673,8 @@ class SiteGaps {
 		$s     = self::site_rows( $host, $row, VendorMaps::site_products( $host ) );
 		$rows  = $s['rows'];
 		$pend  = $s['pending'];
-		if ( $pend && $queue ) {
-			VendorMaps::queue( 'refresh', $host ); // read now; the screen asks again while pages are being checked
+		if ( $pend > $s['held'] && $queue ) {
+			VendorMaps::queue( 'gaps', $host ); // the unread pages now, not a whole refresh each time the screen asks again. Held pages wait for a person
 		}
 		$totals = array_fill_keys( array_keys( self::FIELDS ), [] );
 		foreach ( $rows as $r ) {
@@ -577,6 +689,8 @@ class SiteGaps {
 			'no_card'  => count( array_filter( array_column( $rows, 'no_card' ) ) ),
 			'ready'    => $s['ready'],
 			'pending'  => $pend,
+			'held'     => $s['held'],
+			'reread'   => self::reread_on( $host ), // a person let the re-read run: who and when
 			'rows'     => $rows,
 			'totals'   => $totals,
 			'layouts'  => self::layouts( $row, $s['units'], $s['stamp'] ),
@@ -654,7 +768,7 @@ class SiteGaps {
 	 * Rows for these products of one site (matrix(): all of them), with the readings, page states and whether
 	 * writing is on that the cells were decided with. $some: only these products' readings are fetched (a few
 	 * products of a large site), not the whole site's.
-	 * @return array{rows:array,ready:array,pending:int,units:array,stamp:string,writes:array}
+	 * @return array{rows:array,ready:array,pending:int,held:int,units:array,stamp:string,writes:array}
 	 */
 	private static function site_rows( string $host, array $row, array $products, bool $some = false ): array {
 		global $wpdb;
@@ -671,8 +785,8 @@ class SiteGaps {
 			}
 			$where .= " AND page_key IN ('" . implode( "','", $keys ) . "')"; // md5 hex only
 		}
-		foreach ( $wpdb->get_results( 'SELECT page_key, product_id, url, content_hash, stamp, layout, reading FROM ' . self::table() . ' WHERE ' . $where, ARRAY_A ) as $u ) { // phpcs:ignore WordPress.DB.PreparedSQL
-			$units[ $u['page_key'] ] = [ 'card' => (int) $u['product_id'], 'url' => $u['url'], 'hash' => $u['content_hash'], 'stamp' => $u['stamp'], 'layout' => (int) $u['layout'], 'r' => (array) json_decode( (string) $u['reading'], true ) ];
+		foreach ( $wpdb->get_results( 'SELECT page_key, product_id, url, content_hash, stamp, prev_stamp, layout, reading FROM ' . self::table() . ' WHERE ' . $where, ARRAY_A ) as $u ) { // phpcs:ignore WordPress.DB.PreparedSQL
+			$units[ $u['page_key'] ] = [ 'card' => (int) $u['product_id'], 'url' => $u['url'], 'hash' => $u['content_hash'], 'stamp' => $u['stamp'], 'prev' => $u['prev_stamp'], 'layout' => (int) $u['layout'], 'r' => (array) json_decode( (string) $u['reading'], true ) ];
 		}
 		$ids    = array_map( static fn( $p ) => (int) $p['id'], $products );
 		$states = Coverage::products( $ids );
@@ -687,6 +801,8 @@ class SiteGaps {
 		$ready  = [ 'read' => 0, 'blocked' => 0, 'unread' => 0, 'broken' => 0 ];
 		$rows   = [];
 		$pend   = 0;
+		$held   = 0; // of those, pages read() leaves until a person starts the re-read
+		$go     = $some || self::reread_on( $host ) !== null;
 		foreach ( $products as $p ) {
 			$id    = (int) $p['id'];
 			$where = self::page_state( $p );
@@ -696,6 +812,7 @@ class SiteGaps {
 			$fresh = $unit && $unit['stamp'] === $stamp && $unit['hash'] === (string) $p['hash'];
 			if ( $where === 'read' && ! $fresh ) {
 				$pend++;
+				$held += ! $go && $unit && $unit['hash'] === (string) $p['hash'] && $unit['prev'] !== $stamp ? 1 : 0;
 			}
 			$st    = (array) ( $states[ $id ] ?? [] );
 			$cells = [];
@@ -758,6 +875,7 @@ class SiteGaps {
 			'rows'    => $rows,
 			'ready'   => $ready,
 			'pending' => $pend,
+			'held'    => $held,
 			'units'   => $units,
 			'stamp'   => $stamp,
 			'writes'  => [ 'enabled' => $write, 'descriptions' => $desc, 'pictures' => $write && ! empty( $rules['image:vendor_page']['approved'] ) ],
@@ -1052,6 +1170,8 @@ class SiteGaps {
 		$why      = '';
 		if ( $row['status'] === 'off' ) {
 			$why = 'The map is switched off: reopen it first.';
+		} elseif ( ! empty( $m['held'] ) ) {
+			$why = sprintf( 'The map changed since %d of its pages were read: Read pages again first, so Fill writes what the map finds now.', $m['held'] );
 		} elseif ( $m['pending'] ) {
 			$why = sprintf( '%d page%s being checked with the map as it is now.', $m['pending'], $m['pending'] === 1 ? ' is' : 's are' );
 		} elseif ( ! $products ) {

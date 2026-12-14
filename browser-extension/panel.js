@@ -361,6 +361,9 @@
 		.wt .nw { margin-top: 4px; color: #1d2327; }
 		.wt .pc { margin-top: 2px; color: #50575e; }
 		.wt.is-stalled { border-color: #f0b8b8; border-left-color: #d63638; background: #fcf0f1; }
+		.wt.is-held { border-color: #c3c4c7; border-left-color: #2271b1; background: #f6f7f7; }
+		.wt.is-held .bar { background: #dcdcde; } .wt.is-held .bar i { background: #2271b1; }
+		.wt .wa { display: flex; gap: 8px; margin-top: 8px; }
 		.wt.is-stalled .pc { color: #8a2424; font-weight: 600; }
 		.shb .wt { font-size: 13px; }
 		.frm { margin: 0 0 10px; border-top: 1px solid #f0f0f1; }
@@ -2184,7 +2187,8 @@
 	/** The one place that acts: the commit, what must stay in sight, and the rest under More with what each does. */
 	function drawFoot( panel ) {
 		const commit = ( panel.sections || [] ).map( ( s ) => s.commit ).find( Boolean );
-		const all = [ ...( panel.sections || [] ).flatMap( ( s ) => s.more || [] ), ...( panel.actions || [] ) ];
+		const inBar = Array.isArray( panel.parts ) && state.scope === 'layout' && !! panel.wait; // the re-read's bar, with its own buttons (waitOf())
+		const all = [ ...( panel.sections || [] ).flatMap( ( s ) => s.more || [] ), ...( panel.actions || [] ).filter( ( a ) => ! ( a.wait && inBar ) ) ];
 		if ( ! state.allowed ) {
 			all.push( { kind: 'allow', label: MESSAGES.keepOpen } );
 		}
@@ -2307,6 +2311,7 @@
 	/**
 	 * Protocol 14: the re-read a layout's commit waits on: why, how far, what it's doing now, how fast it goes (`pace`), and
 	 * when this panel last asked. The panel asks again as it goes; `stalled` (nothing read for a while) draws it as a warning.
+	 * Its `actions` (owner 2026-12-14): Read pages again while it waits for a person (`held`), Stop while it reads.
 	 */
 	function waitOf( w ) {
 		const box = el( 'div', 'wt' );
@@ -2323,8 +2328,16 @@
 		bar.setAttribute( 'aria-valuenow', String( w.done || 0 ) );
 		const at = MESSAGES.checkedAt.replace( '%t', new Date().toLocaleTimeString() ); // so a panel that stopped asking shows it
 		box.append( head, bar, el( 'div', 'nw', w.now || '' ), el( 'div', 'pc', `${ w.pace || '' } ${ at }`.trim() ), el( 'div', 'v', w.why || '' ) );
+		if ( ( w.actions || [] ).length ) {
+			const row = el( 'div', 'wa' );
+			w.actions.forEach( ( a ) => row.append( button( a ) ) );
+			box.append( row );
+		}
 		if ( w.stalled ) {
 			box.classList.add( 'is-stalled' );
+		}
+		if ( w.held ) {
+			box.classList.add( 'is-held' );
 		}
 		return box;
 	}

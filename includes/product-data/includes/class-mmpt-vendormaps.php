@@ -2890,12 +2890,27 @@ class VendorMaps {
 
 	/** Queue work: [ 'draft', host|'*' ], [ 'shot', host ], [ 'health', host|'*' ], [ 'refresh', host ] or [ 'gaps', host ] (the pages a refresh left unread). */
 	public static function queue( string $task, string $host ): bool {
-		$s   = Module::state( self::STATE );
-		$q   = (array) ( $s['queue'] ?? [] );
+		$q   = self::queued();
 		$key = $task . ':' . ( $host === '*' ? '*' : self::host( $host ) );
 		$q[ $key ] = [ $task, $host === '*' ? '*' : self::host( $host ) ];
 		Module::set_state( self::STATE, [ 'queue' => $q ] );
 		return self::kick();
+	}
+
+	/** Take a task off the queue (a re-read stopped from the panel). */
+	public static function unqueue( string $task, string $host ): void {
+		$q = self::queued();
+		unset( $q[ $task . ':' . self::host( $host ) ] );
+		Module::set_state( self::STATE, [ 'queue' => $q ] );
+	}
+
+	/**
+	 * The queue as stored now, not as this process first read it: the runner works for minutes while requests add and
+	 * take away tasks, and writing back its own copy dropped theirs (a re-read queued from the panel was lost that way).
+	 */
+	private static function queued(): array {
+		\MMI_Settings::clear_cache();
+		return (array) ( Module::state( self::STATE )['queue'] ?? [] );
 	}
 
 	/**
@@ -2913,7 +2928,7 @@ class VendorMaps {
 		if ( ! $known ) {
 			return;
 		}
-		$q = (array) ( Module::state( self::STATE )['queue'] ?? [] );
+		$q = self::queued();
 		foreach ( $known as $h ) {
 			$q[ 'refresh:' . $h ] = [ 'refresh', $h ];
 		}
@@ -2947,7 +2962,7 @@ class VendorMaps {
 		$start = time();
 		$busy  = false;
 		$idle  = []; // host → passes in a row its re-read read nothing
-		while ( $q = (array) ( Module::state( self::STATE )['queue'] ?? [] ) ) {
+		while ( $q = self::queued() ) {
 			if ( $budget && ( time() - $start >= $budget || PageStore::server_busy() ) ) {
 				$busy = PageStore::server_busy();
 				break; // the step queues the next
@@ -3011,7 +3026,7 @@ class VendorMaps {
 		if ( $out['checked'] ) {
 			self::audit( 'vendor_maps.health', '*', [ 'checked' => $out['checked'], 'broke' => $out['broke'], 'recovered' => $out['recovered'] ] );
 		}
-		return $budget ? $out + [ 'more' => (bool) ( Module::state( self::STATE )['queue'] ?? [] ), 'busy' => $busy ] : $out;
+		return $budget ? $out + [ 'more' => (bool) self::queued(), 'busy' => $busy ] : $out;
 	}
 
 	/**
@@ -3036,7 +3051,7 @@ class VendorMaps {
 		if ( $idle[ $host ] ) {
 			sleep( self::GAPS_REST_S ); // a pass that read nothing doesn't turn straight into the next
 		}
-		$q                    = (array) ( Module::state( self::STATE )['queue'] ?? [] );
+		$q                    = self::queued();
 		$q[ 'gaps:' . $host ] = [ 'gaps', $host ];
 		Module::set_state( self::STATE, [ 'queue' => $q ] );
 	}
@@ -3659,6 +3674,23 @@ class VendorMaps {
 				},
 			]
 		);
+		// The stored pages read again with the map as it is now (SiteGaps::reread_start()), or that stopped: the Makers
+		// screen's Read pages again and Stop, the same as the extension panel's.
+		register_rest_route(
+			Module::NS,
+			'/maps/(?P<host>[a-z0-9.-]+)/recheck',
+			[
+				'methods'             => 'POST',
+				'permission_callback' => $admin,
+				'args'                => $host + [ 'op' => [ 'type' => 'string', 'enum' => [ 'start', 'stop' ], 'required' => true ] ],
+				'callback'            => static function ( \WP_REST_Request $r ) {
+					if ( ! self::get( (string) $r['host'] ) ) {
+						return new \WP_REST_Response( [ 'message' => 'No map for this site yet.' ], 404 );
+					}
+					return rest_ensure_response( [ 'message' => SiteGaps::reread_op( (string) $r['host'], (string) $r['op'] ) ] );
+				},
+			]
+		);
 		register_rest_route(
 			Module::NS,
 			'/maps/(?P<host>[a-z0-9.-]+)/reread',
@@ -3748,7 +3780,7 @@ class VendorMaps {
 
 	public static function runner_state(): array {
 		$s = Module::state( self::STATE );
-		return [ 'running' => self::runner_alive(), 'waiting' => count( (array) ( $s['queue'] ?? [] ) ), 'note' => (string) ( $s['note'] ?? '' ), 'finished_at' => (string) ( $s['finished_at'] ?? '' ) ];
+		return [ 'running' => self::runner_alive(), 'waiting' => count( (array) ( $s['queue'] ?? [] ) ), 'tasks' => array_keys( (array) ( $s['queue'] ?? [] ) ), 'note' => (string) ( $s['note'] ?? '' ), 'finished_at' => (string) ( $s['finished_at'] ?? '' ) ];
 	}
 
 	private static function audit( string $action, string $host, array $details = [] ): void {
