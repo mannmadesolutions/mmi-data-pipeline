@@ -433,10 +433,12 @@ class ExtBridge {
 		}
 
 		$shares = (int) $client['protocol'] >= 15 && count( $ids ) >= 2 && $stored && $stored['status'] === 'ok' ? SharedPages::states( $twin, PageStore::read( (string) $stored['html_file'] ) ) : [];
+		$sold   = $shares && SharedPages::kind_set( $twin ) === 'one'; // a person said the products are one product sold different ways: no blocks
+		$switch = $shares && self::fresh( $client ); // the switch needs this copy's panel.js and sw-part.js (they send `kind`)
 		if ( $shares && $focus ) {
-			$sections[] = self::shares_section( $shares ) + [ 'id' => 'shares', 'fold' => true ];
+			$sections[] = self::shares_section( $shares, $sold, $switch ) + [ 'id' => 'shares', 'fold' => true ];
 		}
-		$linked = self::linked_section( array_values( array_filter( array_merge( $ids, $propos ), static fn( $id ) => (int) $id !== $focus ) ), $ids, $focus, $v2, $focus ? [] : $shares, ! $focus && (int) $client['protocol'] >= 3 && $brands && trim( (string) wp_parse_url( $url, PHP_URL_PATH ), '/' ) !== '' ); // the field on a page that may be a product's, not the maker's home
+		$linked = self::linked_section( array_values( array_filter( array_merge( $ids, $propos ), static fn( $id ) => (int) $id !== $focus ) ), $ids, $focus, $v2, $focus ? [] : $shares, $sold, $switch, ! $focus && (int) $client['protocol'] >= 3 && $brands && trim( (string) wp_parse_url( $url, PHP_URL_PATH ), '/' ) !== '' ); // the field on a page that may be a product's, not the maker's home
 		if ( $linked ) {
 			$sections[] = $linked;
 		}
@@ -2680,16 +2682,20 @@ class ExtBridge {
 	 * The products linked to this address (owner 2026-12-06: "'Products linked to this address' data first with UI's to
 	 * link products if none exist"): each with whether this is its page and, on a page several share, what it takes from
 	 * it (its block, marked here); with none, the product search to link one (`find`). $list: the products to list (the
-	 * one in focus left out); $ids: those whose vendor URL this is.
+	 * one in focus left out); $ids: those whose vendor URL this is. $one: a person said they are one product sold
+	 * different ways (SharedPages kind "one"): each takes the whole page, and there is no block to mark. $switch: offer the
+	 * choice (kind_action()).
 	 * @param array<int,array{block:string,reads:string}> $shares
 	 */
-	private static function linked_section( array $list, array $ids, int $focus, bool $v2, array $shares, bool $find ): ?array {
+	private static function linked_section( array $list, array $ids, int $focus, bool $v2, array $shares, bool $one, bool $switch, bool $find ): ?array {
 		$rows = [];
 		foreach ( array_slice( $list, 0, self::MAX_PRODUCTS ) as $id ) {
 			// audit-ok: loop capped at MAX_PRODUCTS (20); haystack is the products linked to one URL
 			$row = self::product_row( (int) $id, in_array( $id, $ids, true ), $v2 );
 			$st  = $shares[ (int) $id ] ?? null;
-			if ( $st ) {
+			if ( $st && $one ) {
+				$row['criteria'] = 'Takes from this page: ' . strtolower( self::SHARE_WORDS['one'] );
+			} elseif ( $st ) {
 				$row['criteria'] = 'Takes from this page: ' . strtolower( self::SHARE_WORDS[ $st['reads'] ] ?? '' );
 				$row['also']     = [ 'label' => $st['block'] === 'marked' ? 'Change its marked block' : 'Mark its block', 'action' => [ 'kind' => 'block', 'product' => (int) $id, 'title' => $row['label'], 'marked' => $st['block'] === 'marked' ] ];
 			}
@@ -2703,8 +2709,11 @@ class ExtBridge {
 			'id'    => 'products',
 			'title' => ( $focus ? 'Other products linked to this address' : 'Products linked to this address' ) . ( $rows ? sprintf( ' (%d)', count( $list ) ) : '' ),
 			'rows'  => $rows,
-			'text'  => trim( ( $v2 && ! $focus && count( $ids ) > 1 ? 'Choose a product to see what this page gives it. ' : '' ) . ( $shares ? 'Each takes its own block and the parts they share, never another’s block. ' : '' ) . ( $more > 0 ? sprintf( 'And %d more.', $more ) : '' ) ),
+			'text'  => trim( ( $v2 && ! $focus && count( $ids ) > 1 ? 'Choose a product to see what this page gives it. ' : '' ) . ( $shares ? ( $one ? 'They are one product sold different ways: each takes the whole page. ' : 'Each takes its own block and the parts they share, never another’s block. ' ) : '' ) . ( $more > 0 ? sprintf( 'And %d more.', $more ) : '' ) ),
 		];
+		if ( $shares && $switch && $ids ) { // owner 2026-12-14 (pluginstation.app: every product is a billing option of one, and its home page is theirs): say so here
+			$sec['actions'] = [ self::kind_action( $one, (int) $ids[0] ) ];
+		}
 		if ( ! $rows ) {
 			$sec['text'] = 'No product uses this page yet. Find the one it belongs to and link it.';
 			$sec['find'] = [ 'label' => 'Link this page to a product', 'placeholder' => 'Product name, SKU or #ID' ];
@@ -2777,6 +2786,7 @@ class ExtBridge {
 		'card'    => 'Its block only',
 		'page'    => 'The whole page: its own block isn’t told apart from the others’',
 		'nothing' => 'Nothing: no block of its own was found',
+		'one'     => 'The whole page: one product, sold different ways',
 	];
 
 	/**
@@ -2784,10 +2794,14 @@ class ExtBridge {
 	 * (SharedPages::states()). A row opens the block tool on its product: a person marks the block the reader missed.
 	 * @param array<int,array{block:string,reads:string}> $shares
 	 */
-	private static function shares_section( array $shares ): array {
+	private static function shares_section( array $shares, bool $one, bool $switch ): array {
 		$rows = [];
 		foreach ( $shares as $id => $st ) {
 			$title  = html_entity_decode( get_the_title( $id ), ENT_QUOTES, 'UTF-8' );
+			if ( $one ) {
+				$rows[] = [ 'label' => $title, 'value' => self::SHARE_WORDS['one'], 'state' => 'ok' ];
+				continue;
+			}
 			$rows[] = [
 				'label'  => $title,
 				'value'  => self::SHARE_WORDS[ $st['reads'] ] ?? '',
@@ -2796,12 +2810,27 @@ class ExtBridge {
 				'action' => [ 'kind' => 'block', 'product' => (int) $id, 'title' => $title, 'marked' => $st['block'] === 'marked' ],
 			];
 		}
-		return [ 'title' => 'What each product takes from this page', 'rows' => $rows, 'text' => sprintf( 'This page serves %d products. Each takes its own block and the parts they share, never another’s block. Click a product to mark its block when the reader missed it.', count( $shares ) ) ];
+		$text = $one
+			? sprintf( 'This page serves %d products, one product sold different ways: each takes the whole page.', count( $shares ) )
+			: sprintf( 'This page serves %d products. Each takes its own block and the parts they share, never another’s block. Click a product to mark its block when the reader missed it.', count( $shares ) );
+		return [ 'title' => 'What each product takes from this page', 'rows' => $rows, 'text' => $text, 'actions' => $switch ? [ self::kind_action( $one, (int) array_key_first( $shares ) ) ] : [] ];
+	}
+
+	/**
+	 * The switch between "one product sold different ways" (SharedPages kind "one": each product takes the whole page)
+	 * and blocks found by the reader (kind ''). $product: any product using the page, which the block route checks.
+	 */
+	private static function kind_action( bool $one, int $product ): array {
+		return $one
+			? [ 'id' => 'pagekind', 'label' => 'They are different products', 'help' => 'Each product takes its own block of the page again, found by the reader or marked by you.', 'kind' => 'pagekind', 'pagekind' => '', 'product' => $product ]
+			: [ 'id' => 'pagekind', 'label' => 'One product, sold different ways', 'help' => 'Every product here is the same thing sold another way (an edition, an upgrade, a licence): each takes the whole page, and there is no block to mark.', 'kind' => 'pagekind', 'pagekind' => 'one', 'product' => $product ];
 	}
 
 	/**
 	 * POST /ext/block {url, product, sel, html}: product $product's block on this page, marked by a person in the block tool
 	 * (SharedPages::mark_block(); sel '' takes the mark away). The page as drawn is stored first, so the mark is found in it.
+	 * {url, product, kind}: what the page's products are instead (kind "one": one product sold different ways, each taking
+	 * the whole page; '' : the reader decides again), SharedPages::decide_kind().
 	 */
 	public static function block( \WP_REST_Request $r ): \WP_REST_Response {
 		$old = self::too_old( $r );
@@ -2814,6 +2843,11 @@ class ExtBridge {
 		}
 		[ $url, $id ] = $ctx;
 		$page = (string) array_key_first( LiveMapper::same_page( $url ) ); // the address as the products store it (SharedPages' key)
+		if ( $r->has_param( 'kind' ) ) {
+			$kind = (string) $r->get_param( 'kind' ) === 'one' ? 'one' : '';
+			$n    = SharedPages::decide_kind( $page, $kind );
+			return rest_ensure_response( [ 'message' => $kind === 'one' ? sprintf( 'Saved: the %d products are one product sold different ways, so each takes the whole page. They are being read again.', $n ) : sprintf( 'Saved: the %d products each take their own block again. They are being read again.', $n ), 'panel' => self::panel( $url, $id, self::client( $r ) ) ] );
+		}
 		$sel  = trim( sanitize_text_field( (string) $r->get_param( 'sel' ) ) );
 		$html = (string) $r->get_param( 'html' );
 		if ( $sel !== '' && $html !== '' && self::bad_html( $html ) === '' ) {

@@ -2996,6 +2996,9 @@
 			case 'link':
 				await linkPage( a, b, false );
 				break;
+			case 'pagekind': // owner 2026-12-14: products that are one product sold different ways take the whole page, with no block to mark
+				answered( await working( b, MESSAGES.saving, () => ask( { type: 'block', url: location.href, product: a.product || state.product, kind: a.pagekind || '' } ) ) );
+				break;
 			case 'next': {
 				const res = await working( b, MESSAGES.finding, () => ask( { type: 'next', url: location.href, product: a.product || state.product } ) );
 				const d = ( res && res.data ) || {};

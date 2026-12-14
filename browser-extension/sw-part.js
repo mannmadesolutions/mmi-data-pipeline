@@ -453,7 +453,7 @@
 			write: ( msg, sender ) => api( 'ext/write', { url: String( msg.url || '' ), product: Number( msg.product ) || 0, expect: ( msg.expect || [] ).map( String ), only: ( msg.only || [] ).map( String ), html: String( msg.html || '' ) } ),
 			undo: ( msg, sender ) => api( 'ext/undo', { url: String( msg.url || '' ), product: Number( msg.product ) || 0, what: String( msg.what || '' ) } ),
 			pictures: ( msg, sender ) => api( 'ext/pictures', { op: String( msg.op || '' ), url: String( msg.url || '' ), product: Number( msg.product ) || 0, pictures: ( msg.pictures || [] ).map( String ), also: alsoFor( msg.also ), videos: ( msg.videos || [] ).map( String ), audio: ( msg.audio || [] ).map( String ), html: String( msg.html || '' ) } ),
-			block: ( msg, sender ) => api( 'ext/block', { url: String( msg.url || '' ), product: Number( msg.product ) || 0, sel: String( msg.sel || '' ), html: String( msg.html || '' ) } ),
+			block: ( msg, sender ) => api( 'ext/block', { url: String( msg.url || '' ), product: Number( msg.product ) || 0, sel: String( msg.sel || '' ), html: String( msg.html || '' ), ...( msg.kind !== undefined ? { kind: String( msg.kind ) } : {} ) } ), // kind: what the page's products are (one product sold different ways, or '')
 			veto: ( msg, sender ) => api( 'ext/veto', { url: String( msg.url || '' ), product: Number( msg.product ) || 0, picture: String( msg.picture || '' ) } ),
 			products: ( msg, sender ) => api( 'ext/products', { url: String( msg.url || '' ), q: String( msg.q || '' ) } ),
 			link: ( msg, sender ) => api( 'ext/link', { url: String( msg.url || '' ), product: Number( msg.product ) || 0, products: ( msg.products || [] ).slice( 0, 50 ).map( Number ), confirm: msg.confirm ? 1 : 0, html: String( msg.html || '' ) } ),

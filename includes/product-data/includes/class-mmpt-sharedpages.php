@@ -123,6 +123,11 @@ class SharedPages {
 		if ( $url === '' || ( $kind !== '' && ! in_array( $kind, self::KINDS, true ) ) ) {
 			return new \WP_REST_Response( [ 'message' => 'Not a page address, or not a kind of page.' ], 400 );
 		}
+		return rest_ensure_response( [ 'url' => $url, 'kind' => $kind, 'products' => self::decide_kind( $url, $kind ) ] );
+	}
+
+	/** A person says what a shared page is (set_kind()), and its products are read again. @return int its products */
+	public static function decide_kind( string $url, string $kind ): int {
 		self::set_kind( $url, $kind );
 		SiteGaps::relations_changed( $url );
 		$ids = array_column( self::members( $url ), 'id' );
@@ -130,7 +135,7 @@ class SharedPages {
 			Scraper::enqueue( $ids, 'scrape', true, 'manual' ); // what each product reads from the page changed
 			Scraper::kick();
 		}
-		return rest_ensure_response( [ 'url' => $url, 'kind' => $kind, 'products' => count( $ids ) ] );
+		return count( $ids );
 	}
 
 	/** Saves the kind a person set for a page ('' clears it, so it is decided automatically again), and logs it. */

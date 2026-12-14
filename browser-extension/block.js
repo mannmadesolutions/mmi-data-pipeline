@@ -56,7 +56,7 @@
 		button:focus-visible { outline: 2px solid var(--mmi-accent); outline-offset: 1px; }
 	`;
 
-	const pickFor = window.__mmiExtPickFor || {};
+	let pickFor = window.__mmiExtPickFor || {}; // shown again from the panel: the product its row named then (show())
 	const state = { hover: null, chosen: null, inner: [], note: '', sending: false };
 
 	/* ── Drawing ───────────────────────────────────────────────────────── */
@@ -318,6 +318,12 @@
 			if ( ! host.isConnected ) {
 				document.documentElement.appendChild( host );
 			}
+			pickFor = window.__mmiExtPickFor || {}; // another product's row may have opened it: never mark the block for the one before
+			state.chosen = null;
+			state.inner = [];
+			state.note = '';
+			bar.setAttribute( 'aria-label', MESSAGES.title.replace( '%t', pickFor.title || '' ) );
+			render();
 		},
 	};
 
