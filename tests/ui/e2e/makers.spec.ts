@@ -213,7 +213,7 @@ test("Map and Fill are steps of their own: the map without its Fill, the Fill wi
   // Map: parts, pages, text, settings; no Fill button, no Last fills.
   await expect(site.locator("#mmi-wb-sm-parts")).toBeVisible();
   await expect(site.locator("#mmi-wb-sm-fill")).toHaveCount(0);
-  await expect(site.locator("[data-stab]")).toHaveText([/^Parts/, /^Pages/, /^Text left out/, /^Settings/]);
+  await expect(site.locator("[data-stab]")).toHaveText([/^Parts/, /^Pages/, /^Text left out/, /^Requirements pages/, /^Settings/]);
   // Fill: the button, what it waits on, and the last fills, with no tabs of its own.
   await expect(drawer(page).locator('[data-stab="fill"]')).toContainText("3 gaps");
   await drawer(page).locator('[data-stab="fill"]').click();

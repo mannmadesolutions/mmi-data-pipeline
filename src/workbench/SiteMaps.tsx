@@ -46,7 +46,7 @@ const TABS: { key: SiteTab; label: string }[] = [
 
 /**
  * focus: an open brand's step (Makers, owner 2026-11-14 step 4). "map" is the map without its Fill (Parts, Pages, Text left
- * out, Settings); "fill" is the Fill with its review and the last fills. Listed by site, the panel has both.
+ * out, Requirements pages, Settings); "fill" is the Fill with its review and the last fills. Listed by site, the panel has both.
  */
 export function SitePanel({ cfg, site, proposals, tab, onTab, onChanged, focus }: {
   cfg: TitleRulesConfig; site: SiteRow; proposals: Proposal[]; tab: SiteTab; onTab: (t: SiteTab) => void; onChanged: () => Promise<void>; focus?: "map" | "fill";
