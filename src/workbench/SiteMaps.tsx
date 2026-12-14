@@ -5,7 +5,7 @@
  *
  * Layout (owner 2026-11-14, the "split view with part rows" mockup):
  * - A header with the site's actions and its Fill, a line saying what the Fill waits on, the Fill's review when it
- *   is open, then tabs (Parts, Pages, Last fills, Text left out, Settings).
+ *   is open, then tabs (Parts, Pages, Last fills, Text left out, Requirements pages, Settings).
  * - Parts opens on the proposed parts as batches by the reviewer's verdict (owner 2026-11-14, Makers step 3): Careful
  *   first and never approved in bulk, then Changed, Added and Checked, each a line per proposal with Approve, Reject
  *   and More (its samples and note). A site with several page layouts can show them as a grid instead, a part per
@@ -22,6 +22,7 @@ import {
 } from "./mapsApi";
 import { openPick, openSite, watchExtension } from "./extension";
 import { msg, type Notice } from "./pageRows";
+import { ReqPagesPanel } from "./ReqPages";
 import { ProductPictures, SitePicturesPanel } from "./SitePictures";
 import { rest, type TitleRulesConfig } from "./titleRulesApi";
 import { deckKeys, KeyHints, press, SortTh, SplitTabs, useColumnResize } from "./ui";
@@ -30,7 +31,7 @@ const POLL_MS = 8000;
 const enc = encodeURIComponent;
 const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString("en-US")} ${n === 1 ? one : many}`;
 
-export type SiteTab = "parts" | "pages" | "fills" | "text" | "settings";
+export type SiteTab = "parts" | "pages" | "fills" | "text" | "req" | "settings";
 export type Sort<K> = { col: K; desc: boolean } | null;
 /** A heading click: a new column starts ascending (counts descending), the same one flips, a third goes back to the default order. */
 export function nextSort<K extends string>(s: Sort<K>, col: K, countCol: K): Sort<K> {
@@ -40,7 +41,7 @@ export function nextSort<K extends string>(s: Sort<K>, col: K, countCol: K): Sor
 }
 
 const TABS: { key: SiteTab; label: string }[] = [
-  { key: "parts", label: "Parts" }, { key: "pages", label: "Pages" }, { key: "fills", label: "Last fills" }, { key: "text", label: "Text left out" }, { key: "settings", label: "Settings" },
+  { key: "parts", label: "Parts" }, { key: "pages", label: "Pages" }, { key: "fills", label: "Last fills" }, { key: "text", label: "Text left out" }, { key: "req", label: "Requirements pages" }, { key: "settings", label: "Settings" },
 ];
 
 /**
@@ -178,9 +179,10 @@ export function SitePanel({ cfg, site, proposals, tab, onTab, onChanged, focus }
     pages: gaps ? `${gaps.ready.read} of ${gaps.ready.read + pagesAttention}` : "",
     fills: runs ? String(runs.length) : "",
     text: text ? String(text.skips.length) : "",
+    req: gaps?.req_pages ? String(gaps.req_pages) : "",
     settings: "",
   };
-  const tabDot: Record<SiteTab, boolean> = { parts: waiting.length > 0, pages: pagesAttention > 0, fills: false, text: false, settings: false };
+  const tabDot: Record<SiteTab, boolean> = { parts: waiting.length > 0, pages: pagesAttention > 0, fills: false, text: false, req: false, settings: false };
   const pagesHref = (() => { const u = new URL(window.location.href); u.search = ""; ["page", "pipeline_tab"].forEach((k) => { const v = new URL(window.location.href).searchParams.get(k); if (v) u.searchParams.set(k, v); }); u.searchParams.set("wb_kind", "pages"); return u.toString(); })();
 
   return (
@@ -337,6 +339,8 @@ export function SitePanel({ cfg, site, proposals, tab, onTab, onChanged, focus }
             )}
           </>
         )}
+
+        {shown === "req" && <ReqPagesPanel cfg={cfg} host={host} onSaved={load} />}
 
         {shown === "settings" && (
           <form className="mmi-wb-sm-settings" onSubmit={(e) => { e.preventDefault(); void post("settings", `maps/${enc(host)}/settings`, { pattern, render }, () => "Settings saved."); }}>

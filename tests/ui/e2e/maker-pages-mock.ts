@@ -56,6 +56,7 @@ export class MakerPagesMock {
   noneFields = new Set<string>(); // "id:field" a person closed
   reqDecided = false;
   skips: string[] = [];
+  reqPages: { url: string; sel: string; words: string; add: number[]; drop: number[]; by: string; at: string }[] = [];
   /** Picture choices: id → { kind, scope, product, key }. */
   choices = new Map<number, { kind: string; scope: string; product: number; key: string }>();
   nextChoice = 1;
@@ -257,6 +258,33 @@ export class MakerPagesMock {
         groups.set(p.key, g);
       }
       return { data: { groups: [...groups.values()], products: {}, next: null, of: ids.length } };
+    }
+    const rq = path.match(/^maps\/([a-z0-9.-]+)\/req-pages(?:\/(remove|preview))?$/);
+    if (rq) { // ReqPages: the site's system requirements pages, and the products each is for (by title words, added, left out)
+      const titles: Record<number, string> = { 4001: "Acme Synth 1 (Download)", 4002: "Acme Synth 2 (Download)", 4003: "Acme Drum 1 (Download)" };
+      const has = (words: string, t: string) => words.split(",").map((w) => w.trim().toLowerCase()).some((w) => w !== "" && t.toLowerCase().includes(w));
+      const view = () => this.reqPages.map((e) => {
+        const hits = Object.keys(titles).map(Number).filter((id) => !e.drop.includes(id) && (e.add.includes(id) || has(e.words, titles[id]!)));
+        return { ...e, stored: true, found: true, summary: "Mac: macOS 12 or later · Windows: Windows 10 or later", n: hits.length,
+          by_words: hits.filter((id) => !e.add.includes(id)).length, products: hits.map((id) => ({ id, title: titles[id]!, how: e.add.includes(id) ? "added" : "words" })),
+          left: e.drop.map((id) => ({ id, title: titles[id]! })) };
+      });
+      if (rq[2] === "preview") {
+        const words = url.searchParams.get("words") ?? "";
+        const q = (url.searchParams.get("q") ?? "").toLowerCase();
+        const sample = Object.entries(titles).filter(([, t]) => (q ? t.toLowerCase().includes(q) : has(words, t))).map(([id, title]) => ({ id: Number(id), title }));
+        return { data: { n: sample.length, of: 3, sample } };
+      }
+      if (rq[2] === "remove") { this.reqPages = this.reqPages.filter((e) => e.url !== body.url); return { data: { pages: view() } }; }
+      if (method === "POST") {
+        const at = this.reqPages.find((e) => e.url === body.url);
+        const e = at ?? { url: String(body.url), sel: "body", words: "synth", add: [], drop: [], by: "Pat Owner", at: "2026-12-14 02:00:00" };
+        if (body.words !== undefined) e.words = String(body.words);
+        if (body.add !== undefined) e.add = body.add as number[];
+        if (body.drop !== undefined) e.drop = body.drop as number[];
+        if (!at) this.reqPages.push(e);
+      }
+      return { data: { pages: view() } };
     }
     const mp = path.match(/^maps\/([a-z0-9.-]+)\/(gaps|fills|fill|fills\/undo|reading|reread|off|reopen|requirements|none|text|text-skip|settings)$/);
     if (mp) {

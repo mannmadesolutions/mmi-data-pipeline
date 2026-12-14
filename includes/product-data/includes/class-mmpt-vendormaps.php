@@ -50,7 +50,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 class VendorMaps {
 
 	const DB_OPTION    = 'mmpt_vendor_maps_db_version';
-	const DB_VERSION   = '3'; // 3: gaps (SiteGaps: layouts, shared-page relations, the list's summary)
+	const DB_VERSION   = '4'; // 3: gaps (SiteGaps: layouts, shared-page relations, the list's summary). 4: req_pages (ReqPages)
 	const STATE        = 'mmi_admin_vendor_maps_state';
 	const LOCK         = 'mmpt_maps_runner';
 	const SAMPLE       = 40;   // stored pages a draft reads
@@ -200,6 +200,7 @@ class VendorMaps {
   shot longtext,
   reading longtext,
   gaps longtext,
+  req_pages longtext,
   drafted_at datetime DEFAULT NULL,
   checked_at datetime DEFAULT NULL,
   confirmed_at datetime DEFAULT NULL,
@@ -255,7 +256,7 @@ class VendorMaps {
 	}
 
 	private static function decode( array $r ): array {
-		foreach ( [ 'fields', 'coverage', 'stats', 'shot', 'reading', 'gaps' ] as $k ) {
+		foreach ( [ 'fields', 'coverage', 'stats', 'shot', 'reading', 'gaps', 'req_pages' ] as $k ) {
 			$r[ $k ] = (array) json_decode( (string) ( $r[ $k ] ?? '' ), true );
 		}
 		$r['render'] = (int) $r['render'];
@@ -383,11 +384,15 @@ class VendorMaps {
 		if ( self::$bypass ) {
 			return '';
 		}
-		$m = self::confirmed()[ self::host( $url_or_host ) ] ?? null;
+		$m   = self::confirmed()[ self::host( $url_or_host ) ] ?? null;
+		$req = ReqPages::stamp( $url_or_host ); // the site's requirements pages and the products each is for
 		if ( ! $m || ( ! $m['fields'] && empty( $m['types'] ) ) ) {
-			return '';
+			return $req === '' ? '' : substr( md5( 'req=' . $req ), 0, 8 );
 		}
 		$parts = [ $m['render'] ];
+		if ( $req !== '' ) {
+			$parts[] = 'req=' . $req;
+		}
 		$skip  = MapCheck::skip_stamp( $url_or_host ); // the site's "not product pictures" list too (only when it has one: no re-read for the rest)
 		if ( $skip !== '' ) {
 			$parts[] = 'skip=' . $skip;
@@ -542,6 +547,13 @@ class VendorMaps {
 		// took the raw JSON as the CPU before (2026-10-18; nothing stored had it).
 		$raw  = $html;
 		$html = VendorPage::script_content( $html );
+		$page = self::$bypass ? null : ReqPages::for_url( $url ); // a page of its own keeps this product's requirements (owner 2026-12-13)
+		if ( $page ) {
+			$r = self::source_reading( $page['url'], $page['sel'], $fetch );
+			if ( $r['html'] !== '' ) {
+				return $r['html'];
+			}
+		}
 		$f = self::$bypass ? null : ( self::map_for( $url, $raw )['fields']['requirements'] ?? null );
 		if ( ! $f || empty( $f['sel'] ) ) {
 			return $html;
@@ -2754,6 +2766,11 @@ class VendorMaps {
 	 * local or private hosts), stored, or fetched once now with that host's pacing and robots policy.
 	 * @return string|\WP_Error
 	 */
+	/** A page to read a part from, readable now: stored, or fetched once (ReqPages, a part kept on one page). @return string|\WP_Error its address */
+	public static function kept_page_ok( string $src ) {
+		return self::source_url( $src );
+	}
+
 	private static function source_url( string $src ) {
 		$src = esc_url_raw( trim( $src ), [ 'http', 'https' ] );
 		if ( $src === '' || ! wp_http_validate_url( $src ) ) {
@@ -3586,6 +3603,7 @@ class VendorMaps {
 					self::measure_if_stale( (string) $r['host'] );
 					$m['steps']       = MapSteps::of( (string) $r['host'], $m ); // what the map needs next, as the extension's panel says it
 					$m['layout_maps'] = LayoutMaps::views( (string) $r['host'], $m ); // each layout's map: its parts, and whether it is committed
+					$m['req_pages']   = count( ReqPages::all( (string) $r['host'] ) ); // the Requirements pages tab's count
 					$m['fill']  = array_diff_key( $m['fill'], [ 'scrape' => 1, 'pictures' => 1 ] ) + [ 'scrape' => count( $m['fill']['scrape'] ), 'pictures' => count( $m['fill']['pictures'] ) ];
 					return rest_ensure_response( $m );
 				},
@@ -3702,6 +3720,7 @@ class VendorMaps {
 				},
 			]
 		);
+		ReqPages::routes( $admin, $host ); // the site's system requirements pages and the products each is for
 		// The stored pages read again with the map as it is now (SiteGaps::reread_start()), or that stopped: the Makers
 		// screen's Read pages again and Stop, the same as the extension panel's.
 		register_rest_route(

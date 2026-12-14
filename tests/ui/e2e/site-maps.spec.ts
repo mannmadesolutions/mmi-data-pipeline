@@ -286,6 +286,40 @@ test("cells decided in the part's products, text left out, and the site's settin
   expect(api.callsTo("maps/acme.example/settings")[0]!.body).toEqual({ pattern: "/products/{slug}/", render: true });
 });
 
+test("Requirements pages: a page kept apart, for the products whose title has its words; one left out and put back", async ({ page }) => {
+  const { api, errors } = await open(page);
+  await openSite(page, "acme.example");
+  const p = panel(page);
+  await tab(page, "req");
+  const req = p.locator("#mmi-wb-sm-req");
+  await expect(req).toContainText("None yet.");
+  await req.locator("#mmi-wb-rq-url").fill("https://acme.example/products/synth/compatibility");
+  await req.locator("#mmi-wb-rq-words").fill("Synth");
+  await expect(req.locator(".mmi-wb-rq-add [role=status]")).toContainText("2 products of 3, such as Acme Synth 1 (Download)");
+  await req.getByRole("button", { name: "Add the page" }).click();
+  await expect(req.locator(".notice")).toContainText("Saved: Read pages again");
+  expect(api.callsTo("maps/acme.example/req-pages").at(-1)!.body).toEqual({ url: "https://acme.example/products/synth/compatibility", words: "Synth" });
+  const card = req.locator(".mmi-wb-rq-page");
+  await expect(card).toContainText("Read here: Mac: macOS 12 or later");
+  await expect(card).toContainText("2 products read their requirements here.");
+
+  await card.getByRole("button", { name: "Show them" }).click();
+  await card.locator("li", { hasText: "#4001" }).getByRole("button", { name: "Leave out" }).click();
+  await expect(card).toContainText("1 product read their requirements here, 1 left out.");
+  expect(api.callsTo("maps/acme.example/req-pages").at(-1)!.body).toEqual({ url: "https://acme.example/products/synth/compatibility", add: [], drop: [4001] });
+  await card.locator("li", { hasText: "#4001" }).getByRole("button", { name: "Put back" }).click();
+  await expect(card).toContainText("2 products read their requirements here.");
+
+  // A product its words don't name, added by hand.
+  await card.locator('input[type="search"]').fill("drum");
+  await card.locator("li", { hasText: "#4003" }).getByRole("button", { name: "Add" }).click();
+  await expect(card).toContainText("3 products read their requirements here (1 added by hand).");
+
+  await card.getByRole("button", { name: "Stop using this page" }).click();
+  await expect(req).toContainText("None yet.");
+  expect(errors).toEqual([]);
+});
+
 test("Needs a decision's Map parts pill: every site's waiting parts, decided in the row", async ({ page }) => {
   const { api, errors } = await open(page, "decide");
   const pill = page.locator('#mmi-wb-decide .mmi-wb-dc-pills [data-kind="maps"]');

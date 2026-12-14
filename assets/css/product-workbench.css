@@ -2411,11 +2411,38 @@ tr.mmi-wb-mp-gone.is-leaving {
     margin: 2px 0 10px 16px;
     list-style: disc;
 }
-.mmi-wb-sm-settings {
+.mmi-wb-sm-settings,
+.mmi-wb-rq-words {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     gap: 6px 12px;
+}
+
+/* ── System requirements pages (src/workbench/ReqPages.tsx) ── */
+.mmi-wb-rq-page {
+    margin: 0 0 14px;
+    padding: 10px 12px;
+    border: 1px solid var(--mmi-border, #dcdcde);
+    border-radius: 6px;
+}
+.mmi-wb-rq-page h4,
+.mmi-wb-rq-add h4 {
+    margin: 0 0 6px;
+}
+.mmi-wb-rq-list {
+    max-height: 320px;
+    overflow: auto;
+    margin: 4px 0 10px 16px;
+    list-style: disc;
+}
+.mmi-wb-rq-add {
+    display: grid;
+    gap: 6px;
+    max-width: 640px;
+}
+.mmi-wb-rq-add .button {
+    justify-self: start;
 }
 
 

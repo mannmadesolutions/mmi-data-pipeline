@@ -41,6 +41,8 @@ export interface Gaps {
   held?: number;
   /** A person let the re-read run: who and when (null when it isn't running). */
   reread?: { by: string; at: string } | null;
+  /** The site's system requirements pages (ReqPages), counted for the tab. */
+  req_pages?: number;
   /** The map's parts as saved, by part (pictures, requirements…): its element and whether it stopped matching. PHP's empty list is []. */
   parts?: Record<string, { sel: string; mode: string; broken: boolean }> | [];
   /** What the map needs next (MapSteps), as the extension's panel on the site says it. */
@@ -396,3 +398,13 @@ export function waitingSites(rows: Proposal[]): [string, number][] {
   for (const p of rows) if (p.status === "proposed") n.set(p.host, (n.get(p.host) ?? 0) + 1);
   return [...n.entries()].sort((a, b) => a[0].localeCompare(b[0]));
 }
+
+/** A page that keeps some of a site's products' system requirements (ReqPages): which products, and what is read there. */
+export interface ReqPage {
+  url: string; sel: string; words: string; add: number[]; drop: number[]; by: string; at: string;
+  stored: boolean; summary: string; found: boolean; n: number; by_words: number;
+  products: { id: number; title: string; how: "words" | "added" }[];
+  left: { id: number; title: string }[];
+}
+/** What words (or a search) choose among a site's products, before saving. */
+export interface ReqPreview { n: number; of: number; sample: { id: number; title: string }[] }

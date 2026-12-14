@@ -159,6 +159,13 @@
 		pickPlayersHelp: 'Opens the video picker for this product only. Its Click the page button lets you press a Watch or Play button first.',
 		hasAway: 'Not on this page as shown. If a button opens it (a video’s Watch or Play), press that, then point here again.',
 		waitPages: '%d of %t pages read',
+		reqWords: 'The products whose title has',
+		reqHelp: 'Separate several names with commas. Those products read their system requirements from this page instead of their own; add or leave out single products on their own pages, or in the Workbench.',
+		reqMatch: '%n of the site’s %t products, such as: %s',
+		reqMore: ' (and %m more)',
+		reqNone: 'None of the site’s products has these words in its title.',
+		reqSave: 'Use this page for %n products',
+		reqSaving: 'Saving…',
 		sheetMap: '%l’s map: what committing it does',
 		mapNote: 'Afterwards, Makers → Fill → Last fills lists what it wrote, with Undo.',
 		reviewProduct: 'This product',
@@ -364,6 +371,11 @@
 		.wt.is-held { border-color: #c3c4c7; border-left-color: #2271b1; background: #f6f7f7; }
 		.wt.is-held .bar { background: #dcdcde; } .wt.is-held .bar i { background: #2271b1; }
 		.wt .wa { display: flex; gap: 8px; margin-top: 8px; }
+		.rqf { margin: 8px 0 0; display: grid; gap: 6px; }
+		.rqf label { display: grid; gap: 4px; font-weight: 600; }
+		.rqf input { font: inherit; padding: 4px 6px; border: 1px solid #8c8f94; border-radius: 4px; }
+		.rqf .rqm { color: #1d2327; }
+		.rqf .b { justify-self: start; }
 		.wt.is-stalled .pc { color: #8a2424; font-weight: 600; }
 		.shb .wt { font-size: 13px; }
 		.frm { margin: 0 0 10px; border-top: 1px solid #f0f0f1; }
@@ -624,13 +636,14 @@
 	// site: the site overview from the start, for a tab opened from Makers' ↗ (sw.js openOverview())
 	// pick (protocol 11): a map step opened this page for one of its parts, so the mapper opens on it once the panel is drawn.
 	const RETRY = { firstMs: 10000, maxMs: 60000 }; // lostTouch(): a failed poll's next try
-	const state = { product: 0, poll: 0, timer: 0, retryMs: 0, site: !! ( window.__mmiExtStart && window.__mmiExtStart.site ), pick: ( window.__mmiExtStart && window.__mmiExtStart.pick ) || null, allowed: true, href: location.href, productFor: 0, scope: 'product', field: '', steps: false, panel: null, more: false, key: false, shown: '', reviews: {}, out: {}, outFor: 0, stale: false, findQ: '' };
+	const state = { product: 0, poll: 0, timer: 0, retryMs: 0, site: !! ( window.__mmiExtStart && window.__mmiExtStart.site ), pick: ( window.__mmiExtStart && window.__mmiExtStart.pick ) || null, allowed: true, href: location.href, productFor: 0, scope: 'product', field: '', steps: false, panel: null, more: false, key: false, shown: '', reviews: {}, out: {}, outFor: 0, stale: false, findQ: '', reqWords: {} };
 
 	/**
 	 * Owner 2026-12-06 ("there is simply too much for a user to keep an eye on"): which sections and groups a person opened
 	 * or shut, per site (`host|id`), kept across its pages and reloads; the server's `fold` is the default.
 	 */
 	const FOLDS = 'mmiPanelFolds';
+	const REQ_TYPE_MS = 400; // the requirements page's words are counted after a pause this long (Server Load: debounce ≥ 400 ms)
 	const FOLD_HOSTS = 50; // the sites kept, the last used: the oldest site's folds go back to the server's defaults
 	const folds = {};
 	const foldKey = ( id ) => location.host + '|' + id;
@@ -2554,12 +2567,64 @@
 		if ( Array.isArray( s.undo ) && s.undo.length ) {
 			sec.append( undoList( s.undo ) );
 		}
+		if ( s.reqform ) {
+			sec.append( reqForm( s.reqform ) );
+		}
 		if ( Array.isArray( s.actions ) && s.actions.length ) {
 			const acts = el( 'div', 'acts' );
 			s.actions.forEach( ( a ) => acts.append( button( a ) ) );
 			sec.append( acts );
 		}
 		return sec;
+	}
+
+	/**
+	 * Owner 2026-12-13: a page that keeps some products' system requirements (Overloud's TH-U compatibility page, for its
+	 * rig libraries too). Which products: those whose title has the words typed, counted as they are typed (one request
+	 * per pause); Save stores the page as shown and uses it for them.
+	 */
+	function reqForm( f ) {
+		const num = ( n ) => Number( n || 0 ).toLocaleString();
+		const box = el( 'div', 'rqf' );
+		const label = el( 'label', '', MESSAGES.reqWords );
+		const input = el( 'input' );
+		input.type = 'text';
+		input.value = state.reqWords[ location.href ] ?? ( f.words || '' );
+		label.append( input );
+		const seen = el( 'div', 'rqm' );
+		const save = el( 'button', 'b pr' );
+		save.type = 'button';
+		const said = ( d ) => {
+			const n = Number( d.n ) || 0;
+			const names = ( d.sample || [] ).map( ( x ) => x.title ).join( ' · ' );
+			seen.textContent = n ? MESSAGES.reqMatch.replace( '%n', num( n ) ).replace( '%t', num( d.of ) ).replace( '%s', names ) + ( n > ( d.sample || [] ).length ? MESSAGES.reqMore.replace( '%m', num( n - d.sample.length ) ) : '' ) : MESSAGES.reqNone;
+			save.textContent = MESSAGES.reqSave.replace( '%n', num( n ) );
+			save.disabled = ! n;
+		};
+		said( f );
+		let timer = 0;
+		let seq = 0;
+		input.addEventListener( 'input', () => {
+			state.reqWords[ location.href ] = input.value; // a poll draws the panel again: what was typed stays
+			window.clearTimeout( timer );
+			timer = window.setTimeout( async () => {
+				const mine = ++seq;
+				const res = await ask( { type: 'reqpage', url: location.href, op: 'match', words: input.value.trim() } );
+				if ( mine === seq && res && res.ok ) {
+					said( res.data );
+				}
+			}, REQ_TYPE_MS );
+		} );
+		save.addEventListener( 'click', async () => {
+			const html = pageCopy();
+			const res = await working( save, MESSAGES.reqSaving, () => ask( { type: 'reqpage', url: location.href, op: 'save', words: input.value.trim(), html: html || '' } ) );
+			if ( res && res.ok ) {
+				delete state.reqWords[ location.href ];
+			}
+			answered( res );
+		} );
+		box.append( label, seen, el( 'p', 'gl', MESSAGES.reqHelp ), save );
+		return box;
 	}
 
 	/** The product in hand: this page, whichever it is, can become its page. */
@@ -2877,6 +2942,9 @@
 				}
 				break;
 			}
+			case 'reqpage': // a system requirements page: stop using it here, or a product added to or left off its list
+				answered( await working( b, MESSAGES.working, () => ask( { type: 'reqpage', url: location.href, op: a.op || '', page: a.page || '', product: a.product || 0 } ) ) );
+				break;
 			case 'sitepart':
 				forgetReviews();
 				answered( await working( b, MESSAGES.working, () => ask( { type: 'sitepart', url: location.href, op: a.op || '', product: state.product } ) ) );

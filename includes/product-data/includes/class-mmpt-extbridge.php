@@ -95,7 +95,7 @@ class ExtBridge {
 	];
 	const MIN_PROTOCOL = 1;                       // the oldest extension still answered
 	/** The routes the extension's key signs in on (MMI_Browser_Extension, this module's part). */
-	const TOKEN_ROUTES = [ 'hello', 'page', 'snapshot', 'map', 'write', 'undo', 'pictures', 'block', 'veto', 'products', 'link', 'next', 'send', 'layout', 'site', 'example', 'disclaimer', 'mapping', 'sitepart', 'held', 'scrape', 'library', 'layoutmap' ];
+	const TOKEN_ROUTES = [ 'hello', 'page', 'snapshot', 'map', 'write', 'undo', 'pictures', 'block', 'veto', 'products', 'link', 'next', 'send', 'layout', 'site', 'example', 'disclaimer', 'mapping', 'sitepart', 'held', 'scrape', 'library', 'layoutmap', 'reqpage' ];
 	const MAX_PRODUCTS = 20;                      // product rows in one panel
 	const HELD_WORDS   = 40;                      // words of the product's text on the Finding the page card
 	const SAME_TEXT    = 120;                     // opening characters of a description that must be on a page to count as its text
@@ -237,7 +237,7 @@ class ExtBridge {
 		register_rest_route( Rest::NS, '/ext/undo', [ 'methods' => 'POST', 'permission_callback' => $token, 'callback' => [ __CLASS__, 'undo' ] ] );
 		register_rest_route( Rest::NS, '/ext/pictures', [ 'methods' => 'POST', 'permission_callback' => $token, 'callback' => [ __CLASS__, 'pictures' ] ] );
 		register_rest_route( Rest::NS, '/ext/library', [ 'methods' => 'POST', 'permission_callback' => $token, 'callback' => [ Library::class, 'ext' ] ] ); // the reference library: pages kept as they are read
-		foreach ( [ 'veto', 'block', 'products', 'link', 'next', 'send', 'layout', 'site', 'example', 'disclaimer', 'mapping', 'sitepart', 'held', 'scrape', 'layoutmap' ] as $route ) {
+		foreach ( [ 'veto', 'block', 'products', 'link', 'next', 'send', 'layout', 'site', 'example', 'disclaimer', 'mapping', 'sitepart', 'held', 'scrape', 'layoutmap', 'reqpage' ] as $route ) {
 			register_rest_route( Rest::NS, '/ext/' . $route, [ 'methods' => 'POST', 'permission_callback' => $token, 'callback' => [ __CLASS__, $route ] ] );
 		}
 	}
@@ -482,6 +482,7 @@ class ExtBridge {
 			$sections[] = [ 'title' => 'System requirements for ' . $maker, 'text' => '', 'rows' => $rows ];
 			$actions[]  = [ 'id' => 'map', 'label' => $picked ? 'Change the part' : ( $others ? 'Add the part from this page' : 'Pick the part that applies' ), 'help' => 'Opens the mapper on this page. The page is stored with your pick.', 'kind' => 'map', 'part' => 'requirements', 'primary' => true ];
 		}
+		self::req_page_section( $url, $host, $map, $ids, $focus, $client, $sections, $notices, $actions );
 		$first = self::first_hand( $tmpl ?? $next );
 		if ( $first ) { // owner 2026-12-06: the footer's button is the first thing that needs you
 			$actions = array_merge( [ $first ], array_map( static fn( $a ) => ( $a['id'] ?? '' ) === 'update' ? $a : array_merge( $a, [ 'primary' => false ] ), $actions ) );
@@ -878,6 +879,132 @@ class ExtBridge {
 	private static function requirements_for( string $url ): string {
 		$site = VendorMaps::site_of( $url );
 		return $site !== VendorMaps::host( $url ) && preg_match( VendorMaps::REQ_TEXT, $url ) ? $site : '';
+	}
+
+	/**
+	 * Owner 2026-12-13: system requirements a maker keeps on a page of their own (ReqPages). On such a page, or one that
+	 * may be one (no product of ours uses it and its address says requirements or compatibility), a section says which
+	 * products read their requirements here, with the words that choose them (a form, in a copy of the extension that
+	 * has it; the Workbench otherwise). On a product's own page, a line says where its requirements are read from, and
+	 * the product can be left out of that page or put on one of the site's pages.
+	 * @param int[] $ids the products that use this page
+	 */
+	private static function req_page_section( string $url, string $host, ?array $map, array $ids, int $focus, array $client, array &$sections, array &$notices, array &$actions ): void {
+		if ( ! $map || (int) $client['protocol'] < 4 ) {
+			return;
+		}
+		$site  = VendorMaps::site_of( $url );
+		$form  = self::fresh( $client ); // the form and its message need this copy's panel.js and service worker
+		$entry = ReqPages::find( $url );
+		if ( $focus ) { // a product's own page
+			$on = ReqPages::for_product( $focus, $site );
+			if ( $on ) {
+				$why = $on['how'] === 'added' ? 'added by hand' : sprintf( 'its title has “%s”', $on['words'] );
+				$notices[] = [ 'kind' => 'info', 'text' => sprintf( 'Its system requirements are read from %s (%s), not from this page.', self::short_url( $on['url'] ), $why ) ];
+				if ( $form ) {
+					$actions[] = [ 'id' => 'req-drop', 'label' => 'Read its requirements from its own page', 'help' => sprintf( 'Leaves this product off %s’s list.', self::short_url( $on['url'] ) ), 'kind' => 'reqpage', 'op' => 'drop', 'page' => $on['url'], 'product' => $focus ];
+				}
+			} elseif ( $form ) {
+				foreach ( array_slice( ReqPages::all( $site ), 0, 3 ) as $e ) {
+					$actions[] = [ 'id' => 'req-add-' . substr( md5( $e['url'] ), 0, 6 ), 'label' => sprintf( 'Read its requirements from %s', self::short_url( $e['url'] ) ), 'help' => 'Puts this product on that requirements page’s list.', 'kind' => 'reqpage', 'op' => 'add', 'page' => $e['url'], 'product' => $focus ];
+				}
+			}
+			return;
+		}
+		$asked = ! $entry && ! $ids && $form && self::req_form_open( $url );
+		if ( ! $entry && ! $asked && ( $ids || ! preg_match( VendorMaps::REQ_TEXT, (string) wp_parse_url( $url, PHP_URL_PATH ) ) ) ) {
+			if ( ! $ids && $form ) { // any other page of the site may be one: offered under More
+				$actions[] = [ 'id' => 'req-use', 'label' => 'Use this page for system requirements…', 'help' => 'For a page that keeps some products’ system requirements: say which products read them here.', 'kind' => 'reqpage', 'op' => 'form' ];
+			}
+			return;
+		}
+		$sec = [ 'title' => 'System requirements page', 'rows' => [], 'text' => '', 'actions' => [] ];
+		if ( $entry ) {
+			$d = ReqPages::describe( $entry, ReqPages::products( $site ) );
+			$for = $entry['words'] !== '' ? sprintf( '%d products whose title has “%s”', $d['by_words'], $entry['words'] ) : 'no words';
+			$for .= count( $entry['add'] ) ? sprintf( ', %d added by hand', $d['n'] - $d['by_words'] ) : '';
+			$for .= $d['left'] ? sprintf( ', %d left out', count( $d['left'] ) ) : '';
+			$sec['rows'][] = [ 'label' => 'Read for', 'value' => $for, 'state' => '' ];
+			$sec['rows'][] = [ 'label' => 'Read here', 'value' => $d['summary'] !== '' ? $d['summary'] : ( $d['stored'] ? 'Nothing the reader recognises as requirements yet' : 'Not stored yet: change the words or Store this page' ), 'state' => $d['summary'] !== '' ? 'ok' : 'warn' ];
+			$sec['rows'][] = [ 'label' => 'Set by', 'value' => trim( $entry['by'] . ' ' . ( $entry['at'] !== '' ? mysql2date( 'M j, Y', $entry['at'] ) : '' ) ), 'state' => '' ];
+			if ( $form ) {
+				$sec['actions'][] = [ 'id' => 'req-remove', 'label' => 'Stop using this page', 'help' => 'Its products read their requirements from their own pages again.', 'kind' => 'reqpage', 'op' => 'remove' ];
+			}
+		} else {
+			$sec['text'] = sprintf( 'This page looks like system requirements. If some of %s’s products keep theirs here (rig libraries for one host product, say), name them by the words in their titles: they then read their requirements from this page instead of their own.', $site );
+		}
+		if ( $form ) {
+			$words          = $entry ? $entry['words'] : ReqPages::suggest( $url );
+			$sec['reqform'] = [ 'words' => $words ] + ReqPages::preview( $site, $words );
+		} elseif ( ! $form ) {
+			$sec['actions'][] = [ 'id' => 'req-wb', 'label' => 'Set it in the Workbench', 'help' => 'Makers → this site → System requirements pages.', 'kind' => 'open', 'href' => Module::workbench_url( [ 'site' => $site ] ) ];
+		}
+		$sections[] = $sec;
+	}
+
+	/** A person asked for the requirements form on this page (op `form`), for a while. */
+	private static function req_form_open( string $url ): bool {
+		return (bool) get_transient( 'mmpt_ext_reqform_' . get_current_user_id() . '_' . md5( $url ) );
+	}
+
+	/**
+	 * POST /ext/reqpage {url, op, words, page, product, html}: a system requirements page (ReqPages). match: what the words
+	 * would choose; form: open the form on this page; save: this page, stored as shown, for the products the words choose;
+	 * remove: stop using it; add / drop: a product (`product`) put on or left off the page `page`'s list.
+	 */
+	public static function reqpage( \WP_REST_Request $r ): \WP_REST_Response {
+		$old = self::too_old( $r );
+		if ( $old ) {
+			return $old;
+		}
+		$url = self::page_url( (string) $r->get_param( 'url' ) );
+		if ( is_wp_error( $url ) ) {
+			return new \WP_REST_Response( [ 'message' => $url->get_error_message() ], 400 );
+		}
+		$site    = VendorMaps::site_of( $url );
+		$op      = sanitize_key( (string) $r->get_param( 'op' ) );
+		$words   = sanitize_text_field( (string) $r->get_param( 'words' ) );
+		$product = absint( $r->get_param( 'product' ) );
+		$panel   = static fn() => self::panel( $url, $product, self::client( $r ) );
+		$fail    = static fn( string $why ) => new \WP_REST_Response( [ 'message' => $why ], 409 );
+		if ( ! VendorMaps::get( $site ) ) {
+			return $fail( 'This site has no map yet: start its map first.' );
+		}
+		switch ( $op ) {
+			case 'match':
+				return rest_ensure_response( ReqPages::preview( $site, $words ) );
+			case 'form':
+				set_transient( 'mmpt_ext_reqform_' . get_current_user_id() . '_' . md5( $url ), 1, HOUR_IN_SECONDS );
+				return rest_ensure_response( [ 'panel' => $panel() ] );
+			case 'save':
+				$html = (string) $r->get_param( 'html' );
+				if ( $html !== '' && self::bad_html( $html ) === '' ) {
+					$st = self::store( $url, $html ); // what the reader reads there: the page as shown
+					if ( is_wp_error( $st ) ) {
+						return $fail( $st->get_error_message() );
+					}
+				}
+				$res = ReqPages::save( $site, [ 'url' => $url, 'words' => $words ] );
+				if ( is_wp_error( $res ) ) {
+					return $fail( $res->get_error_message() );
+				}
+				$n = count( ReqPages::matches( $res, ReqPages::products( $site ) ) );
+				return rest_ensure_response( [ 'message' => sprintf( 'Saved: %d products read their system requirements from this page. Read pages again to see what that changes.', $n ), 'panel' => $panel() ] );
+			case 'remove':
+				return rest_ensure_response( [ 'message' => ReqPages::remove( $url ) ? 'This page is no longer read for system requirements.' : 'This page wasn’t one of the site’s requirements pages.', 'panel' => $panel() ] );
+			case 'add':
+			case 'drop':
+				$page = esc_url_raw( (string) $r->get_param( 'page' ), [ 'http', 'https' ] );
+				if ( ! $product || $page === '' || VendorMaps::site_of( $page ) !== $site ) {
+					return $fail( 'Open the product’s own page to change where its requirements are read from.' );
+				}
+				$res = ReqPages::pick( $page, $product, $op === 'add' );
+				if ( is_wp_error( $res ) ) {
+					return $fail( $res->get_error_message() );
+				}
+				return rest_ensure_response( [ 'message' => $op === 'add' ? sprintf( 'Its system requirements are read from %s now.', self::short_url( $page ) ) : 'Its system requirements are read from its own page again.', 'panel' => $panel() ] );
+		}
+		return new \WP_REST_Response( [ 'message' => 'Unknown request.' ], 400 );
 	}
 
 	/** The extension asking is older than the one on offer: the panel says so, with the way to the new one. */
