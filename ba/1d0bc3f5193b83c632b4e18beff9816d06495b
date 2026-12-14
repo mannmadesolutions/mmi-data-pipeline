@@ -1,3 +1,11 @@
 lint pass ship 5 files
 audit pass ship 5 files
 site-rules pass ship 5 files
+shared-lib pass 8 scenarios dirty:1
+ui-check fail exit 2 dirty:1
+ui-e2e pass 342 dirty:1
+customer-site pass 27 ok on ba1d0bc as installed dirty:1
+page pass 14 features, 15 screenshots; 6 warnings dirty:1
+ajax-timing pass 22 timed, 2 slow, 0 failed dirty:1
+release-audit pass 0 dead, 0 high, 0 new dirty:1
+review fail 1 of 1 call(s) gave no answer, so part of the release is unread. Run it again. dirty:1
