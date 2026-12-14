@@ -785,7 +785,8 @@ class ExtBridge {
 		}
 		$rs    = VendorMaps::runner_state();
 		$ended = $rs['finished_at'] !== '' ? time() - (int) strtotime( $rs['finished_at'] . ' UTC' ) : PHP_INT_MAX;
-		$again = $on && ! $rs['running'] && ! $rs['waiting'] && $ended > self::RECHECK_AGAIN_S; // not every poll: a page that won't read fresh would read the site over and over
+		$gave  = $on && VendorMaps::gave_up( $host ); // its passes read nothing GAPS_IDLE times in a row: queuing it again would only repeat that
+		$again = $on && ! $gave && ! $rs['running'] && ! $rs['waiting'] && $ended > self::RECHECK_AGAIN_S; // not every poll: a page that won't read fresh would read the site over and over
 		if ( $again ) {
 			VendorMaps::queue( 'gaps', $host ); // the unread pages only: the refresh before it already measured the site
 		}
@@ -793,6 +794,7 @@ class ExtBridge {
 		$load  = function_exists( 'sys_getloadavg' ) ? (float) ( sys_getloadavg()[0] ?? 0 ) : 0.0;
 		$ahead = count( array_diff( $rs['tasks'], [ 'gaps:' . $host, 'refresh:' . $host ] ) ); // its own pass isn't ahead of it
 		$now   = match ( true ) {
+			$gave                               => sprintf( 'Stopped: its last %d passes read no page. Read pages again tries once more.', VendorMaps::GAPS_IDLE ),
 			$again                              => 'It had stopped part-way, so it was started again just now.',
 			str_starts_with( $note, 'waiting' ) => sprintf( 'Paused: the server is busy (load %.1f; pages are read while it’s under %.1f). It carries on by itself when the load drops.', $load, PageStore::MAX_LOAD ),
 			$rs['running'] && $note !== ''      => 'Reading now.',
@@ -825,9 +827,9 @@ class ExtBridge {
 			'left'    => $left,
 			'now'     => $now,
 			'pace'    => $pace,
-			'stalled' => $stalled,
+			'stalled' => $stalled || $gave,
 			'held'    => false,
-			'actions' => $on ? [ self::reread_action( 'stop', $left ) ] : [], // pages that changed copy are read by themselves: nothing to stop
+			'actions' => $gave ? [ self::reread_action( 'start', $left ) ] : ( $on ? [ self::reread_action( 'stop', $left ) ] : [] ), // pages that changed copy are read by themselves: nothing to stop
 		];
 	}
 

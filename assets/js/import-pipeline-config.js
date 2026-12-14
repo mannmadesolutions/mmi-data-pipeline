@@ -343,10 +343,13 @@
                         });
                     }
                 },
-                /** Turns autosave back on and re-checks the Test Connection button. */
+                /** Turns autosave back on, saves edits typed while loading, and re-checks the Test Connection button. */
                 complete: function() {
                     // Modal is now fully populated — allow auto-save
                     self._loadingConfig = false;
+                    if (self._configDirty) {
+                        self.scheduleAutoSave();
+                    }
                     // Re-evaluate whether the Test Connection button should be enabled
                     self.validateTestConnectionBtn();
                 }
@@ -731,12 +734,17 @@
         /**
          * Marks the config dirty and saves it 800 ms after the last edit.
          * jQuery .val(x) never fires input/change, so filling the modal on
-         * load can't reach here; keystrokes typed before the auth fields
-         * finish loading are saved like any other.
+         * load can't reach here. Keystrokes typed before the auth fields
+         * finish loading are saved once they have (loadAuthFields), not
+         * before: a save then would send the auth tab half-filled.
          */
         scheduleAutoSave: function() {
             const self = this;
             self._configDirty = true;
+            if (self._loadingConfig) {
+                $('#mmi-autosave-status').html('<span class="mmi-autosave-pending">Unsaved changes…</span>');
+                return;
+            }
             if (self._autoSaveTimer) {
                 clearTimeout(self._autoSaveTimer);
             }

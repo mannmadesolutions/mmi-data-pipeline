@@ -288,11 +288,14 @@ class Data_Source_Manager {
         return $body;
     }
 
-    /** A credential from the "Credentials & API Keys" vault rows, decrypted when MMI_Credentials is loaded; '' when missing. */
+    /** A credential from the "Credentials & API Keys" vault rows, decrypted when MMI_Credentials is loaded; '' when missing or MMI_Settings isn't loaded. */
     private function resolve_vault_credential( string $field_name ): string {
         global $wpdb;
-        $mmi_table = class_exists( 'MMI_Settings' ) ? \MMI_Settings::ensure_table() : $wpdb->prefix . 'mmi';
-        if ( $wpdb->get_var( "SHOW TABLES LIKE '{$mmi_table}'" ) !== $mmi_table ) {
+        if ( ! class_exists( 'MMI_Settings' ) ) {
+            return ''; // no guessed table name: it could be another table, and its value would skip decryption
+        }
+        $mmi_table = \MMI_Settings::ensure_table();
+        if ( $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $mmi_table ) ) !== $mmi_table ) {
             return '';
         }
         $value = (string) $wpdb->get_var( $wpdb->prepare(

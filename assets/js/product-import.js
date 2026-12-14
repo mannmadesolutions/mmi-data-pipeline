@@ -669,29 +669,7 @@
                 }
             });
         },
-        
-        /**
-         * A notice appended to the page body for four seconds. The second
-         * showNotification below has the same key and replaces this one.
-         */
-        showNotification: function(message, type) {
-            // Remove existing notifications
-            $('.mmi-notification').remove();
-            
-            const notification = $('<div>', {
-                class: `mmi-notification mmi-notification--${type}`,
-                text: message,
-            });
-            
-            $('body').append(notification);
-            
-            // Auto-remove after 4 seconds
-            setTimeout(() => {
-                notification.fadeOut(300, function() {
-                    $(this).remove();
-                });
-            }, 4000);
-        },
+
 
         /** Shows a dismissible notice above the data sources table for six seconds. */
         showNotification: function(message, type) {

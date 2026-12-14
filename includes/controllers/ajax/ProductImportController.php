@@ -1402,7 +1402,7 @@ class ProductImportController {
     private function get_enabled_suppliers(): array {
         global $wpdb;
         $table = $wpdb->prefix . 'mmi_data_sources';
-        if ( $wpdb->get_var( "SHOW TABLES LIKE '{$table}'" ) === $table ) {
+        if ( $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $table ) ) === $table ) {
             $ids = $wpdb->get_col( "SELECT supplier_id FROM {$table} WHERE config_status = 'validated' ORDER BY display_order ASC" );
             if ( is_array( $ids ) && count( $ids ) > 0 ) {
                 return $ids;

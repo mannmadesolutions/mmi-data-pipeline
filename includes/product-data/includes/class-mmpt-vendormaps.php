@@ -2961,7 +2961,7 @@ class VendorMaps {
 		Module::set_state( self::STATE, [ 'started_at' => current_time( 'mysql', true ), 'finished_at' => '', 'note' => '' ] );
 		$start = time();
 		$busy  = false;
-		$idle  = []; // host → passes in a row its re-read read nothing
+		$rest  = []; // host → when its re-read passes again, after a pass that read nothing
 		while ( $q = self::queued() ) {
 			if ( $budget && ( time() - $start >= $budget || PageStore::server_busy() ) ) {
 				$busy = PageStore::server_busy();
@@ -2970,6 +2970,15 @@ class VendorMaps {
 			$key = (string) array_key_first( $q );
 			[ $task, $host ] = $q[ $key ];
 			unset( $q[ $key ] );
+			if ( $task === 'gaps' && ( $rest[ $host ] ?? 0 ) > time() ) {
+				$q[ $key ] = [ $task, $host ]; // behind the rest of the queue
+				Module::set_state( self::STATE, [ 'queue' => $q ] );
+				if ( array_filter( $q, static fn( $t ) => ! ( $t[0] === 'gaps' && ( $rest[ $t[1] ] ?? 0 ) > time() ) ) ) {
+					continue; // other work first
+				}
+				Background::queue( 'mmpt maps run', max( 1, $rest[ $host ] - time() ) ); // not a sleep holding the lock: a later run takes it up
+				break;
+			}
 			Module::set_state( self::STATE, [ 'queue' => $q ] );
 			while ( PageStore::server_busy() ) {
 				Module::set_state( self::STATE, [ 'note' => 'waiting: server busy' ] );
@@ -2988,15 +2997,15 @@ class VendorMaps {
 			} elseif ( $task === 'subs' ) {
 				Module::set_state( self::STATE, [ 'note' => "reading {$host}'s product sub-pages", 'beat_at' => current_time( 'mysql', true ) ] );
 				$out['subs'] = ( $out['subs'] ?? 0 ) + self::read_subs( $host );
-				self::gaps_left( $host, self::refresh( $host ), $idle ); // what the parts read from them now
+				self::gaps_left( $host, self::refresh( $host ), $rest ); // what the parts read from them now
 				$out['refreshed']++;
 			} elseif ( $task === 'refresh' ) {
 				Module::set_state( self::STATE, [ 'note' => "updating {$host}", 'beat_at' => current_time( 'mysql', true ) ] );
-				self::gaps_left( $host, self::refresh( $host ), $idle );
+				self::gaps_left( $host, self::refresh( $host ), $rest );
 				$out['refreshed']++;
 			} elseif ( $task === 'gaps' ) {
 				Module::set_state( self::STATE, [ 'note' => "reading {$host}'s pages again", 'beat_at' => current_time( 'mysql', true ) ] );
-				self::gaps_left( $host, SiteGaps::read( $host ), $idle );
+				self::gaps_left( $host, SiteGaps::read( $host ), $rest );
 			} elseif ( $task === 'health' ) {
 				// Check the pages the nightly read just stored, not half-read ones: wait for that read (capped).
 				$until = $budget ? 0 : time() + self::HEALTH_WAIT; // a step doesn't wait
@@ -3035,25 +3044,44 @@ class VendorMaps {
 	 * it stopped there and only an open panel started it again, every two minutes and with the whole refresh each time:
 	 * overloud.com's 345 pages read about 40 every three and a half minutes while the load sat over 2.5.
 	 * @param array $r SiteGaps::read()'s answer, or refresh()'s (its `left` and `busy`)
-	 * @param array<string,int> $idle passes in a row that read nothing, per host (this run)
+	 * Passes in a row that read nothing are counted per host in STATE `idle` (across runs: a rest ends one); after
+	 * GAPS_IDLE the runner leaves the site until a person presses Read pages again (gave_up(), clear_idle()).
+	 * @param array $r SiteGaps::read()'s answer, or refresh()'s (its `left` and `busy`)
+	 * @param array<string,int> $rest when each host's re-read passes again, after a pass that read nothing (this run)
 	 */
-	private static function gaps_left( string $host, array $r, array &$idle ): void {
+	private static function gaps_left( string $host, array $r, array &$rest ): void {
 		$left = (int) ( $r['pending'] ?? $r['left'] ?? 0 );
+		$q    = self::queued(); // as stored now: the queue, and the counts a Read pages again cleared
+		$idle = (array) ( Module::state( self::STATE )['idle'] ?? [] );
 		if ( ! $left ) {
 			unset( $idle[ $host ] );
+			Module::set_state( self::STATE, [ 'idle' => $idle ] );
 			return;
 		}
 		$idle[ $host ] = (int) ( $r['read'] ?? 1 ) > 0 ? 0 : ( $idle[ $host ] ?? 0 ) + 1;
 		if ( $idle[ $host ] >= self::GAPS_IDLE ) {
+			Module::set_state( self::STATE, [ 'idle' => $idle ] );
 			Module::warn( 'Vendor site re-read left: nothing read in a row', [ 'host' => $host, 'left' => $left, 'passes' => $idle[ $host ] ] );
-			return; // an open panel queues it again (ExtBridge::recheck_wait())
+			return;
 		}
 		if ( $idle[ $host ] ) {
-			sleep( self::GAPS_REST_S ); // a pass that read nothing doesn't turn straight into the next
+			$rest[ $host ] = time() + self::GAPS_REST_S; // a pass that read nothing doesn't turn straight into the next (run())
 		}
-		$q                    = self::queued();
 		$q[ 'gaps:' . $host ] = [ 'gaps', $host ];
-		Module::set_state( self::STATE, [ 'queue' => $q ] );
+		Module::set_state( self::STATE, [ 'queue' => $q, 'idle' => $idle ] );
+	}
+
+	/** Whether the runner left this site's re-read: GAPS_IDLE passes in a row read nothing (ExtBridge::recheck_wait()). */
+	public static function gave_up( string $host ): bool {
+		return (int) ( Module::state( self::STATE )['idle'][ self::host( $host ) ] ?? 0 ) >= self::GAPS_IDLE;
+	}
+
+	/** A person pressed Read pages again: the site's passes that read nothing count from zero. */
+	public static function clear_idle( string $host ): void {
+		\MMI_Settings::clear_cache();
+		$idle = (array) ( Module::state( self::STATE )['idle'] ?? [] );
+		unset( $idle[ self::host( $host ) ] );
+		Module::set_state( self::STATE, [ 'idle' => $idle ] );
 	}
 
 	/** Every site with a verified product URL and a stored page. @return string[] */

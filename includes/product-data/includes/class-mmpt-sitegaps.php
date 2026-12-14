@@ -138,11 +138,13 @@ class SiteGaps {
 	/* ── The re-read a person starts and stops ─────────────────────────── */
 
 	/**
-	 * Whether a person let this site's re-read run: read from the table, not the request's cache, so the runner sees a
-	 * Stop pressed while it works. @return array{by:string,at:string}|null
+	 * Whether a person let this site's re-read run. $fresh (the runner): read from the table, not the request's cache,
+	 * so it sees a Stop pressed while it works; a web request reads its cache. @return array{by:string,at:string}|null
 	 */
-	public static function reread_on( string $host ): ?array {
-		\MMI_Settings::clear_cache();
+	public static function reread_on( string $host, bool $fresh = false ): ?array {
+		if ( $fresh ) {
+			\MMI_Settings::clear_cache();
+		}
 		$on = Module::state( self::REREADS )[ VendorMaps::host( $host ) ] ?? null;
 		return is_array( $on ) ? $on : null;
 	}
@@ -165,6 +167,7 @@ class SiteGaps {
 		$u    = wp_get_current_user();
 		\MMI_Settings::clear_cache();
 		Module::set_state( self::REREADS, [ $host => [ 'by' => $u && $u->exists() ? (string) $u->display_name : '', 'at' => current_time( 'mysql', true ) ] ] );
+		VendorMaps::clear_idle( $host ); // a re-read the runner left after passes that read nothing tries again
 		VendorMaps::queue( 'gaps', $host );
 		self::audit( 'vendor_maps.reread_start', $host );
 	}
@@ -229,7 +232,7 @@ class SiteGaps {
 				$have[ $r['page_key'] ] = [ $r['stamp'], $r['content_hash'], $r['prev_stamp'] ];
 			}
 		}
-		$go      = self::reread_on( $host ) !== null;
+		$go      = self::reread_on( $host, true ) !== null;
 		$looked  = microtime( true );
 		$read    = 0;
 		$back    = 0;
@@ -248,7 +251,7 @@ class SiteGaps {
 				continue;
 			}
 			if ( $same && $go && microtime( true ) - $looked > self::STOP_EVERY ) {
-				$go     = self::reread_on( $host ) !== null; // stopped from the panel while this pass reads
+				$go     = self::reread_on( $host, true ) !== null; // stopped from the panel while this pass reads
 				$looked = microtime( true );
 			}
 			if ( $same && ! $go ) {
