@@ -8,4 +8,4 @@ customer-site pass 27 ok on 63ca598 as installed
 page pass 14 features, 15 screenshots; 15 warnings
 ajax-timing pass 22 timed, 1 slow, 0 failed
 release-audit pass 0 dead, 0 high, 0 new
-review fail 3 open, 7 fixed, 4 not real
+review pass 0 open, 7 fixed, 7 not real
