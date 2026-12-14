@@ -3507,6 +3507,8 @@ class ExtBridge {
 		$terms = self::brand_terms( VendorMaps::host( $url ) );
 		$mine  = static fn( int $p ) => $terms && get_post_type( $p ) === 'product' && array_intersect( $terms, array_map( 'intval', (array) wp_get_post_terms( $p, 'product_brand', [ 'fields' => 'ids' ] ) ) );
 		if ( $many ) {
+			_prime_post_caches( $many, false, true ); // one query each for the posts, their meta and their brands, not one per product in $mine
+			update_object_term_cache( $many, 'product' );
 			return self::link_many( $r, $url, array_values( array_filter( $many, $mine ) ) );
 		}
 		if ( ! $mine( $id ) ) {
