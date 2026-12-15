@@ -34,7 +34,7 @@ const CONNECT_SLUGS = [ CONNECT_SLUG, 'mmi-product-extension' ]; // the second: 
 const CONNECT_PATH = `wp-admin/admin.php?page=${ CONNECT_SLUG }`;
 const BRIDGE_ID = 'mmi-bridge';
 const SHELL_API = 1; // MMI_Browser_Extension::API
-const LIMITS = { callMs: 60000, partsMs: 10 * 60 * 1000 };
+const LIMITS = { callMs: 60000, partsMs: 10 * 60 * 1000, idlePartsMs: 24 * 60 * 60 * 1000, askAgainMs: 30 * 60 * 1000, findMs: 15000 };
 const TITLE = chrome.runtime.getManifest().name;
 const MESSAGES = {
 	notConnected: 'This browser isn’t connected to your store yet.',
@@ -59,7 +59,7 @@ const parts = new Map();
  *   startPanel:   ( tabId, folded, url ) => Promise, its panel on a tab
  *   onClick:      ( tab ) => Promise, after its panel is started by the toolbar button
  *   reopenTitle:  async ( tabId ) => the button's title on a page Chrome hasn't allowed yet ('' for the usual one)
- *   onTabLoaded:  ( tabId, url, tab ) => void, a page finished loading in a tab
+ *   onTabLoaded:  ( tabId, url, tab ) => void, a page finished loading in a tab (only while the store has the part)
  *   onTabClosed:  ( tabId ) => void
  *   busy:         a CSS selector: a page showing it holds work a self-update must not cut off
  *   afterReply:   ( msg, sender, res ) => void, after any of its messages was answered
@@ -74,6 +74,7 @@ const mmiExt = {
 	saved: () => saved(),
 	storeNow: () => storeNow(),
 	storeTabs: () => storeTabs(),
+	here: ( partId ) => partHere( partId ),
 	allowed: ( url ) => allowed( url ),
 	askAllow: ( url, why ) => askAllow( url, why ),
 	originOf: ( url ) => originOf( url ),
@@ -332,6 +333,29 @@ async function storeParts( fresh ) {
 	return h.data.parts;
 }
 
+let asking = null; // partHere()'s question to the store while it is under way: two parts asking at once share it
+
+/**
+ * Does the connected store have this part, unlocked, for this person? A part does nothing by itself (a page loading, an
+ * alarm) until it does: the Chrome Web Store's copy carries parts of plugins the store may not have. Answered from what
+ * the store last said, asked again after LIMITS.idlePartsMs, so browsing doesn't keep calling the store; one that
+ * doesn't answer is tried again LIMITS.askAgainMs later at the earliest, not on every page.
+ */
+async function partHere( partId ) {
+	if ( ! ( await saved() ).token ) {
+		return false;
+	}
+	const { parts: kept, partsAsked = 0 } = await chrome.storage.local.get( [ 'parts', 'partsAsked' ] );
+	let list = kept ? kept.list : [];
+	if ( asking || ( ! ( kept && Date.now() - kept.at < LIMITS.idlePartsMs ) && Date.now() - partsAsked >= LIMITS.askAgainMs ) ) {
+		asking = asking || chrome.storage.local.set( { partsAsked: Date.now() } ).then( () => storeParts( true ) ).finally( () => {
+			asking = null;
+		} );
+		list = await asking;
+	}
+	return list.some( ( p ) => p.id === partId && ! p.locked );
+}
+
 /** A call to one of a part's routes ("ext/page"): its routes' address from the store's hello. */
 async function partApi( partId, route, body ) {
 	let p = ( await storeParts( false ) ).find( ( x ) => x.id === partId );
@@ -409,7 +433,7 @@ async function status() {
  * connect.html: the store's address typed there (Chrome has just been asked for it). The bridge goes on its admin
  * pages, and the answer is its Chrome extension page, where the key is handed over.
  */
-async function connectTo( sender, url ) {
+async function connectTo( sender, url, anyway ) {
 	if ( ! sender.url || ! sender.url.startsWith( chrome.runtime.getURL( '' ) ) ) {
 		return { ok: false };
 	}
@@ -417,9 +441,45 @@ async function connectTo( sender, url ) {
 	if ( ! at ) {
 		return { ok: false, data: { message: MESSAGES.badPage } };
 	}
+	if ( ! anyway && await noPlugin( at ) ) {
+		return { ok: false, data: { none: true } };
+	}
 	await addPending( at.origin );
 	await bridgeOn();
 	return { ok: true, data: { connect: at.connect } };
+}
+
+/**
+ * True when the site surely has no MMI plugin the extension works with: WordPress answers that neither the shell's hello
+ * nor Product Data's from before the shell exists, or the address has no WordPress routes at all. A site that can't be
+ * read (blocked, down, its routes closed to visitors) isn't "none": connecting goes on there. No key and no cookies are sent.
+ */
+async function noPlugin( at ) {
+	/** 'yes' (the route is there), 'no' (WordPress says it isn't), 'none' (not a WordPress answer), '' (can't tell). */
+	const ask = async ( url ) => {
+		const ctl = new AbortController();
+		const timer = setTimeout( () => ctl.abort(), LIMITS.findMs );
+		try {
+			const r = await fetch( url, { method: 'POST', credentials: 'omit', cache: 'no-store', signal: ctl.signal } );
+			const d = await r.json().catch( () => null );
+			if ( d && d.code === 'rest_no_route' ) {
+				return 'no';
+			}
+			return d && d.code ? 'yes' : r.status === 404 || r.ok ? 'none' : '';
+		} catch ( e ) {
+			return '';
+		} finally {
+			clearTimeout( timer );
+		}
+	};
+	let said = await ask( `${ at.shell }hello` );
+	let legacy = `${ at.rest }ext/hello`;
+	if ( said === 'none' ) { // plain permalinks: the routes answer at ?rest_route= only
+		const plain = ( route ) => `${ at.base }/?rest_route=/${ route }`;
+		said = await ask( plain( 'mmi-ext/v1/hello' ) );
+		legacy = plain( `${ LEGACY_ROUTES }ext/hello` );
+	}
+	return said === 'none' || ( said === 'no' && await ask( legacy ) === 'no' );
 }
 
 /** Where connecting starts: the store's Chrome extension page, or connect.html while no store is known. */
@@ -635,7 +695,7 @@ chrome.tabs.onUpdated.addListener( ( tabId, info, tab ) => {
 	reopen( tabId, tab.url || '' );
 	for ( const p of parts.values() ) {
 		if ( p.onTabLoaded ) {
-			p.onTabLoaded( tabId, tab.url || '', tab );
+			partHere( p.id ).then( ( yes ) => ( yes ? p.onTabLoaded( tabId, tab.url || '', tab ) : null ) ).catch( () => {} );
 		}
 	}
 } );
@@ -691,7 +751,7 @@ async function connectFrom( tab ) {
 const SHELL_MESSAGES = {
 	status: () => status(),
 	pair: ( msg, sender ) => pair( String( msg.token || '' ), String( msg.id || '' ), String( msg.rest || '' ), String( msg.shell || '' ), sender ),
-	connectto: ( msg, sender ) => connectTo( sender, String( msg.url || '' ) ),
+	connectto: ( msg, sender ) => connectTo( sender, String( msg.url || '' ), !! msg.anyway ),
 	forget: async ( msg, sender ) => {
 		const s = await saved();
 		const st = await storeNow();

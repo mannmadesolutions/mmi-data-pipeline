@@ -32,6 +32,10 @@
  * is built where every part is installed. The Chrome extension page (SLUG) is the shell's: install, connect, connected
  * browsers, then each part's sections (action mmi_browser_extension_sections).
  *
+ * Only plugins that bring a part bundle this file, browser-extension/ and the page's script and style
+ * (lib/sync-to-plugins.sh: a plugin has a part when it has browser-extension/sw-part.js); the bootstrap loads the newest
+ * copy among them.
+ *
  * Every plugin that brings a part calls init() (idempotent). Never ask for the current user, or call anything that
  * does (MMI_Audit_Log among them), inside user_from_token(): the sign-in would start again (2026-11-02, out of memory).
  *
@@ -61,6 +65,8 @@ if ( ! class_exists( 'MMI_Browser_Extension' ) ) :
 		const OLD_SLUG   = 'mmi-product-extension'; // Product Data's page before the shell: redirects to SLUG
 		/** The download's folder name, before its version (the Mac updater finds manifest.json wherever it lands; the checks unzip by this). */
 		const ZIP_PREFIX = 'mannmade-extension-';
+		/** The extension's public Chrome Web Store page. */
+		const STORE_URL  = 'https://chromewebstore.google.com/detail/mannmade/nlojdnmkpdmjomigkoggeenmdpdhikgc';
 
 		private static bool $initialized = false;
 
@@ -432,12 +438,14 @@ if ( ! class_exists( 'MMI_Browser_Extension' ) ) :
 
 		/** The page's script and style, with the REST base, nonce and version it connects with. Only on that page. */
 		public static function assets( $hook ): void {
-			if ( ! is_string( $hook ) || strpos( $hook, self::SLUG ) === false || ! function_exists( 'mmi_shared_assets_winner' ) ) {
+			if ( ! is_string( $hook ) || strpos( $hook, self::SLUG ) === false ) {
 				return;
 			}
-			$w = mmi_shared_assets_winner();
-			wp_enqueue_style( 'mmi-ext-page', $w['url'] . 'css/shared/browser-extension-page.css', wp_style_is( 'mmi-suite-common', 'registered' ) ? [ 'mmi-suite-common' ] : [], $w['version'] );
-			wp_enqueue_script( 'mmi-ext-page', $w['url'] . 'js/shared/browser-extension-page.js', [], $w['version'], true );
+			// Beside this file: the copy that wins the shared assets may belong to a plugin without a part, which has neither.
+			$css = 'assets/css/shared/browser-extension-page.css';
+			$js  = 'assets/js/shared/browser-extension-page.js';
+			wp_enqueue_style( 'mmi-ext-page', plugins_url( $css, __FILE__ ), wp_style_is( 'mmi-suite-common', 'registered' ) ? [ 'mmi-suite-common' ] : [], (string) filemtime( __DIR__ . '/' . $css ) );
+			wp_enqueue_script( 'mmi-ext-page', plugins_url( $js, __FILE__ ), [], (string) filemtime( __DIR__ . '/' . $js ), true );
 			wp_localize_script(
 				'mmi-ext-page',
 				'mmiExtConnect',
@@ -465,9 +473,18 @@ if ( ! class_exists( 'MMI_Browser_Extension' ) ) :
 			return '';
 		}
 
-		/** The extension's Chrome Web Store listing, once it has one (filter mmi_browser_extension_store_url). */
+		/**
+		 * The extension's Chrome Web Store page (filter mmi_browser_extension_store_url), or '' where that copy would
+		 * have nothing for this person: it leaves out the parts that are `unlisted`.
+		 */
 		public static function store_url(): string {
-			return esc_url_raw( (string) apply_filters( 'mmi_browser_extension_store_url', '' ) );
+			$listed = array_filter( self::parts(), static fn( $p ) => ! $p['unlisted'] && current_user_can( $p['cap'] ) );
+			return $listed ? esc_url_raw( (string) apply_filters( 'mmi_browser_extension_store_url', self::STORE_URL ) ) : '';
+		}
+
+		/** Names of this person's parts that only a copy downloaded from the store carries. @return string[] */
+		private static function download_only(): array {
+			return array_values( array_map( static fn( $p ) => $p['name'], array_filter( self::parts(), static fn( $p ) => $p['unlisted'] && current_user_can( $p['cap'] ) ) ) );
 		}
 
 		/**
@@ -489,6 +506,7 @@ if ( ! class_exists( 'MMI_Browser_Extension' ) ) :
 			$store = self::store_url();
 			$name  = self::name();
 			$parts = array_map( static fn( $p ) => $p['name'], self::parts_for_user() );
+			$only  = $store !== '' ? self::download_only() : [];
 			?>
 			<div class="wrap mmi-page mmi-ext-page">
 				<div class="mmi-header">
@@ -511,6 +529,9 @@ if ( ! class_exists( 'MMI_Browser_Extension' ) ) :
 					</div>
 					<div class="mmi-section-content">
 						<?php do_action( 'mmi_browser_extension_install' ); ?>
+						<?php if ( $only ) : ?>
+							<p class="description"><?php echo esc_html( sprintf( /* translators: %s: names of parts, comma-separated */ __( 'The Chrome Web Store copy doesn’t include %s yet. To use it, download the extension here instead. Install only one of the two.', 'mmi-shared' ), implode( ', ', $only ) ) ); ?></p>
+						<?php endif; ?>
 						<details class="mmi-ext-manual"<?php echo $store === '' ? ' open' : ''; ?>>
 							<summary><?php esc_html_e( 'Loading the download by hand', 'mmi-shared' ); ?></summary>
 							<ol class="mmi-ext-steps">

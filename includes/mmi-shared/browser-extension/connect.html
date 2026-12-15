@@ -19,6 +19,15 @@
 	#said { margin: 12px 0 0; min-height: 1.5em; color: var(--text); }
 	#said.bad { color: var(--bad); }
 	.small { margin-top: 18px; font-size: 13px; }
+	.second { min-height: 0; padding: 4px 12px; background: transparent; color: var(--accent); }
+	#said .second { margin-top: 8px; }
+	#new { margin-top: 24px; }
+	h2 { margin: 0 0 8px; font-size: 16px; }
+	#new ul { margin: 0 0 14px; padding: 0 0 0 18px; }
+	#new li { margin: 0 0 6px; }
+	#new a { color: var(--accent); }
+	a:focus-visible, button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+	[hidden] { display: none !important; }
 </style>
 </head>
 <body>
@@ -31,9 +40,19 @@
 			<input type="url" id="url" placeholder="https://your-store.com" autocomplete="url" required>
 			<button type="submit">Continue</button>
 		</div>
-		<p id="said" role="status"></p>
+		<div id="said" role="status"></div>
 	</form>
 	<p class="small">Chrome asks next whether the extension may reach that site. Then the store’s Chrome extension page opens: press Connect this browser there. The extension talks only to your store, with a key that works only for the extension’s routes, under your login.</p>
+</main>
+<main id="new" hidden>
+	<h2>New to MMI?</h2>
+	<p>MannMade is the browser side of the MMI plugins for WooCommerce. It works with a store that runs at least one of these:</p>
+	<ul>
+		<li data-part="product-data"><strong>MMI Data Pipeline</strong>: fill a product from its maker’s own page, with every change shown before it is saved.</li>
+		<li data-part="xchange"><strong>MMI Distributors</strong>: read XChange’s vendor connections and ask for new ones in one go.</li>
+		<li data-part="seo-results"><strong>MMI SEO</strong>: save the Google results page you have open, to see where your store ranks and who is above it.</li>
+	</ul>
+	<p><a href="https://mannmade.us/chrome-extension/" target="_blank" rel="noopener">What the extension does</a> · <a href="https://mannmade.us/web-services/wordpress-plugins/" target="_blank" rel="noopener">Shop MMI plugins</a> · <a href="https://mannmade.us/product/mannmade-website-care-pro-24-7-maintenance-for-small-business-sites/" target="_blank" rel="noopener">Website Care plans</a></p>
 </main>
 <script src="connect.js"></script>
 </body>
