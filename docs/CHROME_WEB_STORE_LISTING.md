@@ -33,6 +33,7 @@ A store's own download (its Chrome extension page) stays as it is: it is made th
 > to the web pages you work on. You see only the tools your store has.
 >
 > PRODUCT DATA, with MMI Data Pipeline (3.0.1 or later, with an active license or trial)
+>
 > For stores that sell other makers' products. Open a maker's product page, click MannMade in the toolbar, and a panel
 > shows what that page gives the matching product in your store: description, pictures, videos, audio demos, system
 > requirements, manuals and more, each beside what the product has now.
@@ -44,11 +45,13 @@ A store's own download (its Chrome extension page) stays as it is: it is made th
 > - Send a page that refuses your server from your own browser.
 >
 > XCHANGE VENDORS, with MMI Distributors
+>
 > For XChange dealers. On XChange's Connect page, the panel lists the vendors you can ask to connect. Choose the ones you
 > want, and it fills in and sends each request with your store's contact details. It works in the XChange session you
 > are already logged in to.
 >
 > GOOGLE RESULTS, with MMI SEO
+>
 > Search Google yourself, then click MannMade on the results page. It saves that page's results to your store and shows <!-- site-rules-ok: the extension's own name -->
 > where your store ranks, who is above it and how hard the search is. It never searches by itself.
 >
@@ -145,4 +148,4 @@ Reviewers need a store to connect to: the publisher's test store, with a reviewe
 (its username and password go in Credentials, typed by the publisher; never in this document).
 
 **Additional instructions:**
-> It needs a store running one of our plugins: use our test store. 1. After installing, the page that opens asks for a store: enter {test store}, continue, sign in with the account above, then click Connect. 2. Open {maker page} and click the MannMade toolbar button: the panel shows what that maker page gives the store's product. 3. Click a part to pick it on the page; tick parts, click This product to review. Nothing is written until Commit.
+> It needs a store running one of our plugins: use our test store. 1. After installing, the page that opens asks for a store: enter {test store}, continue, sign in with the account above, then click Connect. 2. Open {maker page} and click the MannMade toolbar button: the panel shows what that maker page gives the store's product. 3. Click Review to see each change beside what the product has now. Nothing is written until Commit.
