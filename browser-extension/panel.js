@@ -101,6 +101,7 @@
 		working: 'Working…',
 		finding: 'Finding the next product…',
 		loadingSite: 'Reading the site…',
+		backTo: '‹ %s',
 		starting: 'Starting…',
 		keepOpen: 'Keep it open as you browse',
 		going: ' Opening its page: click MannMade in the toolbar there to carry on.',
@@ -422,6 +423,8 @@
 		.row.pick:hover, .row.pick:focus-visible, .row.shows:hover { background: var(--mmi-accent-soft); outline: none; box-shadow: inset 0 0 0 1px var(--mmi-accent-line); }
 		.row.pick .go { display: block; margin-top: 2px; color: var(--mmi-accent); font-size: 12px; }
 		.row .b.also { margin-top: 4px; padding: 2px 8px; font-size: 12px; }
+		button.b.bk { min-height: 24px; margin: 0 0 8px; padding: 0 8px 0 4px; border-color: transparent; font-size: 12.5px; }
+		button.b.bk:hover { border-color: var(--mmi-accent-line); }
 		.row .why { margin-top: 2px; color: #50575e; font-size: 12px; }
 		.row.pick:hover .go, .row.pick:focus-visible .go { text-decoration: underline; }
 		.th { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
@@ -635,7 +638,7 @@
 	// site: the site overview from the start, for a tab opened from Makers' ↗ (sw.js openOverview())
 	// pick (protocol 11): a map step opened this page for one of its parts, so the mapper opens on it once the panel is drawn.
 	const RETRY = { firstMs: 10000, maxMs: 60000 }; // lostTouch(): a failed poll's next try
-	const state = { product: 0, poll: 0, timer: 0, retryMs: 0, site: !! ( window.__mmiExtStart && window.__mmiExtStart.site ), pick: ( window.__mmiExtStart && window.__mmiExtStart.pick ) || null, allowed: true, href: location.href, productFor: 0, scope: 'product', field: '', steps: false, panel: null, more: false, key: false, shown: '', reviews: {}, out: {}, outFor: 0, stale: false, findQ: '', reqWords: {} };
+	const state = { product: 0, poll: 0, timer: 0, retryMs: 0, drill: '', site: !! ( window.__mmiExtStart && window.__mmiExtStart.site ), pick: ( window.__mmiExtStart && window.__mmiExtStart.pick ) || null, allowed: true, href: location.href, productFor: 0, scope: 'product', field: '', steps: false, panel: null, more: false, key: false, shown: '', reviews: {}, out: {}, outFor: 0, stale: false, findQ: '', reqWords: {} };
 
 	/**
 	 * Owner 2026-12-06 ("there is simply too much for a user to keep an eye on"): which sections and groups a person opened
@@ -2503,6 +2506,9 @@
 		if ( state.hand ) {
 			body.append( handBar() );
 		}
+		if ( panel.back && state.drill ) {
+			body.append( backBar( panel.back ) );
+		}
 		( panel.notices || [] ).forEach( ( n ) => body.append( notice( n.kind, n.text ) ) );
 		if ( Array.isArray( panel.parts ) ) {
 			body.append( ...listOf( panel ) );
@@ -2511,6 +2517,14 @@
 		drawFoot( panel );
 		body.scrollTop = extra ? 0 : scroll;
 		polling( panel.poll || 0 );
+	}
+
+	/** Owner 2026-12-14: a row's view on the site's home (a layout, this page, the products not linked), and the way back. */
+	function backBar( back ) {
+		const b = el( 'button', 'b bk', MESSAGES.backTo.replace( '%s', back.label || '' ) );
+		b.type = 'button';
+		b.addEventListener( 'click', () => act( { kind: 'drill', drill: '' }, b ) );
+		return b;
 	}
 
 	/**
@@ -2817,7 +2831,7 @@
 			busy( MESSAGES.loading );
 		}
 		const href = location.href;
-		const res = await ask( { type: 'page', url: href, product: state.product, site: state.site ? 1 : 0, look: state.look ? 1 : 0, title: document.title } );
+		const res = await ask( { type: 'page', url: href, product: state.product, site: state.site ? 1 : 0, look: state.look ? 1 : 0, title: document.title, drill: state.drill } );
 		if ( href !== location.href ) {
 			return; // the page moved on while this was asked: follow's own load() draws the new one
 		}
@@ -2922,6 +2936,11 @@
 			case 'site':
 				state.site = true;
 				await working( b, MESSAGES.loadingSite, () => load( true ) );
+				break;
+			case 'drill': // owner 2026-12-14: a row of the site's home opens its own view ('' goes back)
+				state.drill = String( a.drill || '' );
+				await working( b, MESSAGES.loadingSite, () => load( true ) );
+				body.scrollTop = 0;
 				break;
 			case 'go':
 				if ( sameSite( a.url ) ) {

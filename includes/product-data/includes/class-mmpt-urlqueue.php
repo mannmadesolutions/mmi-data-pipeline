@@ -367,24 +367,11 @@ class UrlQueue {
 	 * @return array<int,array{id:int,title:string,shared:int}>
 	 */
 	public static function pageless( array $terms, string $near, array $skip = [], bool $any = false ): array {
-		global $wpdb;
 		$terms = array_values( array_filter( array_map( 'intval', $terms ) ) );
-		if ( ! $terms ) {
+		$rows  = self::pageless_rows( $terms );
+		if ( ! $rows ) {
 			return [];
 		}
-		$rows = $wpdb->get_results( // audit-ok: one indexed query (term_relationships + postmeta by key), capped at PAGELESS_SCAN
-			$wpdb->prepare(
-				"SELECT p.ID, p.post_title FROM {$wpdb->posts} p
-				JOIN {$wpdb->term_relationships} tr ON tr.object_id = p.ID
-				JOIN {$wpdb->term_taxonomy} tt ON tt.term_taxonomy_id = tr.term_taxonomy_id AND tt.taxonomy = 'product_brand'
-				LEFT JOIN {$wpdb->postmeta} m ON m.post_id = p.ID AND m.meta_key = 'vendor_product_url' AND m.meta_value LIKE %s
-				WHERE p.post_type = 'product' AND p.post_status IN ('publish','draft','pending','private') AND m.post_id IS NULL
-				AND tt.term_id IN (" . implode( ',', array_fill( 0, count( $terms ), '%d' ) ) . ')
-				GROUP BY p.ID ORDER BY p.post_title LIMIT %d',
-				array_merge( [ 'http%' ], $terms, [ self::PAGELESS_SCAN ] )
-			),
-			ARRAY_A
-		);
 		$brands = [];
 		foreach ( $terms as $t ) {
 			$term = get_term( $t, 'product_brand' );
@@ -409,6 +396,33 @@ class UrlQueue {
 		}
 		usort( $out, static fn( $a, $b ) => $b['shared'] <=> $a['shared'] ?: strnatcasecmp( $a['title'], $b['title'] ) );
 		return array_slice( $out, 0, self::PAGELESS_MAX );
+	}
+
+	/** How many products of these brands have no maker page (counted up to PAGELESS_SCAN), those marked as having none left out. */
+	public static function pageless_count( array $terms ): int {
+		$none = UrlFinder::no_page_ids();
+		return count( array_filter( self::pageless_rows( array_values( array_filter( array_map( 'intval', $terms ) ) ) ), static fn( $r ) => ! isset( $none[ (int) $r['ID'] ] ) ) );
+	}
+
+	/** Products of these brands with no vendor URL, by title, up to PAGELESS_SCAN. @param int[] $terms @return array<int,array{ID:string,post_title:string}> */
+	private static function pageless_rows( array $terms ): array {
+		global $wpdb;
+		if ( ! $terms ) {
+			return [];
+		}
+		return (array) $wpdb->get_results( // audit-ok: one indexed query (term_relationships + postmeta by key), capped at PAGELESS_SCAN
+			$wpdb->prepare(
+				"SELECT p.ID, p.post_title FROM {$wpdb->posts} p
+				JOIN {$wpdb->term_relationships} tr ON tr.object_id = p.ID
+				JOIN {$wpdb->term_taxonomy} tt ON tt.term_taxonomy_id = tr.term_taxonomy_id AND tt.taxonomy = 'product_brand'
+				LEFT JOIN {$wpdb->postmeta} m ON m.post_id = p.ID AND m.meta_key = 'vendor_product_url' AND m.meta_value LIKE %s
+				WHERE p.post_type = 'product' AND p.post_status IN ('publish','draft','pending','private') AND m.post_id IS NULL
+				AND tt.term_id IN (" . implode( ',', array_fill( 0, count( $terms ), '%d' ) ) . ')
+				GROUP BY p.ID ORDER BY p.post_title LIMIT %d',
+				array_merge( [ 'http%' ], $terms, [ self::PAGELESS_SCAN ] )
+			),
+			ARRAY_A
+		);
 	}
 
 	/**

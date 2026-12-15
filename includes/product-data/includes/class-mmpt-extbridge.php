@@ -129,6 +129,7 @@ class ExtBridge {
 	const CHECK_MAX    = 60;                      // page pictures one picker check compares with the product's
 	const SITE_CACHE_S = 600;                     // the site section, per site and map stamp (plan §13 S1)
 	const SITE_POLL_MS = 8000;
+	const HOME_CACHE_S = 600;                     // the site's home view's numbers (home_data()), per site and what they are built from
 	const RECHECK_STALL_S = 900;                  // recheck_wait(): no page read this long (and not paused for load) is said as a warning
 	const RECHECK_AGAIN_S = 120;                  // a re-read that stopped part-way is queued again once the runner has been idle this long                    // the panel asks again this often while the site's map is started or its layouts grouped
 	const LAYOUT_S     = HOUR_IN_SECONDS;         // a layout part's plan (what writing it does), per pick and stored pages
@@ -285,7 +286,7 @@ class ExtBridge {
 		if ( $old ) {
 			return $old;
 		}
-		return rest_ensure_response( self::panel( (string) $r->get_param( 'url' ), (int) $r->get_param( 'product' ), self::client( $r ) + [ 'site' => (bool) $r->get_param( 'site' ), 'look' => (bool) $r->get_param( 'look' ), 'title' => sanitize_text_field( (string) $r->get_param( 'title' ) ) ] ) );
+		return rest_ensure_response( self::panel( (string) $r->get_param( 'url' ), (int) $r->get_param( 'product' ), self::client( $r ) + [ 'site' => (bool) $r->get_param( 'site' ), 'look' => (bool) $r->get_param( 'look' ), 'title' => sanitize_text_field( (string) $r->get_param( 'title' ) ), 'drill' => sanitize_text_field( (string) $r->get_param( 'drill' ) ) ] ) );
 	}
 
 	/** The extension asking: its protocol and the download it came from. @return array{protocol:int,build:string} */
@@ -407,9 +408,10 @@ class ExtBridge {
 		$steps = ! $one && $v11 && ( $brands || $map ) ? MapSteps::of( $host ) : [];
 		$tmpl  = ! $one && self::$v12 && $map && $here && (int) $here['pages'] >= 2 ? self::template_section( $host, $url, (int) $here['i'], $here, $steps ) : null;
 		$next  = ! $tmpl && $steps ? self::steps_section( $host, $url, $here, (bool) $focus && ! $site, $steps ) : null;
+		$home  = $site && ! $focus && ! $tmpl && $maker === '' && self::fresh( $client ); // owner 2026-12-14: home(); this download draws a row's view and Back
 		// Owner 2026-12-06 ("too much for a user to keep an eye on"): the site and its layouts, the products linked to this
 		// address, then this page's layout's map with what needs a person first; each section folds.
-		if ( $site ) {
+		if ( $site && ! $home ) {
 			$whole = self::mark_layout( self::site_section( $host, $poll, (int) $client['protocol'] >= 8 ), $here );
 			if ( $focus ) { // the product's own Next is in the panel's More
 				$whole['actions'] = array_values( array_filter( $whole['actions'], static fn( $a ) => $a['id'] !== 'next' ) );
@@ -428,7 +430,7 @@ class ExtBridge {
 					'rows'  => array_merge( $whole['rows'], self::page_rows( $page['rows'] ) ),
 				]
 			);
-		} elseif ( ! $one ) {
+		} elseif ( ! $one && ! $home ) {
 			$sections[] = $page + [ 'id' => 'page', 'fold' => true ];
 		}
 
@@ -438,18 +440,26 @@ class ExtBridge {
 		if ( $shares && $focus ) {
 			$sections[] = self::shares_section( $shares, $sold, $switch ) + [ 'id' => 'shares', 'fold' => true ];
 		}
+		$mine = []; // home(): the sections about this page, in the view its This page row opens
 		$linked = self::linked_section( array_values( array_filter( array_merge( $ids, $propos ), static fn( $id ) => (int) $id !== $focus ) ), $ids, $focus, $v2, $focus ? [] : $shares, $sold, $switch, ! $focus && (int) $client['protocol'] >= 3 && $brands && trim( (string) wp_parse_url( $url, PHP_URL_PATH ), '/' ) !== '' ); // the field on a page that may be a product's, not the maker's home
-		if ( $linked ) {
+		if ( $linked && $home ) {
+			$mine[] = $linked;
+		} elseif ( $linked ) {
 			$sections[] = $linked;
 		}
 		$onepage = $v3 && $brands ? self::onepage_section( $url, $ids, $focus, (string) ( $client['title'] ?? '' ) ?: (string) ( $stored['title'] ?? '' ), self::fresh( $client ) ) : null;
-		if ( $onepage ) {
+		if ( $onepage && ! $home ) {
 			$sections[] = $onepage;
 		}
 		if ( $tmpl ) {
 			$sections[] = $tmpl; // protocol 12: this page's layout's map, with its commit and the site's steps for it
-		} elseif ( $next ) {
+		} elseif ( $next && ! $home ) { // home(): the next step is the footer's button
 			$sections[] = $next;
+		}
+		$back = false;
+		if ( $home ) {
+			[ 'sections' => $more, 'back' => $back ] = self::home( $host, $url, (string) ( $client['drill'] ?? '' ), $ids, $mine, $onepage, $map, $poll );
+			$sections = array_merge( $sections, $more );
 		}
 
 		if ( $known ) {
@@ -494,6 +504,9 @@ class ExtBridge {
 			$actions = array_merge( [ $first ], array_map( static fn( $a ) => ( $a['id'] ?? '' ) === 'update' ? $a : array_merge( $a, [ 'primary' => false ] ), $actions ) );
 		}
 		$out = [ 'title' => self::store_name() . ' · ' . $host, 'href' => Module::workbench_url( [ 'site' => $host ] ), 'subtitle' => self::short_url( $url ) . ( $here && (int) $here['pages'] >= 2 ? ' · Layout ' . self::letter( (int) $here['i'] ) : '' ), 'notices' => $notices, 'sections' => $sections, 'actions' => $actions, 'product' => $focus ];
+		if ( $back ) {
+			$out['back'] = [ 'label' => 'This site' ];
+		}
 		if ( $one ) {
 			$out = self::one_list( $out, $host, $url, $map && $here && (int) $here['pages'] >= 2 ? $here : null, $here, $stored );
 		}
@@ -2523,6 +2536,241 @@ class ExtBridge {
 			'state' => 'ok',
 		];
 		return array_merge( [ $head ], $rows );
+	}
+
+	/* ── The site's home view (owner 2026-12-14) ───────────────────────── */
+
+	/**
+	 * Owner 2026-12-14 (applied-acoustics.com's home page: "the extension has too much information"): on a maker's home,
+	 * listing or unused page, the site in one section. Its layouts, our products linked to it and the brand's products not
+	 * linked yet each get one row, and a row opens a view of its own ($drill: `layout:N`, `page` or `unlinked`; the panel's
+	 * `back` returns here). The counts come from LayoutMaps::views(), as the map's steps and Makers' do, so they agree.
+	 * $mine: the sections about this page (the products using it, their shared blocks); $onepage: the brand's products
+	 * that may be its own (onepage_section()), offered only on a site with no layouts, where one page can be every
+	 * product's. @return array{sections:array,back:bool}
+	 */
+	private static function home( string $host, string $url, string $drill, array $ids, array $mine, ?array $onepage, ?array $map, int &$poll ): array {
+		$busy = self::site_busy( $host );
+		$d    = self::home_data( $host, $map, $busy === '' );
+		if ( $busy === '' && $d['left'] > $d['held'] ) {
+			VendorMaps::queue( 'refresh', $host ); // pages read since the last grouping, or never grouped (as site_section())
+			$busy = self::site_busy( $host );
+		}
+		$one = ! $d['layouts'];
+		if ( $one && $onepage ) {
+			$mine[] = $onepage;
+		}
+		if ( str_starts_with( $drill, 'layout:' ) ) {
+			foreach ( $d['layouts'] as $l ) {
+				if ( (int) $l['i'] === (int) substr( $drill, 7 ) ) {
+					return [ 'sections' => [ self::home_layout( $l ) ], 'back' => true ];
+				}
+			}
+		} elseif ( $drill === 'page' && $mine ) {
+			return [ 'sections' => array_map( static fn( $x ) => array_merge( $x, [ 'fold' => false ] ), $mine ), 'back' => true ];
+		} elseif ( $drill === 'unlinked' && $d['pageless'] ) {
+			return [ 'sections' => [ self::home_unlinked( $host, $d['pageless'], $one ) ], 'back' => true ];
+		}
+		$here = $map ? MapTypes::layout_of( $host, $url ) : null;
+		$rows = [];
+		if ( $d['held'] > 0 && ! SiteGaps::reread_on( $host ) ) {
+			$rows[] = [ 'label' => 'Pages to read again', 'value' => sprintf( 'How the site is read changed since %s were read. Read them again before you commit a layout, so its review shows what it really writes.', self::counted( $d['held'], 'page', 'pages' ) ), 'status' => [ 'kind' => 'review', 'word' => 'Waiting for you' ], 'also' => [ 'label' => sprintf( 'Read pages again (%d)', $d['held'] ), 'action' => self::reread_action( 'start', $d['held'] ) ] ];
+		}
+		foreach ( $d['layouts'] as $l ) {
+			$fix    = array_values( array_map( static fn( $p ) => strtolower( (string) $p['label'] ), array_filter( (array) $l['parts'], static fn( $p ) => in_array( $p['tier'], [ 'hand', 'blocked' ], true ) ) ) );
+			$rows[] = [
+				'label'  => 'Layout ' . $l['letter'],
+				'value'  => sprintf( '%s on %s', self::counted( (int) $l['products'], 'product', 'products' ), self::counted( (int) $l['pages'], 'page', 'pages' ) ) . ( $fix ? ' · needs ' . implode( ', ', $fix ) : '' ),
+				'status' => self::home_status( $l, count( $fix ) ),
+				'action' => [ 'kind' => 'drill', 'drill' => 'layout:' . $l['i'] ],
+				'hint'   => 'Open',
+			] + ( $here && (int) $here['i'] === (int) $l['i'] ? [ 'tag' => 'This page' ] : [] );
+		}
+		$alone = $one && $d['top'] && $d['linked'] >= 2 && $d['top']['n'] === $d['linked']; // one page is every product's: its This page row says so
+		if ( $d['ones'] && ! $alone ) {
+			$rows[] = [ 'label' => 'Pages built like no other', 'value' => sprintf( '%s on %s, each built like no other page of the site. The site’s picks reach them.', self::counted( $d['ones'], 'product', 'products' ), self::counted( $d['onepages'], 'page', 'pages' ) ) ];
+		}
+		if ( $d['loose'] ) {
+			$rows[] = [ 'label' => 'Not grouped yet', 'value' => sprintf( '%s whose page isn’t stored or read yet', self::counted( $d['loose'], 'product', 'products' ) ) ];
+		}
+		if ( $ids || ( $one && $onepage ) ) {
+			$all    = $ids && count( $ids ) >= $d['linked'];
+			$rows[] = [
+				'label'  => 'This page',
+				'value'  => $ids ? sprintf( 'The maker page of %s%s', $all && $d['linked'] >= 2 ? 'all ' : '', self::counted( count( $ids ), 'product', 'products' ) ) : 'No product of ours uses it yet. On a site whose home page is its only product page, link them here.',
+				'status' => $ids ? [ 'kind' => 'ok', 'word' => 'Linked' ] : null,
+				'action' => [ 'kind' => 'drill', 'drill' => 'page' ],
+				'hint'   => 'Open',
+			];
+		}
+		if ( $d['pageless'] ) {
+			$rows[] = [ 'label' => 'Not linked to a page', 'value' => sprintf( '%s of the brand %s no maker page yet', self::counted( $d['pageless'], 'product', 'products' ), $d['pageless'] === 1 ? 'has' : 'have' ), 'status' => [ 'kind' => 'missing', 'word' => (string) $d['pageless'] ], 'action' => [ 'kind' => 'drill', 'drill' => 'unlinked' ], 'hint' => 'Open' ];
+		}
+		$acts = [];
+		if ( ! $map ) {
+			$stored = count( array_filter( VendorMaps::pages( $host ), static fn( $p ) => ( $p['status'] ?? '' ) === 'ok' ) );
+			$rows[] = self::site_map_row( null, $stored, true );
+			if ( $stored ) {
+				$acts[] = [ 'id' => 'startmap', 'label' => 'Start this site’s map', 'kind' => 'startmap', 'op' => 'start', 'primary' => true ];
+			}
+		}
+		$status = $map ? VendorMaps::status_of( $map ) : '';
+		$sec    = [
+			'title'   => 'This site',
+			'href'    => Module::workbench_url( [ 'site' => $host ] ),
+			'badge'   => isset( VendorMaps::STATUS_WORDS[ $status ] ) ? [ 'word' => VendorMaps::STATUS_WORDS[ $status ][0], 'kind' => VendorMaps::STATUS_WORDS[ $status ][1] ] : null,
+			'summary' => implode(
+				' · ',
+				array_filter(
+					[
+						$d['layouts'] ? self::counted( count( $d['layouts'] ), 'layout', 'layouts' ) : ( $alone ? 'One page holds every product' : ( $map ? 'No layouts yet' : 'No map yet' ) ),
+						$d['linked'] ? sprintf( '%s linked', self::counted( $d['linked'], 'product', 'products' ) ) : '',
+						$d['pageless'] ? sprintf( '%d not linked', $d['pageless'] ) : '',
+					]
+				)
+			),
+			'rows'    => $rows,
+			'actions' => $acts,
+		];
+		if ( $busy !== '' ) {
+			$sec['busy'] = $busy;
+			$poll        = $poll ? min( $poll, self::SITE_POLL_MS ) : self::SITE_POLL_MS;
+		}
+		return [ 'sections' => [ $sec ], 'back' => false ];
+	}
+
+	/**
+	 * The site in numbers for its home view, kept per site for HOME_CACHE_S under what it is built from ($keep: nothing is
+	 * under way): its layouts as LayoutMaps::views() measures them, the products on pages built like no other and on pages
+	 * not grouped, our products linked to it, the brand's with no maker page, the page most of them use, and the pages
+	 * waiting to be read again. The gaps matrix behind it takes seconds on a large site.
+	 */
+	private static function home_data( string $host, ?array $map, bool $keep ): array {
+		$linked = VendorMaps::site_products( $host );
+		$key    = 'mmpt_ext_home2_' . md5( (string) wp_json_encode( [ $host, SiteGaps::stamp( $host ), $map['drafted_at'] ?? 'none', $map['gaps']['at'] ?? '', ( (array) get_option( LayoutMaps::OPTION, [] ) )[ $host ] ?? null, array_keys( $linked ) ] ) );
+		$kept   = $keep ? get_transient( $key ) : false;
+		if ( is_array( $kept ) ) {
+			return $kept;
+		}
+		$m     = $map ? SiteGaps::matrix( $host, false ) : null;
+		$sizes = array_map( static fn( $l ) => count( (array) $l['urls'] ), MapTypes::layout_pages( $host ) );
+		$ones  = 0;
+		$onep  = 0;
+		$loose = 0;
+		foreach ( array_count_values( array_map( static fn( $r ) => (int) $r['layout'], (array) ( $m['rows'] ?? [] ) ) ) as $i => $n ) {
+			if ( ! isset( $sizes[ $i ] ) ) {
+				$loose += $n;
+			} elseif ( $sizes[ $i ] < 2 ) {
+				$ones += $n;
+				++$onep;
+			}
+		}
+		$pages = array_count_values( array_map( static fn( $p ) => self::page_key( (string) $p['url'] ), $linked ) );
+		arsort( $pages );
+		$want = array_flip( [ 'i', 'letter', 'pages', 'url', 'products', 'parts', 'fills', 'status', 'committed' ] );
+		$data = [
+			'layouts'  => $m ? array_map( static fn( $v ) => array_intersect_key( $v, $want ), LayoutMaps::views( $host, $m ) ) : [],
+			'ones'     => $ones,
+			'onepages' => $onep,
+			'loose'    => $loose,
+			'linked'   => count( $linked ),
+			'pageless' => UrlQueue::pageless_count( self::brand_terms( $host ) ),
+			'top'      => $pages ? [ 'key' => (string) array_key_first( $pages ), 'n' => (int) reset( $pages ) ] : null,
+			'held'     => (int) ( $m['held'] ?? 0 ),
+			'left'     => (int) ( $m['pending'] ?? 0 ),
+		];
+		if ( $keep ) {
+			set_transient( $key, $data, self::HOME_CACHE_S );
+		}
+		return $data;
+	}
+
+	/** A layout's chip on the home view: what is left on it, or how far its map got. */
+	private static function home_status( array $l, int $fix ): array {
+		if ( $fix ) {
+			return [ 'kind' => 'missing', 'word' => sprintf( '%d to fix', $fix ) ];
+		}
+		return [
+			'committed' => [ 'kind' => 'ok', 'word' => 'Committed' ],
+			'changed'   => [ 'kind' => 'review', 'word' => 'Changed since its commit' ],
+		][ $l['status'] ] ?? [ 'kind' => 'review', 'word' => 'Not committed' ];
+	}
+
+	/**
+	 * A layout's own view: each part, what reads it and what it does on the layout's products, the parts that need a
+	 * person first, each opening a page of the layout with the mapper on it; then a page of it to open, where its map is
+	 * committed.
+	 */
+	private static function home_layout( array $l ): array {
+		$name = 'Layout ' . $l['letter'];
+		$rows = [];
+		foreach ( (array) $l['parts'] as $part => $p ) {
+			$fix = in_array( $p['tier'], [ 'hand', 'blocked' ], true );
+			$row = [ 'label' => (string) $p['label'], 'value' => self::part_counts( (array) $p['counts'], (int) $l['products'] ), 'status' => [ 'kind' => (string) $p['kind'], 'word' => (string) $p['word'] ], 'fix' => $fix ];
+			if ( $fix && ! empty( $p['pickable'] ) && $l['url'] !== '' ) {
+				$row += [ 'action' => [ 'kind' => 'gopick', 'url' => (string) $l['url'], 'part' => (string) $part, 'scope' => '' ], 'hint' => 'Pick it on one of its pages' ];
+			}
+			$rows[] = $row;
+		}
+		usort( $rows, static fn( $a, $b ) => $b['fix'] <=> $a['fix'] ); // what needs a person first
+		$rows = array_map( static fn( $r ) => array_diff_key( $r, [ 'fix' => 1 ] ), $rows );
+		if ( (int) $l['fills'] ) {
+			$rows[] = [ 'label' => 'Ready to fill', 'value' => sprintf( '%s get what their pages give when %s’s map is committed', self::counted( (int) $l['fills'], 'product', 'products' ), $name ) ];
+		}
+		$c   = (array) ( $l['committed'] ?? [] );
+		$was = $c ? sprintf( ' · committed%s %s ago', ( $c['who'] ?? '' ) !== '' ? ' by ' . $c['who'] : '', human_time_diff( (int) strtotime( (string) ( $c['at'] ?? '' ) . ' UTC' ) ) ) : ' · not committed';
+		return [
+			'title'   => $name,
+			'summary' => sprintf( '%s on %s', self::counted( (int) $l['products'], 'product', 'products' ), self::counted( (int) $l['pages'], 'page', 'pages' ) ) . $was,
+			'rows'    => $rows,
+			'actions' => $l['url'] !== '' ? [ [ 'id' => 'layoutpage', 'label' => sprintf( 'Open a %s page', $name ), 'help' => 'Its parts are picked, and its map committed, on one of its pages.', 'kind' => 'go', 'url' => (string) $l['url'], 'primary' => true ] ] : [],
+		];
+	}
+
+	/**
+	 * A layout part's $products by what their pages give them, in words (LayoutMaps' counts). The rest aren't known: their
+	 * page isn't read with the map as it is now (SiteGaps' C), or can't be read.
+	 */
+	private static function part_counts( array $n, int $products ): string {
+		$out  = [];
+		$seen = (int) ( $n['none'] ?? 0 );
+		foreach ( [ 'has' => '%d have it', 'adds' => '%d to fill', 'unread' => '%d show it, nothing reads it', 'gap' => '%d not on their page' ] as $k => $words ) {
+			$seen += (int) ( $n[ $k ] ?? 0 );
+			if ( (int) ( $n[ $k ] ?? 0 ) ) {
+				$out[] = sprintf( $words, (int) $n[ $k ] );
+			}
+		}
+		if ( $seen < $products ) {
+			$out[] = $out ? sprintf( '%d not read yet', $products - $seen ) : 'Not known until its pages are read again';
+		}
+		return $out ? implode( ' · ', $out ) : 'Not on its pages';
+	}
+
+	/**
+	 * The brand's products with no maker page, HOME_LIST of them: each found on the site with the product in hand (a new
+	 * tab where the panel offers every page opened for it), and on a site with no layouts linked to this page too.
+	 */
+	private static function home_unlinked( string $host, int $total, bool $one ): array {
+		$list = UrlQueue::pageless( self::brand_terms( $host ), '', [], true );
+		return [
+			'title'   => 'Not linked to a page',
+			'summary' => sprintf( '%s of the brand %s no maker page yet', self::counted( $total, 'product', 'products' ), $total === 1 ? 'has' : 'have' ) . ( $total > count( $list ) ? sprintf( ' · the first %d', count( $list ) ) : '' ),
+			'rows'    => array_map(
+				static fn( $p ) => [
+					'label'  => $p['title'],
+					'value'  => '#' . $p['id'],
+					'action' => [ 'kind' => 'hand', 'op' => 'start', 'url' => '', 'product' => $p['id'], 'title' => $p['title'] ],
+					'hint'   => 'Find its page',
+				] + ( $one ? [ 'also' => [ 'label' => 'Link to this page', 'action' => [ 'kind' => 'link', 'product' => $p['id'] ] ] ] : [] ),
+				$list
+			),
+			'text'    => 'Find its page opens the site in a new tab with the product in hand: the panel offers each page you open there for it.',
+		];
+	}
+
+	/** "1 product", "12 products". */
+	private static function counted( int $n, string $one, string $many ): string {
+		return number_format( $n ) . ' ' . ( $n === 1 ? $one : $many );
 	}
 
 	/* ── The page's layout (protocol 5, plan §13 S2b) ─────────────────── */
