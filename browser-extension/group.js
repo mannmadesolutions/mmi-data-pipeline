@@ -3,6 +3,9 @@
  * student version of a product): the page confirmed once for all of them, the parts they share set once, from the page or
  * from the one of them that has most, and what sets each apart, a row each. One review and one write for all of it.
  *
+ * Each shared part names the products it goes to, by whole title, all ticked at first (owner 2026-12-16: "the user needs to
+ * see/be aware and manage which products … each row will affect"), and what the page sells is set beside what the store does.
+ *
  * The server describes it (`panel.group`, GroupPanel); panel.js draws the panel round it and hands this its helpers (`ui`).
  * What was chosen here is kept while the panel is open (`chosen`), so a redraw loses nothing. Text is drawn as text.
  */
@@ -16,7 +19,17 @@
 		confirmed: 'Confirmed',
 		putBack: 'Put back',
 		same: 'The same for all %n',
-		sameHelp: 'Choose where each part comes from, once.',
+		sameHelp: 'Choose where each part comes from, and which products get it.',
+		both: 'This page and your store',
+		mine: 'Only in your store (%n)',
+		notMine: 'None of your products matches this one',
+		goes: 'Goes to all %n products it would change',
+		goesSome: 'Goes to %k of the %n products it would change',
+		goesNone: 'Goes to no product: nothing changes',
+		all: 'Select all',
+		noneOf: 'Select none',
+		every: 'Use this selection for every part',
+		nothing: 'nothing to change',
 		from: 'Take it from',
 		leave: 'Leave as it is',
 		changes: '%n will change',
@@ -70,13 +83,26 @@
 		.gr-t .pr { flex: none; color: #1d2327; }
 		.gr-e { display: grid; gap: 2px; margin-top: 6px; padding: 4px 10px 10px; border-radius: 6px; background: var(--mmi-accent-soft); }
 		.gr-e .row2 { margin-top: 8px; }
+		.gr-g { margin-top: 6px; padding: 4px 10px 8px; border: 1px solid #dcdcde; border-radius: 6px; background: #fff; }
+		.gr-g label { display: flex; align-items: flex-start; gap: 8px; padding: 5px 0; border-top: 1px solid #f0f0f1; color: #1d2327; font-size: 13px; line-height: 1.4; cursor: pointer; }
+		.gr-g label:first-of-type { border-top: 0; }
+		.gr-g label.off { color: #646970; cursor: default; }
+		.gr-g input { flex: none; margin: 2px 0 0; accent-color: var(--mmi-accent); }
+		.gr-g label > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+		.gr-g .v { display: block; }
+		.gsec .row > div > .lk { display: block; margin-top: 6px; text-align: left; }
+		.gr-a { display: flex; flex-wrap: wrap; gap: 4px 12px; }
+		.gr-o { margin: 6px 0 0; padding: 0; list-style: none; }
+		.gr-o li { padding: 5px 0; border-top: 1px solid #f0f0f1; font-size: 13px; }
+		.gr-o .lh .l { flex: 1; min-width: 0; }
 		.gr-l { margin: 4px 0 0 16px; padding: 0; color: #50575e; font-size: 12px; }
 	`;
 
 	/** @param ui panel.js's helpers: el, act, ask, working, answered, notice, spinning, pageCopy, exampleBody, peekOn, peekOff, showReview, redraw, draw */
 	function create( ui ) {
 		const { el } = ui;
-		let chosen = { key: '', src: {}, facts: {}, open: 0 };
+		const fresh = ( key ) => ( { key, src: {}, off: {}, facts: {}, open: 0, lists: {} } ); // off: part → the products a person left out of it
+		let chosen = fresh( '' );
 		const count = ( words, n ) => words[ n === 1 ? 0 : 1 ].replace( '%n', n );
 		const button = ( cls, text, run ) => {
 			const b = el( 'button', cls, text );
@@ -89,6 +115,8 @@
 			const id = chosen.src[ p.key ];
 			return id === '' ? null : p.sources.find( ( s ) => s.id === id ) || p.sources[ 0 ] || null;
 		};
+		/** The products a part goes to: those its source would change, less the ones left out here. */
+		const goesTo = ( p, s ) => ( s ? s.ids.filter( ( id ) => ! ( chosen.off[ p.key ] || [] ).includes( id ) ) : [] );
 		/** A product's facts with the corrections made here. */
 		const factsOf = ( r ) => Object.assign( { offer: r.offer, from: r.from, audience: r.audience }, chosen.facts[ r.id ] || {} );
 		const correct = ( r, f ) => {
@@ -141,12 +169,107 @@
 			return s;
 		}
 
-		function partRow( p ) {
+		/** Which products a part goes to: every one of them by its whole title, ticked, or why it has nothing to change. */
+		function goesList( g, p, now ) {
+			const to = goesTo( p, now );
+			const out = [];
+			const said = to.length === now.ids.length ? MESSAGES.goes : to.length ? MESSAGES.goesSome : MESSAGES.goesNone;
+			const open = !! chosen.lists[ p.key ];
+			const t = button( 'lk', said.replace( '%n', now.ids.length ).replace( '%k', to.length ) + ( open ? ' ▴' : ' ▾' ), () => {
+				chosen.lists[ p.key ] = ! open;
+				again( 'g-to-' + p.key );
+			} );
+			t.id = 'g-to-' + p.key;
+			t.setAttribute( 'aria-expanded', String( open ) );
+			out.push( t );
+			if ( ! open ) {
+				return out;
+			}
+			const set = ( off, id ) => {
+				chosen.off[ p.key ] = off;
+				again( id );
+			};
+			const box = el( 'div', 'gr-g' );
+			const acts = el( 'div', 'gr-a' );
+			const bulk = ( id, text, run ) => {
+				const b = button( 'lk', text, run );
+				b.id = id + p.key;
+				acts.append( b );
+			};
+			bulk( 'g-all-', MESSAGES.all, () => set( [], 'g-all-' + p.key ) );
+			bulk( 'g-none-', MESSAGES.noneOf, () => set( now.ids.slice(), 'g-none-' + p.key ) );
+			bulk( 'g-every-', MESSAGES.every, () => {
+				const off = g.rows.map( ( r ) => r.id ).filter( ( id ) => now.ids.includes( id ) && ! to.includes( id ) );
+				g.parts.forEach( ( x ) => {
+					chosen.off[ x.key ] = off.slice();
+				} );
+				again( 'g-every-' + p.key );
+			} );
+			box.append( acts );
+			const line = ( r, can ) => {
+				const l = el( 'label', can ? '' : 'off' );
+				const c = el( 'input' );
+				c.type = 'checkbox';
+				c.id = `g-to-${ p.key }-${ r.id }`;
+				c.disabled = ! can;
+				c.checked = can && to.includes( r.id );
+				c.addEventListener( 'change', () => set( c.checked ? ( chosen.off[ p.key ] || [] ).filter( ( id ) => id !== r.id ) : [ ...( chosen.off[ p.key ] || [] ), r.id ], c.id ) );
+				const words = el( 'span', '', r.title );
+				words.append( el( 'span', 'v', [ '#' + r.id, r.alone || p.have[ r.id ] || '', can || r.alone ? '' : MESSAGES.nothing ].filter( Boolean ).join( ' · ' ) ) );
+				l.append( c, words );
+				box.append( l );
+			};
+			g.rows.filter( ( r ) => now.ids.includes( r.id ) ).forEach( ( r ) => line( r, true ) );
+			g.rows.filter( ( r ) => ! now.ids.includes( r.id ) ).forEach( ( r ) => line( r, false ) );
+			out.push( box );
+			return out;
+		}
+
+		/** What the page sells beside what the store sells: each of its buy options with the product it is, then the store's own. */
+		function pageAndStore( g ) {
+			const rows = [ el( 'div', 'v', g.page.say ) ];
+			if ( g.page.offers.length ) {
+				const list = el( 'ul', 'gr-o' );
+				g.page.offers.forEach( ( o ) => {
+					const li = el( 'li' );
+					const head = el( 'div', 'lh' );
+					head.append( el( 'span', 'l', o.label ), el( 'span', 'pr', o.price ) );
+					const r = g.rows.find( ( x ) => x.id === o.product );
+					li.append( head, el( 'div', 'v', r ? `${ r.title } · #${ r.id }` : MESSAGES.notMine ) );
+					if ( o.sel ) {
+						li.className = 'shows';
+						points( li, { key: 'offer:' + o.sel, sel: o.sel } );
+					}
+					list.append( li );
+				} );
+				rows.push( list );
+				const own = g.rows.filter( ( r ) => ! r.here );
+				if ( own.length ) {
+					const open = !! chosen.lists.mine;
+					const t = button( 'lk', MESSAGES.mine.replace( '%n', own.length ) + ( open ? ' ▴' : ' ▾' ), () => {
+						chosen.lists.mine = ! open;
+						again( 'g-mine' );
+					} );
+					t.id = 'g-mine';
+					t.setAttribute( 'aria-expanded', String( open ) );
+					rows.push( t );
+					if ( open ) {
+						const ul = el( 'ul', 'gr-l' );
+						own.forEach( ( r ) => ul.append( el( 'li', '', `${ r.title } · #${ r.id }` ) ) );
+						rows.push( ul );
+					}
+				}
+			}
+			return section( MESSAGES.both, null, '', rows );
+		}
+
+		function partRow( g, p ) {
 			const row = el( 'div', 'row' );
 			const txt = el( 'div' );
 			const line = el( 'div', 'lh' );
 			const now = sourceOf( p );
-			line.append( el( 'div', 'l', p.label ), el( 'span', 'chip' + ( now ? ' change' : '' ), now ? MESSAGES.changes.replace( '%n', now.n ) : MESSAGES.noChange ) );
+			const to = goesTo( p, now );
+			line.append( el( 'div', 'l', p.label ), el( 'span', 'chip' + ( to.length ? ' change' : '' ), to.length ? MESSAGES.changes.replace( '%n', to.length ) : MESSAGES.noChange ) );
 			txt.append( line, el( 'div', 'v', p.now ) );
 			if ( p.sources.length ) {
 				const s = select( [ ...p.sources.map( ( x ) => [ x.id, x.label ] ), [ '', MESSAGES.leave ] ], now ? now.id : '' );
@@ -155,6 +278,9 @@
 					again( 'g-src-' + p.key );
 				} );
 				txt.append( field( MESSAGES.from, s, 'g-src-' + p.key ) );
+			}
+			if ( now ) {
+				txt.append( ...goesList( g, p, now ) );
 			}
 			if ( p.pick ) {
 				txt.append( button( 'lk', MESSAGES.pick + ' ›', ( b ) => ui.act( p.pick, b ) ) );
@@ -219,7 +345,7 @@
 			t.setAttribute( 'aria-expanded', String( open ) );
 			const line = el( 'span', 'lh' );
 			line.append( el( 'span', 'l', named( g, r ) ), el( 'span', 'pr', r.price ) );
-			t.append( line, el( 'span', 'v', [ r.sku, '#' + r.id, r.here ? MESSAGES.here : '' ].filter( Boolean ).join( ' · ' ) ) );
+			t.append( line, el( 'span', 'v', r.title ), el( 'span', 'v', [ r.sku, '#' + r.id, r.here ? MESSAGES.here : '' ].filter( Boolean ).join( ' · ' ) ) );
 			txt.append( t );
 			const fixed = chosen.facts[ r.id ];
 			if ( fixed ) {
@@ -269,7 +395,7 @@
 		/** The group's part of the panel. */
 		function draw( g ) {
 			if ( chosen.key !== g.key ) {
-				chosen = { key: g.key, src: {}, facts: {}, open: 0 };
+				chosen = fresh( g.key );
 			}
 			const out = [];
 			if ( g.busy ) {
@@ -281,8 +407,11 @@
 				out.push( n );
 			}
 			out.push( question( g ) );
+			if ( g.page ) {
+				out.push( pageAndStore( g ) );
+			}
 			if ( g.parts.length ) {
-				out.push( section( MESSAGES.same.replace( '%n', g.n ), null, MESSAGES.sameHelp, g.parts.map( partRow ) ) );
+				out.push( section( MESSAGES.same.replace( '%n', g.n ), null, MESSAGES.sameHelp, g.parts.map( ( p ) => partRow( g, p ) ) ) );
 			}
 			const left = g.rows.filter( ( r ) => r.check && ! chosen.facts[ r.id ] ).length;
 			out.push( section( MESSAGES.apart, el( 'span', 'chip ' + ( left ? 'review' : 'ok' ), left ? MESSAGES.toCheck.replace( '%n', left ) : MESSAGES.allSet ), g.note, g.rows.map( ( r ) => productRow( g, r ) ) ) );
@@ -298,10 +427,13 @@
 				return el( 'div', 's', MESSAGES.first );
 			}
 			const src = {};
+			const only = {};
 			g.parts.forEach( ( p ) => {
 				const s = sourceOf( p );
-				if ( s ) {
+				const to = goesTo( p, s );
+				if ( to.length ) {
 					src[ p.key ] = s.id;
+					only[ p.key ] = to;
 				}
 			} );
 			const n = Object.keys( src ).length + Object.keys( chosen.facts ).length;
@@ -315,7 +447,7 @@
 				}
 				const r = { scope: 'group', key: g.key, c: {}, g, parts: [], plans: [], data: null, busy: MESSAGES.reads, error: '', shown: {} };
 				ui.showReview( r );
-				send( g, 'review', { src, facts: chosen.facts, html } ).then( ( res ) => {
+				send( g, 'review', { src, only, facts: chosen.facts, html } ).then( ( res ) => {
 					r.busy = '';
 					if ( res && res.ok ) {
 						r.data = res.data;
@@ -350,11 +482,11 @@
 					return b;
 				};
 				const line = el( 'p', 'gl', MESSAGES.products.replace( '%n', p.products.length ) + '. ' );
-				line.append( flip( 'list:' + p.key, MESSAGES.list ), ' · ', flip( 'ex:' + p.key, MESSAGES.example.replace( '%t', p.products[ 0 ].label ) ) );
+				line.append( flip( 'list:' + p.key, MESSAGES.list ), ' · ', flip( 'ex:' + p.key, MESSAGES.example.replace( '%t', p.products[ 0 ].title ) ) );
 				card.append( line );
 				if ( r.shown[ 'list:' + p.key ] ) {
 					const ul = el( 'ul', 'gr-l' );
-					p.products.forEach( ( x ) => ul.append( el( 'li', '', `${ x.label } · #${ x.id }` ) ) );
+					p.products.forEach( ( x ) => ul.append( el( 'li', '', `${ x.title } · #${ x.id }` ) ) );
 					card.append( ul );
 				}
 				if ( r.shown[ 'ex:' + p.key ] ) {
@@ -383,7 +515,7 @@
 			const go = button( 'b pr', r.busy ? MESSAGES.working : count( MESSAGES.write, n ), async ( b ) => {
 				const res = await ui.working( b, MESSAGES.working, () => send( r.g, 'write', { token: r.data.token } ) );
 				if ( res && res.ok && ! ( res.data && res.data.dry ) ) {
-					chosen = { key: r.g.key, src: {}, facts: {}, open: 0 }; // written: what is left to do is the server's to say
+					chosen = fresh( r.g.key ); // written: what is left to do is the server's to say
 				}
 				close();
 				ui.answered( res );

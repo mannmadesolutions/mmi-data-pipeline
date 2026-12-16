@@ -26,7 +26,8 @@ final class GroupPanel {
 	public static function data( string $host, array $g, string $html, bool $mapped ): array {
 		$facts  = OfferFacts::of( $g['ids'] );
 		$labels = self::labels( $facts );
-		$found  = OfferFacts::matched( $facts, OfferFacts::on_page( $html ) );
+		$offers = OfferFacts::on_page( $html );
+		$found  = OfferFacts::matched( $facts, $offers );
 		$shared = PageGroups::shared( $host, $g['ids'] );
 		$n      = count( $g['ids'] );
 		$parts  = [];
@@ -39,6 +40,7 @@ final class GroupPanel {
 			$check  = OfferFacts::check( $f, $found[ $id ] ?? null );
 			$rows[] = [
 				'id'       => $id,
+				'title'    => self::title( $id ),
 				'label'    => $labels[ $id ],
 				'offer'    => $f['offer'],
 				'competitive' => $f['competitive'],
@@ -61,6 +63,7 @@ final class GroupPanel {
 			'n'         => $n,
 			'confirmed' => $g['confirmed'],
 			'ask'       => count( $g['names'] ) > 1 ? sprintf( 'Their titles name it in %d ways: %s. Saying yes treats them as one product: each reads the whole page, and you can set what they share.', count( $g['names'] ), self::quoted( $g['names'] ) ) : 'Saying yes settles it for all of them, and lets you set what they share.',
+			'page'      => $html !== '' ? self::compared( $offers, $found, $n ) : null,
 			'parts'     => $parts,
 			'rows'      => $rows,
 			'edit'      => $save,
@@ -74,6 +77,39 @@ final class GroupPanel {
 			$out['done'] = self::said( $last );
 		}
 		return $out;
+	}
+
+	/** A product's whole title, as the store shows it. */
+	private static function title( int $id ): string {
+		return html_entity_decode( (string) get_post_field( 'post_title', $id ), ENT_QUOTES | ENT_HTML5, 'UTF-8' );
+	}
+
+	/**
+	 * What the page sells beside what the store sells (owner 2026-12-16: "8 ways to buy" was the store's count, and the page
+	 * sells it three ways). `offers`: each of the page's own buy options, with the product it is (0: none of them, as far as
+	 * can be told). The rest of the products are only the store's: the rows without `here`.
+	 */
+	private static function compared( array $offers, array $found, int $n ): array {
+		$is  = array_flip( array_map( [ self::class, 'offer_key' ], $found ) );
+		$out = array_map(
+			static fn( $o ) => [
+				'label'   => ( OfferFacts::OFFERS[ $o['offer'] ] ?? ucfirst( $o['offer'] ) ) . ( $o['from'] ? ' from ' . implode( ', ', $o['from'] ) : '' ),
+				'price'   => html_entity_decode( wp_strip_all_tags( wc_price( $o['price'] ) ), ENT_QUOTES | ENT_HTML5, 'UTF-8' ),
+				'sel'     => $o['sel'],
+				'product' => (int) ( $is[ self::offer_key( $o ) ] ?? 0 ),
+			],
+			$offers
+		);
+		return [
+			'offers' => $out,
+			'say'    => $out
+				? sprintf( 'This page sells it %s. %s.', count( $out ) === 1 ? 'one way' : count( $out ) . ' ways', $found ? sprintf( '%d of your %d products %s', count( $found ), $n, count( $found ) === 1 ? 'is one of them' : 'are among them' ) : sprintf( 'None of your %d products could be told to be one of them', $n ) )
+				: 'This page’s own buy options couldn’t be read, so it can’t be said which of your products it sells.',
+		];
+	}
+
+	private static function offer_key( array $o ): string {
+		return $o['offer'] . '|' . $o['price'] . '|' . implode( '|', $o['from'] );
 	}
 
 	/**
@@ -105,7 +141,7 @@ final class GroupPanel {
 	private static function part( string $k, array $p, array $facts, array $plans, int $n, bool $mapped ): array {
 		$sources = [];
 		foreach ( $p['sources'] as $from => $ids ) {
-			$sources[] = [ 'id' => $from, 'n' => count( $ids ), 'label' => self::source( $k, $from, $p, $facts ) ];
+			$sources[] = [ 'id' => $from, 'n' => count( $ids ), 'ids' => $ids, 'label' => self::source( $k, $from, $p, $facts ) ];
 		}
 		usort( $sources, static fn( $a, $b ) => $b['n'] <=> $a['n'] );
 		$first = (int) ( array_key_first( $plans ) ?? 0 );
@@ -113,6 +149,7 @@ final class GroupPanel {
 			'key'     => $k,
 			'label'   => PageGroups::PARTS[ $k ],
 			'now'     => self::now( $k, $p, $n ),
+			'have'    => (object) array_map( static fn( $many ) => self::has( $k, $many ), $p['have'] ),
 			'sources' => $sources,
 		];
 		if ( in_array( $k, self::PICKS, true ) && $first && ( $k === 'pictures' || $mapped ) ) {
@@ -124,6 +161,11 @@ final class GroupPanel {
 			$out['find'] = [ mb_substr( $text, 0, 60 ), mb_substr( $text, -60 ) ]; // outlined on the page while the row is pointed at
 		}
 		return $out;
+	}
+
+	/** What one product has of a part, for its line in the part's list of products. */
+	private static function has( string $k, int $many ): string {
+		return ! $many ? 'Has none' : ( $k === 'description' || $k === 'requirements' ? 'Has ' . ( $k === 'description' ? 'one' : 'them' ) : 'Has ' . $many );
 	}
 
 	/** "This page (fills 3)", "The full version’s 6 (adds to 7)". */
@@ -182,16 +224,20 @@ final class GroupPanel {
 	/* ── The review ─────────────────────────────────────────────────────── */
 
 	/**
-	 * What the person chose, held to what can be done now: $src part → page|copy, $facts product → fields.
+	 * What the person chose, held to what can be done now: $src part → page|copy, $only part → the products it goes to (a part
+	 * not named there goes to every one its source helps), $facts product → fields.
 	 * @return array{todo:array,facts:array,shared:array,was:array}|\WP_Error
 	 */
-	public static function chosen( string $host, array $g, array $src, array $facts ) {
+	public static function chosen( string $host, array $g, array $src, array $only, array $facts ) {
 		$shared = PageGroups::shared( $host, $g['ids'] );
 		$todo   = [];
 		foreach ( $src as $k => $from ) {
 			$ids = $shared['parts'][ $k ]['sources'][ $from ] ?? [];
+			if ( array_key_exists( $k, $only ) ) {
+				$ids = array_values( array_intersect( $ids, array_map( 'intval', (array) $only[ $k ] ) ) );
+			}
 			if ( $ids ) {
-				$todo[ $k ] = [ 'from' => (string) $from, 'holder' => $shared['parts'][ $k ]['holder'], 'ids' => $ids, 'review' => $from === 'page' ? count( $shared['parts'][ $k ]['review'] ) : 0 ];
+				$todo[ $k ] = [ 'from' => (string) $from, 'holder' => $shared['parts'][ $k ]['holder'], 'ids' => $ids, 'review' => $from === 'page' ? count( array_intersect( $shared['parts'][ $k ]['review'], $ids ) ) : 0 ];
 			}
 		}
 		$was  = OfferFacts::of( $g['ids'] );
@@ -230,12 +276,12 @@ final class GroupPanel {
 	/** A part of the review: its source, the products it changes, and what it does to them. */
 	public static function part_said( string $k, array $t, array $c ): array {
 		$p      = $c['shared']['parts'][ $k ];
-		$labels = self::labels( $c['was'] );
+		$p      = [ 'sources' => [ $t['from'] => $t['ids'] ], 'review' => array_values( array_intersect( $p['review'], $t['ids'] ) ) ] + $p; // what was chosen, not all it could do
 		return [
 			'key'      => $k,
 			'label'    => PageGroups::PARTS[ $k ],
 			'source'   => self::source( $k, $t['from'], $p, $c['was'] ),
-			'products' => array_map( static fn( $id ) => [ 'id' => $id, 'label' => $labels[ $id ] ], $t['ids'] ),
+			'products' => array_map( static fn( $id ) => [ 'id' => $id, 'title' => self::title( $id ) ], $t['ids'] ),
 			'review'   => $t['from'] === 'page' ? count( $p['review'] ) : 0,
 		];
 	}

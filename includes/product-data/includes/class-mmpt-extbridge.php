@@ -535,7 +535,7 @@ class ExtBridge {
 			$out['back'] = [ 'label' => $home ? 'This site' : 'This page' ];
 		}
 		if ( $kin ) {
-			$out['back'] = [ 'label' => sprintf( 'All %d ways to buy %s', count( $kin['ids'] ), $kin['name'] ), 'drill' => 'group:' . $kin['key'] ];
+			$out['back'] = [ 'label' => sprintf( 'Your %d %s products', count( $kin['ids'] ), $kin['name'] ), 'drill' => 'group:' . $kin['key'] ];
 		}
 		if ( $one ) {
 			$out = self::one_list( $out, $host, $url, $map && $here && (int) $here['pages'] >= 2 ? $here : null, $here, $stored );
@@ -575,7 +575,7 @@ class ExtBridge {
 		$out = [ 'title' => self::store_name() . ' · ' . $host, 'href' => Module::workbench_url( [ 'site' => $host ] ), 'subtitle' => self::short_url( $url ), 'product' => 0, 'sections' => [] ];
 		if ( $g ) {
 			$out['title']    = $g['name'];
-			$out['subtitle'] = sprintf( '%s · one page, %d ways to buy', $host, count( $g['ids'] ) );
+			$out['subtitle'] = sprintf( '%s · %d of your products use this page', $host, count( $g['ids'] ) );
 			$out['group']    = GroupPanel::data( $host, $g, $read ? PageStore::read( (string) $stored['html_file'] ) : '', (bool) $map );
 			if ( isset( $out['group']['busy'] ) ) {
 				$out['poll'] = GroupPanel::POLL_MS;
@@ -627,7 +627,7 @@ class ExtBridge {
 			'rows'  => array_map(
 				static fn( $g ) => [
 					'label'  => $g['name'],
-					'value'  => sprintf( '%d ways to buy it', count( $g['ids'] ) ),
+					'value'  => sprintf( '%d of your products', count( $g['ids'] ) ),
 					'status' => $g['confirmed'] ? [ 'kind' => 'ok', 'word' => 'Page confirmed' ] : [ 'kind' => 'review', 'word' => 'To confirm' ],
 					'action' => [ 'kind' => 'drill', 'drill' => 'group:' . $g['key'] ],
 					'hint'   => 'Set what they share, and what sets each apart',
@@ -639,7 +639,7 @@ class ExtBridge {
 
 	/**
 	 * POST /ext/group {url, key, op}: the ways to buy one product on this page (PageGroups). op confirm / unconfirm: the page
-	 * is the page of all of them, and they are one product. op review {src, facts, html}: the page as drawn is stored, and
+	 * is the page of all of them, and they are one product. op review {src, only, facts, html}: the page as drawn is stored, and
 	 * what those choices would do is answered, kept for the write. op write {token}: writes what that review showed. op
 	 * undo: takes the last write back. dry: nothing is stored, saved or written.
 	 */
@@ -688,7 +688,7 @@ class ExtBridge {
 			if ( $bad !== '' || is_wp_error( $st ) ) {
 				return $say( $bad !== '' ? $bad : $st->get_error_message(), 400 );
 			}
-			$c = GroupPanel::chosen( $host, $g, array_map( 'sanitize_key', (array) $r->get_param( 'src' ) ), (array) $r->get_param( 'facts' ) );
+			$c = GroupPanel::chosen( $host, $g, array_map( 'sanitize_key', (array) $r->get_param( 'src' ) ), (array) $r->get_param( 'only' ), (array) $r->get_param( 'facts' ) );
 			if ( is_wp_error( $c ) ) {
 				return $say( $c->get_error_message(), 409 );
 			}
@@ -4372,7 +4372,7 @@ class ExtBridge {
 		}
 		$names = [];
 		foreach ( SharedPages::members( $page ) as $x ) {
-			$names[] = [ 'id' => $x['id'], 'name' => $x['name'] ];
+			$names[] = [ 'id' => $x['id'], 'name' => $x['name'], 'title' => html_entity_decode( (string) get_post_field( 'post_title', $x['id'] ), ENT_QUOTES | ENT_HTML5, 'UTF-8' ) ];
 		}
 		return [ 'owners' => (object) $owners, 'products' => $names ];
 	}

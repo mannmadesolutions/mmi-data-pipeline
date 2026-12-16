@@ -18,7 +18,9 @@
  * Maybe has it, New, Sharper copy, Vetoed.
  *
  * On a page several products share (protocol 15, owner 2026-12-06) each picture is labelled with whose part of the page holds
- * it ("V8 Pro only", "Both"), and each pick carries a switch per product, set at first to those products: one send gives each
+ * it ("V8 Pro only", "Both"), and goes at first to those products. One list names every product by its whole title and says
+ * which pictures it gets: all of them, or the ones selected (owner 2026-12-16: a switch per product under each picture
+ * couldn't be read, eight cut to "Absolute 7 …"): one send gives each
  * product its own pictures. Pictures in a section about people (testimonials, reviews) are labelled and left out of Pick all.
  *
  * Owner's testing (2026-11-02, soundiron's Jewel Bandolero): labels floated over a carousel's hidden slides, logos were
@@ -118,13 +120,25 @@
 		isVideo: 'That’s a video’s thumbnail, so the video is ticked below, not the picture.',
 		whichVideo: 'That’s a video’s thumbnail, not a picture. Tick the video below.',
 		kinds: { video: 'Video', other: 'Other product', person: 'Person or review', have: 'Has it', maybe: 'Maybe has it', new: 'New', sharper: 'Sharper copy', vetoed: 'Vetoed', duplicate: 'Has it' },
-		shared: 'This page serves %n products. Each picture goes to the products ticked under it: at first, the ones whose part of the page it is in.',
+		titleShared: 'Pick pictures for %n products',
+		shared: 'This page serves %n products. A picture goes at first to the ones whose part of the page it is in.',
+		toAll: 'All %n pictures go to',
+		toOne: 'The picture goes to',
+		toSome: 'The %n selected pictures go to',
+		toSel: 'The selected picture goes to',
+		selectHelp: 'To send some pictures to other products, click those pictures first.',
+		backToAll: 'Back to all pictures',
+		selectAll: 'Select all',
+		selectNone: 'Select none',
+		gets: '%k of %n pictures',
+		select: 'Select this picture, to choose its products',
+		toN: '%k of %n products',
+		toNone: 'No product',
+		sendShared: [ 'Add to 1 product', 'Add to %n products' ],
 		only: '%p only',
 		both: 'Both',
 		all: 'All %n',
-		forTitle: 'Send this picture to %p',
-		goesTo: 'Goes to: %list%.',
-		forNone: 'Tick at least one product under each picture you keep.',
+		forNone: 'A picture goes to no product: tick one for it, or drop it.',
 		wall: 'This is the site’s bot check, not its page, so nothing was sent.',
 		reloaded: 'The extension was reloaded. Reload this page, then try again.',
 	};
@@ -139,9 +153,19 @@
 		.box.gallery { border-width: 2px; border-style: dashed; }
 		.tag { position: fixed; left: 0; top: 0; transform: translate(var(--x), var(--y)); padding: 1px 6px; border-radius: 3px; font: 600 11px/16px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color: #fff; background: #50575e; white-space: nowrap; }
 		.tag.video, .tag.other, .tag.person { background: #1d2327; }
-		.fors { display: flex; flex-wrap: wrap; gap: 2px; margin-top: 2px; }
-		.for { max-width: 76px; min-height: 18px; padding: 0 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border: 1px solid #c3c4c7; border-radius: 3px; background: #fff; color: #50575e; font: 600 10px/16px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; cursor: pointer; }
-		.for.on { background: var(--mmi-accent); border-color: var(--mmi-accent); color: #fff; }
+		.work { display: grid; grid-template-columns: minmax(0, 1fr) minmax(320px, 46%); gap: 16px; align-items: start; }
+		@media (max-width: 800px) { .work { grid-template-columns: minmax(0, 1fr); } }
+		.to { padding: 8px 12px; border: 1px solid #dcdcde; border-radius: 6px; }
+		.to .h { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
+		.to .h b { flex: 1; min-width: 12em; }
+		.to label { display: flex; align-items: flex-start; gap: 8px; padding: 5px 0; border-top: 1px solid #f0f0f1; cursor: pointer; }
+		.to input { flex: none; margin: 3px 0 0; accent-color: var(--mmi-accent); }
+		.to label span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+		.to label i { flex: none; color: #50575e; font-style: normal; font-size: 12px; white-space: nowrap; }
+		.lk { padding: 0; border: 0; background: none; color: var(--mmi-accent); font: inherit; text-decoration: underline; cursor: pointer; }
+		.lk:focus-visible, .pick .im:focus-visible, .to input:focus-visible { outline: 2px solid var(--mmi-accent); outline-offset: 2px; }
+		.pick .im { display: block; width: 100%; padding: 0; border: 0; border-radius: 3px; background: none; cursor: pointer; }
+		.pick .im[aria-pressed="true"] { box-shadow: 0 0 0 3px var(--mmi-accent); }
 		.pick.none img { border-color: #d63638; } .tag.have, .tag.duplicate { background: #646970; } .tag.maybe { background: #996800; } .tag.new, .tag.sharper { background: var(--mmi-accent); } .tag.vetoed { background: #d63638; }
 		.pick .k { display: block; font-size: 11px; text-align: center; color: #50575e; }
 		.gal { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
@@ -178,7 +202,7 @@
 	`;
 
 	const pickFor = window.__mmiExtPickFor || {};
-	const state = { picks: [], hover: null, videos: [], chosen: new Set(), note: '', sending: false, galleries: [], gi: 0, kinds: new Map(), tags: [], summary: '', videosOpen: false, through: false, hoverGal: null, layout: null, saving: false, audio: [], heard: new Set(), audioOpen: false, owners: new Map(), products: [] };
+	const state = { picks: [], hover: null, videos: [], chosen: new Set(), note: '', sending: false, galleries: [], gi: 0, kinds: new Map(), tags: [], summary: '', videosOpen: false, through: false, hoverGal: null, layout: null, saving: false, audio: [], heard: new Set(), audioOpen: false, owners: new Map(), products: [], sel: new Set() };
 
 	/**
 	 * A picture worth offering: drawn at a usable size (or large behind a thumbnail), not in the site's header, menus or
@@ -569,10 +593,65 @@
 		window.requestAnimationFrame( frame );
 	}
 
-	/** Redraws the bar: the hints and notes, the gallery row, the picks, the videos and sounds, and Save. */
-	function render() {
+	/**
+	 * On a page several products share: every product by its whole title, with how many of the pictures it gets. A tick is
+	 * about the selected pictures, or about all of them while none is selected.
+	 */
+	function goesTo() {
+		const on = state.picks.filter( ( p ) => state.sel.has( p.src ) );
+		const about = on.length ? on : state.picks;
+		const box = el( 'div', 'to' );
+		const head = el( 'div', 'h' );
+		const link = ( id, text, run ) => {
+			const b = el( 'button', 'lk', text );
+			b.type = 'button';
+			b.id = id;
+			b.addEventListener( 'click', () => {
+				run();
+				render( id );
+			} );
+			return b;
+		};
+		const give = ( p, id, yes ) => {
+			p.for[ yes ? 'add' : 'delete' ]( id );
+			p.touched = true;
+		};
+		const every = ( yes ) => about.forEach( ( p ) => state.products.forEach( ( x ) => give( p, x.id, yes ) ) );
+		const said = on.length ? ( on.length === 1 ? MESSAGES.toSel : MESSAGES.toSome ) : ( about.length === 1 ? MESSAGES.toOne : MESSAGES.toAll );
+		head.append( el( 'b', '', said.replace( '%n', about.length ) ), link( 'to-all', MESSAGES.selectAll, () => every( true ) ), link( 'to-none', MESSAGES.selectNone, () => every( false ) ) );
+		if ( on.length ) {
+			head.append( link( 'to-back', MESSAGES.backToAll, () => state.sel.clear() ) );
+		}
+		box.append( head );
+		if ( ! on.length && about.length > 1 ) {
+			box.append( el( 'div', 'hint', MESSAGES.selectHelp ) );
+		}
+		state.products.forEach( ( x ) => {
+			const has = about.filter( ( p ) => p.for.has( x.id ) ).length;
+			const l = el( 'label' );
+			const c = el( 'input' );
+			c.type = 'checkbox';
+			c.id = `to-${ x.id }`;
+			c.checked = has === about.length;
+			c.indeterminate = has > 0 && has < about.length;
+			c.addEventListener( 'change', () => {
+				about.forEach( ( p ) => give( p, x.id, c.checked ) );
+				render( c.id );
+			} );
+			l.append( c, el( 'span', '', `${ x.title } · #${ x.id }` ), el( 'i', '', MESSAGES.gets.replace( '%k', state.picks.filter( ( p ) => p.for.has( x.id ) ).length ).replace( '%n', state.picks.length ) ) );
+			box.append( l );
+		} );
+		return box;
+	}
+
+	/**
+	 * Redraws the bar: the hints and notes, the gallery row, the picks, the videos and sounds, and Save. It stays scrolled
+	 * where it was, with the focus on the control named by its id.
+	 */
+	function render( focus ) {
+		const at = ( bar.querySelector( '.scroll' ) || {} ).scrollTop || 0;
 		const top = el( 'div', 'top' );
-		top.append( el( 'b', '', ( pickFor.part === 'videos' || pickFor.part === 'audio' ? MESSAGES.titleVideos : MESSAGES.title ).replace( '%t', pickFor.title || 'this product' ) ) );
+		top.append( el( 'b', '', shared() && pickFor.part !== 'videos' && pickFor.part !== 'audio' ? MESSAGES.titleShared.replace( '%n', state.products.length ) : ( pickFor.part === 'videos' || pickFor.part === 'audio' ? MESSAGES.titleVideos : MESSAGES.title ).replace( '%t', pickFor.title || 'this product' ) ) );
 		const scroll = el( 'div', 'scroll' );
 		scroll.append( el( 'div', 'hint', MESSAGES.hint ) );
 		if ( shared() ) {
@@ -623,6 +702,20 @@
 				img.referrerPolicy = 'no-referrer';
 				img.src = p.src;
 				img.title = p.src;
+				let pic = img;
+				if ( shared() ) { // selected, the list beside is about it
+					pic = el( 'button', 'im' );
+					pic.type = 'button';
+					pic.id = `pick-${ i }`;
+					pic.title = MESSAGES.select;
+					pic.setAttribute( 'aria-label', MESSAGES.select );
+					pic.setAttribute( 'aria-pressed', String( state.sel.has( p.src ) ) );
+					pic.addEventListener( 'click', () => {
+						state.sel[ state.sel.has( p.src ) ? 'delete' : 'add' ]( p.src );
+						render( pic.id );
+					} );
+					pic.append( img );
+				}
 				const x = el( 'button', 'x', '×' );
 				x.type = 'button';
 				x.title = MESSAGES.remove;
@@ -631,30 +724,13 @@
 					state.picks.splice( i, 1 );
 					render();
 				} );
-				d.append( img, x );
+				d.append( pic, x );
 				if ( state.kinds.has( p.src ) ) {
 					d.append( el( 'span', 'k', MESSAGES.kinds[ state.kinds.get( p.src ) ] || '' ) );
 				}
 				if ( shared() ) {
 					d.classList.toggle( 'none', ! p.for.size );
-					const fors = el( 'div', 'fors' );
-					state.products.forEach( ( x ) => {
-						const f = el( 'button', `for${ p.for.has( x.id ) ? ' on' : '' }`, x.name );
-						f.type = 'button';
-						f.title = MESSAGES.forTitle.replace( '%p', x.name );
-						f.setAttribute( 'aria-pressed', String( p.for.has( x.id ) ) );
-						f.addEventListener( 'click', () => {
-							if ( p.for.has( x.id ) ) {
-								p.for.delete( x.id );
-							} else {
-								p.for.add( x.id );
-							}
-							p.touched = true;
-							render();
-						} );
-						fors.append( f );
-					} );
-					d.append( fors );
+					d.append( el( 'span', p.for.size ? 'k' : 'w', p.for.size ? MESSAGES.toN.replace( '%k', p.for.size ).replace( '%n', state.products.length ) : MESSAGES.toNone ) );
 				}
 				if ( p.failed ) {
 					d.append( el( 'span', 'w', MESSAGES.failed ) );
@@ -670,7 +746,13 @@
 				}
 				picks.append( d );
 			} );
-			scroll.append( picks );
+			if ( shared() ) {
+				const work = el( 'div', 'work' );
+				work.append( picks, goesTo() );
+				scroll.append( work );
+			} else {
+				scroll.append( picks );
+			}
 		}
 		if ( state.videos.length ) {
 			// Folded until opened (owner's screenshot: 16 videos took a third of the window over the pictures)
@@ -749,16 +831,13 @@
 		} else if ( pickFor.part === 'audio' ) {
 			scroll.append( el( 'div', 'muted', MESSAGES.noAudio ) );
 		}
-		if ( state.picks.length && shared() ) {
-			const list = state.products.map( ( x ) => `${ x.name } ${ state.picks.filter( ( p ) => p.for.has( x.id ) ).length }` ).join( ', ' );
-			scroll.append( el( 'div', 'muted', MESSAGES.goesTo.replace( '%list%', list ) ) );
-		}
 		if ( state.picks.length && state.kinds.size ) {
 			const n = ( k ) => state.picks.filter( ( p ) => kindOf( p.src ) === k ).length;
 			scroll.append( el( 'div', 'muted', MESSAGES.sending2.replace( '%new%', n( 'new' ) + n( 'sharper' ) ).replace( '%maybe%', n( 'maybe' ) ? MESSAGES.sendMaybe.replace( '%n', n( 'maybe' ) ) : '' ).replace( '%have%', n( 'have' ) ? MESSAGES.sendHave.replace( '%n', n( 'have' ) ) : '' ) ) );
 		}
 		const acts = el( 'div', 'acts' );
-		const send = el( 'button', 'b pr', state.sending ? MESSAGES.sending : MESSAGES.send );
+		const to = shared() ? state.products.filter( ( x ) => state.picks.some( ( p ) => p.for.has( x.id ) ) ).length : 0;
+		const send = el( 'button', 'b pr', state.sending ? MESSAGES.sending : to ? MESSAGES.sendShared[ to === 1 ? 0 : 1 ].replace( '%n', to ) : MESSAGES.send );
 		send.type = 'button';
 		send.disabled = state.sending;
 		send.addEventListener( 'click', submit );
@@ -767,6 +846,11 @@
 		cancel.addEventListener( 'click', () => close( true ) );
 		acts.append( send, cancel );
 		bar.replaceChildren( top, scroll, acts );
+		scroll.scrollTop = at;
+		const back = focus && typeof focus === 'string' ? bar.querySelector( `#${ focus }` ) : null;
+		if ( back ) {
+			back.focus( { preventScroll: true } );
+		}
 	}
 
 	/**
@@ -1085,7 +1169,7 @@
 		const kinds = ( res && res.ok && res.data.kinds ) || {};
 		state.layout = ( res && res.ok && res.data.layout ) || null;
 		Object.entries( kinds ).forEach( ( [ src, kind ] ) => state.kinds.set( src, kind ) );
-		state.products = ( res && res.ok && Array.isArray( res.data.products ) ? res.data.products : [] ).map( ( x ) => ( { id: Number( x.id ), name: String( x.name || '' ) } ) );
+		state.products = ( res && res.ok && Array.isArray( res.data.products ) ? res.data.products : [] ).map( ( x ) => ( { id: Number( x.id ), name: String( x.name || '' ), title: String( x.title || x.name || '' ) } ) );
 		Object.entries( ( res && res.ok && res.data.owners ) || {} ).forEach( ( [ src, ids ] ) => state.owners.set( src, ( ids || [] ).map( Number ) ) );
 		// Every copy of a checked picture shares its answer (a slide and its thumbnail).
 		found.forEach( ( src ) => state.kinds.has( src ) || ! byKey.has( keyOf( src ) ) || ! state.kinds.has( byKey.get( keyOf( src ) ) ) || state.kinds.set( src, state.kinds.get( byKey.get( keyOf( src ) ) ) ) );
