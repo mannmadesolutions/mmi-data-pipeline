@@ -132,6 +132,36 @@ class Enrichment {
 		add_action( self::DAILY_HOOK, [ __CLASS__, 'daily_detached' ] );
 		add_filter( 'mmi_seo_product_data_ready_ids', [ __CLASS__, 'seo_ready_ids' ] );
 		add_filter( 'mmi_seo_product_source_states', [ __CLASS__, 'seo_source_states' ] );
+		add_filter( 'mmi_seo_maker_page', [ __CLASS__, 'seo_maker_page' ], 10, 2 );
+	}
+
+	/**
+	 * MMI SEO's question "what does this product's maker say on its page?": the stored copy as plain text, never a
+	 * new read. Only a page a person or the finder verified; null when there is none, or only a bot check was stored.
+	 *
+	 * @param array|null $answer Another plugin's answer, kept if given.
+	 * @return array{url:string,read:int,text:string}|null read: when the copy was made (Unix time)
+	 */
+	public static function seo_maker_page( $answer, $product_id ) {
+		if ( is_array( $answer ) ) {
+			return $answer;
+		}
+		$url = (string) get_post_meta( (int) $product_id, 'vendor_product_url', true );
+		if ( ! str_starts_with( $url, 'http' ) || ! UrlFinder::is_verified( (string) get_post_meta( (int) $product_id, 'vendor_product_url_verified', true ) ) ) {
+			return null;
+		}
+		$row  = PageStore::row( $url );
+		$html = $row && in_array( $row['status'], [ 'ok', 'moved' ], true ) ? PageStore::read( (string) $row['html_file'] ) : '';
+		if ( $html === '' || PageStore::is_wall( $html ) ) {
+			return null;
+		}
+		$html = (string) preg_replace( '#<(script|style|noscript|svg|template)\b.*?</\1>#is', ' ', $html );
+		$text = html_entity_decode( wp_strip_all_tags( str_replace( '<', ' <', $html ) ), ENT_QUOTES | ENT_HTML5, 'UTF-8' ); // a space before each tag: "between<br>you" is two words
+		return [
+			'url'  => (string) ( $row['final_url'] ?: $url ),
+			'read' => (int) strtotime( $row['fetched_at'] . ' UTC' ),
+			'text' => trim( (string) preg_replace( '/[\s\x{00a0}\x{200b}]+/u', ' ', $text ) ),
+		];
 	}
 
 	/**
