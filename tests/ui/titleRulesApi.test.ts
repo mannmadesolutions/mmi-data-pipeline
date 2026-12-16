@@ -41,9 +41,9 @@ describe("title rule display", () => {
     expect(unstableNote({ label: "", count: 0, scanned: 7, unstable: 3, samples: [] })).toContain("Skipped on 3 titles");
   });
 
-  it("indents child categories", () => {
+  it("lists categories in tree order with their level", () => {
     expect(categoryOptions([{ id: 1, name: "Software", path: "Software", depth: 0 }, { id: 2, name: "Plug-ins", path: "Software › Plug-ins", depth: 1 }]))
-      .toEqual({ 1: "Software", 2: "— Plug-ins" });
+      .toEqual([{ value: "1", label: "Software", depth: 0 }, { value: "2", label: "Plug-ins", depth: 1 }]);
   });
 
   it("moves a rule one place, within the list", () => {

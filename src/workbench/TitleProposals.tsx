@@ -392,7 +392,7 @@ export function TitleProposals({ cfg }: { cfg: TitleRulesConfig }) {
       </div>
       <div className="mmi-wb-filters mmi-wb-pr-filters">
         <input type="search" id="mmi-wb-pr-q" placeholder="Search titles, SKU or ID" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search proposals" />
-        <select id="mmi-wb-pr-brand" value={filter.brand} aria-label="Brand" onChange={(e) => setFilter((f) => ({ ...f, brand: e.target.value, page: 1 }))}>
+        <select id="mmi-wb-pr-brand" className="mmi-term-select" value={filter.brand} aria-label="Brand" onChange={(e) => setFilter((f) => ({ ...f, brand: e.target.value, page: 1 }))}>
           <option value="">Every brand</option>
           {(summary?.brands ?? []).map((b) => <option key={b} value={b}>{b}</option>)}
         </select>

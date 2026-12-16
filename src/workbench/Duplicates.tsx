@@ -387,7 +387,7 @@ export function Duplicates() {
             )}
             {view.tab !== "keys" && (
               <div className="mmi-wb-split-filters">
-                <select id="mmi-wb-du-brand" aria-label="Brand" value={brand} onChange={(e) => setBrand(e.target.value)}>
+                <select id="mmi-wb-du-brand" className="mmi-term-select" aria-label="Brand" value={brand} onChange={(e) => setBrand(e.target.value)}>
                   <option value="">Every brand ({brands.length})</option>
                   {brands.map(([k, name]) => <option key={k} value={k}>{name}</option>)}
                 </select>
@@ -1148,7 +1148,7 @@ function ReviewTable({ rows, rule, prefs, busy, brand, brands, brandName, onBran
         <button type="button" className="button" id="mmi-wb-du-review-back" onClick={onBack}><Dashicon name="arrow-left-alt2" /> Back to the list</button>
       </div>
       <div className="mmi-wb-du-review-bar">
-        <select id="mmi-wb-du-review-brand" aria-label="Brand" value={brand} onChange={(e) => { setArmed(false); setApplied(null); onBrand(e.target.value); }}>
+        <select id="mmi-wb-du-review-brand" className="mmi-term-select" aria-label="Brand" value={brand} onChange={(e) => { setArmed(false); setApplied(null); onBrand(e.target.value); }}>
           <option value="">Every brand ({brands.length})</option>
           {brandOptions.map(([k, name]) => <option key={k} value={k}>{decode(name)}</option>)}
         </select>

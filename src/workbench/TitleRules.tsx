@@ -292,7 +292,7 @@ export function TitleRules({ cfg }: { cfg: TitleRulesConfig }) {
           <div className="mmi-wb-tr-fields">
             <label className="mmi-wb-tr-field">
               <span className="mmi-wb-label">Brand</span>
-              <select id="mmi-wb-tr-brand" value={draft.brand} onChange={(e) => set({ brand: e.target.value })}>
+              <select id="mmi-wb-tr-brand" className="mmi-term-select" value={draft.brand} onChange={(e) => set({ brand: e.target.value })}>
                 <option value="">Every brand</option>
                 {draft.brand && !brands.some((b) => b.name === draft.brand) && <option value={draft.brand}>{draft.brand}</option>}
                 {brands.map((b) => <option key={b.id} value={b.name}>{b.name}</option>)}

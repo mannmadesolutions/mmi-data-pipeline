@@ -1642,14 +1642,16 @@ add_action('wp_ajax_mmi_pipeline_get_taxonomy_terms', function () {
         return;
     }
 
+    // In tree order, each parent followed by its children; depth indents them in a select.mmi-term-select.
     $out = [];
-    foreach ($terms as $term) {
+    foreach (MMI_Taxonomy_Filter_Handler::tree($terms) as ['term' => $term, 'depth' => $depth]) {
         $out[] = [
-            'id'    => (int) $term->term_id,
-            'slug'  => $term->slug,
+            'id'     => (int) $term->term_id,
+            'slug'   => $term->slug,
             'name'   => $term->name,
             'count'  => (int) $term->count,
             'parent' => (int) $term->parent,
+            'depth'  => $depth,
         ];
     }
 

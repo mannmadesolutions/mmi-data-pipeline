@@ -103,7 +103,7 @@ final class Rule_Builder_View {
                     <option value="<?php echo esc_attr( $t['value'] ); ?>" <?php selected( $tax, $t['value'] ); ?>><?php echo esc_html( $t['label'] ); ?></option>
                 <?php endforeach; ?>
             </select>
-            <select class="mmi-crp-term" <?php disabled( $tax, '' ); ?>>
+            <select class="mmi-crp-term mmi-term-select" <?php disabled( $tax, '' ); ?>>
                 <option value="">Term&hellip;</option>
                 <?php
                 if ( $term > 0 ) {

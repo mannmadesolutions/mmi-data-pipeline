@@ -121,7 +121,7 @@
             $termSel.removeClass(CSS.CASCADE_LOADING);
             let opts = '<option value="">Term…</option>';
             (terms || []).forEach(function(t) {
-                opts += '<option value="' + escHtml(t.id) + '"' + (String(t.id) === String(preserved) ? ' selected' : '') + '>' + escHtml(t.name) + '</option>';
+                opts += '<option value="' + escHtml(t.id) + '" data-depth="' + escHtml(t.depth) + '"' + (String(t.id) === String(preserved) ? ' selected' : '') + '>' + escHtml(t.name) + '</option>';
             });
             $termSel.html(opts).prop('disabled', false);
         };

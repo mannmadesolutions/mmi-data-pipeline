@@ -318,7 +318,7 @@
             });
 
             // A taxonomy with more distinct terms actually present in the
-            // current preview than MAX_OPTIONS renders as a native <select
+            // current preview than MAX_OPTIONS renders as a searchable <select
             // multiple> instead of individual checkboxes — see
             // updateTaxonomyFilterAvailability().
             $(document).on('change', '.mmi-taxonomy-filter-select', function() {
@@ -813,7 +813,7 @@
             
             // Reset taxonomy checkbox/select filters
             $('.mmi-taxonomy-filter-checkbox').prop('checked', false);
-            $('.mmi-taxonomy-filter-select').val([]);
+            $('.mmi-taxonomy-filter-select').val([]).each((i, select) => window.MMITermSelect.refresh(select));
             $('.mmi-taxonomy-filter-details').each(function() {
                 $(this).find('summary').first().text($(this).data('label') || '');
             });
@@ -2220,7 +2220,7 @@
 
                 if (overLimit) {
                     html += `
-                            <select class="mmi-taxonomy-filter-select" data-taxonomy="${this.escapeHtml(taxonomy)}" multiple size="8">
+                            <select class="mmi-taxonomy-filter-select mmi-term-select" data-taxonomy="${this.escapeHtml(taxonomy)}" aria-label="${this.escapeHtml(label)}" multiple size="8">
                                 ${visibleTerms.map(([slug, name]) => `<option value="${this.escapeHtml(slug)}">${this.escapeHtml(name)}</option>`).join('')}
                             </select>
                             <span class="description mmi-taxonomy-filter-hint">Showing ${visibleTerms.length} of ${sortedTerms.length} values found in this preview.</span>`;
@@ -2238,6 +2238,7 @@
             });
 
             $inline.html(html);
+            window.MMITermSelect.enhance($inline[0]);
             $container.removeClass('mmi-is-hidden');
 
             // The checkboxes above are freshly built and unchecked — whatever

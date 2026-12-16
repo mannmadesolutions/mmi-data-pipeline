@@ -386,10 +386,10 @@ $_mmi_import_type_icon = static function ( string $key ): string {
                     </div>
                     <div class="mmi-modal-field">
                         <label for="new-profile-tax-term" class="mmi-field-label"><strong class="mmi-field-label-text">Terms to Match</strong></label>
-                        <select id="new-profile-tax-term" class="widefat" multiple size="5" disabled>
+                        <select id="new-profile-tax-term" class="widefat mmi-term-select" multiple size="5" disabled>
                             <option value="" disabled>Select a taxonomy first…</option>
                         </select>
-                        <p class="description">Products must have <em class="mmi-inline-em">at least one</em> of the selected terms assigned to be included in the import. Hold <kbd class="mmi-inline-kbd">Ctrl</kbd> / <kbd class="mmi-inline-kbd">⌘</kbd> to select multiple.</p>
+                        <p class="description">Products must have <em class="mmi-inline-em">at least one</em> of the selected terms assigned to be included in the import.</p>
                     </div>
                 </div>
 

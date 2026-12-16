@@ -53,7 +53,7 @@ export function LeftAlone({ cfg }: { cfg: TitleRulesConfig }) {
       desc="Brands and products that get no title proposals, no maker-page reads and no description or picture proposals, and are never written to. Taking one back makes its products eligible again">
       {said && <div className={`notice notice-${said.ok ? "success" : "error"} inline`} role="status" id="mmi-wb-la-notice"><p>{said.text}</p></div>}
       <div className="mmi-wb-filters mmi-wb-la-add">
-        <select id="mmi-wb-la-brand" aria-label="Brand" value={brand} disabled={busy || !s} onChange={(e) => { setBrand(e.target.value); setAsking(false); }}>
+        <select id="mmi-wb-la-brand" className="mmi-term-select" aria-label="Brand" value={brand} disabled={busy || !s} onChange={(e) => { setBrand(e.target.value); setAsking(false); }}>
           <option value="">Choose a brand…</option>
           {s && brandChoices(s).map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
         </select>

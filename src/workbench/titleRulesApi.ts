@@ -10,6 +10,7 @@
  */
 import { ApiError } from "./api";
 import { MESSAGES } from "./messages";
+import type { MultiSelectOption } from "./ui";
 
 export interface TitleRulesConfig {
   /** Site-relative REST base, ending in "/" (e.g. "/wp-json/mmpt/v1/"). */
@@ -152,10 +153,8 @@ export function unstableNote(p: RulePreview): string {
 }
 
 /** Category options for the multi-select: id → indented name. */
-export function categoryOptions(terms: TermOption[]): Record<string, string> {
-  const out: Record<string, string> = {};
-  for (const t of terms) out[String(t.id)] = `${"— ".repeat(t.depth)}${t.name}`;
-  return out;
+export function categoryOptions(terms: TermOption[]): MultiSelectOption[] {
+  return terms.map((t) => ({ value: String(t.id), label: t.name, depth: t.depth }));
 }
 
 /** Rules in a new order after moving one up or down; null when it can't move. */

@@ -2097,7 +2097,7 @@ jQuery(document).ready(function($) {
                 // fallback merge() gives any custom field with no saved
                 // override (see class-pipeline-field-mapping-defaults.php).
                 const constantInputHtml = fieldType === 'taxonomy'
-                    ? `<select name="field_mappings[${escHtml(fieldName)}][constant_value][${escHtml(sid)}]" class="constant-value-select mmi-constant-taxonomy-select" data-taxonomy="${escHtml(fieldName)}" disabled><option value="">-- Select a term --</option></select>`
+                    ? `<select name="field_mappings[${escHtml(fieldName)}][constant_value][${escHtml(sid)}]" class="constant-value-select mmi-constant-taxonomy-select mmi-term-select" data-taxonomy="${escHtml(fieldName)}" disabled><option value="">-- Select a term --</option></select>`
                     : `<input type="text" name="field_mappings[${escHtml(fieldName)}][constant_value][${escHtml(sid)}]" class="constant-value-input-text" placeholder="Constant value" disabled>`;
                 supplierSourceRows += `
                     <div class="supplier-source-row mmi-label-grid-row${inactiveClass}" data-supplier="${escHtml(sid)}">
@@ -4634,12 +4634,10 @@ jQuery(document).ready(function($) {
                 if (response.success && response.data.terms.length) {
                     response.data.terms.forEach(function (t) {
                         const label = `${t.name} (${t.slug})${t.count ? ` — ${t.count} products` : ''}`;
-                        $termSelect.append(`<option value="${escHtml(t.slug)}">${escHtml(label)}</option>`);
+                        $termSelect.append(`<option value="${escHtml(t.slug)}" data-depth="${escHtml(t.depth)}">${escHtml(label)}</option>`);
                     });
-                    $termSelect.prop('disabled', false);
-                    if (selectedTermSlugs.length) {
-                        $termSelect.val(selectedTermSlugs);
-                    }
+                    $termSelect.prop('disabled', false).val(selectedTermSlugs);
+                    window.MMITermSelect.refresh($termSelect[0]);
                 } else {
                     $termSelect
                         .append('<option value="" disabled>No terms found for this taxonomy</option>')
@@ -4699,7 +4697,7 @@ jQuery(document).ready(function($) {
                     terms.forEach(function (t) {
                         // Value is the term NAME, not slug — resolve_term_ids_smart()
                         // (server-side) matches an existing term by name.
-                        $select.append($('<option></option>').val(t.name).text(t.name));
+                        $select.append($('<option></option>').val(t.name).text(t.name).attr('data-depth', t.depth));
                     });
                     // A saved value survives only if it's a real term in this
                     // taxonomy. Unlike populateSourceFieldSelect(), which keeps

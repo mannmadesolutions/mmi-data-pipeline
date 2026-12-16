@@ -4,7 +4,7 @@
  * filters, the shared pager, and Island, which hosts server-rendered jQuery
  * markup inside the React tree.
  */
-import { useContext, useEffect, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from "react";
+import { useContext, useEffect, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from "react";
 import { page } from "./globals";
 import { SectionEmbedContext } from "./nav";
 import { ROW_OPTIONS } from "./rows";
@@ -54,15 +54,27 @@ export function Section({ id, icon, title, desc, actions, children }:
   );
 }
 
+/** One choice of a MultiSelect; depth is its level in a tree, listed parent first. */
+export interface MultiSelectOption { value: string; label: string; depth?: number }
+
+/** A list longer than this gets a search box. */
+const SEARCH_FROM = 8;
+
+/** The choices a search keeps, each with its parents (the shared library's mmi-term-select.js). */
+function searched(list: MultiSelectOption[], query: string): MultiSelectOption[] {
+  const kept = query.trim() ? page().MMITermSelect?.search(list.map((o) => ({ text: o.label, depth: o.depth ?? 0 })), query) : undefined;
+  return kept ? list.filter((_, i) => kept.has(i)) : list;
+}
+
 /**
  * The shared .mmi-multiselect checkbox dropdown. The trigger reads the filter
- * name, the one ticked option, or "Name" with a count badge. Closes on an
- * outside click or Escape.
+ * name, the one ticked option, or "Name" with a count badge. Choices with a
+ * depth (terms) are indented as a tree. Closes on an outside click or Escape.
  */
 export function MultiSelect({ id, label, options, checked, onChange, before }: {
   id: string;
   label: string;
-  options: Record<string, string>;
+  options: Record<string, string> | MultiSelectOption[];
   checked: string[];
   onChange: (next: string[]) => void;
   before?: ReactNode;
@@ -78,7 +90,9 @@ export function MultiSelect({ id, label, options, checked, onChange, before }: {
     return () => { document.removeEventListener("click", onDoc); document.removeEventListener("keydown", onKey); };
   }, [open]);
 
-  const one = checked.length === 1 ? options[checked[0]!] : undefined;
+  const [query, setQuery] = useState("");
+  const list = Array.isArray(options) ? options : Object.entries(options).map(([value, text]) => ({ value, label: text }) as MultiSelectOption);
+  const one = checked.length === 1 ? list.find((o) => o.value === checked[0])?.label : undefined;
   return (
     <div ref={ref} className={`mmi-multiselect mmi-wb-filter${open ? " is-open" : ""}${checked.length ? " has-value" : ""}`} id={id}>
       <button type="button" className="mmi-ms-trigger" aria-expanded={open} aria-haspopup="true" onClick={() => setOpen((o) => !o)}>
@@ -88,8 +102,9 @@ export function MultiSelect({ id, label, options, checked, onChange, before }: {
       </button>
       <div className="mmi-ms-menu" hidden={!open}>
         {before}
-        {Object.entries(options).map(([value, text]) => (
-          <label key={value} className="mmi-ms-option mmi-ms-option--check">
+        {list.length > SEARCH_FROM && <input type="search" className="mmi-ms-search" placeholder="Search…" aria-label={`Search ${label}`} value={query} onChange={(e) => setQuery(e.target.value)} />}
+        {searched(list, query).map(({ value, label: text, depth }) => (
+          <label key={value} className="mmi-ms-option mmi-ms-option--check" data-depth={depth || undefined} style={depth ? { "--mmi-ms-depth": depth } as CSSProperties : undefined}>
             <input type="checkbox" value={value} checked={checked.includes(value)}
               onChange={(e) => onChange(e.target.checked ? [...checked, value] : checked.filter((v) => v !== value))} />
             {" "}<span className="mmi-ms-opt-label">{text}</span>

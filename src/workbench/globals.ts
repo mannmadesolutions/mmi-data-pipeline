@@ -35,6 +35,8 @@ export interface NoncesApi {
 }
 
 interface WorkbenchWindow {
+  /** The shared library's tree search (mmi-term-select.js, on every MMI page); absent in unit tests. */
+  MMITermSelect?: { search: (items: { text: string; depth: number }[], query: string) => Set<number> };
   jQuery?: JQueryStatic;
   MMIRuleBuilder?: RuleBuilderApi;
   MMIConditionBuilder?: ConditionBuilderApi;

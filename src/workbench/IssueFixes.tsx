@@ -447,9 +447,9 @@ export function CategoryFix({ cfg, productId, current, onDone }: { cfg: TitleRul
               </label>
               <label className="mmi-wb-tr-field">
                 <span className="mmi-wb-label">Inside</span>
-                <select value={draft.parent} onChange={(e) => setDraft({ ...draft, parent: Number(e.target.value) })}>
+                <select className="mmi-term-select" value={draft.parent} onChange={(e) => setDraft({ ...draft, parent: Number(e.target.value) })}>
                   <option value={0}>(top level)</option>
-                  {all?.map((t) => <option key={t.id} value={t.id}>{"— ".repeat(t.depth)}{t.name}</option>)}
+                  {all?.map((t) => <option key={t.id} value={t.id} data-depth={t.depth}>{t.name}</option>)}
                 </select>
               </label>
             </div>

@@ -693,7 +693,7 @@ $mmi_taxonomy_mapping_only_fields = ['product_brand', 'product_cat'];
                                      which reconciles/replaces this seed option
                                      against the real list. */ ?>
                                 <select name="<?php echo esc_attr($name); ?>"
-                                        class="constant-value-select mmi-constant-taxonomy-select"
+                                        class="constant-value-select mmi-constant-taxonomy-select mmi-term-select"
                                         data-taxonomy="<?php echo esc_attr($taxonomy_slug); ?>"
                                         <?php disabled($disabled); ?>>
                                     <option value="">-- Select a term --</option>

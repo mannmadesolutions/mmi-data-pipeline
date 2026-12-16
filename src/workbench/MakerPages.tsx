@@ -161,7 +161,7 @@ export function MakerPages({ cfg }: { cfg: TitleRulesConfig }) {
       )}
       <div className="mmi-wb-filters mmi-wb-pr-filters">
         <input type="search" id="mmi-wb-mp-q" aria-label="Find products" placeholder="ID, SKU or words of the title" value={q} onChange={(e) => setQ(e.target.value)} />
-        <select id="mmi-wb-mp-brand" aria-label="Brand" value={filter.brand} onChange={(e) => setFilter((f) => ({ ...f, brand: Number(e.target.value), page: 1 }))}>
+        <select id="mmi-wb-mp-brand" className="mmi-term-select" aria-label="Brand" value={filter.brand} onChange={(e) => setFilter((f) => ({ ...f, brand: Number(e.target.value), page: 1 }))}>
           <option value={0}>Every brand</option>
           {brands.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
         </select>
