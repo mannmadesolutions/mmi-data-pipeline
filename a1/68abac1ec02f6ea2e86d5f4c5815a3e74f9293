@@ -1,3 +1,11 @@
 lint pass ship 1 files
 audit pass ship 1 files
 site-rules pass ship 1 files
+shared-lib pass 9 scenarios
+ui-check fail exit 2
+ui-e2e pass 342
+customer-site pass 27 ok on a168aba as installed
+page pass 14 features, 15 screenshots; 6 warnings
+ajax-timing pass 22 timed, 1 slow, 0 failed
+release-audit pass 0 dead, 0 high, 0 new
+review fail 3 open, 1 fixed, 1 not real
