@@ -122,6 +122,17 @@ class FillRun {
 	}
 
 	/**
+	 * One product of a write made elsewhere (PageGroups), already done: $c as ProductPreview::changes() returns it, with
+	 * `fields` (post fields and pictures copied) and `source` (the change log's writer). Listed and undone as a Fill's.
+	 */
+	public static function record( string $host, string $run, int $id, array $c ): void {
+		self::maybe_install();
+		global $wpdb;
+		$now = current_time( 'mysql', true );
+		$wpdb->insert( self::table(), [ 'run' => $run, 'host' => VendorMaps::host( $host ), 'product_id' => $id, 'scrape' => 1, 'pictures' => 0, 'state' => $c['wrote'] ? 'written' : 'nothing', 'before_json' => '{}', 'rec' => (string) wp_json_encode( $c ), 'created_at' => $now, 'done_at' => $now ] );
+	}
+
+	/**
 	 * A site's last runs, newest first: per product what was written, what the picture runner did, what can be undone.
 	 * @return array<int,array>
 	 */
@@ -231,10 +242,10 @@ class FillRun {
 			if ( (int) $r['pictures'] && empty( $rec['pictures'] ) && $pic && $pic['status'] === 'applied' && $pic['run_at'] >= $r['created_at'] ) {
 				$rec['pictures'] = true;
 			}
-			if ( ! $rec['meta'] && ! $rec['enrich'] && empty( $rec['pictures'] ) ) {
+			if ( ! $rec['meta'] && ! $rec['enrich'] && empty( $rec['pictures'] ) && empty( $rec['fields'] ) ) {
 				continue; // nothing written: nothing to put back
 			}
-			$u = ProductPreview::undo_changes( $id, $rec, 'product-page-fills' );
+			$u = ProductPreview::undo_changes( $id, $rec, (string) ( $rec['source'] ?? 'product-page-fills' ) );
 			$wpdb->update( $t, [ 'state' => 'undone', 'undo_json' => (string) wp_json_encode( $u + [ 'at' => current_time( 'mysql', true ) ] ) ], [ 'id' => (int) $r['id'] ] );
 			$out['items'][ $id ] = $u;
 			$out['undone']      += $u['undone'] ? 1 : 0;

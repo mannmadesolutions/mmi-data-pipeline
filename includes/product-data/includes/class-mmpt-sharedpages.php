@@ -171,7 +171,7 @@ class SharedPages {
 
 	/**
 	 * The published products whose vendor URL is $url, each with its family keys.
-	 * @return array<int,array{id:int,title:string,brand:string,name:string,stem:string,pv:string,pp:string,edition:string,version:string}>
+	 * @return array<int,array{id:int,title:string,brand:string,name:string,stem:string,pv:string,pp:string,edition:string,version:string,group:string}>
 	 */
 	public static function members( string $url ): array {
 		if ( isset( self::$members[ $url ] ) ) {
@@ -208,6 +208,7 @@ class SharedPages {
 			}
 		}
 		$out = [];
+		update_meta_cache( 'post', $ids );
 		foreach ( $rows as $x ) {
 			$id    = (int) $x['id'];
 			$title = html_entity_decode( (string) $x['title'], ENT_QUOTES | ENT_HTML5, 'UTF-8' );
@@ -226,6 +227,7 @@ class SharedPages {
 				'pp'      => isset( $pp[ $id ] ) ? (string) $pp[ $id ]['family_id'] : '',
 				'edition' => strtolower( (string) ( ( $axes['edition'] ?? '' ) ?: ( $pp[ $id ]['tier'] ?? '' ) ?: self::edition_in( $name ) ) ),
 				'version' => (string) ( ( $axes['version'] ?? '' ) ?: ( $pp[ $id ]['version'] ?? '' ) ?: self::version_in( $name ) ),
+				'group'   => PageGroups::set_on( $id, $url ), // a person said which products here are one (PageGroups::confirm())
 			];
 		}
 		return self::$members[ $url ] = $out;
@@ -329,7 +331,7 @@ class SharedPages {
 		$keys = [];
 		foreach ( $m as $i => $x ) {
 			$parent[ $i ] = $i;
-			foreach ( [ 'pv:' . $x['pv'], 'st:' . $x['stem'] ] as $k ) { // not Product Paths' family: too broad (XLN's 18 ADpaks share one)
+			foreach ( [ 'pv:' . $x['pv'], 'st:' . $x['stem'], 'gr:' . $x['group'] ] as $k ) { // not Product Paths' family: too broad (XLN's 18 ADpaks share one)
 				if ( preg_match( '/^[a-z]+:$/', $k ) ) {
 					continue;
 				}
@@ -668,6 +670,12 @@ class SharedPages {
 	 */
 	private static function not_cut( int $id, string $url, string $kind ): array {
 		$keep = [ $id => true ];
+		$mine = PageGroups::set_on( $id, $url );
+		foreach ( $mine !== '' ? self::members( $url ) : [] as $x ) { // a person said these are one product: their blocks are its too
+			if ( $x['group'] === $mine ) {
+				$keep[ $x['id'] ] = true;
+			}
+		}
 		if ( $kind === 'one' ) {
 			$auto = self::kind_set( $url ) === '' ? self::auto( $url ) : [];
 			foreach ( self::members( $url ) as $x ) {

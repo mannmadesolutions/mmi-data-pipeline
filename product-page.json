@@ -83,6 +83,12 @@
             "since": "3.8.0"
         },
         {
+            "id": "ways-to-buy",
+            "text": "One maker page, every way to buy the product: confirm the page once for the full version, updates, crossgrades and student versions, set the description, pictures, requirements, features and videos they share in one step, and see what each one needs the customer to own, all in the Chrome extension with one review and one Undo",
+            "anchor": "file:browser-extension/group.js",
+            "since": "3.11.0"
+        },
+        {
             "id": "requirements-pages",
             "text": "System requirements kept on a page of their own: name the products a maker's compatibility page is for (by words in their titles, or one by one), in the Chrome extension or the Workbench, and they read their requirements there",
             "anchor": "class:ReqPages",

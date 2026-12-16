@@ -584,7 +584,8 @@
 	};
 	const DOCK = window.__mmiExtDock || null; // where the panel sits (dock.js), shared with the live mapper
 	const THEME = ( window.__mmiExtTheme || {} ).CSS || ''; // the extension's colours (theme.js)
-	const style = el( 'style', '', THEME + CSS + ( DOCK ? DOCK.CSS : '' ) );
+	const GROUP = window.__mmiExtGroup || null; // the view of a page that sells one product several ways (group.js)
+	const style = el( 'style', '', THEME + CSS + ( DOCK ? DOCK.CSS : '' ) + ( GROUP ? GROUP.CSS : '' ) );
 	const box = el( 'div', 'p' );
 	box.setAttribute( 'role', 'complementary' );
 	box.setAttribute( 'aria-label', 'MannMade: Product Data' );
@@ -744,6 +745,7 @@
 			state.look = false;
 			state.base = '';
 			state.product = 0;
+			state.drill = ''; // a row opened on the page before
 			forgetReviews();
 			if ( host.style.display !== 'none' ) {
 				load( true );
@@ -970,6 +972,20 @@
 		showReview( 'layout' );
 	}
 
+	/** A page that sells one product several ways: its view, with what it needs of this panel. Made once, so what was chosen in it is kept. */
+	function group() {
+		state.group = state.group || GROUP.create( {
+			el, root, act, ask, working, answered, notice, spinning, pageCopy, exampleBody, peekOn, peekOff, redraw,
+			failed: MESSAGES.failed,
+			draw: () => draw( state.panel ),
+			showReview: ( r ) => {
+				state.reviews.group = r;
+				showReview( 'group' );
+			},
+		} );
+		return state.group;
+	}
+
 	function lookFor( r, fresh ) {
 		return wide( r ) ? lookLayout( r, fresh ) : lookProduct( r );
 	}
@@ -1132,7 +1148,7 @@
 		const c = r.c;
 		const hd = el( 'div', 'shh' );
 		const t = el( 'div', 't' );
-		t.append( el( 'h2', '', r.scope === 'layoutmap' ? MESSAGES.sheetMap.replace( '%l', r.m.name ) : r.scope === 'links' ? MESSAGES.sheetLinks : r.scope === 'site' ? MESSAGES.sheetSite.replace( '%n', c.site.products ) : r.scope === 'layout' ? MESSAGES.sheetLayout.replace( '%l', c.layout.name ).replace( '%n', c.layout.products ) : MESSAGES.sheetProduct ), el( 'div', 's', r.scope === 'layoutmap' ? r.m.said : r.scope === 'links' ? MESSAGES.linksSub : MESSAGES.sheetSub ) );
+		t.append( el( 'h2', '', r.scope === 'group' ? group().title( r ) : r.scope === 'layoutmap' ? MESSAGES.sheetMap.replace( '%l', r.m.name ) : r.scope === 'links' ? MESSAGES.sheetLinks : r.scope === 'site' ? MESSAGES.sheetSite.replace( '%n', c.site.products ) : r.scope === 'layout' ? MESSAGES.sheetLayout.replace( '%l', c.layout.name ).replace( '%n', c.layout.products ) : MESSAGES.sheetProduct ), el( 'div', 's', r.scope === 'layoutmap' ? r.m.said : r.scope === 'links' ? MESSAGES.linksSub : MESSAGES.sheetSub ) );
 		const pv = r.scope === 'product' && c.preview ? ownLink( c.preview.href || '' ) : '';
 		if ( pv ) { // protocol 14: the product as committing makes it, on the store (it was a header link beside Open)
 			t.append( link( 'a', 'pv', ( c.preview.label || '' ) + ' ↗', pv ) );
@@ -1154,7 +1170,9 @@
 			}
 			bd.append( n );
 		}
-		if ( r.scope === 'layoutmap' ) {
+		if ( r.scope === 'group' ) {
+			bd.append( ...group().review( r ) );
+		} else if ( r.scope === 'layoutmap' ) {
 			mapBody( r.m ).forEach( ( n ) => bd.append( n ) );
 		} else if ( r.scope === 'links' ) {
 			if ( r.data ) {
@@ -1420,6 +1438,9 @@
 
 	/** Commit, and the way out; the layout's review also says how old its look is. */
 	function reviewFoot( r ) {
+		if ( r.scope === 'group' ) {
+			return group().reviewFoot( r, hideReview );
+		}
 		const ft = el( 'div', 'shf' );
 		if ( r.scope === 'links' ) {
 			const shut = el( 'button', 'b', MESSAGES.close );
@@ -2214,7 +2235,11 @@
 		} else if ( commit ) {
 			foot.append( commitBlock( commit ) );
 		}
+		const review = panel.group && GROUP ? group().foot( panel.group ) : null;
 		const line = el( 'div', 'row2' );
+		if ( review ) {
+			( review.tagName === 'BUTTON' ? line : foot ).append( review ); // its button beside More; a line of words above them
+		}
 		main.forEach( ( a ) => line.append( button( a ) ) );
 		if ( rest.length ) {
 			const list = el( 'div', 'ml' );
@@ -2506,12 +2531,15 @@
 		if ( state.hand ) {
 			body.append( handBar() );
 		}
-		if ( panel.back && state.drill ) {
+		if ( panel.back && ( state.drill || panel.back.drill ) ) {
 			body.append( backBar( panel.back ) );
 		}
 		( panel.notices || [] ).forEach( ( n ) => body.append( notice( n.kind, n.text ) ) );
 		if ( Array.isArray( panel.parts ) ) {
 			body.append( ...listOf( panel ) );
+		}
+		if ( panel.group && GROUP ) {
+			body.append( ...group().draw( panel.group ) );
 		}
 		( panel.sections || [] ).forEach( ( s ) => body.append( sectionOf( s ) ) );
 		drawFoot( panel );
@@ -2523,7 +2551,7 @@
 	function backBar( back ) {
 		const b = el( 'button', 'b bk', MESSAGES.backTo.replace( '%s', back.label || '' ) );
 		b.type = 'button';
-		b.addEventListener( 'click', () => act( { kind: 'drill', drill: '' }, b ) );
+		b.addEventListener( 'click', () => act( { kind: 'drill', drill: back.drill || '' }, b ) );
 		return b;
 	}
 
@@ -2939,6 +2967,7 @@
 				break;
 			case 'drill': // owner 2026-12-14: a row of the site's home opens its own view ('' goes back)
 				state.drill = String( a.drill || '' );
+				state.product = 0; // from one of a group's products back to the group
 				await working( b, MESSAGES.loadingSite, () => load( true ) );
 				body.scrollTop = 0;
 				break;

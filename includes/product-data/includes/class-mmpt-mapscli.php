@@ -341,6 +341,19 @@ class MapsCli {
 		\WP_CLI::log( wp_json_encode( ProductPreview::write( (string) $args[0], (int) $args[1], $only ) ) );
 	}
 
+	/**
+	 * Write a group of products sharing a page, as its review in the Chrome extension showed (PageGroups::start() runs it).
+	 *
+	 * ## OPTIONS
+	 * <run>
+	 * : The write's id.
+	 *
+	 * @subcommand write-group
+	 */
+	public function write_group( $args ): void { // audit-ok(dead-function): WP-CLI subcommand, started by PageGroups::start()
+		\WP_CLI::log( wp_json_encode( PageGroups::run( (string) $args[0] ) ) );
+	}
+
 	/** The runner: drafts, screenshots, health checks and refreshes queued from the tab, the scrape runner or the daily event. Safe to run by hand. */
 	public function run(): void {
 		\WP_CLI::log( wp_json_encode( VendorMaps::run() ) );

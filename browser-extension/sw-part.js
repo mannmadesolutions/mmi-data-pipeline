@@ -30,13 +30,13 @@
 		block: [ `${ DIR }page-copy.js`, 'theme.js', `${ DIR }block.js` ],
 		send: [ `${ DIR }send.js` ],
 	};
-	const PANEL_FILES = [ `${ DIR }page-copy.js`, 'theme.js', 'dock.js', `${ DIR }panel.js` ]; // theme.js: the extension's colours; dock.js: where the panels sit (one setting for the panel and the mapper)
+	const PANEL_FILES = [ `${ DIR }page-copy.js`, 'theme.js', 'dock.js', `${ DIR }group.js`, `${ DIR }panel.js` ]; // theme.js: the extension's colours; dock.js: where the panels sit (one setting for the panel and the mapper)
 	const FOCUS_MS = 15 * 60 * 1000; // a product Next opened is remembered this long
 	/** A map part a step may open the mapper on (VendorMaps::FIELDS' keys). */
 	const PARTS = /^[a-z_]{2,20}$/;
 
 	/** Messages that change a product, with the ops of theirs that only read. */
-	const CHANGES = { write: [], undo: [], snapshot: [], scrape: [], link: [], veto: [], disclaimer: [], layoutmap: [], block: [], pictures: [ 'check' ], mapping: [ 'list', 'brands' ], reqpage: [ 'match' ] };
+	const CHANGES = { write: [], undo: [], snapshot: [], scrape: [], link: [], veto: [], disclaimer: [], layoutmap: [], block: [], pictures: [ 'check' ], mapping: [ 'list', 'brands' ], reqpage: [ 'match' ], group: [ 'review' ] };
 
 	/** A shared page's picks for its other products ({ product id: [picture] }), bounded as the server reads it (ExtBridge::also_for). */
 	const alsoFor = ( also ) => Object.fromEntries( Object.entries( also && typeof also === 'object' ? also : {} ).slice( 0, 12 )
@@ -464,6 +464,7 @@
 			mapping: ( msg, sender ) => api( 'ext/mapping', { url: String( msg.url || '' ), op: String( msg.op || '' ), product: Number( msg.product ) || 0, was: String( msg.was || '' ), target: String( msg.target || '' ), term: Number( msg.term ) || 0, q: String( msg.q || '' ), html: String( msg.html || '' ), panel: msg.panel ? 1 : 0 } ),
 			layoutmap: ( msg, sender ) => api( 'ext/layoutmap', { url: String( msg.url || '' ), op: String( msg.op || '' ), layout: Number( msg.layout ) || 0, part: String( msg.part || '' ), undo: msg.undo ? 1 : 0, product: Number( msg.product ) || 0, dry: msg.dry ? 1 : 0 } ),
 			sitepart: ( msg, sender ) => api( 'ext/sitepart', { url: String( msg.url || '' ), op: String( msg.op || '' ), part: String( msg.part || '' ), offset: Number( msg.offset ) || 0, product: Number( msg.product ) || 0, batch: String( msg.batch || '' ), fresh: msg.fresh ? 1 : 0 } ),
+			group: ( msg, sender ) => api( 'ext/group', { url: String( msg.url || '' ), key: String( msg.key || '' ), op: String( msg.op || '' ), src: msg.src || {}, facts: msg.facts || {}, token: String( msg.token || '' ), html: String( msg.html || '' ) } ),
 			held: ( msg, sender ) => api( 'ext/held', { url: String( msg.url || '' ), product: Number( msg.product ) || 0 } ),
 			reqpage: ( msg, sender ) => api( 'ext/reqpage', { url: String( msg.url || '' ), op: String( msg.op || '' ), page: String( msg.page || '' ), words: String( msg.words || '' ), product: Number( msg.product ) || 0, html: String( msg.html || '' ) } ),
 			hand: ( msg, sender ) => inHand( sender, String( msg.op || '' ), Number( msg.product ) || 0, String( msg.title || '' ), String( msg.url || '' ) ),

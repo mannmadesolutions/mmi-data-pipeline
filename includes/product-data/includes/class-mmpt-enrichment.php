@@ -1179,6 +1179,25 @@ class Enrichment {
 		return PageEvents::is_home( $url );
 	}
 
+	/**
+	 * A description this module wrote, with its row, to put back after a newer reading replaced it (revert() goes back to the
+	 * text from before the first write). Null when the product's description isn't one. @return array{text:string,row:array}|null
+	 */
+	public static function written_text( int $id ): ?array {
+		global $wpdb;
+		$row = $wpdb->get_row( $wpdb->prepare( 'SELECT * FROM ' . self::table() . " WHERE product_id = %d AND kind = 'content' AND status = 'applied'", $id ), ARRAY_A );
+		return $row ? [ 'text' => (string) get_post_field( 'post_content', $id, 'raw' ), 'row' => array_diff_key( $row, [ 'product_id' => 1, 'kind' => 1 ] ) ] : null;
+	}
+
+	/** Puts written_text() back: the text and its row. @return bool false when it couldn't be written */
+	public static function restore_text( int $id, array $was ): bool {
+		global $wpdb;
+		if ( Write::field( $id, 'post_content', (string) $was['text'], 'product-descriptions', 'force' )['result'] === 'error' ) {
+			return false;
+		}
+		return $wpdb->update( self::table(), (array) $was['row'], [ 'product_id' => $id, 'kind' => 'content' ] ) !== false;
+	}
+
 	/** Put a filled description back exactly; remove images this module attached. */
 	public static function revert( int $id, string $kind ): array {
 		global $wpdb;

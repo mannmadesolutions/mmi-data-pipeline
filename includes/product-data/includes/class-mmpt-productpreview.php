@@ -443,7 +443,7 @@ final class ProductPreview {
 	/**
 	 * What the writers changed between two snapshot()s of a product: the parts written, each meta key's old and new
 	 * value, the locks added, the Review rows applied (content, image) and whether the picture runner applied.
-	 * @return array{wrote:string[],meta:array,locks:string[],enrich:string[],pictures:bool}
+	 * @return array{wrote:string[],meta:array,locks:string[],enrich:string[],pictures:bool,text?:array}
 	 */
 	public static function changes( array $before, array $after ): array {
 		$keys = self::write_keys();
@@ -465,7 +465,7 @@ final class ProductPreview {
 			'locks'    => array_values( array_diff( $after['locks'], $before['locks'] ) ),
 			'enrich'   => $enrich,
 			'pictures' => $pics,
-		];
+		] + ( in_array( 'content', $enrich, true ) && ! empty( $before['text'] ) ? [ 'text' => $before['text'] ] : [] ); // an earlier reading of ours, replaced: Undo puts that one back
 	}
 
 	/**
@@ -546,6 +546,16 @@ final class ProductPreview {
 			}
 			$undone[] = $keys[ $k ] ?? $k;
 		}
+		foreach ( (array) ( $w['fields'] ?? [] ) as $field => $c ) { // copied from another product of its group (PageGroups)
+			$cur    = $field === 'post_content' ? (string) get_post_field( 'post_content', $id, 'raw' ) : ( $field === '_thumbnail_id' ? (int) get_post_thumbnail_id( $id ) : (string) get_post_meta( $id, $field, true ) );
+			$part   = $field === 'post_content' ? 'description' : 'pictures';
+			$backed = (string) $cur === (string) $c['now'] && Write::field( $id, (string) $field, $c['was'], $source !== '' ? $source : 'product-extension', 'force' )['result'] !== 'error';
+			if ( $backed ) {
+				$undone[] = $part;
+			} else {
+				$kept[] = $part;
+			}
+		}
 		if ( $w['locks'] && class_exists( 'MMI_Pipeline_Field_Locks' ) ) {
 			\MMI_Pipeline_Field_Locks::set( $id, array_diff( \MMI_Pipeline_Field_Locks::get( $id ), (array) $w['locks'] ) );
 		}
@@ -555,7 +565,7 @@ final class ProductPreview {
 				$kept[] = $part;
 				continue;
 			}
-			if ( Enrichment::revert( $id, (string) $kind )['result'] === 'error' ) {
+			if ( $kind === 'content' && ! empty( $w['text'] ) ? ! Enrichment::restore_text( $id, (array) $w['text'] ) : Enrichment::revert( $id, (string) $kind )['result'] === 'error' ) {
 				$kept[] = $part;
 			} else {
 				$undone[] = $part;
@@ -603,6 +613,11 @@ final class ProductPreview {
 		return array_intersect_key( $w, array_flip( [ 'state', 'at', 'host', 'wrote', 'note', 'undone', 'kept', 'queued', 'undone_at' ] ) );
 	}
 
+	/** The product's last write was taken back another way (a group's Undo): nothing left for its own Undo. */
+	public static function forget_write( int $id ): void {
+		delete_post_meta( $id, self::WRITE_META );
+	}
+
 	/** Keep a write's record on the product ($stamp: `at` is now; else `undone_at`). */
 	private static function write_record( int $id, array $rec, bool $stamp = true ): array {
 		$rec[ $stamp ? 'at' : 'undone_at' ] = current_time( 'mysql', true );
@@ -639,6 +654,7 @@ final class ProductPreview {
 			'locks'    => class_exists( 'MMI_Pipeline_Field_Locks' ) ? \MMI_Pipeline_Field_Locks::get( $id ) : [],
 			'enrich'   => array_column( $rows, 's', 'kind' ),
 			'pictures' => (string) $pic,
+			'text'     => Enrichment::written_text( $id ),
 		];
 	}
 

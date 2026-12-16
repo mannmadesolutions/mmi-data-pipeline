@@ -427,6 +427,15 @@ class UrlFinder {
 		return true;
 	}
 
+	/** A person said $url is product $id's page: an open proposal of that very page is decided with it. */
+	public static function approve_same( int $id, string $url ): void {
+		$row = self::row( $id );
+		if ( $row && $row['status'] === 'candidate' && self::same_url( (string) $row['url'], $url ) ) {
+			global $wpdb;
+			$wpdb->update( self::table(), [ 'status' => 'approved' ], [ 'product_id' => $id ] );
+		}
+	}
+
 	/**
 	 * A `vendor_product_url_verified` value that means verified. adopt() writes TRUE, but the JetEngine field on the
 	 * product screen writes true/false and older imports wrote 1 (2026-10-16: 30 `true` and 5 `1` were never read,

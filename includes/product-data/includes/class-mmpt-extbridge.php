@@ -95,7 +95,7 @@ class ExtBridge {
 	];
 	const MIN_PROTOCOL = 1;                       // the oldest extension still answered
 	/** The routes the extension's key signs in on (MMI_Browser_Extension, this module's part). */
-	const TOKEN_ROUTES = [ 'hello', 'page', 'snapshot', 'map', 'write', 'undo', 'pictures', 'block', 'veto', 'products', 'link', 'next', 'send', 'layout', 'site', 'example', 'disclaimer', 'mapping', 'sitepart', 'held', 'scrape', 'library', 'layoutmap', 'reqpage' ];
+	const TOKEN_ROUTES = [ 'hello', 'page', 'snapshot', 'map', 'write', 'undo', 'pictures', 'block', 'veto', 'products', 'link', 'next', 'send', 'layout', 'site', 'example', 'disclaimer', 'mapping', 'sitepart', 'held', 'scrape', 'library', 'layoutmap', 'reqpage', 'group' ];
 	const MAX_PRODUCTS = 20;                      // product rows in one panel
 	const HELD_WORDS   = 40;                      // words of the product's text on the Finding the page card
 	const SAME_TEXT    = 120;                     // opening characters of a description that must be on a page to count as its text
@@ -239,7 +239,7 @@ class ExtBridge {
 		register_rest_route( Rest::NS, '/ext/undo', [ 'methods' => 'POST', 'permission_callback' => $token, 'callback' => [ __CLASS__, 'undo' ] ] );
 		register_rest_route( Rest::NS, '/ext/pictures', [ 'methods' => 'POST', 'permission_callback' => $token, 'callback' => [ __CLASS__, 'pictures' ] ] );
 		register_rest_route( Rest::NS, '/ext/library', [ 'methods' => 'POST', 'permission_callback' => $token, 'callback' => [ Library::class, 'ext' ] ] ); // the reference library: pages kept as they are read
-		foreach ( [ 'veto', 'block', 'products', 'link', 'next', 'send', 'layout', 'site', 'example', 'disclaimer', 'mapping', 'sitepart', 'held', 'scrape', 'layoutmap', 'reqpage' ] as $route ) {
+		foreach ( [ 'veto', 'block', 'products', 'link', 'next', 'send', 'layout', 'site', 'example', 'disclaimer', 'mapping', 'sitepart', 'held', 'scrape', 'layoutmap', 'reqpage', 'group' ] as $route ) {
 			register_rest_route( Rest::NS, '/ext/' . $route, [ 'methods' => 'POST', 'permission_callback' => $token, 'callback' => [ __CLASS__, $route ] ] );
 		}
 	}
@@ -349,6 +349,21 @@ class ExtBridge {
 		$v3     = (int) $client['protocol'] >= 3;
 		$v4     = (int) $client['protocol'] >= 4;
 		$focus  = in_array( $product, $ids, true ) ? $product : ( count( $ids ) === 1 ? (int) $ids[0] : SharedPages::by_anchor( $ids, (string) wp_parse_url( $raw, PHP_URL_FRAGMENT ) ) );
+		$drill  = (string) ( $client['drill'] ?? '' );
+		$groups = count( $ids ) >= 2 && self::fresh( $client ) ? PageGroups::on( array_map( 'strval', array_keys( $same ) ) ) : []; // the ways to buy one product (owner 2026-12-16); group.js came with this download
+		if ( $groups && ! in_array( $product, $ids, true ) && str_starts_with( $drill, 'group:' ) ) {
+			$focus = 0; // back on the group from one of its products, whatever the address's anchor names
+		}
+		$kin = []; // the product in focus's other ways to buy: its way back is their view
+		foreach ( $focus ? $groups : [] as $g ) {
+			$kin = in_array( $focus, $g['ids'], true ) ? $g : $kin; // audit-ok: the few groups of one page
+		}
+		if ( $groups && ! $focus ) {
+			$view = self::group_panel( $url, $host, $groups, $ids, $propos, $brands, $map, $stored, $client );
+			if ( $view ) {
+				return $view;
+			}
+		}
 		if ( ! $ids && $v2 && ChoiceBundles::base_of( $url ) !== $url ) { // another page of a choice bundle's list of choices
 			$listed = self::choice_list_panel( $url, $host, $product );
 			if ( $listed ) {
@@ -435,14 +450,21 @@ class ExtBridge {
 			$sections[] = $page + [ 'id' => 'page', 'fold' => true ];
 		}
 
-		$shares = (int) $client['protocol'] >= 15 && count( $ids ) >= 2 && $stored && $stored['status'] === 'ok' ? SharedPages::states( $twin, PageStore::read( (string) $stored['html_file'] ) ) : [];
+		$shares = (int) $client['protocol'] >= 15 && count( $ids ) >= 2 && ! ( $kin && count( $kin['ids'] ) >= count( SharedPages::members( $kin['url'] ) ) ) && $stored && $stored['status'] === 'ok' ? SharedPages::states( $twin, PageStore::read( (string) $stored['html_file'] ) ) : [];
 		$sold   = $shares && SharedPages::kind_set( $twin ) === 'one'; // a person said the products are one product sold different ways: no blocks
 		$switch = $shares && self::fresh( $client ); // the switch needs this copy's panel.js and sw-part.js (they send `kind`)
 		if ( $shares && $focus ) {
 			$sections[] = self::shares_section( $shares, $sold, $switch ) + [ 'id' => 'shares', 'fold' => true ];
 		}
 		$mine = []; // home(): the sections about this page, in the view its This page row opens
-		$linked = self::linked_section( array_values( array_filter( array_merge( $ids, $propos ), static fn( $id ) => (int) $id !== $focus ) ), $ids, $focus, $v2, $focus ? [] : $shares, $sold, $switch, ! $focus && (int) $client['protocol'] >= 3 && $brands && trim( (string) wp_parse_url( $url, PHP_URL_PATH ), '/' ) !== '' ); // the field on a page that may be a product's, not the maker's home
+		$in     = $kin ? $kin['ids'] : ( $groups ? array_merge( [], ...array_column( $groups, 'ids' ) ) : [] ); // shown as their group's row, or on the view the back link opens
+		if ( $in && ! $focus ) {
+			$mine[] = self::groups_section( $groups );
+			if ( ! $home ) {
+				$sections[] = end( $mine );
+			}
+		}
+		$linked = self::linked_section( array_values( array_diff( array_filter( array_merge( $ids, $propos ), static fn( $id ) => (int) $id !== $focus ), $in ) ), $ids, $focus, $v2, $focus ? [] : $shares, $sold, $switch, ! $focus && (int) $client['protocol'] >= 3 && $brands && trim( (string) wp_parse_url( $url, PHP_URL_PATH ), '/' ) !== '' ); // the field on a page that may be a product's, not the maker's home
 		if ( $linked && $home ) {
 			$mine[] = $linked;
 		} elseif ( $linked ) {
@@ -458,6 +480,10 @@ class ExtBridge {
 			$sections[] = $next;
 		}
 		$back = false;
+		if ( $tmpl && $drill === 'map' ) { // the layout's map alone, opened from its row
+			$sections = [ $tmpl ];
+			$back     = true;
+		}
 		if ( $home ) {
 			[ 'sections' => $more, 'back' => $back ] = self::home( $host, $url, (string) ( $client['drill'] ?? '' ), $ids, $mine, $onepage, $map, $poll );
 			$sections = array_merge( $sections, $more );
@@ -506,12 +532,217 @@ class ExtBridge {
 		}
 		$out = [ 'title' => self::store_name() . ' · ' . $host, 'href' => Module::workbench_url( [ 'site' => $host ] ), 'subtitle' => self::short_url( $url ) . ( $here && (int) $here['pages'] >= 2 ? ' · Layout ' . self::letter( (int) $here['i'] ) : '' ), 'notices' => $notices, 'sections' => $sections, 'actions' => $actions, 'product' => $focus ];
 		if ( $back ) {
-			$out['back'] = [ 'label' => 'This site' ];
+			$out['back'] = [ 'label' => $home ? 'This site' : 'This page' ];
+		}
+		if ( $kin ) {
+			$out['back'] = [ 'label' => sprintf( 'All %d ways to buy %s', count( $kin['ids'] ), $kin['name'] ), 'drill' => 'group:' . $kin['key'] ];
 		}
 		if ( $one ) {
 			$out = self::one_list( $out, $host, $url, $map && $here && (int) $here['pages'] >= 2 ? $here : null, $here, $stored );
 		}
 		return $poll ? $out + [ 'poll' => $poll ] : $out;
+	}
+
+	/* ── One product sold several ways (owner 2026-12-16) ───────────────── */
+
+	/**
+	 * The panel on a page whose products are mostly the ways to buy one product, or a few: the group's own view (GroupPanel,
+	 * drawn by group.js), or its groups as rows to open. Null when the page is better shown another way: the site's overview
+	 * was asked for, it is the maker's home, its layout's map was opened, or most of its products are different ones (the
+	 * panel then lists the groups beside them).
+	 */
+	private static function group_panel( string $url, string $host, array $groups, array $ids, array $propos, array $brands, ?array $map, ?array $stored, array $client ): ?array {
+		$drill = (string) ( $client['drill'] ?? '' );
+		$g     = str_starts_with( $drill, 'group:' ) ? ( array_column( $groups, null, 'key' )[ substr( $drill, 6 ) ] ?? null ) : null;
+		$in    = array_merge( [], ...array_column( $groups, 'ids' ) );
+		$left  = array_values( array_filter( array_diff( $ids, $in ), static fn( $id ) => ProductPreview::skip( (int) $id ) !== '' ) );
+		$home  = PageEvents::is_home( $url );
+		$most  = empty( $client['site'] ) && count( $in ) * 2 > count( $ids ) - count( $left ); // the page is mostly about them
+		if ( ! $g ) {
+			if ( ! $most || $drill === 'map' || ( $home && $drill !== 'page' ) ) {
+				return null;
+			}
+			$g = count( $groups ) === 1 ? $groups[0] : null;
+		}
+		$asked = $g && ! ( $most && count( $groups ) === 1 ); // opened from its row: the page's other products are on the view before
+		$notices = [];
+		$actions = [];
+		self::say_stale( $client, $notices, $actions );
+		$read = $stored && $stored['status'] === 'ok';
+		if ( ! $read ) {
+			$notices[] = [ 'kind' => 'warn', 'text' => $stored && in_array( (string) $stored['status'], self::REFUSED, true ) ? 'This site refuses the server, so the readers have nothing from this page. Store this page gives them the page as you see it.' : 'The store has no readable copy of this page yet: Store this page first.' ];
+		}
+		$out = [ 'title' => self::store_name() . ' · ' . $host, 'href' => Module::workbench_url( [ 'site' => $host ] ), 'subtitle' => self::short_url( $url ), 'product' => 0, 'sections' => [] ];
+		if ( $g ) {
+			$out['title']    = $g['name'];
+			$out['subtitle'] = sprintf( '%s · one page, %d ways to buy', $host, count( $g['ids'] ) );
+			$out['group']    = GroupPanel::data( $host, $g, $read ? PageStore::read( (string) $stored['html_file'] ) : '', (bool) $map );
+			if ( isset( $out['group']['busy'] ) ) {
+				$out['poll'] = GroupPanel::POLL_MS;
+			}
+		} else {
+			$out['sections'][] = self::groups_section( $groups );
+		}
+		if ( ! $asked ) {
+			$other = self::linked_section( array_values( array_diff( array_merge( $ids, $propos ), $in, $left ) ), $ids, 0, true, [], false, false, false );
+			if ( $other ) {
+				$out['sections'][] = array_merge( $other, [ 'title' => sprintf( 'Other products linked to this address (%d)', count( $other['rows'] ) ) ] );
+			}
+			if ( $left ) {
+				$out['sections'][] = [
+					'id'    => 'left',
+					'fold'  => true,
+					'title' => sprintf( 'Left alone (%d)', count( $left ) ),
+					'rows'  => array_map( static fn( $id ) => [ 'label' => html_entity_decode( get_the_title( $id ), ENT_QUOTES, 'UTF-8' ), 'value' => '#' . $id . ' · ' . ( self::SKIPS[ ProductPreview::skip( (int) $id ) ] ?? '' ), 'state' => '', 'href' => Module::workbench_url( [ 'q' => (string) $id ] ) ], array_slice( $left, 0, self::MAX_PRODUCTS ) ),
+				];
+			}
+			$more = $brands ? self::onepage_section( $url, $ids, 0, (string) ( $client['title'] ?? '' ), true ) : null;
+			if ( $more ) {
+				$out['sections'][] = array_merge( $more, [ 'fold' => true ] );
+			}
+		}
+		$here = $map ? MapTypes::layout_of( $host, $url ) : null;
+		if ( $here && (int) $here['pages'] >= 2 ) {
+			$done              = LayoutMaps::entry( $host, (int) $here['i'] )['commit'] ?? null;
+			$out['sections'][] = [ 'title' => 'How this page is read', 'rows' => [ [ 'label' => sprintf( 'Layout %s’s map', self::letter( (int) $here['i'] ) ), 'value' => sprintf( 'One of %d pages built alike', (int) $here['pages'] ), 'status' => $done ? [ 'kind' => 'ok', 'word' => 'Committed' ] : [ 'kind' => 'review', 'word' => 'Not committed' ], 'action' => [ 'kind' => 'drill', 'drill' => 'map' ], 'hint' => 'Open' ] ] ];
+		}
+		$actions[] = [ 'id' => 'store', 'label' => 'Store this page', 'help' => 'Stored copy: ' . self::stored_text( $stored ) . '. Keeps a copy of the page as you see it now, for the store to read.', 'kind' => 'snapshot', 'primary' => ! $read ];
+		if ( $brands ) {
+			$actions[] = [ 'id' => 'link', 'label' => 'Link this page to a product…', 'help' => 'Makes this page the vendor page of a product you search for.', 'kind' => 'search', 'placeholder' => 'Product name, SKU or #ID' ];
+		}
+		$actions[] = [ 'id' => 'links', 'label' => 'Check this site’s product links', 'help' => 'Lists the products whose vendor page may be the wrong one, worst first, to confirm or correct.', 'kind' => 'links' ];
+		$actions[] = [ 'id' => 'thissite', 'label' => 'Show the site overview', 'help' => 'Lists the site’s pages, its layouts and the work left, here in the panel.', 'kind' => 'site' ];
+		$actions[] = [ 'id' => 'site', 'label' => 'Show this site in the Workbench', 'help' => 'Opens this site in the Product Workbench’s Makers, in a new tab.', 'kind' => 'open', 'href' => Module::workbench_url( [ 'site' => $host ] ) ];
+		if ( $home || $asked ) {
+			$out['back'] = [ 'label' => $home ? 'This site' : 'This page' ];
+		}
+		return $out + [ 'notices' => $notices, 'actions' => $actions ];
+	}
+
+	/** The page's groups, a row each that opens its own view. */
+	private static function groups_section( array $groups ): array {
+		return [
+			'id'    => 'groups',
+			'title' => 'Sold more than one way',
+			'rows'  => array_map(
+				static fn( $g ) => [
+					'label'  => $g['name'],
+					'value'  => sprintf( '%d ways to buy it', count( $g['ids'] ) ),
+					'status' => $g['confirmed'] ? [ 'kind' => 'ok', 'word' => 'Page confirmed' ] : [ 'kind' => 'review', 'word' => 'To confirm' ],
+					'action' => [ 'kind' => 'drill', 'drill' => 'group:' . $g['key'] ],
+					'hint'   => 'Set what they share, and what sets each apart',
+				],
+				$groups
+			),
+		];
+	}
+
+	/**
+	 * POST /ext/group {url, key, op}: the ways to buy one product on this page (PageGroups). op confirm / unconfirm: the page
+	 * is the page of all of them, and they are one product. op review {src, facts, html}: the page as drawn is stored, and
+	 * what those choices would do is answered, kept for the write. op write {token}: writes what that review showed. op
+	 * undo: takes the last write back. dry: nothing is stored, saved or written.
+	 */
+	public static function group( \WP_REST_Request $r ): \WP_REST_Response {
+		$old = self::too_old( $r );
+		if ( $old ) {
+			return $old;
+		}
+		$url = self::page_url( (string) $r->get_param( 'url' ) );
+		if ( is_wp_error( $url ) ) {
+			return new \WP_REST_Response( [ 'message' => $url->get_error_message() ], 400 );
+		}
+		$key  = sanitize_key( (string) $r->get_param( 'key' ) );
+		$g    = array_column( PageGroups::on( array_map( 'strval', array_keys( LiveMapper::same_page( $url ) ) ) ), null, 'key' )[ $key ] ?? null;
+		$say  = static fn( string $text, int $code = 200, array $more = [] ) => new \WP_REST_Response( [ 'message' => $text ] + $more, $code );
+		if ( ! $g ) {
+			return $say( 'These products aren’t together on this page any more. Reload the page.', 409 );
+		}
+		foreach ( $g['ids'] as $id ) {
+			if ( ! current_user_can( 'edit_post', $id ) ) {
+				return $say( sprintf( 'You can’t edit product #%d, so nothing was changed.', $id ), 403 );
+			}
+		}
+		$op    = sanitize_key( (string) $r->get_param( 'op' ) );
+		$dry   = (bool) $r->get_param( 'dry' );
+		$host  = VendorMaps::host( $url );
+		$panel = static fn() => [ 'panel' => self::panel( $url, 0, self::client( $r ) + [ 'drill' => 'group:' . $key ] ) ];
+		$n     = count( $g['ids'] );
+		if ( $op === 'confirm' || $op === 'unconfirm' ) {
+			if ( ! $dry ) {
+				PageGroups::confirm( $g, $op === 'confirm' );
+			}
+			$drawn = $panel();
+			if ( $dry && isset( $drawn['panel']['group'] ) ) {
+				$drawn['panel']['group']['confirmed'] = $op === 'confirm'; // a check goes on as if it were saved
+			}
+			return $say( ( $dry ? 'Checked, nothing saved: ' : '' ) . ( $op === 'confirm' ? sprintf( 'This is the page for all %d, and they read it as one product.', $n ) : 'Put back: each is checked and read on its own again.' ), 200, ( $dry ? [ 'dry' => true ] : [] ) + $drawn );
+		}
+		if ( in_array( $op, [ 'review', 'write' ], true ) && ! $g['confirmed'] && ! $dry ) { // a name can match by chance: a person says they are one before one's content goes to another
+			return $say( 'Say whether this is the page for all of them first.', 409, $panel() );
+		}
+		if ( $op === 'review' ) {
+			$html = (string) $r->get_param( 'html' );
+			$bad  = $html !== '' ? self::bad_html( $html ) : '';
+			$st   = $bad === '' && $html !== '' && ! $dry ? self::store( $url, $html ) : null;
+			if ( $bad !== '' || is_wp_error( $st ) ) {
+				return $say( $bad !== '' ? $bad : $st->get_error_message(), 400 );
+			}
+			$c = GroupPanel::chosen( $host, $g, array_map( 'sanitize_key', (array) $r->get_param( 'src' ) ), (array) $r->get_param( 'facts' ) );
+			if ( is_wp_error( $c ) ) {
+				return $say( $c->get_error_message(), 409 );
+			}
+			$token = wp_generate_password( 20, false, false );
+			set_transient( 'mmpt_group_' . $token, [ 'key' => $key, 'user' => get_current_user_id(), 'todo' => $c['todo'], 'facts' => $c['facts'] ], HOUR_IN_SECONDS );
+			$parts = [];
+			foreach ( $c['todo'] as $k => $t ) {
+				$parts[] = GroupPanel::part_said( $k, $t, $c ) + [ 'example' => self::group_example( $k, $t, $c ) ];
+			}
+			return rest_ensure_response( [ 'token' => $token, 'parts' => $parts, 'facts' => GroupPanel::facts_said( $c ), 'products' => count( array_unique( array_merge( array_keys( $c['facts'] ), ...array_values( array_column( $c['todo'], 'ids' ) ) ) ) ) ] );
+		}
+		if ( $op === 'write' ) {
+			$token = preg_replace( '/[^A-Za-z0-9]/', '', (string) $r->get_param( 'token' ) );
+			$kept  = get_transient( 'mmpt_group_' . $token );
+			if ( ! is_array( $kept ) || $kept['key'] !== $key || $kept['user'] !== get_current_user_id() ) {
+				return $say( 'That review is out of date. Review the changes again.', 409, $panel() );
+			}
+			if ( $dry ) {
+				return $say( 'Checked, nothing committed: ' . implode( ', ', array_map( static fn( $k, $t ) => strtolower( PageGroups::PARTS[ $k ] ) . ' to ' . count( $t['ids'] ), array_keys( $kept['todo'] ), $kept['todo'] ) ) . sprintf( '; %d product(s) corrected.', count( $kept['facts'] ) ), 200, [ 'dry' => true ] + $panel() );
+			}
+			delete_transient( 'mmpt_group_' . $token ); // once
+			$res = PageGroups::start( $g, $kept['todo'], $kept['facts'] );
+			if ( is_wp_error( $res ) ) {
+				return $say( $res->get_error_message(), (int) ( $res->get_error_data()['status'] ?? 409 ), $panel() );
+			}
+			return $say( $res['of'] ? sprintf( 'Committing to %d products. This panel says when it’s done.', $res['of'] ) : 'Saved.', 200, $panel() );
+		}
+		if ( $op === 'undo' ) {
+			$res = $dry ? [ 'undone' => 0, 'kept' => 0 ] : PageGroups::undo( $g );
+			return is_wp_error( $res ) ? $say( $res->get_error_message(), 409, $panel() ) : $say( sprintf( 'Put back on %d products.', $res['undone'] ) . ( $res['kept'] ? sprintf( ' %d kept what was changed since.', $res['kept'] ) : '' ), 200, $panel() );
+		}
+		return $say( 'Unknown request.', 400 );
+	}
+
+	/** One product of a reviewed part, as it is and as the write leaves it, in example()'s shape. */
+	private static function group_example( string $k, array $t, array $c ): array {
+		$id    = (int) $t['ids'][0];
+		$plan  = $c['shared']['plans'][ $id ];
+		$label = PageGroups::PARTS[ $k ];
+		if ( $t['from'] === 'page' ) {
+			$part = self::example_part( $plan, $k, $label, (string) ( ProductPreview::writes( $plan )[ $k ] ?? '' ) );
+		} else {
+			$has  = self::example_part( $plan, $k, $label, '' );
+			$give = self::example_part( $c['shared']['plans'][ $t['holder'] ], $k, $label, '' );
+			$part = [ 'will' => 'write', 'after' => $give['now'] ] + $has;
+			if ( $k === 'pictures' ) {
+				$new           = array_map( static fn( $att ) => [ 'url' => (string) wp_get_attachment_image_url( $att, 'woocommerce_thumbnail' ), 'tag' => 'New' ], PageGroups::missing_pictures( $id, (int) $t['holder'] ) );
+				$part['after'] = array_slice( array_merge( $has['now'], $new ), 0, self::EXAMPLE_PICS );
+				$part['after_n'] = $has['now_n'] + count( $new );
+			} elseif ( $k === 'description' ) {
+				$part['after_chars'] = $give['now_chars'];
+			}
+		}
+		return [ 'part' => $part, 'product' => [ 'id' => $id, 'title' => (string) $plan['title'], 'page' => (string) $plan['url'], 'view' => (string) $plan['view'] ] ];
 	}
 
 	/* ── One list of the product's parts (protocol 13) ──────────────────── */
@@ -4459,11 +4690,7 @@ class ExtBridge {
 		}
 		if ( $op === 'right' ) {
 			update_post_meta( $id, self::PAGE_OK, $addr );
-			$prop = UrlFinder::row( $id );
-			if ( $prop && $prop['status'] === 'candidate' && UrlFinder::same_url( (string) $prop['url'], $addr ) ) { // a proposal of this very page is decided by the person's word
-				global $wpdb;
-				$wpdb->update( UrlFinder::table(), [ 'status' => 'approved' ], [ 'product_id' => $id ] );
-			}
+			UrlFinder::approve_same( $id, $addr );
 			$said = 'Marked as its page. It leaves the check until its address changes.';
 		} elseif ( $op === 'unsure' ) {
 			delete_post_meta( $id, self::PAGE_OK );

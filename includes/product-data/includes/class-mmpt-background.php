@@ -154,6 +154,9 @@ final class Background {
 					$only = array_values( array_filter( array_map( 'sanitize_key', explode( ',', (string) ( $opts['only'] ?? '' ) ) ) ) );
 					$res  = ProductPreview::write( (string) ( $args[2] ?? '' ), (int) ( $args[3] ?? 0 ), $only );
 					break;
+				case 'maps write-group':
+					$res = PageGroups::run( (string) ( $args[2] ?? '' ), $budget );
+					break;
 				case 'maps scrape-now':
 					$res = ProductPreview::scrape( (string) ( $args[2] ?? '' ), (int) ( $args[3] ?? 0 ), false ); // no server browser here
 					break;
