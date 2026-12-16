@@ -3,9 +3,9 @@
     "name": "MMI Data Pipeline",
     "title": "Data Pipeline - Import & Export for WordPress and WooCommerce",
     "seo": {
-        "title": "WordPress Import Export Plugin With Row-By-Row Review",
-        "description": "The WordPress Import Export Plugin runs scheduled imports and exports, showing every product change for review before it writes.",
-        "keyword": "wordpress import export plugin"
+        "title": "WordPress Import Export Plugin: Review, Then Import",
+        "description": "A WordPress import export plugin that shows every product change before it writes. Schedule CSV, JSON or XML, WooCommerce included.",
+        "keyword": "WordPress import export plugin"
     },
     "excerpt": "Import and export any WordPress or WooCommerce data on a schedule. Product imports show every change for review first.",
     "intro": "MMI Data Pipeline moves data into and out of WordPress in three steps: fetch it, review it, then import. For products you see exactly what would change, row by row, before anything is written. It also handles orders, customers, coupons, users, comments, posts, pages, custom post types and taxonomies. The same engine exports in CSV, JSON or XML.",
