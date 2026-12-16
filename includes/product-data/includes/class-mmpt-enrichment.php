@@ -133,6 +133,35 @@ class Enrichment {
 		add_filter( 'mmi_seo_product_data_ready_ids', [ __CLASS__, 'seo_ready_ids' ] );
 		add_filter( 'mmi_seo_product_source_states', [ __CLASS__, 'seo_source_states' ] );
 		add_filter( 'mmi_seo_maker_page', [ __CLASS__, 'seo_maker_page' ], 10, 2 );
+		add_filter( 'mmi_seo_source_product', [ __CLASS__, 'seo_source_product' ], 20, 2 ); // after MMI Distributors, which knows its catalogs better
+	}
+
+	/** Where a source's record keeps the product's name, the likeliest first; an uploaded list names its own columns. */
+	private const SOURCE_NAMES = [ 'product', 'name', 'title', 'product_name', 'description' ];
+
+	/**
+	 * MMI SEO's question "what does the source this product is imported from call it?", for a source MMI
+	 * Distributors doesn't answer for. A product no source supplies (added by hand, the store's own) gets no answer,
+	 * and neither does one whose source no longer has it.
+	 *
+	 * @param array|null $answer MMI Distributors' answer, kept if given.
+	 * @return array<int, array{source:string, sku:string, name:string, about:string, listed:bool}>|null
+	 */
+	public static function seo_source_product( $answer, $product_id ) {
+		$source = is_array( $answer ) ? 'all' : \MannMade\DataPipeline\Stock_Override_Resolver::product_supplier( (int) $product_id );
+		if ( $source === 'all' ) { // its word for "no source supplies it"
+			return $answer;
+		}
+		$record = array_change_key_case( \MannMade\DataPipeline\Stock_Override_Resolver::raw_feed_item( (int) $product_id ) );
+		foreach ( self::SOURCE_NAMES as $field ) {
+			$name = is_scalar( $record[ $field ] ?? null ) ? trim( wp_strip_all_tags( (string) $record[ $field ] ) ) : '';
+			if ( $name !== '' ) {
+				$label = class_exists( '\MMI_Pipeline_Admin' ) ? (string) ( \MMI_Pipeline_Admin::get_configured_suppliers()[ $source ]['supplier_name'] ?? $source ) : $source;
+				$about = is_scalar( $record['descript'] ?? null ) ? mb_substr( trim( wp_strip_all_tags( (string) $record['descript'] ) ), 0, 300 ) : '';
+				return [ [ 'source' => $label, 'sku' => (string) get_post_meta( (int) $product_id, '_mmi_supplier_sku_' . $source, true ), 'name' => mb_substr( $name, 0, 300 ), 'about' => $about, 'listed' => true ] ];
+			}
+		}
+		return $answer;
 	}
 
 	/**
