@@ -54,8 +54,12 @@ final class LeftSource {
 		add_action( Generator::DAILY_HOOK, [ __CLASS__, 'report' ], 20 );
 	}
 
-	/** The connected sources with a feed that says what is sold now: id => { label, file }. */
+	/** The connected sources with a feed that says what is sold now: id => { label, file }. Worked out once a request. */
 	private static function sources(): array {
+		static $out = null;
+		if ( $out !== null ) {
+			return $out;
+		}
 		$out = [];
 		foreach ( class_exists( '\MMI_Pipeline_Admin' ) ? \MMI_Pipeline_Admin::get_configured_suppliers() : [] as $id => $s ) {
 			$file = mmi_shared_lib_json_dir() . $id . '-products.json';
@@ -94,10 +98,11 @@ final class LeftSource {
 		}
 		$gone = [];
 		$held = []; // products another source still lists, or one we can't read may
+		$by   = []; // source id => product id => its SKU there
 		foreach ( (array) $wpdb->get_results( "SELECT meta_key, post_id, meta_value FROM {$wpdb->postmeta} WHERE meta_key LIKE '\_mmi\_supplier\_sku\_%' AND meta_value <> ''", ARRAY_A ) as $r ) {
 			$by[ substr( $r['meta_key'], strlen( '_mmi_supplier_sku_' ) ) ][ (int) $r['post_id'] ] = (string) $r['meta_value'];
 		}
-		foreach ( $by ?? [] as $id => $products ) {
+		foreach ( $by as $id => $products ) {
 			$listed = isset( $sources[ $id ] ) ? self::skus( $sources[ $id ]['file'] ) : [];
 			$here   = array_filter( $products, static fn( $sku ) => isset( $listed[ $sku ] ) );
 			if ( ! $listed || count( $here ) < self::TRUST * count( $products ) ) {
@@ -127,8 +132,12 @@ final class LeftSource {
 		if ( ! $gone ) {
 			return [];
 		}
-		$in = implode( ',', array_map( 'intval', array_keys( $gone ) ) );
-		return array_intersect_key( $gone, array_flip( array_map( 'intval', $wpdb->get_col( "SELECT p.ID FROM {$wpdb->posts} p JOIN {$wpdb->postmeta} s ON s.post_id = p.ID AND s.meta_key = '_stock_status' AND s.meta_value = 'instock' WHERE p.post_type = 'product' AND p.post_status = 'publish' AND p.ID IN ({$in})" ) ) ) ); // phpcs:ignore WordPress.DB.PreparedSQL -- $in joins ints
+		$sold = [];
+		foreach ( array_chunk( array_keys( $gone ), 1000 ) as $ids ) { // audit-ok: one query per 1,000 products
+			$in   = implode( ',', array_map( 'intval', $ids ) );
+			$sold = array_merge( $sold, $wpdb->get_col( "SELECT p.ID FROM {$wpdb->posts} p JOIN {$wpdb->postmeta} s ON s.post_id = p.ID AND s.meta_key = '_stock_status' AND s.meta_value = 'instock' WHERE p.post_type = 'product' AND p.post_status = 'publish' AND p.ID IN ({$in})" ) ); // phpcs:ignore WordPress.DB.PreparedSQL -- $in joins ints
+		}
+		return array_intersect_key( $gone, array_flip( array_map( 'intval', $sold ) ) );
 	}
 
 	/** Each product's waiting keys: gone, and why the sync missed it. @param int[]|null $only @return array<int,string[]> */

@@ -513,8 +513,8 @@ function ProposedParts({ proposals, busy, deciding, onApproveMany, onProposal }:
                           <span className="mmi-wb-vp-found" title={`Found on ${pr.found} of ${pr.of} pages`}>{pr.found} / {pr.of}</span>
                           <span className="mmi-wb-vp-note" title={noteBody(pr.note)}>{noteBody(pr.note) || <span className="description">No note</span>}</span>
                           <span className="mmi-wb-bt-acts">
-                            <button type="button" className="button button-small button-primary" data-action="approve" disabled={off(pr)} onClick={() => onProposal(pr, true)}>Approve</button>
-                            <button type="button" className="button button-small" data-action="reject" disabled={off(pr)} onClick={() => onProposal(pr, false)}>Reject</button>
+                            <DecideButton approve off={off(pr)} onDecide={(a) => onProposal(pr, a)} />
+                            <DecideButton approve={false} off={off(pr)} onDecide={(a) => onProposal(pr, a)} />
                             <button type="button" className="button button-small mmi-wb-bt-more" aria-expanded={opened === pr.id} onClick={() => setOpened(opened === pr.id ? null : pr.id)}>{opened === pr.id ? "Less" : "More"}</button>
                           </span>
                         </div>
@@ -603,6 +603,22 @@ function ProposalDeck({ order, at, onAt, onClose, off, onProposal }: {
   );
 }
 
+/**
+ * Approve or Reject on a proposed part. A mouse decides on the press, as a part's row opens (PartRows): in WebKit the
+ * press reached Approve after a Reject and its click never came (site-maps.spec.ts:101, 2026-12-16). The click after a
+ * mouse press is that same press; Enter and Space, a touch and the deck's A and R (press()) decide on the click.
+ */
+function DecideButton({ approve, off, onDecide }: { approve: boolean; off: boolean; onDecide: (approve: boolean) => void }) {
+  const mouse = useRef(false); // the last press was the mouse's, and it decided already
+  return (
+    <button type="button" className={`button button-small${approve ? " button-primary" : ""}`} data-action={approve ? "approve" : "reject"} disabled={off}
+      onPointerDown={(e) => { mouse.current = e.pointerType === "mouse"; if (mouse.current && e.button === 0 && !off) onDecide(approve); }}
+      onClick={(e) => { if (e.detail === 0 || !mouse.current) onDecide(approve); }}>
+      {approve ? "Approve" : "Reject"}
+    </button>
+  );
+}
+
 function ProposalView({ pr, off, onDecide }: { pr: Proposal; off: boolean; onDecide: (approve: boolean) => void }) {
   const [first, rest] = noteParts(pr.note);
   const lead = pr.checked === "claude" ? "Reviewed: " : "";
@@ -613,8 +629,8 @@ function ProposalView({ pr, off, onDecide }: { pr: Proposal; off: boolean; onDec
         <span>{layoutName(pr)} · found on {pr.found} of {pr.of} pages</span>
         <code className="mmi-wb-sm-sel" title={pr.sel}>{pr.sel}</code>
         <span className="mmi-wb-sm-prop-acts">
-          <button type="button" className="button button-small button-primary" data-action="approve" disabled={off} onClick={() => onDecide(true)}>Approve</button>
-          <button type="button" className="button button-small" data-action="reject" disabled={off} onClick={() => onDecide(false)}>Reject</button>
+          <DecideButton approve off={off} onDecide={onDecide} />
+          <DecideButton approve={false} off={off} onDecide={onDecide} />
         </span>
       </div>
       {pr.samples.length > 0 && (
