@@ -314,7 +314,8 @@ export class TitleRulesMock {
     // Several products given the same maker page at once (urls/set-many): the drawer's ticked "same page" products,
     // led by the drawer's own product. Brands & sites' Fill URLs go to Maker pages' mock below.
     const items = path === "urls/set-many" ? (body.items as { id: number; url: string }[]) ?? [] : [];
-    if (items.length && this.proposals.some((r) => r.id === items[0].id)) {
+    const lead = items[0];
+    if (lead && this.proposals.some((r) => r.id === lead.id)) {
       items.forEach((it) => { this.makerPageOf[it.id] = { url: it.url, verified: true, site: "maker.example", none: false }; });
       return this.json(route, { done: items.map((it) => it.id), errors: {}, queue: null });
     }

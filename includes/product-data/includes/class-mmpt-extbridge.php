@@ -130,6 +130,7 @@ class ExtBridge {
 	const SITE_CACHE_S = 600;                     // the site section, per site and map stamp (plan §13 S1)
 	const SITE_POLL_MS = 8000;
 	const HOME_CACHE_S = 600;                     // the site's home view's numbers (home_data()), per site and what they are built from
+	const HOME_BUSY_S  = 30;                      // the same while the site's map runs: a few polls share them, and they follow its progress
 	const RECHECK_STALL_S = 900;                  // recheck_wait(): no page read this long (and not paused for load) is said as a warning
 	const RECHECK_AGAIN_S = 120;                  // a re-read that stopped part-way is queued again once the runner has been idle this long                    // the panel asks again this often while the site's map is started or its layouts grouped
 	const LAYOUT_S     = HOUR_IN_SECONDS;         // a layout part's plan (what writing it does), per pick and stored pages
@@ -2641,14 +2642,15 @@ class ExtBridge {
 
 	/**
 	 * The site in numbers for its home view, kept per site for HOME_CACHE_S under what it is built from ($keep: nothing is
-	 * under way): its layouts as LayoutMaps::views() measures them, the products on pages built like no other and on pages
+	 * under way; while something is, for HOME_BUSY_S under a key of its own, so the panel's polls don't each rebuild
+	 * them): its layouts as LayoutMaps::views() measures them, the products on pages built like no other and on pages
 	 * not grouped, our products linked to it, the brand's with no maker page, the page most of them use, and the pages
 	 * waiting to be read again. The gaps matrix behind it takes seconds on a large site.
 	 */
 	private static function home_data( string $host, ?array $map, bool $keep ): array {
 		$linked = VendorMaps::site_products( $host );
-		$key    = 'mmpt_ext_home2_' . md5( (string) wp_json_encode( [ $host, SiteGaps::stamp( $host ), $map['drafted_at'] ?? 'none', $map['gaps']['at'] ?? '', ( (array) get_option( LayoutMaps::OPTION, [] ) )[ $host ] ?? null, array_keys( $linked ) ] ) );
-		$kept   = $keep ? get_transient( $key ) : false;
+		$key    = ( $keep ? 'mmpt_ext_home2_' : 'mmpt_ext_home2b_' ) . md5( (string) wp_json_encode( [ $host, SiteGaps::stamp( $host ), $map['drafted_at'] ?? 'none', $map['gaps']['at'] ?? '', ( (array) get_option( LayoutMaps::OPTION, [] ) )[ $host ] ?? null, array_keys( $linked ) ] ) );
+		$kept   = get_transient( $key );
 		if ( is_array( $kept ) ) {
 			return $kept;
 		}
@@ -2679,9 +2681,7 @@ class ExtBridge {
 			'held'     => (int) ( $m['held'] ?? 0 ),
 			'left'     => (int) ( $m['pending'] ?? 0 ),
 		];
-		if ( $keep ) {
-			set_transient( $key, $data, self::HOME_CACHE_S );
-		}
+		set_transient( $key, $data, $keep ? self::HOME_CACHE_S : self::HOME_BUSY_S );
 		return $data;
 	}
 
