@@ -213,7 +213,7 @@ final class Issues {
 		return array_map( static fn( $list ) => array_map( [ __CLASS__, 'normalize' ], $list ), $out );
 	}
 
-	/** An issue made safe for the Workbench: a known tone, help text, and only fixes of a known kind (the title editor when none is left). */
+	/** An issue made safe for the Workbench: a known tone, help text, and only fixes of a known kind (the title editor when none is left, unless the alert is `told` only). */
 	public static function normalize( array $i ): array {
 		$i['tone']  = in_array( $i['tone'] ?? '', [ 'error', 'warning', 'info' ], true ) ? $i['tone'] : 'warning';
 		$i['help']  = (string) ( $i['help'] ?? '' );
@@ -223,7 +223,7 @@ final class Issues {
 				static fn( $f ) => is_array( $f ) && in_array( $f['kind'] ?? '', [ 'brand', 'cats', 'sku', 'describe', 'title', 'image', 'action' ], true ) && ( ( $f['kind'] ?? '' ) !== 'action' || ! empty( $f['action'] ) )
 			)
 		);
-		if ( ! $i['fixes'] ) {
+		if ( ! $i['fixes'] && empty( $i['told'] ) ) { // told: an alert that only reports (LeftSource)
 			$i['fixes'] = [ self::title_fix() ];
 		}
 		return $i;

@@ -5,6 +5,12 @@
     "intro": "MMI Data Pipeline moves data into and out of WordPress in three steps: fetch it, review it, then import. For products you see exactly what would change, row by row, before anything is written. It also handles orders, customers, coupons, users, comments, posts, pages, custom post types and taxonomies. The same engine exports in CSV, JSON or XML.",
     "features": [
         {
+            "id": "left-source",
+            "text": "Reports products you still sell that their supplier's feed no longer lists, with why the stock sync missed them: an alert on each product and one notice on the dashboard.",
+            "anchor": "class:LeftSource",
+            "since": "3.10.5"
+        },
+        {
             "id": "field-mapping",
             "text": "Field mapping, taxonomy mapping and conditions",
             "anchor": "file:admin/views/partials/panel-field-mapping.php",

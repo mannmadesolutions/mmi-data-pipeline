@@ -16,6 +16,8 @@
  *   flag:{name}    a flag on a written title the store says still holds (filter mmi_pipeline_waiting_flags):
  *                  stored flags on written titles aren't recomputed, so only a live check may list them
  *   picture_error  the picture runner failed on it in its last run
+ *   left_source    in stock here while none of its sources lists it any more (LeftSource), and left_source_{why}: why
+ *                  the stock sync didn't catch it
  *
  * The list filters by a chip (kind=titles…) or by one key (kind=key:{key}); its `keys` say every key on the listed
  * products with its label, tone and count, so each has its own filter pill (owner 2026-11-13). A row carries its
@@ -46,7 +48,7 @@ final class Waiting {
 		'descriptions'   => [ 'description' ],
 		'pictures'       => [ 'pictures' ],
 		'pages'          => [ 'page' ],
-		'data'           => [ 'no_brand', 'no_category', 'no_sku', 'no_picture', 'flag:' ],
+		'data'           => [ 'no_brand', 'no_category', 'no_sku', 'no_picture', LeftSource::KEY, 'flag:' ],
 		'picture_errors' => [ 'picture_error' ],
 		// Map parts waiting for approval are a site's, not a product's: no product carries this key, the count is MapProposals'.
 		'maps'           => [ 'map_part' ],
@@ -54,7 +56,7 @@ final class Waiting {
 		'duplicates'     => [ 'duplicate_group' ],
 	];
 	/** Keys that put a product at the top. */
-	const ERRORS = [ 'picture_error', 'no_brand' ];
+	const ERRORS = [ LeftSource::KEY, 'picture_error', 'no_brand' ];
 	/** How each key reads as a badge: label, tone. */
 	const LABELS = [
 		'title'         => [ 'Title', 'success' ],
@@ -156,6 +158,11 @@ final class Waiting {
 		if ( $since !== '' ) {
 			foreach ( $wpdb->get_col( $wpdb->prepare( 'SELECT product_id FROM ' . Pictures::table() . " WHERE status = 'error' AND run_at >= %s", $since ) . $in( 'product_id' ) ) as $id ) { // phpcs:ignore WordPress.DB.PreparedSQL -- run_at is prepared; the table name is the class's own and $in() builds an IN list of intvals
 				$add( $id, 'picture_error' );
+			}
+		}
+		foreach ( LeftSource::keys( $only ) as $id => $keys ) {
+			foreach ( $keys as $key ) {
+				$add( $id, $key );
 			}
 		}
 		foreach ( Exclusions::ids() as $id ) {
@@ -365,6 +372,7 @@ final class Waiting {
 		$missing = Store::missing_for( $ids );
 		$flags   = (array) apply_filters( 'mmi_pipeline_waiting_flags', [], $ids );
 		$pics    = Issues::picture_issues( $ids );
+		$left    = LeftSource::issues( $ids );
 		$out     = [];
 		foreach ( $ids as $id ) {
 			$row  = Store::get( $id );
@@ -375,7 +383,7 @@ final class Waiting {
 					$list[] = Issues::describe_flag( (string) $flag, (string) $detail, $id ) + [ 'key' => (string) $flag ];
 				}
 			}
-			$out[ $id ] = array_values( array_map( [ Issues::class, 'normalize' ], array_merge( $list, $pics[ $id ] ?? [] ) ) );
+			$out[ $id ] = array_values( array_map( [ Issues::class, 'normalize' ], array_merge( $left[ $id ] ?? [], $list, $pics[ $id ] ?? [] ) ) );
 		}
 		return $out;
 	}
@@ -387,8 +395,8 @@ final class Waiting {
 			if ( str_starts_with( $k, 'flag:' ) ) {
 				$i     = Issues::describe_flag( substr( $k, 5 ), '', $id );
 				$out[] = [ 'key' => $k, 'label' => (string) $i['label'], 'tone' => (string) ( $i['tone'] ?? 'warning' ) ];
-			} elseif ( isset( self::LABELS[ $k ] ) ) {
-				$out[] = [ 'key' => $k, 'label' => self::LABELS[ $k ][0], 'tone' => self::LABELS[ $k ][1] ];
+			} elseif ( $b = self::LABELS[ $k ] ?? LeftSource::label( $k ) ) {
+				$out[] = [ 'key' => $k, 'label' => $b[0], 'tone' => $b[1] ];
 			}
 		}
 		$rank = [ 'error' => 0, 'warning' => 1, 'success' => 2, 'info' => 3 ];
