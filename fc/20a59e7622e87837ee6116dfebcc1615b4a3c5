@@ -1,3 +1,11 @@
 lint pass ship 28 files
 audit pass ship 28 files
 site-rules pass ship 28 files
+shared-lib pass 9 scenarios
+ui-check pass 190
+ui-e2e fail exit 1
+customer-site pass 27 ok on fc20a59 as installed
+page pass 15 features, 15 screenshots; 10 warnings
+ajax-timing pass 24 timed, 2 slow, 0 failed
+release-audit pass 0 dead, 0 high, 0 new
+review fail 4 open, 0 fixed, 0 not real
