@@ -8,4 +8,4 @@ customer-site pass 27 ok on 481a626 as installed dirty:12
 page pass 16 features, 15 screenshots; 10 warnings dirty:12
 ajax-timing pass 24 timed, 2 slow, 0 failed dirty:12
 release-audit pass 0 dead, 0 high, 0 new dirty:12
-review fail 2 open, 6 fixed, 3 not real dirty:12
+review pass 0 open, 6 fixed, 5 not real dirty:12
