@@ -1,3 +1,11 @@
 lint pass ship 5 files
 audit pass ship 5 files
 site-rules pass ship 5 files
+shared-lib pass 9 scenarios
+ui-check pass 191
+ui-e2e pass 344
+customer-site pass 27 ok on 3099d06 as installed
+page pass 17 features, 15 screenshots; 7 warnings
+ajax-timing pass 25 timed, 1 slow, 0 failed
+release-audit pass 0 dead, 0 high, 0 new
+review fail 9 open, 0 fixed, 0 not real
