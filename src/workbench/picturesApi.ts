@@ -22,6 +22,14 @@ export interface PicturesSummary {
   state: { note?: string; last_run?: { vendor?: number; in_place?: number; skipped?: number; error?: number } };
   release: Record<string, { n: number; bytes: number }>;
   folders: { dir: string; n: number; bytes: number; purge_from: string }[];
+  larger: LargerCopies;
+}
+
+/** The larger copies of pictures kept at 800 px (PictureDetail::sweep()). */
+export interface LargerCopies {
+  on: boolean; small: number; left: number; of: number; got: number; missed: number;
+  parked: Record<string, number>; today: number; cap: number; done_at: string;
+  why: { id: string; why: string; url: string }[];
 }
 
 export interface PictureRow {
@@ -78,6 +86,19 @@ export function runnerLine(d: PicturesSummary): string {
   const l = d.state?.last_run;
   if (l) parts.push(`Last run: ${l.vendor ?? 0} vendor, ${l.in_place ?? 0} own re-saved, ${l.skipped ?? 0} left alone, ${l.error ?? 0} errors.`);
   return parts.join(" ");
+}
+
+/** The larger copies, in words: how many there are to get, or how far it is. "" when there is nothing to say. */
+export function largerLine(l: LargerCopies): string {
+  const parked = Object.entries(l.parked ?? {}).map(([h, n]) => `${h} gives none, so its other ${num(n)} were left alone`);
+  const done = [`${num(l.got)} of ${num(l.of)} done`, l.missed ? `${num(l.missed)} couldn’t be had` : "", ...parked].filter(Boolean).join(" · ");
+  if (l.on) {
+    const full = l.today >= l.cap;
+    return `Getting larger copies: ${done}. ${num(l.today)} of ${num(l.cap)} asked for today${full ? "; it goes on tomorrow" : ""}. About ${num(Math.max(1, Math.ceil(l.left / l.cap)))} more day${l.left > l.cap ? "s" : ""}.`;
+  }
+  const small = l.small ? `${num(l.small)} picture${l.small === 1 ? " is" : "s are"} kept at 800 px whose maker has a larger one. Getting them adds a copy of up to 1600 px for zoom and sharp screens; the pictures and their order stay.` : "";
+  const last = l.of ? (l.done_at ? `Larger copies: ${done}, finished ${l.done_at} UTC.` : `Larger copies stopped: ${done}.`) : "";
+  return [last, small].filter(Boolean).join(" ");
 }
 
 /** Products that kept their own pictures (owner D7: called out, not buried in a count). */

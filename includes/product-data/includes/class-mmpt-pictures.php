@@ -663,7 +663,7 @@ class Pictures {
 		$due     = (int) $wpdb->get_var( 'SELECT COUNT(*) FROM ' . MediaRelease::table() . " WHERE state = 'released' AND release_after <= UTC_TIMESTAMP()" ); // phpcs:ignore WordPress.DB.PreparedSQL -- a fixed query on our own table; nothing from input
 		$first = (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$t} WHERE status = 'queued' AND source = 'first'" ); // phpcs:ignore WordPress.DB.PreparedSQL -- a fixed query on our own table; nothing from input
 		$queue = $waiting && self::done_today() < self::limits()['cap'] && ( ! $auto || self::pass_open() || $first );
-		if ( ! $revert && ! $due && ! $queue ) {
+		if ( ! $revert && ! $due && ! $queue && ! PictureDetail::due() ) {
 			return false;
 		}
 		$ok = Scraper::spawn( 'mmpt images run', 'pictures-runner.log' );
@@ -753,12 +753,26 @@ class Pictures {
 				sleep( self::PAUSE_S );
 				continue;
 			}
-			$cap = self::limits()['cap'];
-			if ( self::done_today() >= $cap ) {
+			$cap  = self::limits()['cap'];
+			$full = self::done_today() >= $cap;
+			$id   = $full ? 0 : (int) $wpdb->get_var( "SELECT product_id FROM {$t} WHERE status = 'queued' ORDER BY " . self::QUEUE_ORDER . ' LIMIT 1' ); // phpcs:ignore WordPress.DB.PreparedSQL -- a fixed query on our own table; QUEUE_ORDER is a constant
+			if ( ! $id && PictureDetail::due() ) { // no product waits: one of the catalog's larger copies, then look again
+				$out['larger'] = ( $out['larger'] ?? 0 ) + 1;
+				$done++;
+				$beat( $act['busy'] ? 'Slowed: ' . implode( '; ', $act['reasons'] ) : 'Getting larger copies of pictures kept small' );
+				if ( PictureDetail::next_one() || $act['busy'] ) {
+					if ( $budget ) {
+						$busy = true;
+						break;
+					}
+					sleep( self::SLOW_S );
+				}
+				continue;
+			}
+			if ( $full ) {
 				$beat( 'Daily limit reached (' . $cap . ' products in 24 hours); carries on later' );
 				break;
 			}
-			$id = (int) $wpdb->get_var( "SELECT product_id FROM {$t} WHERE status = 'queued' ORDER BY " . self::QUEUE_ORDER . ' LIMIT 1' ); // phpcs:ignore WordPress.DB.PreparedSQL -- a fixed query on our own table; QUEUE_ORDER is a constant
 			if ( ! $id ) {
 				$beat();
 				if ( self::pass_open() ) {
@@ -794,6 +808,7 @@ class Pictures {
 		}
 		if ( $budget && ! $more ) {
 			$more = self::done_today() < self::limits()['cap'] && (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$t} WHERE status IN ('queued','revert')" ); // phpcs:ignore WordPress.DB.PreparedSQL -- a fixed query on our own table; nothing from input
+			$more = $more || PictureDetail::due();
 		}
 		$out['quarantined'] = $q['quarantined'];
 		$out['kept']        = $q['kept'];
@@ -1481,6 +1496,7 @@ class Pictures {
 			'cap'        => self::limits()['cap'],
 			'waiting'    => (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$t} WHERE status IN ('queued','revert')" ), // phpcs:ignore WordPress.DB.PreparedSQL -- a fixed query on our own table; nothing from input
 			'activity'   => $act,
+			'larger'     => PictureDetail::sweep(),
 			'pass'       => (array) ( Module::state( self::STATE )['pass'] ?? [] ),
 			'state'      => array_intersect_key( Module::state( self::STATE ), array_flip( [ 'started_at', 'finished_at', 'beat_at', 'note', 'kicked_at', 'last_run' ] ) ),
 		];
@@ -1612,6 +1628,29 @@ class Pictures {
 						\MMI_Audit_Log::record( 'mmi-admin', 'product_images.review_write', [ 'object_type' => 'product', 'object_id' => (string) $ids[0], 'details' => [ 'products' => $ids, 'results' => array_count_values( array_column( $out, 'result' ) ) ] ] );
 					}
 					return rest_ensure_response( [ 'results' => (object) $out ] + self::queue_status( $ids ) );
+				},
+			]
+		);
+		// The larger copies of every picture kept small (PictureDetail's sweep): started and stopped by a person.
+		register_rest_route(
+			Module::NS,
+			'/pictures/larger',
+			[
+				'methods'             => 'POST',
+				'permission_callback' => $admin,
+				'callback'            => static function ( \WP_REST_Request $r ) {
+					$on = (bool) $r->get_param( 'on' );
+					$n  = 0;
+					if ( $on ) {
+						$n = PictureDetail::start();
+						self::kick();
+					} else {
+						PictureDetail::stop();
+					}
+					if ( class_exists( 'MMI_Audit_Log' ) ) {
+						\MMI_Audit_Log::record( 'mmi-admin', $on ? 'product_images.larger_start' : 'product_images.larger_stop', [ 'object_type' => 'queue', 'details' => [ 'pictures' => $n ] ] );
+					}
+					return rest_ensure_response( self::summary() );
 				},
 			]
 		);

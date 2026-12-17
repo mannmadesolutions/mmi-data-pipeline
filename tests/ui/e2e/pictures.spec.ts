@@ -79,3 +79,17 @@ test("Scrape again on ticked Maker pages rows", async ({ page }) => {
   await expect(page.locator("#mmi-wb-mp-notice")).toHaveText("1 product queued to scrape again.");
   expect(api.callsTo("pages/queue")[0]!.body).toEqual({ ids: [4003], mode: "scrape" });
 });
+
+test("the larger copies of pictures kept small: how many, started and stopped here, and why some are missing", async ({ page }) => {
+  const { api, errors } = await open(page);
+  const box = page.locator("#mmi-wb-px-larger");
+  await expect(box).toContainText("3,390 pictures are kept at 800 px whose maker has a larger one.");
+  await box.getByRole("button", { name: "Get the larger copies" }).click();
+  await expect(box).toContainText("Getting larger copies: 0 of 3,390 done.");
+  expect(api.callsTo("pictures/larger")[0]!.body).toEqual({ on: true });
+  await box.getByText("Why some couldn’t be had (1)").click();
+  await expect(box.getByRole("link", { name: "#77" })).toHaveAttribute("href", "upload.php?item=77");
+  await box.getByRole("button", { name: "Stop getting them" }).click();
+  await expect(box.getByRole("button", { name: "Get the larger copies" })).toBeVisible();
+  expect(errors).toEqual([]);
+});

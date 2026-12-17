@@ -22,11 +22,18 @@ shell's `bridge.js`.
 | `panel.js`, `page-copy.js` | The panel on a maker's page, and the page as Chrome shows it |
 | `group.js` | The panel's view of a page that sells one product several ways: the page confirmed once, the parts they share, what sets each apart, one review |
 | `pictures.js` | The picture and video picker; on a page several products share, each pick says which products it goes to |
+| `gallery.js` | A product's pictures before and after, as tiles, for `panel.js` and `group.js` |
 | `block.js` | Marks which part of a page several products share is one product's (when the store finds the wrong part) |
 | `mapper.js` | The live mapper's bridge |
 | `send.js` | Send this site, from the maker's own tab |
 
 `scripts/check-no-site-rules.sh` checks this folder whole: no store's name, host or rules belong here.
+
+## Backup sources
+
+On a page of no brand's maker site (a retailer's), the panel asks which product it is for, then offers its pictures (the
+picker, adding by default) and the facts a person selects on the page: system requirements and specifications. They fill
+what the product lacks, are shown before and after, and can be undone. The page is never stored or linked (`BackupSource`).
 
 ## Reference library
 

@@ -8,7 +8,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError } from "./api";
 import {
-  folderLines, groupTable, inPlaceCount, OUTCOME, outcomeOf, releaseLine, rowsQuery, runnerLine, saved, SHOWS, size,
+  folderLines, groupTable, inPlaceCount, largerLine, OUTCOME, outcomeOf, releaseLine, rowsQuery, runnerLine, saved, SHOWS, size,
   type PictureRow, type PictureRows, type PictureSort, type PicturesSummary,
 } from "./picturesApi";
 import { rest, type TitleRulesConfig } from "./titleRulesApi";
@@ -57,7 +57,7 @@ export function ProductPictures({ cfg }: { cfg: TitleRulesConfig }) {
   const [sort, setSort] = useState<{ by: PictureSort; order: "asc" | "desc" }>({ by: "run_at", order: "desc" });
   const [said, setSaid] = useState<{ text: string; ok: boolean } | null>(null);
   const [rowSaid, setRowSaid] = useState<{ id: number; text: string; ok: boolean } | null>(null);
-  const [busy, setBusy] = useState<number | "stop" | null>(null);
+  const [busy, setBusy] = useState<number | "stop" | "larger" | null>(null);
   const timer = useRef(0);
   const visible = useSectionVisible();
   const visibleRef = useRef(visible);
@@ -76,7 +76,7 @@ export function ProductPictures({ cfg }: { cfg: TitleRulesConfig }) {
     setSum(d);
     await loadRows(); // one request at a time
     // While another section is on screen the runner isn't watched; it is looked at again when this one is back.
-    if ((d.running || d.waiting) && visibleRef.current) timer.current = window.setTimeout(() => void refresh(), POLL_MS);
+    if ((d.running || d.waiting || d.larger.on) && visibleRef.current) timer.current = window.setTimeout(() => void refresh(), POLL_MS);
   }, [cfg, loadRows]);
 
   useEffect(() => {
@@ -98,6 +98,11 @@ export function ProductPictures({ cfg }: { cfg: TitleRulesConfig }) {
       setSaid({ text: `${d.removed.toLocaleString("en-US")} waiting products removed.`, ok: true });
       void refresh(d.summary);
     } catch (e) { setSaid({ text: msg(e), ok: false }); } finally { setBusy(null); }
+  };
+
+  const larger = async (on: boolean) => {
+    setBusy("larger");
+    try { void refresh(await rest<PicturesSummary>(cfg, "POST", "pictures/larger", { on })); } catch (e) { setSaid({ text: msg(e), ok: false }); } finally { setBusy(null); }
   };
 
   const putBack = async (r: PictureRow) => {
@@ -135,6 +140,22 @@ export function ProductPictures({ cfg }: { cfg: TitleRulesConfig }) {
         {sum ? <>{sum.running && !paused && <span className="mmi-loading" aria-hidden="true" />} {runnerLine(sum)}</> : "Loading…"}
       </p>
       {said && <div className={`notice notice-${said.ok ? "success" : "error"} inline`} role="status" id="mmi-wb-px-notice"><p>{said.text}</p></div>}
+      {sum && largerLine(sum.larger) && (
+        <div className="mmi-wb-px-larger" id="mmi-wb-px-larger">
+          <p role="status">{sum.larger.on && sum.running && !paused && <span className="mmi-loading" aria-hidden="true" />} {largerLine(sum.larger)}</p>
+          {(sum.larger.on || sum.larger.small > 0) && (
+            <button type="button" className="button" disabled={busy !== null} onClick={() => void larger(!sum.larger.on)}>
+              <Dashicon name={sum.larger.on ? "controls-pause" : "download"} /> {sum.larger.on ? "Stop getting them" : "Get the larger copies"}
+            </button>
+          )}
+          {sum.larger.why.length > 0 && (
+            <details>
+              <summary>Why some couldn’t be had ({sum.larger.why.length === 100 ? "the last 100" : sum.larger.why.length})</summary>
+              <ul>{sum.larger.why.map((w) => <li key={w.id}><a href={`upload.php?item=${w.id}`} target="_blank" rel="noreferrer">#{w.id}</a> {w.why} <a href={w.url} target="_blank" rel="noopener noreferrer">{w.url}</a></li>)}</ul>
+            </details>
+          )}
+        </div>
+      )}
       {own > 0 && (
         <div className="notice notice-warning inline" id="mmi-wb-px-own"><p>
           {own.toLocaleString("en-US")} products did not get vendor pictures: their maker page had no usable pictures, so they kept their own, re-saved to the 800×800 standard (same pictures, smaller files).{" "}

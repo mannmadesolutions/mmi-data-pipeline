@@ -241,7 +241,7 @@ class ExtBridge {
 		register_rest_route( Rest::NS, '/ext/undo', [ 'methods' => 'POST', 'permission_callback' => $token, 'callback' => [ __CLASS__, 'undo' ] ] );
 		register_rest_route( Rest::NS, '/ext/pictures', [ 'methods' => 'POST', 'permission_callback' => $token, 'callback' => [ __CLASS__, 'pictures' ] ] );
 		register_rest_route( Rest::NS, '/ext/library', [ 'methods' => 'POST', 'permission_callback' => $token, 'callback' => [ Library::class, 'ext' ] ] ); // the reference library: pages kept as they are read
-		foreach ( [ 'veto', 'block', 'products', 'link', 'next', 'send', 'layout', 'site', 'example', 'disclaimer', 'mapping', 'sitepart', 'held', 'scrape', 'layoutmap', 'reqpage', 'group' ] as $route ) {
+		foreach ( [ 'veto', 'block', 'products', 'link', 'next', 'send', 'layout', 'site', 'example', 'disclaimer', 'mapping', 'sitepart', 'held', 'scrape', 'layoutmap', 'reqpage', 'group', 'backup' ] as $route ) {
 			register_rest_route( Rest::NS, '/ext/' . $route, [ 'methods' => 'POST', 'permission_callback' => $token, 'callback' => [ __CLASS__, $route ] ] );
 		}
 	}
@@ -290,6 +290,72 @@ class ExtBridge {
 			return $old;
 		}
 		return rest_ensure_response( self::panel( (string) $r->get_param( 'url' ), (int) $r->get_param( 'product' ), self::client( $r ) + [ 'site' => (bool) $r->get_param( 'site' ), 'look' => (bool) $r->get_param( 'look' ), 'title' => sanitize_text_field( (string) $r->get_param( 'title' ) ), 'drill' => sanitize_text_field( (string) $r->get_param( 'drill' ) ) ] ) );
+	}
+
+	/** A page of no brand's maker site, no product of ours and no site map: one a person may take a product's pictures and facts from (BackupSource). */
+	private static function is_backup( string $url ): bool {
+		$host = VendorMaps::host( $url );
+		return ! LiveMapper::same_page( $url ) && ! self::proposed_for( $url ) && ! VendorMaps::get( $host ) && ! self::brands_for( $host ) && self::requirements_for( $url ) === '';
+	}
+
+	/** The product a person works on from a backup source: one Product Data may change, and they may edit. */
+	private static function backup_product( int $id ): bool {
+		return $id && get_post_type( $id ) === 'product' && ! in_array( ProductPreview::skip( $id ), [ 'not_published', 'excluded' ], true ) && current_user_can( 'edit_post', $id );
+	}
+
+	/** The panel on a backup source: the product to choose, then what can be taken for it. */
+	private static function backup_panel( string $url, string $host, int $product, array $client ): array {
+		$id      = self::backup_product( $product ) ? $product : 0;
+		$notices = [];
+		$actions = [];
+		self::say_stale( $client, $notices, $actions );
+		$sections = BackupSource::sections( $id );
+		$out      = [ 'title' => self::store_name() . ' · ' . $host, 'href' => Module::workbench_url(), 'subtitle' => self::short_url( $url ) . ' · backup source', 'backup' => true, 'product' => $id ];
+		if ( $id ) {
+			$pics        = self::picture_state( $id );
+			$out['back'] = [ 'label' => 'Another product', 'drill' => 'backup' ];
+			if ( $pics['busy'] ) {
+				$sections[0]['busy'] = $pics['text'];
+				$out['poll']         = self::POLL_MS;
+			} elseif ( $pics['text'] !== '' ) {
+				$notices[] = [ 'kind' => 'ok', 'text' => $pics['text'] ];
+			}
+			if ( $pics['undo'] ) {
+				$sections[0]['undo'][] = [ 'text' => 'Its pictures, as you last picked them.', 'action' => [ 'id' => 'undo-pictures', 'label' => 'Undo', 'kind' => 'undo', 'product' => $id, 'what' => 'pictures' ] ];
+			}
+			$actions[] = [ 'id' => 'open', 'label' => 'Open the product', 'kind' => 'open', 'href' => (string) get_permalink( $id ) ];
+		} elseif ( $product ) {
+			$notices[] = [ 'kind' => 'warn', 'text' => 'Product Data leaves that product alone (not published, or excluded), or you can’t edit it.' ];
+		}
+		return $out + [ 'notices' => $notices, 'sections' => $sections, 'actions' => $actions ];
+	}
+
+	/**
+	 * POST /ext/backup {url, product, part, html, op}: the facts a person selected on a backup source's page. op check: before
+	 * and after, nothing written; op write: what the same selection gives now is written.
+	 */
+	public static function backup( \WP_REST_Request $r ): \WP_REST_Response {
+		$old = self::too_old( $r );
+		if ( $old ) {
+			return $old;
+		}
+		$url = self::page_url( (string) $r->get_param( 'url' ) );
+		$id  = absint( $r->get_param( 'product' ) );
+		if ( is_wp_error( $url ) || ! self::is_backup( $url ) || ! self::backup_product( $id ) ) {
+			return new \WP_REST_Response( [ 'message' => is_wp_error( $url ) ? $url->get_error_message() : 'This page can’t be used as a backup source for that product.' ], 400 );
+		}
+		$part = sanitize_key( (string) $r->get_param( 'part' ) );
+		$new  = BackupSource::read( $id, $part, (string) $r->get_param( 'html' ) );
+		if ( is_wp_error( $new ) ) {
+			return new \WP_REST_Response( [ 'message' => $new->get_error_message() ], 409 );
+		}
+		if ( (string) $r->get_param( 'op' ) !== 'write' ) {
+			return rest_ensure_response( [ 'part' => BackupSource::example( $id, $part, $new ) ] );
+		}
+		if ( ! $r->get_param( 'dry' ) ) {
+			BackupSource::write( $id, $part, $new, $url );
+		}
+		return rest_ensure_response( [ 'dry' => (bool) $r->get_param( 'dry' ), 'message' => $r->get_param( 'dry' ) ? 'Checked, nothing written.' : BackupSource::PARTS[ $part ] . ' added to the product.', 'panel' => self::panel( $url, $id, self::client( $r ) ) ] );
 	}
 
 	/** The extension asking: its protocol and the download it came from. @return array{protocol:int,build:string} */
@@ -377,6 +443,9 @@ class ExtBridge {
 		$actions = [];
 		self::say_stale( $client, $notices, $actions );
 		$maker = ! $known ? self::requirements_for( $url ) : '';
+		if ( ! $known && $maker === '' && self::fresh( $client ) ) { // owner 2026-12-17: a retailer's page, for what a person takes from it by hand
+			return self::backup_panel( $url, $host, $product, $client );
+		}
 		if ( $maker !== '' ) {
 			$notices[] = [ 'kind' => 'info', 'text' => 'This page keeps ' . $maker . '’s system requirements, and may list many products. Pick the part that applies to ours: only that part is read, for all of them.' ];
 		} elseif ( ! $known ) {
@@ -3831,7 +3900,7 @@ class ExtBridge {
 		if ( $old ) {
 			return $old;
 		}
-		$ctx = self::product_page( $r );
+		$ctx = self::product_page( $r, true );
 		if ( is_wp_error( $ctx ) ) {
 			return new \WP_REST_Response( [ 'message' => $ctx->get_error_message() ], 400 );
 		}
@@ -3857,6 +3926,9 @@ class ExtBridge {
 			$n    = self::undo_audio( $id );
 			$ok   = true;
 			$said = sprintf( '%d audio demo(s) taken off.', $n );
+		} elseif ( str_starts_with( $what, 'backup-' ) ) {
+			$ok   = BackupSource::undo( $id, substr( $what, 7 ) );
+			$said = $ok ? 'Put back as it was.' : 'It changed since, so what changed was kept.';
 		} elseif ( $what === 'disclaimer' ) {
 			$rec  = get_post_meta( $id, self::DISCLAIMER_META, true );
 			$same = is_array( $rec ) && (string) \MMI_Product_Content_Registry::canonical_value( $id, 'disclaimer' ) === (string) $rec['now'];
@@ -3899,7 +3971,7 @@ class ExtBridge {
 		if ( $old ) {
 			return $old;
 		}
-		$ctx = self::product_page( $r );
+		$ctx = self::product_page( $r, true );
 		if ( is_wp_error( $ctx ) ) {
 			return new \WP_REST_Response( [ 'message' => $ctx->get_error_message() ], 400 );
 		}
@@ -3912,7 +3984,8 @@ class ExtBridge {
 			$r->get_param( 'dry' ) || PictureSet::decide( $id, sanitize_key( (string) $r->get_param( 'how' ) ) );
 			return rest_ensure_response( [ 'how' => PictureSet::how( $id ) ] );
 		}
-		if ( ProductPreview::skip( $id ) !== '' ) {
+		$away = self::is_backup( $url ); // product_page() let it through: a product with no maker page may take pictures there
+		if ( ! $away && ProductPreview::skip( $id ) !== '' ) {
 			return new \WP_REST_Response( [ 'message' => self::SKIPS[ ProductPreview::skip( $id ) ] ?? 'Product Data leaves this product alone.' ], 409 );
 		}
 		if ( (string) $r->get_param( 'op' ) === 'detail' ) { // the larger copies of pictures it has (PictureDetail): nothing it shows changes
@@ -3947,7 +4020,7 @@ class ExtBridge {
 			$aud = count( self::new_audio( $id, $auds ) );
 			return rest_ensure_response( [ 'dry' => true, 'message' => sprintf( 'Checked, nothing sent: %d picture(s) would ' . ( $whole && $pics ? 'replace what the product has' : 'go to the picture runner' ) . ', %d video(s) and %d audio demo(s) would be added.', count( $pics ) + array_sum( array_map( 'count', $also ) ), count( array_unique( $new ) ), $aud ), 'panel' => self::panel( $url, $id, self::client( $r ) ) ] );
 		}
-		if ( $html !== '' && self::bad_html( $html ) === '' ) {
+		if ( ! $away && $html !== '' && self::bad_html( $html ) === '' ) { // a backup source's page is never kept: no reader may take it for the maker's
 			self::store( $url, $html ); // the page as drawn, for the readers (the keep-better-copy rule decides)
 		}
 		$said = [];
@@ -3989,7 +4062,7 @@ class ExtBridge {
 		if ( $old ) {
 			return $old;
 		}
-		$ctx = self::product_page( $r );
+		$ctx = self::product_page( $r, true );
 		if ( is_wp_error( $ctx ) ) {
 			return new \WP_REST_Response( [ 'message' => $ctx->get_error_message() ], 400 );
 		}
@@ -4027,7 +4100,8 @@ class ExtBridge {
 			return new \WP_REST_Response( [ 'message' => $url->get_error_message() ], 400 );
 		}
 		$terms = self::brand_terms( VendorMaps::host( $url ) );
-		if ( ! $terms ) {
+		$any   = ! $terms && self::is_backup( $url ); // a backup source: any product, to work on there
+		if ( ! $terms && ! $any ) {
 			return new \WP_REST_Response( [ 'message' => 'This site isn’t a maker site of any brand. Add it under the brand’s Sites tab in the Product Workbench’s Makers first.' ], 400 );
 		}
 		$q = trim( sanitize_text_field( (string) $r->get_param( 'q' ) ) );
@@ -4040,11 +4114,11 @@ class ExtBridge {
 		$ids  = $wpdb->get_col(
 			$wpdb->prepare(
 				"SELECT DISTINCT p.ID FROM {$wpdb->posts} p
-				 JOIN {$wpdb->term_relationships} tr ON tr.object_id = p.ID
-				 JOIN {$wpdb->term_taxonomy} tt ON tt.term_taxonomy_id = tr.term_taxonomy_id AND tt.taxonomy = 'product_brand'
+				 LEFT JOIN {$wpdb->term_relationships} tr ON tr.object_id = p.ID
+				 LEFT JOIN {$wpdb->term_taxonomy} tt ON tt.term_taxonomy_id = tr.term_taxonomy_id AND tt.taxonomy = 'product_brand'
 				 LEFT JOIN {$wpdb->postmeta} sku ON sku.post_id = p.ID AND sku.meta_key = '_sku'
 				 WHERE p.post_type = 'product' AND p.post_status IN ('publish','draft','pending','private')
-				   AND tt.term_id IN (" . implode( ',', array_map( 'intval', $terms ) ) . ')
+				   AND " . ( $any ? '1 = 1' : 'tt.term_id IN (' . implode( ',', array_map( 'intval', $terms ) ) . ')' ) . '
 				   AND ( p.ID = %d OR p.post_title LIKE %s OR sku.meta_value = %s )
 				 ORDER BY p.ID = %d DESC, p.post_status = \'publish\' DESC, p.post_title
 				 LIMIT %d',
@@ -4067,6 +4141,10 @@ class ExtBridge {
 				'value' => '#' . $id . ( get_post_status( $id ) !== 'publish' ? ' · ' . get_post_status( $id ) : '' ) . ' · ' . ( $same ? 'already uses this page' : ( $cur !== '' ? ( $ok ? 'its page: ' : 'unverified page: ' ) . self::short_url( $cur ) : 'no vendor URL' ) ),
 				'state' => $same ? 'ok' : ( $cur !== '' && $ok ? 'warn' : 'missing' ),
 			];
+			if ( $any ) {
+				$rows[] = [ 'value' => '#' . $id . ( get_post_status( $id ) !== 'publish' ? ' · ' . get_post_status( $id ) : '' ), 'state' => '', 'action' => [ 'kind' => 'focus', 'product' => $id ] ] + $row;
+				continue;
+			}
 			$rows[] = $same ? $row : $row + [ 'action' => [ 'kind' => 'link', 'product' => $id ] ];
 		}
 		return rest_ensure_response( [ 'rows' => $rows ] );
@@ -4483,13 +4561,16 @@ class ExtBridge {
 	 * The request's page and product: the product must use this page as its verified vendor URL.
 	 * @return array{0:string,1:int,2:string}|\WP_Error [ url, product id, host ]
 	 */
-	private static function product_page( \WP_REST_Request $r ) {
+	private static function product_page( \WP_REST_Request $r, bool $backup = false ) { // $backup: a backup source's page will do too
 		$url = self::page_url( (string) $r->get_param( 'url' ) );
 		if ( is_wp_error( $url ) ) {
 			return $url;
 		}
 		$id  = (int) $r->get_param( 'product' );
 		$ids = array_merge( [], ...array_values( LiveMapper::same_page( $url ) ) );
+		if ( $backup && ! $ids && self::is_backup( $url ) && self::backup_product( $id ) ) {
+			return [ $url, $id, VendorMaps::host( $url ) ];
+		}
 		if ( ! $id || ! in_array( $id, $ids, true ) || ! in_array( strtoupper( (string) get_post_meta( $id, 'vendor_product_url_verified', true ) ), [ 'TRUE', '1' ], true ) ) {
 			return new \WP_Error( 'mmpt_ext_product', 'That product doesn’t use this page as its verified vendor URL.' );
 		}

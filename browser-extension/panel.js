@@ -256,6 +256,12 @@
 		heldNoText: 'No description yet.',
 		heldFail: `${ STORE_HOST } didn’t answer. Hover again to retry.`,
 		handOff: 'Stop',
+		handBackup: 'Use this page for it',
+		backupSelect: 'Select the lines on the page first (drag over them), then press this again.',
+		backupTake: 'Add these to the product',
+		backupLeave: 'Leave it',
+		backupNow: 'Now',
+		backupAfter: 'With these',
 		handOpened: 'Opened in a new tab. If the panel isn’t there, click MannMade in the toolbar.',
 		openIt: 'Open ↗',
 		changeBrand: 'Change brand',
@@ -543,6 +549,9 @@
 		.pl { margin: 8px 0 0; padding: 0; list-style: none; border-top: 1px solid #f0f0f1; }
 		.pl li { padding: 5px 0; border-bottom: 1px solid #f0f0f1; }
 		.pl .pt { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; font-size: 13px; }
+		.took { margin: 0 0 14px; padding: 10px 12px; border: 1px solid var(--mmi-accent-line); border-radius: 6px; background: var(--mmi-accent-soft); }
+		.took h3 { margin: 0 0 8px; font-size: 14px; }
+		.took .row2 { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
 		.ex { margin: 8px 0 4px; padding: 10px 12px; border-radius: 6px; background: #f6f7f7; font-size: 13px; }
 		.ex .say { font-weight: 600; }
 		.ex .mt { margin: 4px 0; font-size: 13px; }
@@ -753,6 +762,8 @@
 			state.base = '';
 			state.product = 0;
 			state.drill = ''; // a row opened on the page before
+			state.took = null;
+			chosenHtml = '';
 			forgetReviews();
 			if ( host.style.display !== 'none' ) {
 				load( true );
@@ -2698,12 +2709,15 @@
 			body.append( extra );
 		}
 		if ( state.hand ) {
-			body.append( handBar() );
+			body.append( handBar( !! panel.backup ) );
 		}
 		if ( panel.back && ( state.drill || panel.back.drill ) ) {
 			body.append( backBar( panel.back ) );
 		}
 		( panel.notices || [] ).forEach( ( n ) => body.append( notice( n.kind, n.text ) ) );
+		if ( state.took && panel.backup && state.took.product === panel.product ) {
+			body.append( tookBox( state.took ) );
+		}
 		if ( Array.isArray( panel.parts ) ) {
 			body.append( ...listOf( panel ) );
 		}
@@ -2838,19 +2852,70 @@
 		return box;
 	}
 
-	/** The product in hand: this page, whichever it is, can become its page. */
-	function handBar() {
+	/**
+	 * What the person last selected on the page, as markup: pressing a button in the panel may clear the selection itself.
+	 * Rows or cells go with the table tags around them, or the server would read them as loose text.
+	 */
+	let chosenHtml = '';
+	document.addEventListener( 'selectionchange', () => {
+		const s = state.panel && state.panel.backup ? window.getSelection() : null;
+		if ( ! s || s.isCollapsed || ! s.rangeCount || host.contains( s.anchorNode ) ) {
+			return;
+		}
+		const range = s.getRangeAt( 0 );
+		const at = range.commonAncestorContainer.nodeType === Node.ELEMENT_NODE ? range.commonAncestorContainer : range.commonAncestorContainer.parentElement;
+		const box = el( 'div' );
+		box.append( range.cloneContents() );
+		const row = at && at.closest( 'tr' );
+		chosenHtml = row ? `<table><tr>${ box.innerHTML }</tr></table>` : at && at.closest( 'table' ) ? `<table>${ box.innerHTML }</table>` : box.innerHTML;
+	} );
+
+	/** The facts selected on a backup source, before and after, and the one press that writes them. */
+	function tookBox( t ) {
+		const { part } = t.data;
+		const box = el( 'section', 'took' );
+		const cols = el( 'div', 'cols' );
+		const acts = el( 'div', 'row2' );
+		const go = el( 'button', 'b pr', MESSAGES.backupTake );
+		const no = el( 'button', 'b', MESSAGES.backupLeave );
+		go.type = 'button';
+		no.type = 'button';
+		go.addEventListener( 'click', async () => {
+			const res = await working( go, MESSAGES.working, () => ask( { type: 'backup', op: 'write', url: location.href, product: t.product, part: t.part, html: t.html } ) );
+			if ( res && res.ok ) {
+				state.took = null;
+			}
+			answered( res );
+		} );
+		no.addEventListener( 'click', () => {
+			state.took = null;
+			draw( state.panel );
+		} );
+		acts.append( go, no );
+		cols.append( columnOf( MESSAGES.backupNow, part, part.now ), columnOf( MESSAGES.backupAfter, part, part.after ) );
+		box.append( el( 'h3', '', part.label ), cols, acts );
+		return box;
+	}
+
+	/** The product in hand: this page, whichever it is, can become its page; a backup source, the page to take from. */
+	function handBar( backup ) {
 		const h = state.hand;
 		const bar = el( 'div', 'hand' );
 		const say = el( 'div' );
 		const name = el( 'b', '', MESSAGES.handOn.replace( '%t', h.title ) );
 		say.append( name );
 		heldCard( h, bar, name );
-		const use = el( 'button', 'b pr', MESSAGES.handUse );
+		const use = el( 'button', 'b pr', backup ? MESSAGES.handBackup : MESSAGES.handUse );
 		use.type = 'button';
 		const stop = el( 'button', 'b', MESSAGES.handOff );
 		stop.type = 'button';
 		use.addEventListener( 'click', async () => {
+			if ( backup ) {
+				state.hand = null;
+				await ask( { type: 'hand', op: 'stop' } );
+				act( { kind: 'focus', product: h.product }, use );
+				return;
+			}
 			const html = pageCopy();
 			if ( ! html ) {
 				return;
@@ -3126,6 +3191,23 @@
 			case 'reload':
 				load();
 				break;
+			case 'backup': { // a backup source (BackupSource): the lines a person selected, shown before and after first
+				if ( ! chosenHtml ) {
+					body.prepend( notice( 'warn', MESSAGES.backupSelect ) );
+					body.scrollTop = 0;
+					break;
+				}
+				const html = chosenHtml;
+				const res = await working( b, MESSAGES.working, () => ask( { type: 'backup', op: 'check', url: location.href, product: a.product, part: a.part, html } ) );
+				if ( ! res || ! res.ok ) {
+					answered( res );
+					break;
+				}
+				state.took = { product: a.product, part: a.part, html, data: res.data };
+				draw( state.panel );
+				body.scrollTop = 0;
+				break;
+			}
 			case 'focus':
 				state.product = a.product || 0;
 				load();
@@ -3287,7 +3369,7 @@
 			case 'map':
 			case 'pictures':
 			case 'block': {
-				window.__mmiExtPickFor = { product: a.product || state.product, title: a.title || '', part: a.part || '', scope: a.scope || '', marked: !! a.marked }; // scope 'site': a map step saves for the whole site; marked: a block the store keeps (block.js)
+				window.__mmiExtPickFor = { product: a.product || state.product, title: a.title || '', part: a.part || '', scope: a.scope || '', marked: !! a.marked, how: a.how || '' }; // scope 'site': a map step saves for the whole site; marked: a block the store keeps (block.js)
 				const res = await working( b, MESSAGES.opening, () => ask( { type: 'inject', set: { map: 'mapper', pictures: 'pictures', block: 'block' }[ a.kind ] } ) );
 				if ( res && res.ok ) {
 					stopPolling();

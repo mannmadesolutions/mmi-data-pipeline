@@ -222,7 +222,7 @@
 	`;
 
 	const pickFor = window.__mmiExtPickFor || {};
-	const state = { picks: [], hover: null, videos: [], chosen: new Set(), note: '', sending: false, galleries: [], gi: 0, kinds: new Map(), tags: [], summary: '', videosOpen: false, through: false, hoverGal: null, layout: null, saving: false, audio: [], heard: new Set(), audioOpen: false, owners: new Map(), products: [], sel: new Set(), now: [], how: 'replace', keep: new Set() }; // now: the product's pictures; keep: those that stay when the picks replace them
+	const state = { picks: [], hover: null, videos: [], chosen: new Set(), note: '', sending: false, galleries: [], gi: 0, kinds: new Map(), tags: [], summary: '', videosOpen: false, through: false, hoverGal: null, layout: null, saving: false, audio: [], heard: new Set(), audioOpen: false, owners: new Map(), products: [], sel: new Set(), now: [], how: pickFor.how === 'add' ? 'add' : 'replace', keep: new Set() }; // now: the product's pictures; keep: those that stay when the picks replace them
 
 	/**
 	 * A picture worth offering: drawn at a usable size (or large behind a thumbnail), not in the site's header, menus or

@@ -232,6 +232,7 @@ export class TitleRulesMock {
     };
   }
 
+  pxLarger = false;
   pxSummary() {
     const g = (status: string, mode: string, reason: string, reason_label: string, n: number) => ({ status, mode, reason, reason_label, n, pics_before: n, pics_after: n * 3, bytes_before: n * 2048000, bytes_after: n * 512000 });
     return {
@@ -239,6 +240,7 @@ export class TitleRulesMock {
       running: this.pxWaiting > 0, done_today: 12, cap: 300, waiting: this.pxWaiting, activity: { manual: false, busy: false, reasons: [] },
       pass: { started_at: "2026-11-10 03:03:20", done_at: this.pxWaiting ? "" : "2026-11-10 03:20:00" }, state: { note: "", last_run: { vendor: 3, in_place: 1, skipped: 0, error: 0 } },
       release: { kept: { n: 42, bytes: 81314529 }, quarantined: { n: 2377, bytes: 1531109953 } }, folders: [],
+      larger: { on: this.pxLarger, small: this.pxLarger ? 0 : 3390, left: this.pxLarger ? 3390 : 0, of: this.pxLarger ? 3390 : 0, got: 0, missed: 0, parked: {}, today: 0, cap: 600, done_at: "", why: [{ id: "77", why: "Forbidden", url: "https://acme.example/a.jpg" }] },
     };
   }
 
@@ -459,6 +461,7 @@ export class TitleRulesMock {
         const p = Number(u.searchParams.get("page")) || 1;
         return this.json(route, { rows: rows.slice((p - 1) * 50, p * 50), total: rows.length, per_page: 50 });
       }
+      case "pictures/larger": this.pxLarger = body.on === true; return this.json(route, this.pxSummary());
       case "pictures/stop": { const removed = this.pxWaiting; this.pxWaiting = 0; return this.json(route, { removed, summary: this.pxSummary() }); }
       case "exclusions": {
         if (req.method() === "POST") {

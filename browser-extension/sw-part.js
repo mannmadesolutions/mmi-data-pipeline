@@ -36,7 +36,7 @@
 	const PARTS = /^[a-z_]{2,20}$/;
 
 	/** Messages that change a product, with the ops of theirs that only read. */
-	const CHANGES = { write: [], undo: [], snapshot: [], scrape: [], link: [], veto: [], disclaimer: [], layoutmap: [], block: [], pictures: [ 'check', 'how' ], mapping: [ 'list', 'brands' ], reqpage: [ 'match' ], group: [ 'review' ] };
+	const CHANGES = { write: [], undo: [], snapshot: [], scrape: [], link: [], veto: [], disclaimer: [], layoutmap: [], block: [], pictures: [ 'check', 'how' ], mapping: [ 'list', 'brands' ], reqpage: [ 'match' ], group: [ 'review' ], backup: [ 'check' ] };
 
 	/** A shared page's picks for its other products ({ product id: [picture] }), bounded as the server reads it (ExtBridge::also_for). */
 	const alsoFor = ( also ) => Object.fromEntries( Object.entries( also && typeof also === 'object' ? also : {} ).slice( 0, 12 )
@@ -458,6 +458,7 @@
 			pictures: ( msg, sender ) => api( 'ext/pictures', { op: String( msg.op || '' ), url: String( msg.url || '' ), product: Number( msg.product ) || 0, pictures: ( msg.pictures || [] ).map( String ), also: alsoFor( msg.also ), how: String( msg.how || '' ), drill: String( msg.drill || '' ), videos: ( msg.videos || [] ).map( String ), audio: ( msg.audio || [] ).map( String ), html: String( msg.html || '' ) } ),
 			block: ( msg, sender ) => api( 'ext/block', { url: String( msg.url || '' ), product: Number( msg.product ) || 0, sel: String( msg.sel || '' ), html: String( msg.html || '' ), ...( msg.kind !== undefined ? { kind: String( msg.kind ) } : {} ) } ), // kind: what the page's products are (one product sold different ways, or '')
 			veto: ( msg, sender ) => api( 'ext/veto', { url: String( msg.url || '' ), product: Number( msg.product ) || 0, picture: String( msg.picture || '' ) } ),
+			backup: ( msg, sender ) => api( 'ext/backup', { url: String( msg.url || '' ), product: Number( msg.product ) || 0, part: String( msg.part || '' ), op: String( msg.op || '' ), html: String( msg.html || '' ) } ),
 			products: ( msg, sender ) => api( 'ext/products', { url: String( msg.url || '' ), q: String( msg.q || '' ) } ),
 			link: ( msg, sender ) => api( 'ext/link', { url: String( msg.url || '' ), product: Number( msg.product ) || 0, products: ( msg.products || [] ).slice( 0, 50 ).map( Number ), confirm: msg.confirm ? 1 : 0, html: String( msg.html || '' ) } ),
 			next: ( msg, sender ) => api( 'ext/next', { url: String( msg.url || '' ), product: Number( msg.product ) || 0 } ),

@@ -2576,8 +2576,20 @@ tr.mmi-wb-mp-gone.is-leaving {
 }
 
 /* ── Product pictures (src/workbench/ProductPictures.tsx) ── */
-.mmi-wb-px-status .mmi-loading {
+.mmi-wb-px-status .mmi-loading,
+.mmi-wb-px-larger .mmi-loading {
     vertical-align: middle;
+}
+.mmi-wb-px-larger {
+    margin: 0 0 12px;
+}
+.mmi-wb-px-larger details {
+    margin-top: 6px;
+}
+.mmi-wb-px-larger ul {
+    max-height: 220px;
+    overflow: auto;
+    overflow-wrap: anywhere;
 }
 .mmi-wb-num {
     text-align: right;

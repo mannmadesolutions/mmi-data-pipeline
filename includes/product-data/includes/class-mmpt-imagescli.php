@@ -111,6 +111,25 @@ class ImagesCli {
 		\WP_CLI::log( wp_json_encode( Pictures::run( (int) ( $assoc['limit'] ?? 0 ) ) ) );
 	}
 
+	/**
+	 * The larger copies of every picture kept at 800 px (PictureDetail): where it stands, or start or stop it. The picture
+	 * runner gets them, a daily number at a time.
+	 *
+	 * ## OPTIONS
+	 * [--start]
+	 * : Get them all.
+	 * [--stop]
+	 * : Stop after the one under way.
+	 */
+	public function larger( $args, $assoc ): void {
+		if ( ! empty( $assoc['start'] ) ) {
+			\WP_CLI::log( PictureDetail::start() . ' pictures to get. ' . ( Pictures::kick() ? 'Runner started.' : 'The runner is working already, or nothing is due.' ) );
+		} elseif ( ! empty( $assoc['stop'] ) ) {
+			PictureDetail::stop();
+		}
+		\WP_CLI::log( wp_json_encode( PictureDetail::sweep(), JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE ) );
+	}
+
 	/** Counts, the runner's state and what could pause it. */
 	public function status(): void {
 		\WP_CLI::log( wp_json_encode( Pictures::summary(), JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE ) );
