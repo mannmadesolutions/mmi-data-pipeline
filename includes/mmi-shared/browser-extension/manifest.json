@@ -1,7 +1,7 @@
 {
 	"manifest_version": 3,
 	"name": "MannMade",
-	"version": "1.3.16",
+	"version": "1.3.17",
 	"description": "Connects Chrome to your own WooCommerce store's MMI tools, for work on maker, supplier and search results pages.",
 	"minimum_chrome_version": "116",
 	"permissions": [
