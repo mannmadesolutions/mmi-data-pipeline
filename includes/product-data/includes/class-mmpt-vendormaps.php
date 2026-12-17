@@ -1595,6 +1595,30 @@ class VendorMaps {
 		return array_values( $out );
 	}
 
+	/**
+	 * Rows naming a page of the site ({url, …}), each with the store's stock of the products on that page (Store::stock_said());
+	 * a row whose address is no product's page (a picture's) is left as it is. @param array<int,array{url:string}> $rows
+	 */
+	public static function with_stock( string $host, array $rows ): array {
+		$on = array_fill_keys( array_column( $rows, 'url' ), [] );
+		if ( ! $on ) {
+			return $rows;
+		}
+		foreach ( self::site_products( $host ) as $p ) {
+			if ( isset( $on[ $p['url'] ] ) ) {
+				$on[ $p['url'] ][ $p['id'] ] = true;
+			}
+		}
+		$stock = Store::stock_statuses( array_keys( array_replace( [], ...array_values( $on ) ) ) );
+		return array_map(
+			static function ( $row ) use ( $on, $stock ) {
+				$said = Store::stock_said( array_values( array_intersect_key( $stock, $on[ $row['url'] ] ) ) );
+				return $said ? $row + [ 'stock' => $said ] : $row;
+			},
+			$rows
+		);
+	}
+
 	/** Changes when any of the site's pages is read again, appears or goes: a result counted on the old set is out of date. */
 	public static function pages_sig( string $host ): string {
 		$parts = array_map( static fn( $p ) => $p['id'] . ':' . $p['st'] . ':' . $p['hash'], self::site_products( $host ) );

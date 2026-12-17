@@ -697,6 +697,7 @@ class PictureMatch {
 				$c['sharper'] ? $c['sharper'] . ' sharper ' . _n( 'copy', 'copies', $c['sharper'], 'mmi-data-pipeline' ) : '',
 				$c['duplicate'] ? $c['duplicate'] . ' ' . _n( 'duplicate', 'duplicates', $c['duplicate'], 'mmi-data-pipeline' ) . ' removed' : '',
 				$c['kept'] + $c['unreadable'] ? ( $c['kept'] + $c['unreadable'] ) . ' kept' : '',
+				! empty( $c['dropped'] ) ? $c['dropped'] . ' taken off by a person' : '',
 				$c['vetoed'] ? $c['vetoed'] . ' vetoed by a person' : '',
 				! empty( $m['featured'] ) ? 'featured chosen by a person' : '',
 				$c['over_cap'] ? $c['over_cap'] . ' over the old picture cap' : '',

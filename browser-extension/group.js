@@ -35,6 +35,8 @@
 		changes: '%n will change',
 		noChange: 'No change',
 		pick: 'Pick it on this page',
+		oneSet: 'One set for all of them, as shown below',
+		oneSetHelp: 'These take the place of the pictures of each product ticked.',
 		apart: 'What sets each apart',
 		toCheck: '%n to check',
 		allSet: 'All set',
@@ -81,6 +83,8 @@
 		.gr-t:hover .l { color: var(--mmi-accent); text-decoration: underline; }
 		.gr-t:focus-visible { outline: 2px solid var(--mmi-accent); outline-offset: 2px; border-radius: 3px; }
 		.gr-t .pr { flex: none; color: #1d2327; }
+		.gr-t > .v { display: block; }
+		.gr-t > .v .chip { margin-left: 6px; }
 		.gr-e { display: grid; gap: 2px; margin-top: 6px; padding: 4px 10px 10px; border-radius: 6px; background: var(--mmi-accent-soft); }
 		.gr-e .row2 { margin-top: 8px; }
 		.gr-g { margin-top: 6px; padding: 4px 10px 8px; border: 1px solid #dcdcde; border-radius: 6px; background: #fff; }
@@ -98,10 +102,10 @@
 		.gr-l { margin: 4px 0 0 16px; padding: 0; color: #50575e; font-size: 12px; }
 	`;
 
-	/** @param ui panel.js's helpers: el, act, ask, working, answered, notice, spinning, pageCopy, exampleBody, peekOn, peekOff, showReview, redraw, draw */
+	/** @param ui panel.js's helpers: el, act, ask, reading, stockOn, getDetail, working, answered, notice, spinning, pageCopy, exampleBody, peekOn, peekOff, showReview, redraw, draw, and gallery (gallery.js) */
 	function create( ui ) {
 		const { el } = ui;
-		const fresh = ( key ) => ( { key, src: {}, off: {}, facts: {}, open: 0, lists: {} } ); // off: part → the products a person left out of it
+		const fresh = ( key ) => ( { key, src: {}, off: {}, facts: {}, open: 0, lists: {}, set: null } ); // set: the pictures for all, changed here; off: part → the products a person left out of it
 		let chosen = fresh( '' );
 		const count = ( words, n ) => words[ n === 1 ? 0 : 1 ].replace( '%n', n );
 		const button = ( cls, text, run ) => {
@@ -113,8 +117,19 @@
 		/** A part's source: what was chosen, while the server still offers it, else the one that helps most. */
 		const sourceOf = ( p ) => {
 			const id = chosen.src[ p.key ];
-			return id === '' ? null : p.sources.find( ( s ) => s.id === id ) || p.sources[ 0 ] || null;
+			const all = sourcesOf( p );
+			return id === '' ? null : all.find( ( s ) => s.id === id ) || all.find( ( s ) => s.ids.length ) || all[ 0 ] || null;
 		};
+		/** The set of pictures for all of them: the server's, or as changed here. */
+		const setOf = ( p ) => chosen.set || ui.gallery.own( p.gallery );
+		/** Where a part can come from. One set of pictures for all (PageGroups' 'same') helps every product that hasn't exactly that set. */
+		function sourcesOf( p ) {
+			if ( ! p.gallery || ! ui.gallery ) {
+				return p.sources;
+			}
+			const ids = Object.keys( p.gallery.have ).filter( ( id ) => ! ui.gallery.same( p.gallery.have[ id ], setOf( p ) ) ).map( Number );
+			return [ { id: 'same', label: MESSAGES.oneSet, ids }, ...p.sources.filter( ( s ) => s.id !== 'same' ) ];
+		}
 		/** The products a part goes to: those its source would change, less the ones left out here. */
 		const goesTo = ( p, s ) => ( s ? s.ids.filter( ( id ) => ! ( chosen.off[ p.key ] || [] ).includes( id ) ) : [] );
 		/** A product's facts with the corrections made here. */
@@ -139,7 +154,8 @@
 			[ 'mouseenter', 'focusin' ].forEach( ( t ) => row.addEventListener( t, () => ui.peekOn( look ) ) );
 			[ 'mouseleave', 'focusout' ].forEach( ( t ) => row.addEventListener( t, ui.peekOff ) );
 		};
-		const send = ( g, op, more ) => ui.ask( Object.assign( { type: 'group', url: location.href, key: g.key, op }, more || {} ) );
+		const groupAsk = ( g, op, more ) => Object.assign( { type: 'group', url: location.href, key: g.key, op }, more || {} );
+		const send = ( g, op, more ) => ui.ask( groupAsk( g, op, more ) );
 
 		function question( g ) {
 			const box = el( 'div', g.confirmed ? 'gq ok' : 'gq' );
@@ -271,24 +287,36 @@
 			const to = goesTo( p, now );
 			line.append( el( 'div', 'l', p.label ), el( 'span', 'chip' + ( to.length ? ' change' : '' ), to.length ? MESSAGES.changes.replace( '%n', to.length ) : MESSAGES.noChange ) );
 			txt.append( line, el( 'div', 'v', p.now ) );
-			if ( p.sources.length ) {
-				const s = select( [ ...p.sources.map( ( x ) => [ x.id, x.label ] ), [ '', MESSAGES.leave ] ], now ? now.id : '' );
+			const from = sourcesOf( p );
+			if ( from.length ) {
+				const s = select( [ ...from.map( ( x ) => [ x.id, x.label ] ), [ '', MESSAGES.leave ] ], now ? now.id : '' );
 				s.addEventListener( 'change', () => {
 					chosen.src[ p.key ] = s.value;
 					again( 'g-src-' + p.key );
 				} );
 				txt.append( field( MESSAGES.from, s, 'g-src-' + p.key ) );
 			}
-			if ( now ) {
+			const look = p.gallery && ui.gallery ? { key: 'group:' + p.key, keys: ui.gallery.keysOf( p.gallery ), pics: true } : p.find ? { key: 'group:' + p.key, find: p.find } : null;
+			if ( p.gallery && ui.gallery ) {
+				txt.append( ui.gallery.view( { g: p.gallery, look, set: setOf( p ), onDetail: ( b ) => ui.getDetail( p.gallery.product, b, 'group:' + g.key ), onSet: ( set ) => {
+					chosen.set = set;
+					chosen.src[ p.key ] = 'same';
+					ui.draw();
+				} } ) );
+			}
+			if ( now && now.id === 'same' && now.ids.length ) {
+				txt.append( el( 'div', 'v', MESSAGES.oneSetHelp ) );
+			}
+			if ( now && now.ids.length ) {
 				txt.append( ...goesList( g, p, now ) );
 			}
 			if ( p.pick ) {
 				txt.append( button( 'lk', MESSAGES.pick + ' ›', ( b ) => ui.act( p.pick, b ) ) );
 			}
 			row.append( txt );
-			if ( p.find ) {
+			if ( look ) {
 				row.classList.add( 'shows' );
-				points( row, { key: 'group:' + p.key, find: p.find } );
+				points( row, look );
 			}
 			return row;
 		}
@@ -345,7 +373,13 @@
 			t.setAttribute( 'aria-expanded', String( open ) );
 			const line = el( 'span', 'lh' );
 			line.append( el( 'span', 'l', named( g, r ) ), el( 'span', 'pr', r.price ) );
-			t.append( line, el( 'span', 'v', r.title ), el( 'span', 'v', [ r.sku, '#' + r.id, r.here ? MESSAGES.here : '' ].filter( Boolean ).join( ' · ' ) ) );
+			const ids = el( 'span', 'v', [ r.sku, '#' + r.id, r.here ? MESSAGES.here : '' ].filter( Boolean ).join( ' · ' ) );
+			if ( r.stock ) {
+				const s = el( 'span', 'chip ' + r.stock.kind, r.stock.word );
+				s.title = ui.stockOn;
+				ids.append( s );
+			}
+			t.append( line, el( 'span', 'v', r.title ), ids );
 			txt.append( t );
 			const fixed = chosen.facts[ r.id ];
 			if ( fixed ) {
@@ -428,12 +462,14 @@
 			}
 			const src = {};
 			const only = {};
+			let gallery = [];
 			g.parts.forEach( ( p ) => {
 				const s = sourceOf( p );
 				const to = goesTo( p, s );
 				if ( to.length ) {
 					src[ p.key ] = s.id;
 					only[ p.key ] = to;
+					gallery = s.id === 'same' ? setOf( p ) : gallery;
 				}
 			} );
 			const n = Object.keys( src ).length + Object.keys( chosen.facts ).length;
@@ -446,8 +482,10 @@
 					return;
 				}
 				const r = { scope: 'group', key: g.key, c: {}, g, parts: [], plans: [], data: null, busy: MESSAGES.reads, error: '', shown: {} };
-				ui.showReview( r );
-				send( g, 'review', { src, only, facts: chosen.facts, html } ).then( ( res ) => {
+				const look = { src, only, facts: chosen.facts, gallery, html };
+				r.again = async () => {
+					r.busy = MESSAGES.reads;
+					const res = await ui.reading( groupAsk( g, 'review', look ) );
 					r.busy = '';
 					if ( res && res.ok ) {
 						r.data = res.data;
@@ -455,7 +493,9 @@
 						r.error = ( res && res.data && res.data.message ) || ui.failed;
 					}
 					ui.redraw( r );
-				} );
+				};
+				ui.showReview( r );
+				r.again();
 			} );
 		}
 

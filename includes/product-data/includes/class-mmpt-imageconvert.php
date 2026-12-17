@@ -71,12 +71,22 @@ class ImageConvert {
 		add_filter( 'intermediate_image_sizes_advanced', [ __CLASS__, 'standard_sizes' ], 20, 3 );
 		add_filter( 'wp_get_missing_image_subsizes', [ __CLASS__, 'standard_sizes' ], 20, 3 ); // a regenerate doesn't add them back
 		add_filter( 'woocommerce_gallery_full_size', [ __CLASS__, 'zoom_size' ], 20 );
+		add_filter( 'woocommerce_gallery_image_html_attachment_image_params', [ __CLASS__, 'zoom_params' ], 20, 2 );
 		add_action( 'delete_attachment', [ __CLASS__, 'forget_master' ] );
 	}
 
 	/** The product gallery's lightbox asks for "full": the zoom copy where a picture has one (image_downsize() falls back to full). */
 	public static function zoom_size( $size ) {
 		return $size === 'full' ? self::ZOOM_SIZE : $size;
+	}
+
+	/**
+	 * A gallery that names its own lightbox size (Bricks' element set to Large) never asks for "full", so its lightbox showed
+	 * the 800 px file of a picture that has a zoom copy: the zoom copy is named here, for the pictures that have one.
+	 */
+	public static function zoom_params( $params, $att ) {
+		$zoom = is_array( $params ) && self::zoom_path( (int) $att ) !== '' ? wp_get_attachment_image_src( (int) $att, self::ZOOM_SIZE ) : null;
+		return $zoom ? [ 'data-large_image' => esc_url( $zoom[0] ), 'data-large_image_width' => (int) $zoom[1], 'data-large_image_height' => (int) $zoom[2] ] + $params : $params;
 	}
 
 	/** Sizes to make: only KEEP_SIZES for a standard picture, everything for anything else. */
@@ -286,6 +296,48 @@ class ImageConvert {
 		$meta['sizes']                    = (array) ( $meta['sizes'] ?? [] );
 		$meta['sizes'][ self::ZOOM_SIZE ] = [ 'file' => $name, 'width' => $side, 'height' => $side, 'mime-type' => $z['type'], 'filesize' => (int) $z['bytes'] ];
 		wp_update_attachment_metadata( $att, $meta );
+	}
+
+	/**
+	 * The original at $url added to a picture the store has only at SIZE px (PictureDetail): kept, and a zoom copy made from
+	 * it. Only while the address still gives the picture that was imported from it: the same size as then, and the same
+	 * picture to Image Trim's eye.
+	 *
+	 * @return true|string|\WP_Error true, 'wait' (needs Chromium, which can't run now), or why not
+	 */
+	public static function restore_detail( int $att, string $url ) {
+		require_once ABSPATH . 'wp-admin/includes/file.php';
+		wp_raise_memory_limit( 'image' );
+		$was = (array) get_post_meta( $att, '_mmpt_source_size', true );
+		$tmp = download_url( $url );
+		if ( is_wp_error( $tmp ) ) {
+			return $tmp;
+		}
+		$mime = (string) wp_get_image_mime( $tmp );
+		$file = self::needs_browser( $mime ) ? ( self::browser_available() ? self::decode( $tmp, $mime ) : 'wait' ) : $tmp;
+		if ( is_wp_error( $file ) || $file === 'wait' ) {
+			wp_delete_file( $tmp );
+			return $file;
+		}
+		$dim  = (array) @getimagesize( $file ); // phpcs:ignore WordPress.PHP.NoSilencedErrors -- an unreadable file has no size, and is refused below
+		$res  = new \WP_Error( 'mmpt_detail_other', 'Its address gives another picture now.' );
+		$mine = PictureMatch::of_attachment( $att );
+		$its  = [ (int) ( $dim[0] ?? 0 ), (int) ( $dim[1] ?? 0 ) ] === [ (int) ( $was['width'] ?? 0 ), (int) ( $was['height'] ?? 0 ) ] ? self::normalize( $file ) : null; // made as the import made ours: an original too large to compare as it is (8000 px) compares too
+		if ( is_array( $its ) ) {
+			$std = $its['file'];
+			$its = PictureMatch::of_file( $std );
+			wp_delete_file( $std );
+		}
+		if ( $mine && is_array( $its ) && PictureMatch::relation( $mine, $its )[0] !== 'different' ) {
+			self::keep_master( $tmp, $att, $url );
+			self::add_zoom( $att, $file );
+			$res = self::zoom_path( $att ) !== '' ? true : new \WP_Error( 'mmpt_detail_zoom', 'The larger copy could not be made.' );
+		}
+		wp_delete_file( $file );
+		if ( $file !== $tmp ) {
+			wp_delete_file( $tmp );
+		}
+		return $res;
 	}
 
 	/**

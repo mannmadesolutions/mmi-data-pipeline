@@ -101,8 +101,9 @@ class Pictures {
 	const QUEUE_ORDER = "source IN ('manual','review') DESC, priority DESC, queued_at, product_id";
 	/**
 	 * Pictures a person picked on the product's page in Chrome (the extension, owner 2026-11-01: "straight to a
-	 * product"): { urls, page, at, by }. Until the runner has handled the product since `at`, plan() offers these as the
-	 * page's pictures, so they go through the normal merge (added, never replacing; no duplicates; vetoes apply).
+	 * product"): { urls, page, at, by, exact }. Until the runner has handled the product since `at`, plan() offers these as
+	 * the page's pictures, so they go through the normal merge (added; no duplicates; vetoes apply). exact (owner
+	 * 2026-12-16): they are the product's whole set, in order, its own among them as "att:ID" (PictureSet::arranged()).
 	 */
 	const PICKED_META = '_mmpt_picked_pictures';
 	const MAX_PICKED  = 40;
@@ -186,6 +187,7 @@ class Pictures {
 		self::maybe_install();
 		MediaRelease::maybe_install();
 		ImageConvert::register_hooks();
+		PictureDetail::register_hooks();
 		// Owner D2 (2026-10-08): product pictures come from vendor pages only; imports
 		// (Data Pipeline profiles, XChange vendor media) don't set them on any product.
 		add_filter( 'mmi_import_product_images', '__return_false' );
@@ -275,7 +277,7 @@ class Pictures {
 		$out['current'] = self::current( $id );
 		$picked         = self::picked( $id );
 		if ( $picked ) {
-			return [ 'mode' => 'vendor', 'reason' => 'person_picked', 'urls' => $picked['urls'], 'page' => $picked['page'] ] + $out;
+			return [ 'mode' => 'vendor', 'reason' => 'person_picked', 'urls' => $picked['urls'], 'page' => $picked['page'], 'exact' => $picked['exact'] ] + $out;
 		}
 		if ( ! $out['current'] ) {
 			// First pictures from the distributor's data, before any vendor page is read (owner 2026-10-29: "start the
@@ -506,19 +508,44 @@ class Pictures {
 
 	/**
 	 * Queue the pictures a person picked on product $id's page (the Chrome extension) for the runner, ahead of other
-	 * work (source manual). @return array{urls:string[],queued:bool}
+	 * work (source manual). $how '': they are added. Otherwise $urls is the product's whole set (PictureSet's tokens), and
+	 * $how is how it follows its page from now on (PictureSet::HOWS). @return array{urls:string[],queued:bool}
 	 */
-	public static function pick( int $id, array $urls, string $page ): array {
-		$urls = array_slice( array_values( array_unique( array_filter( array_map( static fn( $u ) => esc_url_raw( trim( (string) $u ), [ 'http', 'https' ] ), $urls ) ) ) ), 0, self::MAX_PICKED );
+	public static function pick( int $id, array $urls, string $page, string $how = '' ): array {
+		$urls = array_slice( array_values( array_unique( array_filter( array_map( static fn( $u ) => $how !== '' && PictureSet::att( (string) $u ) ? (string) $u : esc_url_raw( trim( (string) $u ), [ 'http', 'https' ] ), $urls ) ) ) ), 0, self::MAX_PICKED );
 		if ( ! $urls ) {
 			return [ 'urls' => [], 'queued' => false ];
 		}
-		update_post_meta( $id, self::PICKED_META, [ 'urls' => $urls, 'page' => esc_url_raw( $page ), 'at' => current_time( 'mysql', true ), 'by' => get_current_user_id() ] );
+		update_post_meta( $id, self::PICKED_META, [ 'urls' => $urls, 'page' => esc_url_raw( $page ), 'at' => current_time( 'mysql', true ), 'by' => get_current_user_id(), 'exact' => $how !== '' ] );
+		PictureSet::decide( $id, $how );
 		$queued = self::enqueue( [ $id ], 'manual', true ) > 0;
 		return [ 'urls' => $urls, 'queued' => $queued ];
 	}
 
-	/** The person's picks the runner hasn't handled yet (it handled the product after they were made: none). @return array{urls:string[],page:string,at:string}|null */
+	/**
+	 * A picked set written now instead of at the runner's next turn: from the web ($download false) only when the store has
+	 * every picture in it. False: it waits for the runner, or the runner has it already.
+	 */
+	public static function write_picked( int $id, bool $download = false ): bool {
+		$picked = self::picked( $id );
+		if ( ! $picked || ( ! $download && array_filter( $picked['urls'], static fn( $t ) => ! PictureSet::att( $t ) ) ) ) {
+			return false;
+		}
+		global $wpdb;
+		$t = self::table();
+		if ( ! $wpdb->update( $t, [ 'status' => 'working' ], [ 'product_id' => $id, 'status' => 'queued' ] ) ) { // claimed as the runner claims a row
+			return false;
+		}
+		try {
+			return in_array( self::process( $id )['result'], [ 'applied', 'skipped' ], true );
+		} catch ( \Throwable $e ) {
+			$wpdb->update( $t, [ 'status' => 'queued' ], [ 'product_id' => $id ] ); // the runner tries it
+			Module::warn( 'Product pictures: a picked set could not be written now', [ 'product_id' => $id, 'error' => $e->getMessage() ] );
+			return false;
+		}
+	}
+
+	/** The person's picks the runner hasn't handled yet (it handled the product after they were made: none). @return array{urls:string[],page:string,at:string,exact:bool}|null */
 	public static function picked( int $id ): ?array {
 		$p = get_post_meta( $id, self::PICKED_META, true );
 		if ( ! is_array( $p ) || empty( $p['urls'] ) || empty( $p['at'] ) ) {
@@ -527,7 +554,7 @@ class Pictures {
 		global $wpdb;
 		$t   = self::table();
 		$ran = (string) $wpdb->get_var( $wpdb->prepare( "SELECT run_at FROM {$t} WHERE product_id = %d AND status IN ('applied','skipped','error','reverted')", $id ) ); // phpcs:ignore WordPress.DB.PreparedSQL -- the table name is ours; every value is a placeholder
-		return $ran !== '' && strtotime( $ran . ' UTC' ) >= strtotime( (string) $p['at'] . ' UTC' ) ? null : [ 'urls' => array_values( (array) $p['urls'] ), 'page' => (string) ( $p['page'] ?? '' ), 'at' => (string) $p['at'] ];
+		return $ran !== '' && strtotime( $ran . ' UTC' ) >= strtotime( (string) $p['at'] . ' UTC' ) ? null : [ 'urls' => array_values( (array) $p['urls'] ), 'page' => (string) ( $p['page'] ?? '' ), 'at' => (string) $p['at'], 'exact' => ! empty( $p['exact'] ) ];
 	}
 
 	/* ── The queue ─────────────────────────────────────────────────────── */
@@ -811,7 +838,7 @@ class Pictures {
 			return [ 'result' => 'skipped', 'reason' => $plan['reason'] ];
 		}
 		if ( $dry ) {
-			$merge = $plan['mode'] === 'vendor' ? PictureMatch::summary( PictureMatch::merge( $plan['current'], $plan['urls'], false, $id ) ) : '';
+			$merge = $plan['mode'] === 'vendor' ? PictureMatch::summary( ! empty( $plan['exact'] ) ? PictureSet::arranged( $plan['current'], $plan['urls'], $id ) : PictureMatch::merge( $plan['current'], $plan['urls'], false, $id ) ) : '';
 			return [ 'result' => 'plan', 'mode' => $plan['mode'], 'reason' => $plan['reason'], 'urls' => $plan['urls'], 'merge' => $merge, 'pics_before' => count( $plan['current'] ), 'bytes_before' => self::bytes_of( $plan['current'] ) ];
 		}
 		$old    = $plan['current'];
@@ -824,7 +851,7 @@ class Pictures {
 		$why    = []; // released attachment => reason
 		$merge  = null;
 		if ( $mode === 'vendor' ) {
-			$merge = PictureMatch::merge( $old, $plan['urls'], ! $own, $id ); // with a person's vetoes and featured choice (PictureChoices)
+			$merge = ! empty( $plan['exact'] ) ? PictureSet::arranged( $old, $plan['urls'], $id ) : PictureMatch::merge( $old, $plan['urls'], ! $own, $id ); // with a person's vetoes and featured choice (PictureChoices)
 			if ( $old && ! $merge['changed'] ) {
 				// Nothing to add: the product's own pictures stay exactly as they are (owner 2026-10-21: never replaced).
 				$wpdb->update( $t, [ 'status' => 'skipped', 'mode' => '', 'reason' => 'nothing_to_add', 'run_at' => $now, 'pics_before' => count( $old ) ], [ 'product_id' => $id ] );
@@ -857,16 +884,7 @@ class Pictures {
 				$u   = (string) $f['url'];
 				$att = self::standard_by_source( $u );
 				if ( ! $att ) {
-					$host = strtolower( (string) wp_parse_url( $u, PHP_URL_HOST ) );
-					\MMI_API_Throttler::throttle( VendorFetcher::throttle_key( $host ), [ 'min_gap_ms' => PageStore::policy( $host )['gap_ms'] ] );
-					// Plugivery's image servers publish IPv6 addresses this server can't reach.
-					$ipv4 = static function ( $handle ): void {
-						curl_setopt( $handle, CURLOPT_IPRESOLVE, CURL_IPRESOLVE_V4 ); // phpcs:ignore WordPress.WP.AlternativeFunctions -- the WP HTTP API's own cURL handle (http_api_curl); it has no IPv4-only option
-					};
-					$v4   = (bool) preg_match( '/(^|\.)plugivery\.(net|com)$/', $host );
-					$v4 && add_action( 'http_api_curl', $ipv4 );
-					$att = ImageConvert::import( $u, $id );
-					$v4 && remove_action( 'http_api_curl', $ipv4 );
+					$att = self::paced( $u, static fn() => ImageConvert::import( $u, $id ) );
 					if ( $att === 'wait' ) {
 						return $later();
 					}
@@ -891,7 +909,16 @@ class Pictures {
 					$why[ (int) $c['att'] ] = 'duplicate of #' . $c['of'];
 				} elseif ( $c['kind'] === 'vetoed' ) {
 					$why[ (int) $c['att'] ] = 'vetoed by a person';
+				} elseif ( $c['kind'] === 'dropped' ) {
+					$why[ (int) $c['att'] ] = 'taken off by a person';
 				}
+			}
+			if ( $failed && ! empty( $plan['exact'] ) ) { // a set is written whole or not at all: its other pictures would come off for one that never arrived
+				foreach ( $made as $a ) {
+					MediaRelease::release( $a, [ $id ], 'picture set not written; not used' );
+				}
+				$wpdb->update( $t, [ 'status' => 'error', 'mode' => 'vendor', 'reason' => 'vendor_failed', 'run_at' => $now, 'note' => mb_substr( implode( '; ', $notes ), 0, 255 ) ], [ 'product_id' => $id ] );
+				return [ 'result' => 'error' ];
 			}
 			$new = array_values( array_unique( $new ) );
 			$all_vetoed = ! $new && $old && ! array_filter( $merge['current'], static fn( $c ) => $c['kind'] !== 'vetoed' ) && ! $merge['counts']['new']; // a person took every picture off
@@ -994,6 +1021,23 @@ class Pictures {
 		}
 		$chosen = array_map( static fn( $tok ) => is_string( $tok ) && strpos( $tok, 'att:' ) === 0 && isset( $map[ (int) substr( $tok, 4 ) ] ) ? 'att:' . $map[ (int) substr( $tok, 4 ) ] : $tok, (array) json_decode( (string) $row['chosen'], true ) );
 		$wpdb->update( $et, [ 'current_value' => $cur ? wp_json_encode( $cur ) : $row['current_value'], 'chosen' => $chosen ? wp_json_encode( array_values( $chosen ) ) : $row['chosen'] ], [ 'product_id' => $id, 'kind' => 'image' ] );
+	}
+
+	/** A download from $url's site at the pace that site is read at. @return mixed what $get gives */
+	public static function paced( string $url, callable $get ) {
+		$host = strtolower( (string) wp_parse_url( $url, PHP_URL_HOST ) );
+		\MMI_API_Throttler::throttle( VendorFetcher::throttle_key( $host ), [ 'min_gap_ms' => PageStore::policy( $host )['gap_ms'] ] );
+		// Plugivery's image servers publish IPv6 addresses this server can't reach.
+		$ipv4 = static function ( $handle ): void {
+			curl_setopt( $handle, CURLOPT_IPRESOLVE, CURL_IPRESOLVE_V4 ); // phpcs:ignore WordPress.WP.AlternativeFunctions -- the WP HTTP API's own cURL handle (http_api_curl); it has no IPv4-only option
+		};
+		$v4   = (bool) preg_match( '/(^|\.)plugivery\.(net|com)$/', $host );
+		$v4 && add_action( 'http_api_curl', $ipv4 );
+		try {
+			return $get();
+		} finally {
+			$v4 && remove_action( 'http_api_curl', $ipv4 );
+		}
 	}
 
 	/** A standard attachment already made from this source URL, or 0. */

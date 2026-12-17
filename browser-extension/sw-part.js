@@ -30,17 +30,20 @@
 		block: [ `${ DIR }page-copy.js`, 'theme.js', `${ DIR }block.js` ],
 		send: [ `${ DIR }send.js` ],
 	};
-	const PANEL_FILES = [ `${ DIR }page-copy.js`, 'theme.js', 'dock.js', `${ DIR }group.js`, `${ DIR }panel.js` ]; // theme.js: the extension's colours; dock.js: where the panels sit (one setting for the panel and the mapper)
+	const PANEL_FILES = [ `${ DIR }page-copy.js`, 'theme.js', 'dock.js', `${ DIR }gallery.js`, `${ DIR }group.js`, `${ DIR }panel.js` ]; // theme.js: the extension's colours; dock.js: where the panels sit (one setting for the panel and the mapper)
 	const FOCUS_MS = 15 * 60 * 1000; // a product Next opened is remembered this long
 	/** A map part a step may open the mapper on (VendorMaps::FIELDS' keys). */
 	const PARTS = /^[a-z_]{2,20}$/;
 
 	/** Messages that change a product, with the ops of theirs that only read. */
-	const CHANGES = { write: [], undo: [], snapshot: [], scrape: [], link: [], veto: [], disclaimer: [], layoutmap: [], block: [], pictures: [ 'check' ], mapping: [ 'list', 'brands' ], reqpage: [ 'match' ], group: [ 'review' ] };
+	const CHANGES = { write: [], undo: [], snapshot: [], scrape: [], link: [], veto: [], disclaimer: [], layoutmap: [], block: [], pictures: [ 'check', 'how' ], mapping: [ 'list', 'brands' ], reqpage: [ 'match' ], group: [ 'review' ] };
 
 	/** A shared page's picks for its other products ({ product id: [picture] }), bounded as the server reads it (ExtBridge::also_for). */
 	const alsoFor = ( also ) => Object.fromEntries( Object.entries( also && typeof also === 'object' ? also : {} ).slice( 0, 12 )
 		.map( ( [ id, list ] ) => [ String( Number( id ) || 0 ), ( Array.isArray( list ) ? list : [] ).slice( 0, 40 ).map( String ) ] ) );
+
+	/** A product's set of pictures, in order (gallery.js), bounded as the server reads it (Pictures::MAX_PICKED). */
+	const setOf = ( set ) => ( Array.isArray( set ) ? set : [] ).slice( 0, 40 ).map( String );
 
 	/** An answer that changed the product (a check only changes nothing). */
 	function changes( msg, res ) {
@@ -450,9 +453,9 @@
 			scrape: ( msg, sender ) => api( 'ext/scrape', { url: String( msg.url || '' ), product: Number( msg.product ) || 0 } ),
 			snapshot: ( msg, sender ) => api( 'ext/snapshot', { url: String( msg.url || '' ), html: String( msg.html || '' ), product: Number( msg.product ) || 0 } ),
 			map: ( msg, sender ) => api( 'ext/map', { url: String( msg.url || '' ), op: String( msg.op || '' ), field: String( msg.field || '' ), sel: String( msg.sel || '' ), mode: String( msg.mode || '' ), html: String( msg.html || '' ), warn: String( msg.warn || '' ), where: String( msg.where || '' ), layout: Number.isInteger( msg.layout ) ? msg.layout : '', lines: ( msg.lines || [] ).slice( 0, 20 ).map( String ), offset: Number( msg.offset ) || 0, proposal: Number( msg.proposal ) || 0, decision: String( msg.decision || '' ) } ),
-			write: ( msg, sender ) => api( 'ext/write', { url: String( msg.url || '' ), product: Number( msg.product ) || 0, expect: ( msg.expect || [] ).map( String ), only: ( msg.only || [] ).map( String ), html: String( msg.html || '' ) } ),
+			write: ( msg, sender ) => api( 'ext/write', { url: String( msg.url || '' ), product: Number( msg.product ) || 0, expect: ( msg.expect || [] ).map( String ), only: ( msg.only || [] ).map( String ), gallery: setOf( msg.gallery ), how: String( msg.how || '' ), html: String( msg.html || '' ) } ),
 			undo: ( msg, sender ) => api( 'ext/undo', { url: String( msg.url || '' ), product: Number( msg.product ) || 0, what: String( msg.what || '' ) } ),
-			pictures: ( msg, sender ) => api( 'ext/pictures', { op: String( msg.op || '' ), url: String( msg.url || '' ), product: Number( msg.product ) || 0, pictures: ( msg.pictures || [] ).map( String ), also: alsoFor( msg.also ), videos: ( msg.videos || [] ).map( String ), audio: ( msg.audio || [] ).map( String ), html: String( msg.html || '' ) } ),
+			pictures: ( msg, sender ) => api( 'ext/pictures', { op: String( msg.op || '' ), url: String( msg.url || '' ), product: Number( msg.product ) || 0, pictures: ( msg.pictures || [] ).map( String ), also: alsoFor( msg.also ), how: String( msg.how || '' ), drill: String( msg.drill || '' ), videos: ( msg.videos || [] ).map( String ), audio: ( msg.audio || [] ).map( String ), html: String( msg.html || '' ) } ),
 			block: ( msg, sender ) => api( 'ext/block', { url: String( msg.url || '' ), product: Number( msg.product ) || 0, sel: String( msg.sel || '' ), html: String( msg.html || '' ), ...( msg.kind !== undefined ? { kind: String( msg.kind ) } : {} ) } ), // kind: what the page's products are (one product sold different ways, or '')
 			veto: ( msg, sender ) => api( 'ext/veto', { url: String( msg.url || '' ), product: Number( msg.product ) || 0, picture: String( msg.picture || '' ) } ),
 			products: ( msg, sender ) => api( 'ext/products', { url: String( msg.url || '' ), q: String( msg.q || '' ) } ),
@@ -464,7 +467,7 @@
 			mapping: ( msg, sender ) => api( 'ext/mapping', { url: String( msg.url || '' ), op: String( msg.op || '' ), product: Number( msg.product ) || 0, was: String( msg.was || '' ), target: String( msg.target || '' ), term: Number( msg.term ) || 0, q: String( msg.q || '' ), html: String( msg.html || '' ), panel: msg.panel ? 1 : 0 } ),
 			layoutmap: ( msg, sender ) => api( 'ext/layoutmap', { url: String( msg.url || '' ), op: String( msg.op || '' ), layout: Number( msg.layout ) || 0, part: String( msg.part || '' ), undo: msg.undo ? 1 : 0, product: Number( msg.product ) || 0, dry: msg.dry ? 1 : 0 } ),
 			sitepart: ( msg, sender ) => api( 'ext/sitepart', { url: String( msg.url || '' ), op: String( msg.op || '' ), part: String( msg.part || '' ), offset: Number( msg.offset ) || 0, product: Number( msg.product ) || 0, batch: String( msg.batch || '' ), fresh: msg.fresh ? 1 : 0 } ),
-			group: ( msg, sender ) => api( 'ext/group', { url: String( msg.url || '' ), key: String( msg.key || '' ), op: String( msg.op || '' ), src: msg.src || {}, only: msg.only || {}, facts: msg.facts || {}, token: String( msg.token || '' ), html: String( msg.html || '' ) } ),
+			group: ( msg, sender ) => api( 'ext/group', { url: String( msg.url || '' ), key: String( msg.key || '' ), op: String( msg.op || '' ), src: msg.src || {}, only: msg.only || {}, facts: msg.facts || {}, gallery: setOf( msg.gallery ), token: String( msg.token || '' ), html: String( msg.html || '' ) } ),
 			held: ( msg, sender ) => api( 'ext/held', { url: String( msg.url || '' ), product: Number( msg.product ) || 0 } ),
 			reqpage: ( msg, sender ) => api( 'ext/reqpage', { url: String( msg.url || '' ), op: String( msg.op || '' ), page: String( msg.page || '' ), words: String( msg.words || '' ), product: Number( msg.product ) || 0, html: String( msg.html || '' ) } ),
 			hand: ( msg, sender ) => inHand( sender, String( msg.op || '' ), Number( msg.product ) || 0, String( msg.title || '' ), String( msg.url || '' ) ),

@@ -34,7 +34,8 @@ final class GroupPanel {
 		foreach ( $shared['parts'] as $k => $p ) {
 			$parts[] = self::part( $k, $p, $facts, $shared['plans'], $n, $mapped );
 		}
-		$rows = [];
+		$rows  = [];
+		$stock = Store::stock_statuses( $g['ids'] );
 		foreach ( self::ordered( $facts ) as $id ) {
 			$f      = $facts[ $id ];
 			$check  = OfferFacts::check( $f, $found[ $id ] ?? null );
@@ -48,6 +49,7 @@ final class GroupPanel {
 				'audience' => $f['audience'],
 				'sku'      => $f['sku'],
 				'price'    => $f['price'] > 0 ? html_entity_decode( wp_strip_all_tags( wc_price( $f['price'] ) ), ENT_QUOTES | ENT_HTML5, 'UTF-8' ) : '',
+				'stock'    => isset( $stock[ $id ] ) ? Store::stock_said( [ $stock[ $id ] ] ) : null,
 				'here'     => isset( $found[ $id ] ),
 				'sel'      => (string) ( $found[ $id ]['sel'] ?? '' ),
 				'check'    => (string) ( $check['say'] ?? '' ),
@@ -152,6 +154,16 @@ final class GroupPanel {
 			'have'    => (object) array_map( static fn( $many ) => self::has( $k, $many ), $p['have'] ),
 			'sources' => $sources,
 		];
+		if ( $k === 'pictures' && $p['holder'] ) { // the set they can all have, shown and changed here before it goes to any of them
+			$holder         = $plans[ $p['holder'] ];
+			$out['gallery'] = [
+				'product' => $p['holder'],
+				'detail'  => PictureDetail::state( $p['holder'], PageGroups::pictures_of( $holder ) ), // they share the pictures, so one product's larger copies are all of theirs
+				'now'  => PictureSet::own( PageGroups::pictures_of( $holder ) ),
+				'page' => PictureSet::view( $p['holder'], VendorMaps::host( (string) $holder['url'] ), (array) $holder['fields']['pictures'], false, false )['page'],
+				'have' => (object) array_map( static fn( $plan ) => PictureSet::tokens( PageGroups::pictures_of( $plan ) ), $plans ),
+			];
+		}
 		if ( in_array( $k, self::PICKS, true ) && $first && ( $k === 'pictures' || $mapped ) ) {
 			$to          = $k === 'pictures' && $p['holder'] ? $p['holder'] : $first; // pictures go to the one that has most, and from it to the rest
 			$out['pick'] = [ 'kind' => $k === 'pictures' ? 'pictures' : 'map', 'part' => $k, 'product' => $to, 'title' => (string) $plans[ $to ]['title'] ];
@@ -171,6 +183,9 @@ final class GroupPanel {
 	/** "This page (fills 3)", "The full version’s 6 (adds to 7)". */
 	private static function source( string $k, string $from, array $p, array $facts ): string {
 		$ids = $p['sources'][ $from ];
+		if ( $from === 'same' ) {
+			return isset( $p['set'] ) ? sprintf( 'These %d, in place of theirs', count( $p['set'] ) ) : 'The same pictures for all, in place of theirs';
+		}
 		if ( $from === 'copy' ) {
 			$has = $k === 'description' || $k === 'requirements' ? '' : ' ' . $p['have'][ $p['holder'] ];
 			return ucfirst( self::holder( $p['holder'], $facts ) ) . '’s' . $has . sprintf( $k === 'pictures' ? ' (adds to %d)' : ' (fills %d)', count( $ids ) );
@@ -199,7 +214,8 @@ final class GroupPanel {
 			$say = $with === $n ? sprintf( 'All %d have %s.', $n, $it ) : ( $with ? sprintf( $with === 1 ? '%d of %d has %s.' : '%d of %d have %s.', $with, $n, $it ) : sprintf( 'None of the %d has %s.', $n, $it ) );
 		}
 		$page = array_filter( $p['sources']['page'] ?? [], static fn( $id ) => ( $p['have'][ $id ] ?? 0 ) > 0 );
-		return $say . ( $k === 'description' && $page ? ' This page’s wording has changed since.' : '' ) . ( $p['waiting'] ? sprintf( ' %s in Review.', $p['waiting'] === $n ? 'All wait' : $p['waiting'] . ( $p['waiting'] === 1 ? ' waits' : ' wait' ) ) : '' );
+		$off = count( $p['sources']['same'] ?? [] );
+		return $say . ( $off ? sprintf( ' %d %s other pictures, or another order.', $off, $off === 1 ? 'has' : 'have' ) : '' ) . ( $k === 'description' && $page ? ' This page’s wording has changed since.' : '' ) . ( $p['waiting'] ? sprintf( ' %s in Review.', $p['waiting'] === $n ? 'All wait' : $p['waiting'] . ( $p['waiting'] === 1 ? ' waits' : ' wait' ) ) : '' );
 	}
 
 	/** Full versions first, then updates, upgrades, crossgrades and the rest, each by price. @return int[] */
@@ -224,12 +240,22 @@ final class GroupPanel {
 	/* ── The review ─────────────────────────────────────────────────────── */
 
 	/**
-	 * What the person chose, held to what can be done now: $src part → page|copy, $only part → the products it goes to (a part
-	 * not named there goes to every one its source helps), $facts product → fields.
+	 * What the person chose, held to what can be done now: $src part → page|copy|same, $only part → the products it goes to (a
+	 * part not named there goes to every one its source helps), $facts product → fields, $gallery the set of pictures 'same'
+	 * gives them all (PictureSet's tokens; none: the holder's).
 	 * @return array{todo:array,facts:array,shared:array,was:array}|\WP_Error
 	 */
-	public static function chosen( string $host, array $g, array $src, array $only, array $facts ) {
+	public static function chosen( string $host, array $g, array $src, array $only, array $facts, array $gallery = [] ) {
 		$shared = PageGroups::shared( $host, $g['ids'] );
+		$has    = array_map( [ PageGroups::class, 'pictures_of' ], $shared['plans'] );
+		$set    = [];
+		if ( ( $src['pictures'] ?? '' ) === 'same' && isset( $shared['parts']['pictures'] ) ) {
+			$set = $gallery ? PictureSet::asked( $gallery, array_merge( [], ...array_values( $has ) ) ) : PictureSet::tokens( $has[ $shared['parts']['pictures']['holder'] ] ?? [] );
+			if ( is_wp_error( $set ) ) {
+				return $set;
+			}
+			$shared['parts']['pictures']['sources']['same'] = array_keys( array_filter( $has, static fn( $atts ) => PictureSet::tokens( $atts ) !== $set ) );
+		}
 		$todo   = [];
 		foreach ( $src as $k => $from ) {
 			$ids = $shared['parts'][ $k ]['sources'][ $from ] ?? [];
@@ -237,7 +263,7 @@ final class GroupPanel {
 				$ids = array_values( array_intersect( $ids, array_map( 'intval', (array) $only[ $k ] ) ) );
 			}
 			if ( $ids ) {
-				$todo[ $k ] = [ 'from' => (string) $from, 'holder' => $shared['parts'][ $k ]['holder'], 'ids' => $ids, 'review' => $from === 'page' ? count( array_intersect( $shared['parts'][ $k ]['review'], $ids ) ) : 0 ];
+				$todo[ $k ] = ( $from === 'same' ? [ 'set' => $set ] : [] ) + [ 'from' => (string) $from, 'holder' => $shared['parts'][ $k ]['holder'], 'ids' => $ids, 'review' => $from === 'page' ? count( array_intersect( $shared['parts'][ $k ]['review'], $ids ) ) : 0 ];
 			}
 		}
 		$was  = OfferFacts::of( $g['ids'] );
@@ -276,7 +302,7 @@ final class GroupPanel {
 	/** A part of the review: its source, the products it changes, and what it does to them. */
 	public static function part_said( string $k, array $t, array $c ): array {
 		$p      = $c['shared']['parts'][ $k ];
-		$p      = [ 'sources' => [ $t['from'] => $t['ids'] ], 'review' => array_values( array_intersect( $p['review'], $t['ids'] ) ) ] + $p; // what was chosen, not all it could do
+		$p      = [ 'sources' => [ $t['from'] => $t['ids'] ], 'review' => array_values( array_intersect( $p['review'], $t['ids'] ) ) ] + array_intersect_key( $t, [ 'set' => 1 ] ) + $p; // what was chosen, not all it could do
 		return [
 			'key'      => $k,
 			'label'    => PageGroups::PARTS[ $k ],

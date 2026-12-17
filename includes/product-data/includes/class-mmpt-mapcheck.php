@@ -565,7 +565,7 @@ class MapCheck {
 	 * A check's findings as short lines for the extension mapper (under its Test): what each finding means, how many
 	 * pages, and up to three example pages. Nothing found: one line saying so.
 	 *
-	 * @return array{lines: array<int,array{key:string,text:string,n:int,type:string,examples:array<int,array{url:string,title:string}>}>, checked:int, pages:int, products:int}
+	 * @return array{lines: array<int,array{key:string,text:string,n:int,type:string,examples:array<int,array{url:string,title:string,stock?:array}>}>, checked:int, pages:int, products:int}
 	 */
 	public static function summary( array $c ): array {
 		$ex    = static fn( array $list ): array => array_values( array_map( static fn( $x ) => [ 'url' => (string) ( $x['url'] ?? '' ), 'title' => (string) ( $x['title'] ?? '' ) ], array_slice( array_filter( $list, static fn( $x ) => is_array( $x ) && ! empty( $x['url'] ) ), 0, 3 ) ) );
@@ -589,6 +589,11 @@ class MapCheck {
 		$add( 'length', count( (array) ( $is['length'] ?? [] ) ), sprintf( '%d page(s) read far shorter or longer than the rest (the site’s usual is %d).', count( (array) ( $is['length'] ?? [] ) ), (int) ( $c['median'] ?? 0 ) ), $ex( (array) ( $is['length'] ?? [] ) ) );
 		$same = (array) ( $is['same_text'] ?? [] );
 		$add( 'same_text', count( $same ), sprintf( '%d line(s) are the same on 3 or more pages (the site’s template): leave them out on this site.', count( $same ) ), array_values( array_map( static fn( $x ) => [ 'url' => (string) ( $x['examples'][0]['url'] ?? '' ), 'title' => mb_substr( (string) $x['text'], 0, 80 ) ], array_slice( $same, 0, 3 ) ) ) );
+		$pages = VendorMaps::with_stock( (string) ( $c['host'] ?? '' ), array_merge( [], ...array_column( $lines, 'examples' ) ) ); // every line's examples in one look-up
+		foreach ( $lines as &$line ) {
+			$line['examples'] = array_splice( $pages, 0, count( $line['examples'] ) );
+		}
+		unset( $line );
 		if ( ! $lines ) {
 			$lines[] = [ 'key' => 'clean', 'text' => sprintf( 'Across the site: nothing odd on the %d stored pages checked.', $checked ), 'n' => 0, 'type' => 'success', 'examples' => [] ];
 		}

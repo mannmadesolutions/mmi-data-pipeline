@@ -8,7 +8,8 @@
  * then each one's own page, and SharedPages reads them as one product sold several ways.
  *
  * What they share (PARTS) is set for all of them from one source: the page, or the one of them that has the most of it.
- * Nothing a product has is replaced by a copy: a part is copied where there is none, pictures are added.
+ * Nothing a product has is replaced by a copy: a part is copied where there is none. Pictures are the exception (owner
+ * 2026-12-16): one set, in one order, can be given to all of them in place of theirs ('same'), or the ones each lacks added.
  * What sets them apart is OfferFacts'.
  *
  * A write (start()) runs in the background, product by product (run()), each recorded by FillRun, so one Undo takes all
@@ -126,7 +127,7 @@ final class PageGroups {
 	 * Each shared part over the group's products: what they have, and where it can come from.
 	 * @param int[] $ids
 	 * @return array{plans:array<int,array>,parts:array<string,array{have:array<int,int>,sources:array<string,int[]>,review:int[],holder:int,waiting:int}>}
-	 *         sources: 'page' or 'copy' → the products it would change; holder: the product a copy is taken from.
+	 *         sources: 'page', 'copy' or (pictures) 'same' → the products it would change; holder: the product a copy is taken from.
 	 */
 	public static function shared( string $host, array $ids ): array {
 		$plans = [];
@@ -148,15 +149,21 @@ final class PageGroups {
 			}
 			$most   = $have ? (int) array_search( max( $have ), $have, true ) : 0; // audit-ok: seven parts, over the few ways to buy one product
 			$copy   = $most && $have[ $most ] > 0 ? array_values( array_filter( array_keys( $have ), static fn( $id ) => $id !== $most && self::lacks( $k, $id, $have[ $id ], $most ) ) ) : [];
+			$same   = $k === 'pictures' && $most ? array_values( array_filter( array_keys( $plans ), static fn( $id ) => self::pictures_of( $plans[ $id ] ) !== self::pictures_of( $plans[ $most ] ) ) ) : [];
 			$parts[ $k ] = [
 				'have'    => $have,
-				'sources' => array_filter( [ 'page' => $page, 'copy' => $copy ] ),
+				'sources' => array_filter( [ 'same' => $same, 'page' => $page, 'copy' => $copy ] ),
 				'review'  => array_values( array_filter( $page, static fn( $id ) => $writes[ $id ][ $k ] === 'review' ) ),
 				'holder'  => $most,
 				'waiting' => count( $sent ),
 			];
 		}
 		return [ 'plans' => $plans, 'parts' => $parts ];
+	}
+
+	/** A planned product's pictures, in order. @return int[] */
+	public static function pictures_of( array $plan ): array {
+		return array_map( 'intval', array_column( (array) ( $plan['fields']['pictures']['current']['images'] ?? [] ), 'id' ) );
 	}
 
 	/** The products whose page description is in Review already, word for word. @param int[] $ids @return int[] */
@@ -235,7 +242,7 @@ final class PageGroups {
 	/* ── Writing it ─────────────────────────────────────────────────────── */
 
 	/**
-	 * Starts a write. $todo: part → { from: page|copy, holder, ids, review }, as the review showed it; $facts: product → changed
+	 * Starts a write. $todo: part → { from: page|copy|same, holder, ids, review, set }, as the review showed it; $facts: product → changed
 	 * OfferFacts fields, saved at once. @return array|\WP_Error the run's record
 	 */
 	public static function start( array $g, array $todo, array $facts ) {
@@ -311,6 +318,9 @@ final class PageGroups {
 			}
 			if ( $t['from'] === 'page' ) {
 				$page[] = $part;
+			} elseif ( $t['from'] === 'same' ) {
+				Pictures::pick( $id, $t['set'], (string) get_post_meta( $id, 'vendor_product_url', true ), 'keep' );
+				Pictures::write_picked( $id, true ); // recorded in the picture ledger, which the snapshots below compare
 			} else {
 				$fields += self::copy( $part, (int) $t['holder'], $id );
 			}

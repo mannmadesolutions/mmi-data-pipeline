@@ -38,6 +38,8 @@
  *   POST /ext/undo {url, product, what}   token: undo the last write, picture run or videos added
  *   POST /ext/pictures {url, product, pictures, videos, html, dry, also}  token: picked pictures and videos to the product;
  *        also {id: [pictures]}: pictures for the page's other products (protocol 15)
+ *        how replace: the pictures are the product's whole set, kept ones as "att:ID" (PictureSet); op how {how}: how the
+ *        product follows its page. /ext/write takes a set too (gallery, how), and /ext/group one for several products
  *        op check {url, product, pictures}: which of these pictures the product has already (the merge's own rules), and on
  *        a page several products share which products read each one (owners) and their names (products)
  *   POST /ext/block {url, product, sel, html}  token: the product's block on this page, marked by a person ('' takes it away)
@@ -577,7 +579,7 @@ class ExtBridge {
 			$out['title']    = $g['name'];
 			$out['subtitle'] = sprintf( '%s · %d of your products use this page', $host, count( $g['ids'] ) );
 			$out['group']    = GroupPanel::data( $host, $g, $read ? PageStore::read( (string) $stored['html_file'] ) : '', (bool) $map );
-			if ( isset( $out['group']['busy'] ) ) {
+			if ( isset( $out['group']['busy'] ) || array_filter( $out['group']['parts'], static fn( $p ) => ! empty( $p['gallery']['detail']['busy'] ) ) ) {
 				$out['poll'] = GroupPanel::POLL_MS;
 			}
 		} else {
@@ -639,7 +641,7 @@ class ExtBridge {
 
 	/**
 	 * POST /ext/group {url, key, op}: the ways to buy one product on this page (PageGroups). op confirm / unconfirm: the page
-	 * is the page of all of them, and they are one product. op review {src, only, facts, html}: the page as drawn is stored, and
+	 * is the page of all of them, and they are one product. op review {src, only, facts, gallery, html}: the page as drawn is stored, and
 	 * what those choices would do is answered, kept for the write. op write {token}: writes what that review showed. op
 	 * undo: takes the last write back. dry: nothing is stored, saved or written.
 	 */
@@ -688,7 +690,7 @@ class ExtBridge {
 			if ( $bad !== '' || is_wp_error( $st ) ) {
 				return $say( $bad !== '' ? $bad : $st->get_error_message(), 400 );
 			}
-			$c = GroupPanel::chosen( $host, $g, array_map( 'sanitize_key', (array) $r->get_param( 'src' ) ), (array) $r->get_param( 'only' ), (array) $r->get_param( 'facts' ) );
+			$c = GroupPanel::chosen( $host, $g, array_map( 'sanitize_key', (array) $r->get_param( 'src' ) ), (array) $r->get_param( 'only' ), (array) $r->get_param( 'facts' ), (array) $r->get_param( 'gallery' ) );
 			if ( is_wp_error( $c ) ) {
 				return $say( $c->get_error_message(), 409 );
 			}
@@ -735,6 +737,10 @@ class ExtBridge {
 		$label = PageGroups::PARTS[ $k ];
 		if ( $t['from'] === 'page' ) {
 			$part = self::example_part( $plan, $k, $label, (string) ( ProductPreview::writes( $plan )[ $k ] ?? '' ) );
+		} elseif ( $t['from'] === 'same' ) {
+			$mine  = PictureSet::tokens( array_column( (array) ( $plan['fields']['pictures']['current']['images'] ?? [] ), 'id' ) );
+			$tiles = static fn( array $set, array $other, string $tag ) => array_map( static fn( $x ) => [ 'url' => PictureSet::att( $x ) ? (string) wp_get_attachment_image_url( PictureSet::att( $x ), 'woocommerce_thumbnail' ) : $x, 'tag' => isset( $other[ $x ] ) ? '' : $tag ], $set );
+			$part  = [ 'key' => $k, 'label' => $label, 'will' => 'write', 'kind' => 'pictures', 'now' => $tiles( $mine, array_flip( $t['set'] ), 'Comes off' ), 'after' => $tiles( $t['set'], array_flip( $mine ), 'New' ), 'now_n' => count( $mine ), 'after_n' => count( $t['set'] ) ];
 		} else {
 			$has  = self::example_part( $plan, $k, $label, '' );
 			$give = self::example_part( $c['shared']['plans'][ $t['holder'] ], $k, $label, '' );
@@ -1424,6 +1430,7 @@ class ExtBridge {
 		}
 		foreach ( $sec['rows'] as &$row ) {
 			unset( $row['action'], $row['hint'], $row['sel'], $row['find'], $row['items'] ); // these work on the maker's page
+			$row = self::shown_here( $id, $row );
 			if ( isset( $row['status']['help'] ) ) {
 				$row['status']['help'] = str_replace( 'If it’s on the page, click the part and pick it.', 'If it’s on the page, open its page to pick it.', (string) $row['status']['help'] );
 			}
@@ -1451,6 +1458,22 @@ class ExtBridge {
 		$notices[] = [ 'kind' => 'info', 'text' => 'This is what its page gives this product, from the stored copy (' . self::stored_text( PageStore::row( $page ) ) . '). Nothing is written until you ' . ( self::$v13 ? 'review its changes and commit them.' : 'tick parts and commit them.' ) ];
 		$actions[] = [ 'id' => 'scrape', 'label' => 'Read its page again', 'help' => 'Fetches it now, if the site lets the server in, and updates this list.', 'kind' => 'scrape', 'product' => $id ];
 		return [ 'section' => $sec, 'poll' => $poll ];
+	}
+
+	/** What finds a part on our own product page (owner 2026-12-16: pointing at a row there showed nothing): the product's text, list and pictures as it shows them. */
+	private static function shown_here( int $id, array $row ): array {
+		$part = self::ROW_PART[ $row['label'] ] ?? '';
+		if ( $part === 'description' ) {
+			$text = Descriptions::plain( (string) get_post_field( 'post_content', $id ) );
+			if ( $text !== '' ) {
+				$row['find'] = [ mb_substr( $text, 0, 60 ), mb_substr( $text, -60 ) ];
+			}
+		} elseif ( $part === 'features' ) {
+			$row['items'] = array_column( (array) ( $row['has'] ?? [] ), 't' );
+		} elseif ( $part === 'pictures' && isset( $row['gallery'] ) ) {
+			$row['gallery']['now'] = PictureSet::own( Pictures::current( $id ), true );
+		}
+		return $row;
 	}
 
 	/** POST /ext/scrape {url, product, dry}: from our product page, its linked page read again (ProductPreview::scrape()); answers with what it gives. */
@@ -1624,6 +1647,8 @@ class ExtBridge {
 		} elseif ( $pics['busy'] ) {
 			$sec['busy'] = $pics['text'];
 			$poll        = self::POLL_MS;
+		} elseif ( PictureDetail::state( $id, Pictures::current( $id ) )['busy'] ) { // its Pictures row says so
+			$poll = self::POLL_MS;
 		}
 		if ( ! $running && ( $written['state'] ?? '' ) === 'error' && ( $written['host'] ?? '' ) === $host ) {
 			$notes[] = (string) ( $written['note'] ?? 'The last write didn’t finish.' );
@@ -1681,7 +1706,7 @@ class ExtBridge {
 			$undo( 'Last write to this product: ' . implode( ', ', (array) $written['wrote'] ) . '.', [ 'id' => 'undo', 'what' => 'write' ] );
 		}
 		if ( $pics['undo'] ) {
-			$undo( 'The pictures you picked were added to this product.', [ 'id' => 'undo-pictures', 'what' => 'pictures' ] );
+			$undo( $pics['exact'] ? 'You set this product’s pictures.' : 'The pictures you picked were added to this product.', [ 'id' => 'undo-pictures', 'what' => 'pictures' ] );
 		}
 		if ( $vetoed ) {
 			$undo( $vetoed === 1 ? 'You vetoed 1 picture, so it stays off this product.' : sprintf( 'You vetoed %d pictures, so they stay off this product.', $vetoed ), [ 'id' => 'undo-vetoes', 'what' => 'vetoes', 'label' => $vetoed === 1 ? 'Allow it again' : 'Allow them again' ] );
@@ -1783,6 +1808,9 @@ class ExtBridge {
 				$row['items'] = array_values( (array) ( ( $plan['fields']['features']['proposed']['items'] ?? [] ) ?: ( $plan['fields']['features']['current']['items'] ?? [] ) ) );
 			}
 			$row['has']      = self::evidence( $k, (array) ( $plan['fields'][ $k ] ?? [] ) );
+			if ( $k === 'pictures' && $plan['skip'] === '' ) { // before and after, set here and committed with the rest (PictureSet)
+				$row['gallery'] = PictureSet::view( $id, $host, (array) ( $plan['fields']['pictures'] ?? [] ), $c['source'] !== 'generic' && ! $missed, isset( $writes['pictures'] ) );
+			}
 			$row['commit']   = [ 'key' => $k, 'checked' => isset( $writes[ $k ] ) ];
 			$parts[ $k ]     = [ 'label' => $row['label'], 'layout' => $lay && $c['source'] === 'layout' && isset( PartFill::PLAN_FIELD[ $k ] ), 'site' => ! empty( $site['fields'][ $k ]['sel'] ) && isset( PartFill::PLAN_FIELD[ $k ] ) ];
 			if ( $pickable ) {
@@ -1957,7 +1985,9 @@ class ExtBridge {
 		} elseif ( ( $f['action'] ?? '' ) === 'no_page' ) {
 			$v = $now . ' now';
 		} else {
-			$v = $now . ' now · ' . ( $found ? $found . ' on this page, not used: ' . ( Pictures::REASONS[ (string) ( $f['why'] ?? '' ) ] ?? 'kept as they are' ) : 'no pictures read on this page' );
+			$why = (string) ( $f['why'] ?? '' ); // settled already: no reason the page's couldn't be used
+			$why = in_array( $why, [ 'already_standard', 'vendor_done', 'person_picked', 'nothing_to_add' ], true ) ? '' : ', not used: ' . ( Pictures::REASONS[ $why ] ?? 'kept as they are' );
+			$v   = $now . ' now · ' . ( $found ? $found . ' on this page' . $why : 'no pictures read on this page' );
 		}
 		$new   = array_values( array_filter( (array) ( $merge['final'] ?? [] ), static fn( $p ) => ( $p['kind'] ?? '' ) === 'new' && empty( $p['att'] ) ) );
 		$thumbs = array_slice( array_map( static fn( $p ) => (string) $p['url'], $new ), 0, self::THUMBS );
@@ -2137,13 +2167,14 @@ class ExtBridge {
 
 	/**
 	 * The pictures a person picked here: waiting for the runner (busy, its place), or what the runner did with them.
-	 * @return array{busy:bool,text:string,undo:bool}
+	 * @return array{busy:bool,text:string,undo:bool,exact:bool}
 	 */
 	private static function picture_state( int $id ): array {
 		$meta = get_post_meta( $id, Pictures::PICKED_META, true );
 		if ( ! is_array( $meta ) || empty( $meta['at'] ) ) {
-			return [ 'busy' => false, 'text' => '', 'undo' => false ];
+			return [ 'busy' => false, 'text' => '', 'undo' => false, 'exact' => false ];
 		}
+		$exact = ! empty( $meta['exact'] );
 		$q    = Pictures::queue_status( [ $id ] );
 		$item = ( (array) $q['items'] )[ $id ] ?? null;
 		$n    = count( (array) $meta['urls'] );
@@ -2151,18 +2182,21 @@ class ExtBridge {
 			$where = $item && $item['ahead'] ? sprintf( ' (%d ahead of it)', (int) $item['ahead'] ) : '';
 			$when  = $item && $item['eta'] ? sprintf( ', in about %d min', max( 1, (int) round( $item['eta'] / 60 ) ) ) : '';
 			$state = in_array( $q['runner']['mode'], [ 'paused', 'limit', 'stopped' ], true ) ? ' The picture runner is ' . $q['runner']['mode'] . ( $q['runner']['note'] !== '' ? ': ' . $q['runner']['note'] : '' ) . '.' : '';
-			return [ 'busy' => true, 'text' => sprintf( 'The %d picture(s) you picked wait for the picture runner%s%s.', $n, $where, $when ) . $state, 'undo' => false ];
+			return [ 'busy' => true, 'text' => sprintf( $exact ? 'The %d picture(s) you set wait for the picture runner%s%s. Until then the product keeps what it has.' : 'The %d picture(s) you picked wait for the picture runner%s%s.', $n, $where, $when ) . $state, 'undo' => false, 'exact' => $exact ];
 		}
 		if ( ! $item || strtotime( (string) $meta['at'] . ' UTC' ) < time() - DAY_IN_SECONDS ) {
-			return [ 'busy' => false, 'text' => '', 'undo' => false ];
+			return [ 'busy' => false, 'text' => '', 'undo' => false, 'exact' => $exact ];
 		}
-		$said = match ( $item['status'] ) {
+		$said = match ( $exact ? 'set:' . $item['status'] : $item['status'] ) {
+			'set:applied' => 'The product has the pictures you set.',
+			'set:skipped' => $item['reason'] === 'nothing_to_add' ? 'The product had exactly those pictures already.' : 'The pictures you set weren’t written: ' . ( Pictures::REASONS[ $item['reason'] ] ?? $item['reason'] ) . '.',
+			'set:error'   => 'One of the pictures you set couldn’t be downloaded, so the product keeps the pictures it had.',
 			'applied' => 'The picture runner added the pictures you picked that the product didn’t have.',
 			'skipped' => 'The picture runner added none of the pictures you picked: ' . ( $item['reason'] === 'nothing_to_add' ? 'the product has them all already.' : ( Pictures::REASONS[ $item['reason'] ] ?? $item['reason'] ) . '.' ),
 			'error'   => 'The picture runner couldn’t download the pictures you picked.',
 			default   => '',
 		};
-		return [ 'busy' => false, 'text' => $said, 'undo' => $item['status'] === 'applied' ];
+		return [ 'busy' => false, 'text' => $said, 'undo' => $item['status'] === 'applied', 'exact' => $exact ];
 	}
 
 	/* ── A layout's map (protocol 12, LayoutMaps) ─────────────────────────── */
@@ -3712,8 +3746,13 @@ class ExtBridge {
 		}
 		[ $url, $id, $host ] = $ctx;
 		$html = (string) $r->get_param( 'html' );
+		$set  = (array) $r->get_param( 'gallery' );
+		$set  = $set ? PictureSet::asked( $set, Pictures::current( $id ) ) : [];
+		if ( is_wp_error( $set ) ) {
+			return new \WP_REST_Response( [ 'message' => $set->get_error_message(), 'panel' => self::panel( $url, $id, self::client( $r ) ) ], 409 );
+		}
 		if ( $r->get_param( 'dry' ) ) {
-			return self::write_dry( $r, $url, $id, $host, $html );
+			return self::write_dry( $r, $url, $id, $host, $html, count( $set ) );
 		}
 		if ( $html !== '' ) {
 			$bad = self::bad_html( $html );
@@ -3726,12 +3765,31 @@ class ExtBridge {
 		if ( ! $copy || $copy['state'] !== 'done' ) {
 			return new \WP_REST_Response( [ 'message' => (string) ( $copy['note'] ?? 'This page isn’t the product’s verified vendor URL.' ) ], 400 );
 		}
-		$res = ProductPreview::write_start( $host, $id, array_map( 'sanitize_key', (array) $r->get_param( 'expect' ) ), self::only( $r ) );
-		if ( $res['state'] === 'error' ) {
-			return new \WP_REST_Response( [ 'message' => (string) $res['note'], 'panel' => self::panel( $url, $id, self::client( $r ) ) ], (int) ( $res['code'] ?? 400 ) );
+		if ( $set && ProductPreview::skip( $id ) !== '' ) {
+			return new \WP_REST_Response( [ 'message' => self::SKIPS[ ProductPreview::skip( $id ) ] ?? 'Product Data leaves this product alone.' ], 409 );
 		}
-		Module::info( 'Product write started from the Chrome extension', [ 'product_id' => $id, 'host' => $host ] );
+		$res = [ 'state' => 'done' ];
+		if ( ! $set || self::only( $r ) ) { // `only` names the other parts: a set of pictures is written as it was shown, not as the page is read
+			$res = ProductPreview::write_start( $host, $id, array_map( 'sanitize_key', (array) $r->get_param( 'expect' ) ), self::only( $r ) );
+			if ( $res['state'] === 'error' ) {
+				return new \WP_REST_Response( [ 'message' => (string) $res['note'], 'panel' => self::panel( $url, $id, self::client( $r ) ) ], (int) ( $res['code'] ?? 400 ) );
+			}
+		}
+		if ( $set ) {
+			self::set_pictures( $id, $set, $url, sanitize_key( (string) $r->get_param( 'how' ) ) );
+		}
+		Module::info( 'Product write started from the Chrome extension', [ 'product_id' => $id, 'host' => $host, 'pictures_set' => count( $set ) ] );
 		return rest_ensure_response( [ 'state' => $res['state'], 'panel' => self::panel( $url, $id, self::client( $r ) ) ] );
+	}
+
+	/** Writes the pictures a person set, whole and in order: now when the store has them all, else at the picture runner's next turn. @return bool written now */
+	private static function set_pictures( int $id, array $set, string $url, string $how ): bool {
+		Pictures::pick( $id, $set, $url, in_array( $how, PictureSet::HOWS, true ) ? $how : 'keep' );
+		$now = Pictures::write_picked( $id );
+		if ( class_exists( 'MMI_Audit_Log' ) ) {
+			\MMI_Audit_Log::record( 'mmi-admin', 'vendor_pictures.ext_set', [ 'object_type' => 'product', 'object_id' => (string) $id, 'details' => [ 'pictures' => count( $set ), 'how' => $how ] ] );
+		}
+		return $now;
 	}
 
 	/** The parts a person ticked to commit (protocol 7); empty: every part. @return string[] */
@@ -3740,7 +3798,7 @@ class ExtBridge {
 	}
 
 	/** Write to this product, checked only: what would be written, and every refusal a write would give. */
-	private static function write_dry( \WP_REST_Request $r, string $url, int $id, string $host, string $html ): \WP_REST_Response {
+	private static function write_dry( \WP_REST_Request $r, string $url, int $id, string $host, string $html, int $set ): \WP_REST_Response { // $set: how many pictures it would leave the product with (0: pictures not set here)
 		$bad = $html !== '' ? self::bad_html( $html ) : '';
 		if ( $bad !== '' ) {
 			return new \WP_REST_Response( [ 'message' => $bad ], 400 );
@@ -3748,17 +3806,20 @@ class ExtBridge {
 		$plan   = ProductPreview::plan( $host, $id, true );
 		$parts  = $plan ? array_keys( ProductPreview::writes( $plan ) ) : [];
 		$only   = self::only( $r );
-		if ( $only ) {
+		if ( $only || $set ) {
 			$parts = array_values( array_intersect( $parts, $only ) );
 		}
 		sort( $parts );
 		$expect = array_map( 'sanitize_key', (array) $r->get_param( 'expect' ) );
 		sort( $expect );
-		$why = ! $plan ? 'This page isn’t the product’s verified vendor URL.' : ( $plan['skip'] !== '' ? ( self::SKIPS[ $plan['skip'] ] ?? 'Product Data leaves this product alone.' ) : ( ! $parts ? 'Nothing to write.' : ( $parts !== $expect ? 'What would be written changed since the panel showed it.' : '' ) ) );
+		$why = ! $plan ? 'This page isn’t the product’s verified vendor URL.' : ( $plan['skip'] !== '' ? ( self::SKIPS[ $plan['skip'] ] ?? 'Product Data leaves this product alone.' ) : ( ! $parts && ! $set ? 'Nothing to write.' : ( $parts !== $expect ? 'What would be written changed since the panel showed it.' : '' ) ) );
 		if ( $why !== '' ) {
 			return new \WP_REST_Response( [ 'message' => $why ], 409 );
 		}
-		return rest_ensure_response( [ 'dry' => true, 'message' => 'Checked, nothing written: it would store this page and write ' . implode( ', ', $parts ) . '.', 'would_write' => $parts, 'panel' => self::panel( $url, $id, self::client( $r ) ) ] );
+		if ( $set ) {
+			$parts[] = 'pictures';
+		}
+		return rest_ensure_response( [ 'dry' => true, 'message' => 'Checked, nothing written: it would store this page and write ' . implode( ', ', $parts ) . ( $set ? sprintf( ' (its %d pictures as set here)', $set ) : '' ) . '.', 'would_write' => $parts, 'panel' => self::panel( $url, $id, self::client( $r ) ) ] );
 	}
 
 	/**
@@ -3786,6 +3847,7 @@ class ExtBridge {
 			$said = $ok ? ( $res['result'] === 'queued' ? 'The picture runner puts the pictures back next.' : 'The pictures are back as they were.' ) : (string) ( $res['message'] ?? 'The pictures couldn’t be put back.' );
 			if ( $ok ) {
 				delete_post_meta( $id, Pictures::PICKED_META );
+				PictureSet::decide( $id, 'keep' ); // its own are wanted: the page's aren't offered as a change again
 			}
 		} elseif ( $what === 'videos' ) {
 			$n    = self::undo_videos( $id );
@@ -3828,7 +3890,8 @@ class ExtBridge {
 	/**
 	 * POST /ext/pictures {url, product, pictures[], videos[], audio[], html}: pictures, videos and audio demos a person
 	 * picked on the product's page go straight to the product (owner 2026-11-01). Pictures: Pictures::pick(), the
-	 * runner's normal merge (added, never replacing, no duplicates, vetoes apply). Videos: YouTube videos the product
+	 * runner's normal merge (added; no duplicates; vetoes apply), or with how replace they are the product's whole set, the
+	 * ones it keeps among them as "att:ID" (PictureSet). op how {how}: only keeps how the product follows its page. Videos: YouTube videos the product
 	 * doesn't have are added. Audio: SoundCloud tracks and sets it doesn't have (add_audio()).
 	 */
 	public static function pictures( \WP_REST_Request $r ): \WP_REST_Response {
@@ -3843,12 +3906,31 @@ class ExtBridge {
 		[ $url, $id ] = $ctx;
 		$host = VendorMaps::host( $url );
 		if ( (string) $r->get_param( 'op' ) === 'check' ) {
-			return rest_ensure_response( self::pictures_check( $id, $host, (array) $r->get_param( 'pictures' ) ) + self::picture_owners( $url, (array) $r->get_param( 'pictures' ) ) + [ 'layout' => self::picture_layout( $host, $url ) ] );
+			return rest_ensure_response( self::pictures_check( $id, $host, (array) $r->get_param( 'pictures' ) ) + self::picture_owners( $url, (array) $r->get_param( 'pictures' ) ) + [ 'layout' => self::picture_layout( $host, $url ), 'now' => PictureSet::own( Pictures::current( $id ) ) ] );
+		}
+		if ( (string) $r->get_param( 'op' ) === 'how' ) {
+			$r->get_param( 'dry' ) || PictureSet::decide( $id, sanitize_key( (string) $r->get_param( 'how' ) ) );
+			return rest_ensure_response( [ 'how' => PictureSet::how( $id ) ] );
 		}
 		if ( ProductPreview::skip( $id ) !== '' ) {
 			return new \WP_REST_Response( [ 'message' => self::SKIPS[ ProductPreview::skip( $id ) ] ?? 'Product Data leaves this product alone.' ], 409 );
 		}
-		$pics = self::picked_urls( (array) $r->get_param( 'pictures' ) );
+		if ( (string) $r->get_param( 'op' ) === 'detail' ) { // the larger copies of pictures it has (PictureDetail): nothing it shows changes
+			$n = $r->get_param( 'dry' ) ? count( PictureDetail::lacking( Pictures::current( $id ) ) ) : PictureDetail::request( $id );
+			if ( $n && ! $r->get_param( 'dry' ) && class_exists( 'MMI_Audit_Log' ) ) {
+				\MMI_Audit_Log::record( 'mmi-admin', 'vendor_pictures.ext_detail', [ 'object_type' => 'product', 'object_id' => (string) $id, 'details' => [ 'pictures' => $n ] ] );
+			}
+			$drill = sanitize_text_field( (string) $r->get_param( 'drill' ) );
+			return rest_ensure_response( [ 'dry' => (bool) $r->get_param( 'dry' ), 'message' => $n ? sprintf( $r->get_param( 'dry' ) ? 'Checked, nothing downloaded: %d larger copies would be asked for.' : 'Getting %d larger copies from the maker, in the background.', $n ) : 'Its pictures have all the detail the maker gives.', 'panel' => self::panel( $url, $drill !== '' ? 0 : $id, self::client( $r ) + [ 'drill' => $drill ] ) ] );
+		}
+		$whole = (string) $r->get_param( 'how' ) === 'replace';
+		$pics  = self::picked_urls( (array) $r->get_param( 'pictures' ) );
+		if ( $whole && $pics ) { // kept ones alone change nothing here
+			$pics = PictureSet::asked( (array) $r->get_param( 'pictures' ), Pictures::current( $id ) );
+			if ( is_wp_error( $pics ) ) {
+				return new \WP_REST_Response( [ 'message' => $pics->get_error_message() ], 409 );
+			}
+		}
 		$vids = (array) $r->get_param( 'videos' );
 		$auds = array_values( array_filter( array_map( [ SoundCloud::class, 'url' ], array_map( 'strval', (array) $r->get_param( 'audio' ) ) ) ) );
 		$also = self::also_for( $url, $id, (array) $r->get_param( 'also' ) );
@@ -3863,19 +3945,23 @@ class ExtBridge {
 			$have = class_exists( '\MMI_Product_Content_Registry' ) ? array_map( [ '\MMI_Product_Content_Registry', 'youtube_id' ], (array) \MMI_Product_Content_Registry::canonical_value( $id, 'videos' ) ) : [];
 			$new  = array_diff( array_filter( array_map( static fn( $u ) => class_exists( '\MMI_Product_Content_Registry' ) ? \MMI_Product_Content_Registry::youtube_id( (string) $u ) : '', $vids ) ), $have );
 			$aud = count( self::new_audio( $id, $auds ) );
-			return rest_ensure_response( [ 'dry' => true, 'message' => sprintf( 'Checked, nothing sent: %d picture(s) would go to the picture runner, %d video(s) and %d audio demo(s) would be added.', count( $pics ) + array_sum( array_map( 'count', $also ) ), count( array_unique( $new ) ), $aud ), 'panel' => self::panel( $url, $id, self::client( $r ) ) ] );
+			return rest_ensure_response( [ 'dry' => true, 'message' => sprintf( 'Checked, nothing sent: %d picture(s) would ' . ( $whole && $pics ? 'replace what the product has' : 'go to the picture runner' ) . ', %d video(s) and %d audio demo(s) would be added.', count( $pics ) + array_sum( array_map( 'count', $also ) ), count( array_unique( $new ) ), $aud ), 'panel' => self::panel( $url, $id, self::client( $r ) ) ] );
 		}
 		if ( $html !== '' && self::bad_html( $html ) === '' ) {
 			self::store( $url, $html ); // the page as drawn, for the readers (the keep-better-copy rule decides)
 		}
 		$said = [];
 		if ( $pics ) {
-			$res    = Pictures::pick( $id, $pics, $url );
-			$said[] = sprintf( '%d picture(s) sent to the picture runner: it adds the ones the product doesn’t have.', count( $res['urls'] ) );
+			if ( $whole ) {
+				$said[] = self::set_pictures( $id, $pics, $url, 'keep' ) ? 'The product has the pictures you set.' : sprintf( 'These %d picture(s) replace what the product has at the picture runner’s next turn.', count( $pics ) );
+			} else {
+				$res    = Pictures::pick( $id, $pics, $url );
+				$said[] = sprintf( '%d picture(s) sent to the picture runner: it adds the ones the product doesn’t have.', count( $res['urls'] ) );
+			}
 		}
 		foreach ( $also as $other => $urls ) {
-			$res    = Pictures::pick( (int) $other, $urls, $url );
-			$said[] = sprintf( '%d picture(s) sent for %s.', count( $res['urls'] ), html_entity_decode( get_the_title( (int) $other ), ENT_QUOTES, 'UTF-8' ) );
+			$res    = Pictures::pick( (int) $other, $urls, $url, $whole ? 'keep' : '' );
+			$said[] = sprintf( $whole ? '%d picture(s) replace those of %s.' : '%d picture(s) sent for %s.', count( $res['urls'] ), html_entity_decode( get_the_title( (int) $other ), ENT_QUOTES, 'UTF-8' ) );
 		}
 		if ( $vids ) {
 			$added  = self::add_videos( $id, $vids );
@@ -3886,7 +3972,7 @@ class ExtBridge {
 			$said[] = $added ? sprintf( '%d audio demo(s) added.', $added ) : 'The product has those audio demos already.';
 		}
 		if ( class_exists( 'MMI_Audit_Log' ) ) {
-			\MMI_Audit_Log::record( 'mmi-admin', 'vendor_pictures.ext_pick', [ 'object_type' => 'product', 'object_id' => (string) $id, 'details' => [ 'host' => $host, 'pictures' => count( $pics ), 'videos' => count( $vids ), 'audio' => count( $auds ), 'also' => array_map( 'count', $also ) ] ] );
+			\MMI_Audit_Log::record( 'mmi-admin', 'vendor_pictures.ext_pick', [ 'object_type' => 'product', 'object_id' => (string) $id, 'details' => [ 'host' => $host, 'pictures' => count( $pics ), 'videos' => count( $vids ), 'audio' => count( $auds ), 'replace' => $whole, 'also' => array_map( 'count', $also ) ] ] );
 		}
 		Module::info( 'Pictures picked in the Chrome extension', [ 'product_id' => $id, 'host' => $host, 'pictures' => count( $pics ), 'videos' => count( $vids ), 'audio' => count( $auds ) ] );
 		return rest_ensure_response( [ 'message' => implode( ' ', $said ), 'panel' => self::panel( $url, $id, self::client( $r ) ) ] );

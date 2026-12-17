@@ -370,6 +370,24 @@ class Store {
 	}
 
 	/**
+	 * The store's stock in words, as the extension's lists of products say it (owner 2026-12-17): one product's, or of
+	 * several (the ways to buy one page sells) how many are in stock. Null for a product with no stock record.
+	 *
+	 * @param string[] $statuses stock_statuses() values.
+	 * @return array{kind:string,word:string}|null kind: ok, review (on backorder, or only some in stock) or missing
+	 */
+	public static function stock_said( array $statuses ): ?array {
+		$of = count( $statuses );
+		$by = array_count_values( $statuses );
+		foreach ( [ 'instock' => [ 'ok', 'In stock' ], 'onbackorder' => [ 'review', 'On backorder' ], 'outofstock' => [ 'missing', 'Out of stock' ] ] as $status => [ $kind, $word ] ) {
+			if ( $of && ( $by[ $status ] ?? 0 ) === $of ) {
+				return [ 'kind' => $kind, 'word' => $of > 1 ? ( $of === 2 ? 'Both ' : 'All ' . $of . ' ' ) . lcfirst( $word ) : $word ];
+			}
+		}
+		return $of ? [ 'kind' => 'review', 'word' => sprintf( '%d of %d in stock', $by['instock'] ?? 0, $of ) ] : null;
+	}
+
+	/**
 	 * What the Review table shows per product beyond the proposal row — categories, brands
 	 * and price — for a page of rows at once (Rest::shape() reads it).
 	 *

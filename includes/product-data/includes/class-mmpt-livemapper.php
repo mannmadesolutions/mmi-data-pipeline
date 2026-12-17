@@ -100,12 +100,15 @@ class LiveMapper {
 		if ( ! $r->get_param( 'save' ) ) {
 			$only = $layout >= 0 ? array_flip( MapTypes::layout_pages( $host )[ $layout ]['urls'] ?? [] ) : null;
 			$t    = VendorMaps::test( $host, $field, $sel, $mode, VendorMaps::TEST_MAX, $sample, $src, $only );
-			return rest_ensure_response( $t + [ 'stored' => count( $stored['stored'] ), 'kept' => count( $stored['kept'] ), 'layout' => $layout ] );
+			return rest_ensure_response( self::stocked( $host, $t ) + [ 'stored' => count( $stored['stored'] ), 'kept' => count( $stored['kept'] ), 'layout' => $layout ] );
 		}
 		$warn = mb_substr( sanitize_text_field( (string) $r->get_param( 'warn' ) ), 0, 300 );
 		$res  = VendorMaps::set_field( $host, $field, $sel, $mode, sanitize_text_field( (string) $r->get_param( 'where' ) ), $src, $warn, 'live', $layout );
 		if ( is_wp_error( $res ) ) {
 			$why = is_array( $res->get_error_data() ) ? $res->get_error_data() : []; // a pick that reads nothing: the reason, the page read and the test, page by page
+			if ( isset( $why['test'] ) ) {
+				$why['test'] = self::stocked( $host, (array) $why['test'] );
+			}
 			return new \WP_REST_Response( [ 'message' => $res->get_error_message() ] + array_intersect_key( $why, array_flip( [ 'reason', 'page', 'test' ] ) ), 400 );
 		}
 		if ( class_exists( 'MMI_Audit_Log' ) ) {
@@ -119,6 +122,11 @@ class LiveMapper {
 			}
 		}
 		return rest_ensure_response( [ 'field' => $layout >= 0 ? $own : ( self::as_here( $res['fields'], $host, $url )[ $field ] ?? null ), 'layout' => $layout, 'status' => VendorMaps::status_of( $res ), 'fields' => self::fields_out( self::as_here( $res['fields'], $host, $url ) ), 'stored' => count( $stored['stored'] ), 'kept' => count( $stored['kept'] ) ] + ( isset( VendorMaps::RELATIONS[ $field ] ) ? [ 'said' => VendorMaps::$said ] : [] ) ); // said: what the store's bundle review did with a contents list
+	}
+
+	/** A test's page-by-page list, each page with the store's stock of its products. */
+	private static function stocked( string $host, array $test ): array {
+		return isset( $test['rows'] ) ? [ 'rows' => VendorMaps::with_stock( $host, $test['rows'] ) ] + $test : $test;
 	}
 
 	/** A vendor page address from the panel: http(s), not this site, without its #fragment. @return string|\WP_Error */

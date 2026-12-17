@@ -120,6 +120,7 @@
 		writeStarted: 'Writing to this product. This panel says when it’s done.',
 		connect: 'Connect this browser',
 		retry: 'Try again',
+		stockOn: `Stock on ${ STORE_HOST }`,
 		closePanel: 'Hide the panel',
 		minimize: 'Fold the panel',
 		open: 'Product Data',
@@ -137,6 +138,7 @@
 		putIn: 'Put back in',
 		rowLeaveOut: 'Leave it out of the commit',
 		chipLeftOut: 'Left out',
+		chipWill: 'Will change',
 		rowPutIn: 'Put it back in the commit',
 		rowLeftOut: 'Left out: committing this product won’t touch it. The review shows the same.',
 		leftOutCard: 'Left out: this commit doesn’t touch it.',
@@ -152,6 +154,9 @@
 		pickMineHelp: 'Opens the picker: click the part on the page.',
 		tierFix: 'Not right',
 		tierOk: 'OK',
+		galWill: 'Committing this product gives it the pictures as set here.',
+		galOff: 'Comes off',
+		galNew: 'New',
 		hasTitle: 'What it has',
 		hasOn: 'On this page',
 		hasOff: 'Not on this page',
@@ -584,8 +589,9 @@
 	};
 	const DOCK = window.__mmiExtDock || null; // where the panel sits (dock.js), shared with the live mapper
 	const THEME = ( window.__mmiExtTheme || {} ).CSS || ''; // the extension's colours (theme.js)
+	const GALLERY = window.__mmiExtGallery || null; // a product's pictures before and after (gallery.js)
 	const GROUP = window.__mmiExtGroup || null; // the view of a page that sells one product several ways (group.js)
-	const style = el( 'style', '', THEME + CSS + ( DOCK ? DOCK.CSS : '' ) + ( GROUP ? GROUP.CSS : '' ) );
+	const style = el( 'style', '', THEME + CSS + ( DOCK ? DOCK.CSS : '' ) + ( GALLERY ? GALLERY.CSS : '' ) + ( GROUP ? GROUP.CSS : '' ) );
 	const box = el( 'div', 'p' );
 	box.setAttribute( 'role', 'complementary' );
 	box.setAttribute( 'aria-label', 'MannMade: Product Data' );
@@ -617,7 +623,7 @@
 	const pill = el( 'button', 'pill', MESSAGES.open );
 	pill.hidden = true;
 	const layer = el( 'div', 'peek' );
-	const PEEK = { max: 40, waitMs: 500, words: 50 };
+	const PEEK = { max: 40, waitMs: 300, words: 50 };
 	/*
 	 * What a player part reads (page-copy.js VIDEO_SRC, AUDIO_PLAYER, AUDIO_FILE): a pick's selector can be broader than the
 	 * player (owner 2026-12-09, airmusictech.com Layout A: Videos' "div.builder-block.builder-has-component iframe" outlined the
@@ -625,7 +631,7 @@
 	 */
 	const PLAYS = { videos: /youtube(?:-nocookie)?\.com\/(?:embed|watch|shorts)|youtu\.be\/|vimeo\.com\/|wistia\.|\.(?:mp4|webm|m3u8)(?:[?#]|$)/i, audio: /soundcloud\.com|\.(?:mp3|m4a|wav|ogg|oga|aac|flac|opus)(?:[?#]|$)/i };
 	const PLAY_ATTRS = [ 'src', 'data-src', 'data-lazy-src', 'href' ];
-	const MEDIA = { sel: 'img, source, iframe, video, audio, embed, a[href], [data-src], [data-video-id], [data-videoid], [data-youtube], [data-youtube-id], [data-yt-id], [data-video-url], [data-video-src]', attrs: /^(?:src|srcset|href|poster|data-[\w-]+)$/i, climb: 4 };
+	const MEDIA = { sel: 'img, source, iframe, video, audio, embed, a[href], [data-src], [data-video-id], [data-videoid], [data-youtube], [data-youtube-id], [data-yt-id], [data-video-url], [data-video-src]', attrs: /^(?:src|srcset|href|poster|data-[\w-]+)$/i, climb: 4, sized: '(?:[-_](?:(?:extra|x)[-_]?)?(?:small|medium|large|thumb|thumbnail|scaled|master|original)|[-_@]\\d{2,4}x\\d{2,4}|[-_]\\d{3,4}(?:px|w)|@[23]x)*\\.[a-z0-9]{3,4}(?![a-z0-9])' }; // sized: PictureSet::SIZE_RX, then the file's extension
 	let peeking = [];
 	let peekFrame = 0;
 	let peekWait = 0;
@@ -638,6 +644,7 @@
 
 	// site: the site overview from the start, for a tab opened from Makers' ↗ (sw.js openOverview())
 	// pick (protocol 11): a map step opened this page for one of its parts, so the mapper opens on it once the panel is drawn.
+	const ASK_AGAIN = { afterMs: 1500, withinMs: 10000 }; // reading(): a look-up lost on the way is asked once more; one that ran to its time limit isn't
 	const RETRY = { firstMs: 10000, maxMs: 60000 }; // lostTouch(): a failed poll's next try
 	const state = { product: 0, poll: 0, timer: 0, retryMs: 0, drill: '', site: !! ( window.__mmiExtStart && window.__mmiExtStart.site ), pick: ( window.__mmiExtStart && window.__mmiExtStart.pick ) || null, allowed: true, href: location.href, productFor: 0, scope: 'product', field: '', steps: false, panel: null, more: false, key: false, shown: '', reviews: {}, out: {}, outFor: 0, stale: false, findQ: '', reqWords: {} };
 
@@ -863,9 +870,10 @@
 	function commitBlock( c ) {
 		const box = el( 'div', 'cm' );
 		const acts = el( 'div', 'row2' );
-		const n = ( c.writes || [] ).length;
-		const mine = opener( 'product', n ? counted( MESSAGES.reviewChanges, n ) : MESSAGES.noChanges, () => toggleReview( 'product', c ), true );
-		mine.disabled = ! n;
+		const all = ( c.writes || [] ).length;
+		const n = going( c ).length; // what its review commits: the two say one number
+		const mine = opener( 'product', n ? counted( MESSAGES.reviewChanges, n ) : all ? MESSAGES.allLeftOut : MESSAGES.noChanges, () => toggleReview( 'product', c ), true );
+		mine.disabled = ! all; // all left out: its review is where they are put back
 		acts.append( mine );
 		if ( c.layout && c.layout.products > 0 ) {
 			acts.append( opener( 'layout', MESSAGES.reviewLayout.replace( '%l', c.layout.name ).replace( '%n', c.layout.products ), () => toggleReview( 'layout', c ) ) );
@@ -930,6 +938,60 @@
 		return state.out;
 	}
 
+	/** The parts a commit to this product writes: what changes, less what was left out. */
+	const going = ( c ) => ( c.writes || [] ).filter( ( k ) => ! leftOut()[ k ] );
+
+	/** What this product's commit holds, wherever this panel carries it. */
+	const commitOf = ( panel ) => ( panel.commit || {} ).product || ( panel.sections || [] ).map( ( s ) => s.commit ).find( Boolean );
+
+	/**
+	 * This product's review follows the panel (owner 2026-12-17: the footer said 2 changes and the open review 3, after
+	 * the pictures had been written): parts that came or went are looked up again, and a set of pictures changed here is
+	 * drawn at once. One that isn't open is forgotten when its parts changed.
+	 */
+	function followReview( panel ) {
+		const r = state.reviews.product;
+		const c = commitOf( panel );
+		if ( ! r || ! c || c.product !== r.c.product ) {
+			return;
+		}
+		r.c = c;
+		const parts = c.writes || [];
+		const open = state.shown === 'product';
+		if ( parts.join() !== r.parts.join() ) {
+			if ( ! open || ! parts.length ) {
+				delete state.reviews.product;
+				if ( open ) {
+					hideReview();
+				}
+				return;
+			}
+			r.parts = [ ...parts ];
+			r.key = reviewKey( parts );
+			lookAgain( r );
+			return;
+		}
+		const set = JSON.stringify( c.gallery && c.gallery.set );
+		if ( open && set !== r.set ) {
+			r.set = set;
+			drawReview();
+		}
+	}
+
+	const reviewKey = ( parts ) => [ state.product, parts.join() ].join( '|' );
+
+	/** A review's look-up, asked again. */
+	function lookAgain( r ) {
+		r.error = '';
+		r.busy = ' ';
+		if ( r.again ) {
+			r.again();
+		} else {
+			lookFor( r, true );
+		}
+		redraw( r );
+	}
+
 	/** Shows or hides a review; a look under way goes on while it's hidden, and is shown again as it stands. */
 	function toggleReview( scope, c ) {
 		if ( state.shown === scope ) {
@@ -937,7 +999,7 @@
 			return;
 		}
 		const parts = scope === 'product' ? [ ...( c.writes || [] ) ] : Object.keys( c.parts || {} ); // this product: its changes; many products: every part, each with a pick of their own
-		const key = [ state.product, parts.join() ].join( '|' );
+		const key = reviewKey( parts );
 		if ( ! state.reviews[ scope ] || state.reviews[ scope ].key !== key ) {
 			// a product's left-out parts are its own (leftOut()), shared with its rows
 			state.reviews[ scope ] = { scope, key, c, parts, out: scope === 'product' ? null : {}, plans: [], data: null, busy: ' ', error: '', open: {}, examples: {}, all: {} };
@@ -975,7 +1037,7 @@
 	/** A page that sells one product several ways: its view, with what it needs of this panel. Made once, so what was chosen in it is kept. */
 	function group() {
 		state.group = state.group || GROUP.create( {
-			el, root, act, ask, working, answered, notice, spinning, pageCopy, exampleBody, peekOn, peekOff, redraw,
+			el, root, act, ask, reading, getDetail, stockOn: MESSAGES.stockOn, working, answered, notice, spinning, pageCopy, exampleBody, peekOn, peekOff, redraw, gallery: GALLERY ? gallery() : null,
 			failed: MESSAGES.failed,
 			draw: () => draw( state.panel ),
 			showReview: ( r ) => {
@@ -997,7 +1059,11 @@
 
 	/** This product: each part that changes, now and after, in one question. */
 	async function lookProduct( r ) {
-		const res = await ask( { type: 'example', url: at(), product: r.c.product, parts: r.parts, scope: 'product' } );
+		const key = r.key;
+		const res = await reading( { type: 'example', url: at(), product: r.c.product, parts: r.parts, scope: 'product' } );
+		if ( r.key !== key ) {
+			return; // its parts changed since: another look is under way
+		}
 		r.busy = '';
 		if ( res && res.ok ) {
 			r.data = res.data;
@@ -1018,7 +1084,7 @@
 			r.busy = MESSAGES.lookingStart.replace( '%p', c.parts[ part ].label );
 			redraw( r );
 			for ( let offset = 0; ; ) {
-				const res = await ask( { type: askType( r ), url: location.href, op: 'plan', part, offset, product: state.product, fresh: fresh ? 1 : 0 } );
+				const res = await reading( { type: askType( r ), url: location.href, op: 'plan', part, offset, product: state.product, fresh: fresh ? 1 : 0 } );
 				const d = ( res && res.data ) || {};
 				if ( state.reviews[ r.scope ] !== r ) {
 					return; // picks changed: another review took over
@@ -1045,7 +1111,7 @@
 
 	/** The site's products whose vendor page may be the wrong one. */
 	async function lookLinks( r ) {
-		const res = await ask( { type: 'mapping', url: location.href, op: 'list' } );
+		const res = await reading( { type: 'mapping', url: location.href, op: 'list' } );
 		r.busy = '';
 		if ( res && res.ok ) {
 			r.data = res.data;
@@ -1161,7 +1227,7 @@
 		hd.append( t, x );
 		const bd = el( 'div', 'shb' );
 		if ( r.error ) {
-			bd.append( notice( 'error', r.error ) );
+			bd.append( notice( 'error', r.error, { label: MESSAGES.retry, run: () => lookAgain( r ) } ) );
 		}
 		if ( r.busy ) {
 			const n = spinning( r.busy.trim() || MESSAGES.working );
@@ -1194,13 +1260,21 @@
 				bd.append( notice( 'warn', ( r.plans.length ? MESSAGES.notIncluded.replace( '%p', r.left.join( ', ' ) ) : MESSAGES.noneToCommit ).replace( /%l/g, whose( r ) ) ) );
 			}
 		} else if ( r.data ) {
-			r.data.parts.forEach( ( p ) => bd.append( partCard( r, p ) ) );
+			r.data.parts.filter( ( p ) => r.parts.includes( p.key ) ).forEach( ( p ) => bd.append( partCard( r, p ) ) );
 		}
 		sheet.replaceChildren( hd, bd, reviewFoot( r ) );
 		bd.scrollTop = scroll;
 		if ( focused ) {
 			sheet.focus();
 		}
+	}
+
+	/** The Pictures part of the review as set here, not as a plain read of the page would leave it. */
+	function asSet( p, { set, g } ) {
+		const now = gallery().own( g );
+		const seen = new Map( [ ...g.page, ...g.now ].map( ( x ) => [ x.t, x.i ] ) );
+		const list = ( tokens, others, tag ) => tokens.map( ( t ) => ( { url: seen.get( t ) || t, tag: others.includes( t ) ? '' : tag } ) );
+		return Object.assign( {}, p, { will: 'write', preview: '', now: list( now, set, MESSAGES.galOff ), after: list( set, now, MESSAGES.galNew ), now_n: now.length, after_n: set.length } );
 	}
 
 	/** One part of this product's review: now and after, and Leave out (owner 2026-11-15: in place of the row's tick). */
@@ -1229,7 +1303,7 @@
 			return card;
 		}
 		const pane = el( 'div', 'ex' );
-		pane.append( exampleBody( p, r.data.product ) );
+		pane.append( exampleBody( p.key === 'pictures' && r.c.gallery ? asSet( p, r.c.gallery ) : p, r.data.product ) );
 		card.append( pane );
 		return card;
 	}
@@ -1356,7 +1430,7 @@
 		} else {
 			box.append( spinning( MESSAGES.working ) );
 			r.examples[ k ] = null;
-			ask( { type: 'example', url: location.href, product: x.id, parts: [ part ], scope: 'layout', stays: tone !== 'change' } ).then( ( res ) => {
+			reading( { type: 'example', url: location.href, product: x.id, parts: [ part ], scope: 'layout', stays: tone !== 'change' } ).then( ( res ) => {
 				r.examples[ k ] = res && res.ok ? res.data : { error: ( res && res.data && res.data.message ) || MESSAGES.failed };
 				redraw( r );
 			} );
@@ -1462,7 +1536,7 @@
 		}
 		const ids = wide( r ) ? commitIds( r ) : [];
 		const writes = r.scope === 'product' ? included( r ) : [];
-		const can = ! r.busy && ( wide( r ) ? ids.length > 0 : writes.length > 0 );
+		const can = ! r.busy && ( wide( r ) ? ids.length > 0 : writes.length > 0 && !! r.data ); // nothing is committed that the review couldn't show
 		const label = r.busy ? MESSAGES.working : wide( r ) ? ( can ? counted( MESSAGES.commitLayout, ids.length ) : MESSAGES.commitNoChange ) : writes.length ? counted( MESSAGES.commitParts, writes.length ) : r.parts.length ? MESSAGES.allLeftOut : MESSAGES.commitNoChange; // no promise of a commit until it's known
 		const go = el( 'button', 'b pr', label );
 		go.type = 'button';
@@ -1491,14 +1565,19 @@
 	}
 
 	/** This product's review: the parts that change and aren't left out. */
-	const included = ( r ) => r.parts.filter( ( k ) => ( r.c.writes || [] ).includes( k ) && ! outsOf( r )[ k ] );
+	const included = ( r ) => going( r.c );
 
 	/** The parts the review kept, to this product: the page as drawn is stored, and only those parts are written. */
 	async function commitProduct( r, b ) {
 		const parts = included( r );
 		const html = state.base ? '' : pageCopy(); // from our own product page: the stored copy, never this page's HTML
 		if ( parts.length && ( html || state.base ) ) {
-			const res = await working( b, MESSAGES.writing, () => ask( { type: 'write', url: at(), product: r.c.product, expect: parts, only: parts, html } ) );
+			const pics = parts.includes( 'pictures' ) ? r.c.gallery : null; // written as set here; the other parts as the page is read
+			const read = pics ? parts.filter( ( k ) => k !== 'pictures' ) : parts;
+			const res = await working( b, MESSAGES.writing, () => ask( { type: 'write', url: at(), product: r.c.product, expect: read, only: read, gallery: pics ? pics.set : [], how: pics ? pics.how : '', html } ) );
+			if ( pics && res && res.ok && ! ( res.data && res.data.dry ) ) {
+				state.gal = null;
+			}
 			forgetReviews();
 			answered( res, MESSAGES.writeStarted );
 		}
@@ -1543,6 +1622,20 @@
 			return Promise.resolve( gone ); // a copy from before the extension reloaded throws instead of rejecting
 		}
 	};
+
+	/**
+	 * A look-up that changes nothing: lost on the way (no answer at all, and quickly), it is asked once more before the
+	 * person is told (owner 2026-12-17: a review said the store didn't answer, and its request had never reached it).
+	 */
+	async function reading( msg ) {
+		const since = Date.now();
+		const res = await ask( msg );
+		if ( ! res || res.ok || res.status !== 0 || ( res.data || {} ).connect || Date.now() - since > ASK_AGAIN.withinMs ) {
+			return res;
+		}
+		await new Promise( ( go ) => window.setTimeout( go, ASK_AGAIN.afterMs ) );
+		return ask( msg );
+	}
 
 	function notice( kind, text, button ) {
 		const n = el( 'div', 'n ' + ( kind || '' ), text );
@@ -1628,8 +1721,11 @@
 	 * that evaluation"): the pictures, players and links whose address holds the item's key (a video's id, an address's path).
 	 * Looked up each time, so a player a button opened after the panel drew is found. One hidden (a closed pop-up) isn't.
 	 */
-	function mediaBoxes( keys ) {
-		const want = keys.filter( Boolean ).map( ( k ) => k.toLowerCase() );
+	function mediaBoxes( keys, pics ) { // pics: pictures only, not a link or a button that names one (our own page's choices do)
+		const tests = keys.filter( Boolean ).map( ( k ) => k.toLowerCase() ).map( ( k ) => {
+			const re = k[ 0 ] === '/' ? new RegExp( k.replace( /[.*+?^${}()|[\]\\]/g, '\\$&' ) + MEDIA.sized, 'i' ) : null; // a file's name: at whatever size the site shows it, and never the start of another's
+			return re ? ( v ) => re.test( v ) : ( v ) => v.includes( k );
+		} );
 		const bare = ( v ) => {
 			try {
 				return decodeURIComponent( v ).toLowerCase();
@@ -1640,11 +1736,11 @@
 		const out = new Set();
 		document.querySelectorAll( MEDIA.sel ).forEach( ( e ) => {
 			const vals = Array.from( e.attributes ).filter( ( a ) => MEDIA.attrs.test( a.name ) ).map( ( a ) => bare( a.value ) );
-			if ( ! vals.some( ( v ) => want.some( ( k ) => v.includes( k ) ) ) ) {
+			if ( ! vals.some( ( v ) => tests.some( ( t ) => t( v ) ) ) || ( pics && ! /^(?:IMG|SOURCE)$/.test( e.nodeName ) && ! e.querySelector( 'img' ) ) ) {
 				return;
 			}
 			let box = e.nodeName === 'SOURCE' ? e.parentElement : e;
-			for ( let up = 0; box && ! box.getClientRects().length && up < MEDIA.climb; up++ ) {
+			for ( let up = 0; box && ! box.getClientRects().length && up < ( pics ? 0 : MEDIA.climb ); up++ ) { // a picture not drawn (a hidden card's, a slide's) isn't the box around it
 				box = box.parentElement; // a <picture>'s <source>, a player's wrapper drawn by its parent
 			}
 			if ( box && box.getClientRects().length ) {
@@ -1661,7 +1757,7 @@
 		peekOff();
 		try {
 			const re = PLAYS[ ( r.key || '' ).split( ':' ).pop() ];
-			const all = r.sel ? Array.from( document.querySelectorAll( r.sel.replace( /:tab\([^)]*\)/g, '' ) ) ).filter( ( e ) => ! re || plays( e, re ) ) : r.keys ? mediaBoxes( r.keys ) : r.items ? itemBoxes( r.items ) : textBox( r.find );
+			const all = r.sel ? Array.from( document.querySelectorAll( r.sel.replace( /:tab\([^)]*\)/g, '' ) ) ).filter( ( e ) => ! re || plays( e, re ) ) : r.keys ? mediaBoxes( r.keys, r.pics ) : r.items ? itemBoxes( r.items ) : textBox( r.find );
 			peeking = all.filter( ( e ) => ! all.some( ( o ) => o !== e && o.contains( e ) ) ).slice( 0, PEEK.max );
 		} catch ( e ) {
 			peeking = [];
@@ -1672,8 +1768,9 @@
 			return r.bottom > 0 && r.top < window.innerHeight;
 		};
 		if ( peeking.length && ( now || ! peeking.some( inView ) ) ) {
-			peekWait = window.setTimeout( () => peeking[ 0 ] && peeking[ 0 ].scrollIntoView( { block: 'center', behavior: 'smooth' } ), now ? 0 : PEEK.waitMs ); // a pointer passing over rows doesn't move the page
+			peekWait = window.setTimeout( () => peeking[ 0 ] && peeking[ 0 ].scrollIntoView( { block: 'center', behavior: 'instant' } ), now ? 0 : PEEK.waitMs ); // a snap, as in the mapper (owner 2026-12-16); a pointer passing over rows doesn't move the page
 		}
+		return peeking.length;
 	}
 	function peekOff() {
 		window.clearTimeout( peekWait );
@@ -1740,10 +1837,78 @@
 		return [ el( 'div', 'has-t', MESSAGES.hasTitle ), list, ...( away && player ? [ el( 'div', 'has-away', MESSAGES.hasAway ) ] : [] ) ];
 	}
 
+	function gallery() {
+		state.tiles = state.tiles || GALLERY.create( { el, root, peekOn } );
+		return state.tiles;
+	}
+
+	/** The pictures as set for this product: how it follows its page, or the set made by hand. */
+	function setNow( g ) {
+		return state.gal.set || gallery().preset( g, state.gal.how );
+	}
+
+	/** A Pictures row's before and after: what is set here is committed with the product's other parts (settle()). */
+	function galleryOf( g, look ) {
+		const keep = ( next ) => {
+			Object.assign( state.gal, next );
+			draw( state.panel );
+			if ( state.shown === 'product' ) {
+				drawReview();
+			}
+		};
+		return gallery().view( {
+			g,
+			look,
+			set: setNow( g ),
+			how: state.gal.set ? '' : state.gal.how,
+			onHow: ( how ) => {
+				keep( { how, set: null } );
+				ask( { type: 'pictures', op: 'how', how, url: at(), product: g.product } ); // kept for this product: its page is followed this way from now on
+			},
+			onSet: ( set ) => keep( { set } ),
+			onNever: ( picture, b ) => act( { kind: 'veto', picture, product: g.product }, b ),
+			onDetail: ( b ) => getDetail( g.product, b ),
+		} );
+	}
+
+	/** The maker's larger copies of the pictures a product has (PictureDetail); $drill: the view it was asked from. */
+	async function getDetail( product, b, drill ) {
+		answered( await working( b, MESSAGES.working, () => ask( { type: 'pictures', op: 'detail', url: at(), product, drill: drill || '' } ) ) );
+	}
+
+	/**
+	 * Before the panel is drawn: the pictures as set here join this product's changes, or leave them. What was set is kept
+	 * while the product and its page have the same pictures.
+	 */
+	function settle( panel ) {
+		const rows = [ ...( panel.parts || [] ).map( ( p ) => p.product ), ...( panel.sections || [] ).flatMap( ( s ) => s.rows || [] ) ];
+		const row = GALLERY && rows.find( ( r ) => r && r.gallery );
+		const c = commitOf( panel );
+		if ( ! row || ! c || row.gallery.waits ) {
+			return;
+		}
+		const g = row.gallery;
+		const of = [ g.product, g.how, ...g.now.map( ( x ) => x.t ), ...g.page.map( ( x ) => x.t ) ].join( '|' );
+		if ( ! state.gal || state.gal.of !== of ) {
+			state.gal = { of, how: g.how, set: null };
+		}
+		c.read = c.read || c.writes || []; // as the server sent it
+		row.was = row.was || { status: row.status };
+		row.value = g.value || row.value;
+		row.tier = row.tier === 'auto' ? 'seen' : row.tier; // never in the OK fold: its pictures are there to be looked at
+		const set = setNow( g );
+		c.gallery = gallery().same( set, gallery().own( g ) ) ? null : { set, how: state.gal.set ? 'keep' : state.gal.how, g };
+		c.writes = [ ...c.read.filter( ( k ) => k !== 'pictures' ), ...( c.gallery ? [ 'pictures' ] : [] ) ];
+		c.shows = c.shows || { link: c.preview };
+		c.preview = c.gallery && c.writes.length === 1 ? null : c.shows.link; // it shows what the page gives, not a set made here
+		row.status = c.gallery ? { kind: 'change', word: MESSAGES.chipWill, help: MESSAGES.galWill } : row.was.status;
+	}
+
 	function rowOf( r ) {
 		const row = el( 'div', 'row' );
 		const keys = ( r.has || [] ).map( ( h ) => h.m ).filter( Boolean );
-		const look = r.sel || r.find || ( r.items && r.items.length ) ? r : keys.length ? { keys } : null;
+		const gal = GALLERY && state.gal && r.gallery && ! r.gallery.waits ? gallery() : null;
+		const look = gal && ! r.sel ? { keys: gal.keysOf( r.gallery ), pics: true } : r.sel || r.find || ( r.items && r.items.length ) ? r : keys.length ? { keys } : null;
 		if ( look ) {
 			row.classList.add( 'shows' );
 			[ 'mouseenter', 'focusin' ].forEach( ( t ) => row.addEventListener( t, () => {
@@ -1774,7 +1939,7 @@
 			row.setAttribute( 'aria-expanded', String( open ) );
 			row.title = open ? '' : MESSAGES.fieldOpen;
 			const turn = ( e ) => {
-				if ( e.target.closest( 'button, a, input, textarea' ) ) {
+				if ( e.target.closest( 'button, a, input, textarea, .gal' ) ) {
 					return;
 				}
 				if ( e.type === 'keydown' ) {
@@ -1858,7 +2023,9 @@
 		if ( r.criteria && ! sw ) { // with the switch, the criteria are its tooltip
 			txt.append( el( 'div', 'cr', r.criteria ) );
 		}
-		if ( open && r.has && r.has.length ) {
+		if ( gal ) {
+			txt.append( galleryOf( r.gallery, look ) );
+		} else if ( open && r.has && r.has.length ) {
 			txt.append( ...hasList( r, look ) );
 		}
 		if ( open ) {
@@ -1870,7 +2037,7 @@
 			also.addEventListener( 'click', () => act( r.also.action, also ) );
 			txt.append( also );
 		}
-		if ( Array.isArray( r.thumbs ) && r.thumbs.length ) {
+		if ( ! gal && Array.isArray( r.thumbs ) && r.thumbs.length ) {
 			const th = el( 'div', 'th' );
 			r.thumbs.forEach( ( src ) => {
 				if ( /^https?:\/\//i.test( src ) ) {
@@ -2518,6 +2685,8 @@
 			state.scope = 'product';
 		}
 		state.base = panel.base || '';
+		settle( panel );
+		followReview( panel );
 		if ( state.shown === 'layoutmap' && state.reviews.layoutmap && panel.commit && panel.commit.layout ) { // protocol 14: an open layout review follows the re-read
 			state.reviews.layoutmap.m = panel.commit.layout;
 			drawReview();
@@ -3000,7 +3169,8 @@
 			case 'links':
 				state.reviews.links = { scope: 'links', key: '', c: {}, parts: [], plans: [], data: null, busy: ' ', error: '', open: {}, examples: {}, all: {} };
 				showReview( 'links' );
-				lookLinks( state.reviews.links );
+				state.reviews.links.again = () => lookLinks( state.reviews.links );
+				state.reviews.links.again();
 				break;
 			case 'allow': {
 				const res = await ask( { type: 'allow', url: location.href } );

@@ -5,8 +5,9 @@
  * Hover a picture to outline it; click it to pick it, click again to drop it. Clicks on the page do nothing else
  * while picking, so a gallery link doesn't navigate. The biggest copy the page offers is taken (a zoom link, a
  * data-zoom attribute, the largest srcset entry). The page's YouTube videos are listed to tick. Add to the product
- * sends the picks with the page as drawn; the server queues the pictures for the picture runner's normal merge
- * (added, never replacing; no duplicates; vetoes apply) and adds the videos the product doesn't have.
+ * sends the picks with the page as drawn; the server queues the pictures for the picture runner and adds the videos the
+ * product doesn't have. The picks replace the product's pictures, in the order picked, or are added to them, as the person
+ * says (owner 2026-12-16: they "mostly should replace"); replacing, any the product has now can be kept, after the picks.
  *
  * The picker never refuses a click (owner: the person is in charge of picks); a small picture is only labelled.
  *
@@ -86,6 +87,18 @@
 		noAudio: 'No SoundCloud players or links found on this page.',
 		audioPlayer: 'Player: %s',
 		send: 'Add to the product',
+		sendWhole: 'Replace its pictures',
+		sendWholeShared: [ 'Replace the pictures of 1 product', 'Replace the pictures of %n products' ],
+		howTitle: 'It has %n pictures now. Your picks',
+		howShared: 'Your picks',
+		howReplace: 'replace them',
+		howAdd: 'are added to them',
+		keepOne: 'Keep this picture, after the picked ones',
+		dropOne: 'Let this picture come off',
+		keeps: 'Kept',
+		comesOff: 'Comes off',
+		afterwards: 'Afterwards: %n picture(s), the first one picked leading. %o of its %t come off; click one above to keep it. Undo puts them back.',
+		pickWhole: 'Pick all %n',
 		sending: 'Sending…',
 		cancel: 'Cancel',
 		remove: 'Drop this picture',
@@ -167,6 +180,13 @@
 		.pick .im { display: block; width: 100%; padding: 0; border: 0; border-radius: 3px; background: none; cursor: pointer; }
 		.pick .im[aria-pressed="true"] { box-shadow: 0 0 0 3px var(--mmi-accent); }
 		.pick.none img { border-color: #d63638; } .tag.have, .tag.duplicate { background: #646970; } .tag.maybe { background: #996800; } .tag.new, .tag.sharper { background: var(--mmi-accent); } .tag.vetoed { background: #d63638; }
+		.ba { display: grid; gap: 8px; }
+		.how { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+		.how .sw { display: inline-flex; border: 1px solid #8c8f94; border-radius: 4px; overflow: hidden; }
+		.how .sw button { min-height: 28px; padding: 0 12px; border: 0; background: #fff; color: #1d2327; font: inherit; cursor: pointer; }
+		.how .sw button + button { border-left: 1px solid #8c8f94; }
+		.how .sw button[aria-pressed="true"] { background: var(--mmi-accent); color: #fff; }
+		.pick.off img { opacity: .45; }
 		.pick .k { display: block; font-size: 11px; text-align: center; color: #50575e; }
 		.gal { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 		.chip { position: fixed; left: 0; top: 0; transform: translate(var(--x), var(--y)); display: flex; align-items: center; gap: 6px; padding: 4px 6px 4px 10px; pointer-events: auto; z-index: 2147483647; background: #1d2327; color: #fff; border-radius: 16px; box-shadow: 0 4px 14px rgba(0,0,0,.3); font: 600 12px/1 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; white-space: nowrap; }
@@ -202,7 +222,7 @@
 	`;
 
 	const pickFor = window.__mmiExtPickFor || {};
-	const state = { picks: [], hover: null, videos: [], chosen: new Set(), note: '', sending: false, galleries: [], gi: 0, kinds: new Map(), tags: [], summary: '', videosOpen: false, through: false, hoverGal: null, layout: null, saving: false, audio: [], heard: new Set(), audioOpen: false, owners: new Map(), products: [], sel: new Set() };
+	const state = { picks: [], hover: null, videos: [], chosen: new Set(), note: '', sending: false, galleries: [], gi: 0, kinds: new Map(), tags: [], summary: '', videosOpen: false, through: false, hoverGal: null, layout: null, saving: false, audio: [], heard: new Set(), audioOpen: false, owners: new Map(), products: [], sel: new Set(), now: [], how: 'replace', keep: new Set() }; // now: the product's pictures; keep: those that stay when the picks replace them
 
 	/**
 	 * A picture worth offering: drawn at a usable size (or large behind a thumbnail), not in the site's header, menus or
@@ -593,6 +613,61 @@
 		window.requestAnimationFrame( frame );
 	}
 
+	/** The picks take the place of what the product has: every one of them, less what is kept. */
+	const whole = () => state.how === 'replace' && ( state.now.length > 0 || shared() );
+
+	/** What the picks do to the product's pictures, and, replacing them, those it has: each kept or coming off. */
+	function beforeAndAfter() {
+		const box = el( 'div', 'ba' );
+		const line = el( 'div', 'how' );
+		const sw = el( 'span', 'sw' );
+		sw.setAttribute( 'role', 'group' );
+		[ [ 'replace', MESSAGES.howReplace ], [ 'add', MESSAGES.howAdd ] ].forEach( ( [ how, text ] ) => {
+			const b = el( 'button', '', text );
+			b.type = 'button';
+			b.id = `how-${ how }`;
+			b.setAttribute( 'aria-pressed', String( state.how === how ) );
+			b.addEventListener( 'click', () => {
+				state.how = how;
+				render( b.id );
+				renderChip();
+			} );
+			sw.append( b );
+		} );
+		line.append( el( 'span', '', shared() ? MESSAGES.howShared : MESSAGES.howTitle.replace( '%n', state.now.length ) ), sw );
+		box.append( line );
+		if ( shared() || state.how !== 'replace' ) {
+			return box;
+		}
+		const row = el( 'div', 'picks' );
+		state.now.forEach( ( x, i ) => {
+			const kept = state.keep.has( x.t );
+			const d = el( 'div', kept ? 'pick' : 'pick off' );
+			const b = el( 'button', 'im' );
+			b.type = 'button';
+			b.id = `now-${ i }`;
+			b.title = kept ? MESSAGES.dropOne : MESSAGES.keepOne;
+			b.setAttribute( 'aria-label', b.title );
+			b.setAttribute( 'aria-pressed', String( kept ) );
+			const img = el( 'img' );
+			img.alt = '';
+			img.referrerPolicy = 'no-referrer';
+			img.src = x.i;
+			b.append( img );
+			b.addEventListener( 'click', () => {
+				state.keep[ kept ? 'delete' : 'add' ]( x.t );
+				render( b.id );
+			} );
+			d.append( b, el( 'span', 'k', kept ? MESSAGES.keeps : MESSAGES.comesOff ) );
+			row.append( d );
+		} );
+		box.append( row );
+		if ( state.picks.length ) {
+			box.append( el( 'div', 'muted', MESSAGES.afterwards.replace( '%n', state.picks.length + state.keep.size ).replace( '%o', state.now.length - state.keep.size ).replace( '%t', state.now.length ) ) );
+		}
+		return box;
+	}
+
 	/**
 	 * On a page several products share: every product by its whole title, with how many of the pictures it gets. A tick is
 	 * about the selected pictures, or about all of them while none is selected.
@@ -754,6 +829,9 @@
 				scroll.append( picks );
 			}
 		}
+		if ( state.picks.length ? state.now.length || shared() : state.now.length && pickFor.part === 'pictures' ) {
+			scroll.append( beforeAndAfter() );
+		}
 		if ( state.videos.length ) {
 			// Folded until opened (owner's screenshot: 16 videos took a third of the window over the pictures)
 			const fold = el( 'details' );
@@ -831,13 +909,13 @@
 		} else if ( pickFor.part === 'audio' ) {
 			scroll.append( el( 'div', 'muted', MESSAGES.noAudio ) );
 		}
-		if ( state.picks.length && state.kinds.size ) {
+		if ( state.picks.length && state.kinds.size && ! whole() ) {
 			const n = ( k ) => state.picks.filter( ( p ) => kindOf( p.src ) === k ).length;
 			scroll.append( el( 'div', 'muted', MESSAGES.sending2.replace( '%new%', n( 'new' ) + n( 'sharper' ) ).replace( '%maybe%', n( 'maybe' ) ? MESSAGES.sendMaybe.replace( '%n', n( 'maybe' ) ) : '' ).replace( '%have%', n( 'have' ) ? MESSAGES.sendHave.replace( '%n', n( 'have' ) ) : '' ) ) );
 		}
 		const acts = el( 'div', 'acts' );
 		const to = shared() ? state.products.filter( ( x ) => state.picks.some( ( p ) => p.for.has( x.id ) ) ).length : 0;
-		const send = el( 'button', 'b pr', state.sending ? MESSAGES.sending : to ? MESSAGES.sendShared[ to === 1 ? 0 : 1 ].replace( '%n', to ) : MESSAGES.send );
+		const send = el( 'button', 'b pr', state.sending ? MESSAGES.sending : to ? ( whole() ? MESSAGES.sendWholeShared : MESSAGES.sendShared )[ to === 1 ? 0 : 1 ].replace( '%n', to ) : whole() && state.picks.length ? MESSAGES.sendWhole : MESSAGES.send );
 		send.type = 'button';
 		send.disabled = state.sending;
 		send.addEventListener( 'click', submit );
@@ -860,7 +938,7 @@
 	function galleryButtons( gal, btn ) {
 		const by = sortOut( gal.items );
 		const checkedAny = gal.items.some( ( it ) => state.kinds.has( it.src ) );
-		const fresh = by.new.filter( ( it ) => ! picked( it.key ) );
+		const fresh = ( whole() ? [ ...gal.items ].filter( ( it ) => [ 'new', 'have', 'sharper' ].includes( kindOf( it.src ) ) ) : by.new ).filter( ( it ) => ! picked( it.key ) ); // replacing, one the product has is picked too, or it comes off
 		const maybe = by.maybe.filter( ( it ) => ! picked( it.key ) );
 		const mine = gal.items.filter( ( it ) => picked( it.key ) );
 		const out = [];
@@ -869,7 +947,7 @@
 			renderChip();
 		};
 		if ( fresh.length ) {
-			out.push( btn( ( checkedAny ? MESSAGES.pickNew : MESSAGES.pickAll ).replace( '%n', fresh.length ), () => {
+			out.push( btn( ( whole() ? MESSAGES.pickWhole : checkedAny ? MESSAGES.pickNew : MESSAGES.pickAll ).replace( '%n', fresh.length ), () => {
 				pickAll( fresh );
 				done();
 			} ) );
@@ -1006,7 +1084,8 @@
 		const key = keyOf( src );
 		const i = state.picks.findIndex( ( p ) => p.key === key );
 		if ( e.shiftKey && state.galleries.length ) {
-			pickAll( sortOut( state.galleries[ 0 ].items ).new ); // Shift-click: the gallery's new pictures
+			const by = sortOut( state.galleries[ 0 ].items );
+			pickAll( whole() ? [ ...by.new, ...by.have ] : by.new ); // Shift-click: the gallery's new pictures, or (replacing) its pictures
 		} else if ( i >= 0 ) {
 			state.picks.splice( i, 1 );
 		} else if ( state.picks.length >= LIMITS.picks ) {
@@ -1014,7 +1093,7 @@
 		} else if ( src ) {
 			pickOf( img, src, key ); // picked whatever it is: the person is in charge of picks; the notes say what it will do
 			const k = kindOf( src );
-			state.note = inOverlay( img ) ? MESSAGES.overlay : ( k === 'have' ? MESSAGES.hasIt : ( k === 'vetoed' ? MESSAGES.isVetoed : '' ) );
+			state.note = inOverlay( img ) ? MESSAGES.overlay : ( k === 'have' && ! whole() ? MESSAGES.hasIt : ( k === 'vetoed' ? MESSAGES.isVetoed : '' ) );
 		}
 		render();
 		renderChip();
@@ -1115,8 +1194,9 @@
 			type: 'pictures',
 			url: location.href,
 			product: focus,
-			pictures: state.picks.filter( ( p ) => ! shared() || p.for.has( focus ) ).map( ( p ) => p.src ),
+			pictures: [ ...state.picks.filter( ( p ) => ! shared() || p.for.has( focus ) ).map( ( p ) => p.src ), ...( whole() && state.picks.length && ! shared() ? state.keep : [] ) ],
 			also,
+			how: whole() ? 'replace' : 'add',
 			videos: Array.from( state.chosen ).map( ( id ) => `https://www.youtube.com/watch?v=${ id }` ),
 			audio: Array.from( state.heard ),
 			html,
@@ -1168,6 +1248,7 @@
 		const res = await chrome.runtime.sendMessage( { type: 'pictures', op: 'check', url: location.href, product: pickFor.product, pictures: srcs } ).catch( () => null );
 		const kinds = ( res && res.ok && res.data.kinds ) || {};
 		state.layout = ( res && res.ok && res.data.layout ) || null;
+		state.now = ( res && res.ok && Array.isArray( res.data.now ) ? res.data.now : [] ).filter( ( x ) => /^https?:\/\//i.test( x.i ) );
 		Object.entries( kinds ).forEach( ( [ src, kind ] ) => state.kinds.set( src, kind ) );
 		state.products = ( res && res.ok && Array.isArray( res.data.products ) ? res.data.products : [] ).map( ( x ) => ( { id: Number( x.id ), name: String( x.name || '' ), title: String( x.title || x.name || '' ) } ) );
 		Object.entries( ( res && res.ok && res.data.owners ) || {} ).forEach( ( [ src, ids ] ) => state.owners.set( src, ( ids || [] ).map( Number ) ) );

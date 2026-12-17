@@ -883,7 +883,7 @@ final class ProductPreview {
 			$out['current']['images'] = array_map( static fn( $i ) => $i + [ 'kind' => (string) ( $cur[ $i['id'] ]['kind'] ?? '' ), 'key' => (string) ( $cur[ $i['id'] ]['key'] ?? '' ), 'choice' => (int) ( $cur[ $i['id'] ]['choice'] ?? 0 ) ], $now );
 			$out['merge']             = [
 				'final'    => array_map( static fn( $f ) => [ 'url' => isset( $f['att'] ) ? (string) wp_get_attachment_image_url( (int) $f['att'], 'medium' ) : (string) $f['url'], 'src' => (string) ( $f['url'] ?? '' ), 'kind' => $f['kind'], 'att' => (int) ( $f['att'] ?? 0 ), 'of' => (int) ( $f['of'] ?? 0 ), 'key' => (string) ( $f['key'] ?? '' ), 'choice' => (int) ( $f['choice'] ?? 0 ) ], $merge['final'] ), // att / of: which current picture it is, for the review's Now / After columns; src: a page picture's address
-				'page'     => array_map( static fn( $p ) => [ 'url' => $p['url'], 'kind' => $p['kind'], 'key' => (string) ( $p['key'] ?? '' ), 'choice' => (int) ( $p['choice'] ?? 0 ), 'doubt' => ! empty( $p['doubt'] ) ], $merge['page'] ),
+				'page'     => array_map( static fn( $p ) => [ 'url' => $p['url'], 'kind' => $p['kind'], 'of' => (int) ( $p['of'] ?? 0 ), 'key' => (string) ( $p['key'] ?? '' ), 'choice' => (int) ( $p['choice'] ?? 0 ), 'doubt' => ! empty( $p['doubt'] ) ], $merge['page'] ),
 				'featured' => (int) $merge['featured'],
 				'choices'  => (object) array_column( array_map( static fn( $r ) => [ $r['id'], $r['scope'] ], PictureChoices::for_product( $id ) ), 1, 0 ), // choice id → product | site, for Undo's words
 				'counts'  => $merge['counts'],

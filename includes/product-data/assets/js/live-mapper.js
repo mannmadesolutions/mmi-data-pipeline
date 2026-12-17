@@ -161,6 +161,7 @@
 			pageProduct: 'This is one product’s own page. Its requirements would be given to every product this pick reaches, including products they don’t fit.',
 			instead: 'Read each product’s own page instead',
 		},
+		stockOn: 'Stock on %store%',
 		rows: {
 			head: 'Page by page: found on %found% of %of%',
 			headMissed: 'Page by page: found on %found% of %of%, nothing on %missed%',
@@ -296,6 +297,12 @@
 .muted { color: #646970; font-size: 12px }
 .checks { display: grid; gap: 4px; margin-top: 4px }
 .checks .ex { display: flex; flex-wrap: wrap; gap: 2px 8px; margin-top: 2px; font-size: 11.5px }
+/* The store's stock of a page's products, beside the page */
+.stk { align-self: center; padding: 0 7px; border-radius: 999px; font-size: 11px; font-weight: 600; line-height: 16px; white-space: nowrap; justify-self: start }
+.stk.ok { background: #e6f4ea; color: #1e6b34 }
+.stk.review { background: #fbf0c9; color: #6d5100 }
+.stk.missing { background: #fbe3e4; color: #a12224 }
+.checks .ex > span { display: inline-flex; flex-wrap: wrap; gap: 2px 6px; min-width: 0 }
 .checks .ex a { color: var(--mmi-accent); text-decoration: underline; overflow-wrap: anywhere }
 .inspect { display: grid; gap: 6px; padding: 8px 10px; border: 1px solid var(--mmi-accent-track); border-radius: 4px; background: var(--mmi-accent-soft) }
 .inspect code { word-break: break-all }
@@ -1879,7 +1886,7 @@ details.pages a { color: var(--mmi-accent); text-decoration: underline; overflow
 					h( 'div', { class: 'muted', text: MESSAGES.checkHead } ),
 					...( state.check.lines || [] ).map( ( l ) => h( 'div', { class: `note ${ l.type || 'info' }` },
 						h( 'div', { text: l.text } ),
-						( l.examples || [] ).length ? h( 'div', { class: 'ex' }, ...l.examples.map( ( x ) => h( 'a', { href: x.url, target: '_blank', rel: 'noopener', title: x.url, text: x.title || x.url.replace( /^https?:\/\/[^/]+/, '' ) || x.url } ) ) ) : null ) ) ) );
+						( l.examples || [] ).length ? h( 'div', { class: 'ex' }, ...l.examples.map( ( x ) => h( 'span', {}, h( 'a', { href: x.url, target: '_blank', rel: 'noopener', title: x.url, text: x.title || x.url.replace( /^https?:\/\/[^/]+/, '' ) || x.url } ), stockOf( x ) ) ) ) : null ) ) ) );
 		}
 		const ready = state.map && state.sel && ! state.selError && state.matched.length && ! state.busy; // picks can start before the server has answered
 		if ( said ) {
@@ -1911,6 +1918,9 @@ details.pages a { color: var(--mmi-accent); text-decoration: underline; overflow
 
 	const samePage = ( url ) => url.replace( /^https?:\/\/(www\.)?/, '' ).replace( /[/?#]+$/, '' ) === `${ location.host.replace( /^www\./, '' ) }${ location.pathname }`.replace( /\/+$/, '' );
 
+	/** The store's stock of a page's products (VendorMaps::with_stock()), or nothing for an address that is no product's. */
+	const stockOf = ( x ) => ( x.stock ? h( 'span', { class: `stk ${ x.stock.kind }`, title: fill( MESSAGES.stockOn, { store: BRIDGE.origin.replace( /^https?:\/\/(www\.)?|\/.*$/g, '' ) } ), text: x.stock.word } ) : null );
+
 	/**
 	 * The tested pick page by page (VendorMaps::test() rows), the pages that give nothing first, each a link to open:
 	 * a count alone ("found on 0 of 28") doesn't say which pages, or what they gave. A pick that gives every product
@@ -1934,7 +1944,8 @@ details.pages a { color: var(--mmi-accent); text-decoration: underline; overflow
 		h( 'summary', { text: fill( missed.length ? MESSAGES.rows.headMissed : MESSAGES.rows.head, { found: rows.length - missed.length, of: rows.length, missed: missed.length } ) } ),
 		h( 'ul', {}, [ ...missed, ...rows.filter( ( r ) => r.found ) ].map( ( r ) => h( 'li', { class: r.found ? 'hit' : 'miss' },
 			h( 'a', { href: r.url, target: '_blank', rel: 'noopener', title: r.url, text: ( r.title || r.url.replace( /^https?:\/\/[^/]+/, '' ) ) + ( samePage( r.url ) ? ` (${ MESSAGES.rows.here })` : '' ) } ),
-			h( 'span', { class: 'muted', text: r.found ? r.read : MESSAGES.rows.nothing } ) ) ) ) );
+			h( 'span', { class: 'muted', text: r.found ? r.read : MESSAGES.rows.nothing } ),
+			stockOf( r ) ) ) ) );
 	}
 
 	/** Redraws the panel; keepFocus puts focus and the caret back in the selector box. Frames take no clicks while picking. */
