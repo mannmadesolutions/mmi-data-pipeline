@@ -165,9 +165,10 @@ final class PageGroups {
 			return [];
 		}
 		global $wpdb;
-		$in  = implode( ',', array_map( 'intval', $ids ) );
+		$ids = array_map( 'intval', array_values( $ids ) );
+		$in  = implode( ',', array_fill( 0, count( $ids ), '%d' ) );
 		$out = [];
-		foreach ( $wpdb->get_results( 'SELECT product_id, proposed_value FROM ' . Enrichment::table() . " WHERE kind = 'content' AND status = 'proposed' AND product_id IN ({$in})", ARRAY_A ) as $x ) { // phpcs:ignore WordPress.DB.PreparedSQL -- ids are (int)-cast; the table name is Enrichment's
+		foreach ( $wpdb->get_results( $wpdb->prepare( 'SELECT product_id, proposed_value FROM ' . Enrichment::table() . " WHERE kind = 'content' AND status = 'proposed' AND product_id IN ({$in})", ...$ids ), ARRAY_A ) as $x ) { // phpcs:ignore WordPress.DB.PreparedSQL -- placeholders only; the table name is Enrichment's
 			if ( Descriptions::plain( (string) $x['proposed_value'] ) === Descriptions::plain( (string) ( $plans[ (int) $x['product_id'] ]['raw']['description'] ?? '' ) ) ) {
 				$out[] = (int) $x['product_id'];
 			}

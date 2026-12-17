@@ -78,7 +78,7 @@ final class Background {
 	 */
 	public static function heartbeat( bool $step = false ): array {
 		global $wpdb;
-		if ( ! (int) $wpdb->get_var( $wpdb->prepare( 'SELECT GET_LOCK(%s, 0)', self::HB_LOCK ) ) ) {
+		if ( ! (int) $wpdb->get_var( $wpdb->prepare( 'SELECT GET_LOCK(%s, 0)', Module::lock_name( self::HB_LOCK ) ) ) ) {
 			return [ 'skipped' => 'another heartbeat is running' ];
 		}
 		$out = [];
@@ -96,7 +96,7 @@ final class Background {
 			Module::warn( 'Heartbeat failed', [ 'error' => $e->getMessage() ] );
 			$out['error'] = $e->getMessage();
 		} finally {
-			$wpdb->query( $wpdb->prepare( 'SELECT RELEASE_LOCK(%s)', self::HB_LOCK ) );
+			$wpdb->query( $wpdb->prepare( 'SELECT RELEASE_LOCK(%s)', Module::lock_name( self::HB_LOCK ) ) );
 		}
 		return $out;
 	}

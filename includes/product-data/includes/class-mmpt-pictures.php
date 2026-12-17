@@ -607,7 +607,7 @@ class Pictures {
 	/** Whether a picture runner holds the MySQL lock (IS_USED_LOCK), so one is working now. */
 	public static function runner_alive(): bool {
 		global $wpdb;
-		return $wpdb->get_var( $wpdb->prepare( 'SELECT IS_USED_LOCK(%s)', self::LOCK ) ) !== null;
+		return $wpdb->get_var( $wpdb->prepare( 'SELECT IS_USED_LOCK(%s)', Module::lock_name( self::LOCK ) ) ) !== null;
 	}
 
 	/** Whether a pass a person started is still open (queued products left). */
@@ -688,7 +688,7 @@ class Pictures {
 		}
 		self::maybe_install();
 		global $wpdb;
-		if ( ! (int) $wpdb->get_var( $wpdb->prepare( 'SELECT GET_LOCK(%s, 0)', self::LOCK ) ) ) {
+		if ( ! (int) $wpdb->get_var( $wpdb->prepare( 'SELECT GET_LOCK(%s, 0)', Module::lock_name( self::LOCK ) ) ) ) {
 			return [ 'skipped' => 'another runner is working' ];
 		}
 		$t     = self::table();
@@ -776,7 +776,7 @@ class Pictures {
 			// Owner D7: say plainly which products didn't get vendor pictures.
 			Module::warn( sprintf( 'NOTICE: %d product(s) kept their own pictures, re-saved to the 800×800 standard, because their vendor page had no usable pictures. The ledger (Vendor pages tab → Product pictures, filter "Own pictures") lists each with the reason.', $out['in_place'] ), [] );
 		}
-		$wpdb->query( $wpdb->prepare( 'SELECT RELEASE_LOCK(%s)', self::LOCK ) );
+		$wpdb->query( $wpdb->prepare( 'SELECT RELEASE_LOCK(%s)', Module::lock_name( self::LOCK ) ) );
 		return $budget ? $out + [ 'more' => $more, 'busy' => $busy ] : $out;
 	}
 

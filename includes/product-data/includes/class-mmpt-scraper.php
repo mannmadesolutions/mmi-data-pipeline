@@ -131,7 +131,7 @@ class Scraper {
 	/** Is a runner holding the MySQL named lock right now? */
 	public static function runner_alive(): bool {
 		global $wpdb;
-		return $wpdb->get_var( $wpdb->prepare( 'SELECT IS_USED_LOCK(%s)', self::LOCK ) ) !== null;
+		return $wpdb->get_var( $wpdb->prepare( 'SELECT IS_USED_LOCK(%s)', Module::lock_name( self::LOCK ) ) ) !== null;
 	}
 
 	/**
@@ -194,7 +194,7 @@ class Scraper {
 		}
 		self::maybe_install();
 		global $wpdb;
-		if ( ! (int) $wpdb->get_var( $wpdb->prepare( 'SELECT GET_LOCK(%s, 0)', self::LOCK ) ) ) {
+		if ( ! (int) $wpdb->get_var( $wpdb->prepare( 'SELECT GET_LOCK(%s, 0)', Module::lock_name( self::LOCK ) ) ) ) {
 			return [ 'skipped' => 'another runner is working' ];
 		}
 		$t     = self::table();
@@ -258,7 +258,7 @@ class Scraper {
 		}
 		Module::set_state( self::STATE, [ 'finished_at' => current_time( 'mysql', true ), 'last_run' => $out ] );
 		Module::info( 'Vendor page runner finished', $out );
-		$wpdb->query( $wpdb->prepare( 'SELECT RELEASE_LOCK(%s)', self::LOCK ) );
+		$wpdb->query( $wpdb->prepare( 'SELECT RELEASE_LOCK(%s)', Module::lock_name( self::LOCK ) ) );
 		VendorMaps::queue_refresh( array_keys( $hosts ) ); // the maps list's chips and picture bars follow what was just read
 		self::finish_nightly();
 		$left = (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$t} WHERE done_at IS NULL" ); // phpcs:ignore WordPress.DB.PreparedSQL -- fixed query; $t is table()

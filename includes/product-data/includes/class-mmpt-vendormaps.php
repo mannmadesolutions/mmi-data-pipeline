@@ -2955,7 +2955,7 @@ class VendorMaps {
 
 	public static function runner_alive(): bool {
 		global $wpdb;
-		return $wpdb->get_var( $wpdb->prepare( 'SELECT IS_USED_LOCK(%s)', self::LOCK ) ) !== null;
+		return $wpdb->get_var( $wpdb->prepare( 'SELECT IS_USED_LOCK(%s)', Module::lock_name( self::LOCK ) ) ) !== null;
 	}
 
 	public static function kick(): bool {
@@ -2971,7 +2971,7 @@ class VendorMaps {
 	 */
 	public static function run( int $budget = 0 ): array {
 		global $wpdb;
-		if ( ! (int) $wpdb->get_var( $wpdb->prepare( 'SELECT GET_LOCK(%s, 0)', self::LOCK ) ) ) {
+		if ( ! (int) $wpdb->get_var( $wpdb->prepare( 'SELECT GET_LOCK(%s, 0)', Module::lock_name( self::LOCK ) ) ) ) {
 			return [ 'skipped' => 'another runner is working' ];
 		}
 		$out = [ 'drafted' => 0, 'shots' => 0, 'checked' => 0, 'refreshed' => 0, 'broke' => [], 'recovered' => [] ];
@@ -3047,7 +3047,7 @@ class VendorMaps {
 			}
 		}
 		Module::set_state( self::STATE, [ 'finished_at' => current_time( 'mysql', true ), 'note' => '', 'last_run' => $out ] );
-		$wpdb->query( $wpdb->prepare( 'SELECT RELEASE_LOCK(%s)', self::LOCK ) );
+		$wpdb->query( $wpdb->prepare( 'SELECT RELEASE_LOCK(%s)', Module::lock_name( self::LOCK ) ) );
 		Module::info( 'Vendor maps runner finished', $out );
 		if ( $out['checked'] ) {
 			self::audit( 'vendor_maps.health', '*', [ 'checked' => $out['checked'], 'broke' => $out['broke'], 'recovered' => $out['recovered'] ] );

@@ -34,6 +34,15 @@ final class Module {
 		return $s;
 	}
 
+	/**
+	 * A MySQL named lock (GET_LOCK) for this site only. Those locks are the database server's, shared by every site on it:
+	 * another store's busy maps runner held `mmpt_maps_runner`, so this store's Start queued a draft nothing ran.
+	 */
+	public static function lock_name( string $base ): string {
+		global $wpdb;
+		return $base . '_' . substr( md5( ( defined( 'DB_NAME' ) ? DB_NAME : '' ) . '|' . $wpdb->prefix ), 0, 12 ); // a name is at most 64 characters
+	}
+
 	/** Logs an info line to the MMI log. */
 	public static function info( string $msg, array $ctx = [] ): void {
 		self::log( 'info', $msg, $ctx );

@@ -208,11 +208,13 @@ class SharedPages {
 			}
 		}
 		$out = [];
-		update_meta_cache( 'post', $ids );
+		update_meta_cache( 'post', $ids ); // PageGroups::set_on()
+		update_object_term_cache( $ids, 'product' ); // get_the_terms() below reads it, by name as wp_get_post_terms() did
 		foreach ( $rows as $x ) {
 			$id    = (int) $x['id'];
 			$title = html_entity_decode( (string) $x['title'], ENT_QUOTES | ENT_HTML5, 'UTF-8' );
-			$terms = wp_get_post_terms( $id, 'product_brand', [ 'fields' => 'names' ] );
+			$terms = get_the_terms( $id, 'product_brand' );
+			$terms = is_array( $terms ) ? wp_list_pluck( $terms, 'name' ) : [];
 			$brand = is_array( $terms ) && $terms ? html_entity_decode( (string) $terms[0], ENT_QUOTES | ENT_HTML5, 'UTF-8' ) : '';
 			$name  = PageName::of( $title, $brand );
 			$name  = $name !== '' ? $name : $title;

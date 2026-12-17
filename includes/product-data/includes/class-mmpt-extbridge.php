@@ -706,6 +706,11 @@ class ExtBridge {
 			if ( ! is_array( $kept ) || $kept['key'] !== $key || $kept['user'] !== get_current_user_id() ) {
 				return $say( 'That review is out of date. Review the changes again.', 409, $panel() );
 			}
+			foreach ( array_unique( array_merge( array_keys( $kept['facts'] ), ...array_values( array_column( $kept['todo'], 'ids' ) ) ) ) as $id ) { // the group may have changed since the review
+				if ( ! current_user_can( 'edit_post', (int) $id ) ) {
+					return $say( sprintf( 'You can’t edit product #%d, so nothing was changed.', $id ), 403 );
+				}
+			}
 			if ( $dry ) {
 				return $say( 'Checked, nothing committed: ' . implode( ', ', array_map( static fn( $k, $t ) => strtolower( PageGroups::PARTS[ $k ] ) . ' to ' . count( $t['ids'] ), array_keys( $kept['todo'] ), $kept['todo'] ) ) . sprintf( '; %d product(s) corrected.', count( $kept['facts'] ) ), 200, [ 'dry' => true ] + $panel() );
 			}
