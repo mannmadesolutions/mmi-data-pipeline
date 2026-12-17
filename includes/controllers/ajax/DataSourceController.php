@@ -417,7 +417,7 @@ add_action('wp_ajax_mmi_add_data_source', function () {
     // ── Build initial configuration ──────────────────────────────────────────
     if ($template_insert !== null) {
         // Resolve any base URL already stored in the credential vault
-        $resolved_base_url  = '';
+        $resolved_base_url  = $template_insert['base_url'] ?? ''; // an address the integration fixes
         $mmi_table = class_exists( 'MMI_Settings' ) ? \MMI_Settings::ensure_table() : $wpdb->prefix . 'mmi';
         $vault_tab = 'Credentials & API Keys';
 
@@ -1166,13 +1166,19 @@ add_action('wp_ajax_mmi_test_data_source', function () {
         ?? 'api'
     );
 
-    // ── Plugivery: test via the updater's free act=info call ──────────
-    // The generic API test below would spend a real read (300/day cap,
-    // revocation risk) outside the updater's quota ledger. act=info is
-    // uncounted but still enforces the IP allowlist and token.
-    if ($supplier_id === 'plugivery' && class_exists('MMI_Pipeline_Plugivery_Updater')) {
+    // ── Plugivery and JDS: test via their updater's own check ─────────
+    // The generic API test below would spend a real Plugivery read (300/day
+    // cap, revocation risk) outside the updater's quota ledger; its check
+    // uses act=info, uncounted but still enforcing the IP allowlist and
+    // token. JDS takes a POST with the key in the body, which the generic
+    // test can't send, and answers a wrong key with HTTP 200.
+    $own_check = [
+        'plugivery' => \MMI_Pipeline_Plugivery_Updater::class,
+        'jds'       => \MMI_Pipeline_JDS_Updater::class,
+    ][$supplier_id] ?? null;
+    if ($own_check !== null && class_exists($own_check)) {
         try {
-            $check = (new \MMI_Pipeline_Plugivery_Updater())->check_connection();
+            $check = (new $own_check())->check_connection();
         } catch (\Throwable $e) {
             $check = ['ok' => false, 'message' => $e->getMessage()];
         }
@@ -2324,6 +2330,29 @@ function mmi_ds_get_preconfigured_templates(): array {
                 [ 'source_field' => 'brand_name', 'wc_taxonomy' => 'product_brand' ],
                 [ 'source_field' => 'cat_name',   'wc_taxonomy' => 'product_cat' ],
             ],
+        ],
+
+        // ── JDS Industries ───────────────────────────────────────────────
+        // Fetched by MMI_Pipeline_JDS_Updater (a POST of the SKUs to look up),
+        // never the generic endpoint fetcher, so no endpoints here.
+        'jds' => [
+            'supplier_id'         => 'jds',
+            'supplier_name'       => 'JDS',
+            'source_type'         => 'api',
+            'auth_type'           => 'api_key_query',
+            'documentation_url'   => 'https://www.jdsindustries.com/',
+            'notes'               => 'JDS Industries product API: your cost, case prices, stock, pictures and descriptions for the SKUs you follow (MMI Distributors › JDS › Settings) and every product linked to JDS. Its prices are what you pay, not what you sell for: give Regular Price a markup in Field Mapping. The API key is stored in the Credentials & API Keys vault.',
+            'base_url'            => 'https://api.jdsapp.com/',
+            'credential_keys'     => [
+                'api_key' => \MMI_Pipeline_JDS_Updater::API_KEY,
+            ],
+            // Sent as `token` in the request body. Fixed by the integration.
+            'auth_params'    => [
+                'param_name' => 'token',
+            ],
+            'endpoints'      => [],
+            'data_root_path' => '',
+            'distribution_term_slug' => 'jds',
         ],
 
     ];

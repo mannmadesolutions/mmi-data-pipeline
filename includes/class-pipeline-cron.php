@@ -74,6 +74,9 @@ class MMI_Pipeline_Cron {
      * fit: the cron runner (scripts/wp-cron.php under `timeout 45`) kills the
      * run partway through once vendors + products + promotions with their
      * 12 s XChange gaps pass 45 s, and the run is never recorded.
+     *
+     * JDS is stepped too, but its steps depend on how many SKUs the store
+     * follows, so fetch_steps() asks its updater.
      */
     const STEPPED_SOURCES = [
         'xchange' => [ 'vendors', 'products', 'promotions' ],
@@ -1172,7 +1175,12 @@ class MMI_Pipeline_Cron {
 
     /** Whether this source fetches as a chain of Action Scheduler steps (needs Action Scheduler). */
     public static function is_stepped_source( string $supplier_id ): bool {
-        return isset( self::STEPPED_SOURCES[ $supplier_id ] ) && function_exists( 'as_schedule_single_action' );
+        return ( $supplier_id === 'jds' || isset( self::STEPPED_SOURCES[ $supplier_id ] ) ) && function_exists( 'as_schedule_single_action' );
+    }
+
+    /** @return string[] The steps of a stepped source's fetch, in order. */
+    private static function fetch_steps( string $supplier_id ): array {
+        return $supplier_id === 'jds' ? MMI_Pipeline_JDS_Updater::steps() : self::STEPPED_SOURCES[ $supplier_id ];
     }
 
     /**
@@ -1210,7 +1218,7 @@ class MMI_Pipeline_Cron {
             return [ 'started' => false, 'reason' => 'running', 'run' => self::fetch_run_state( $supplier_id ) ];
         }
 
-        $steps = self::STEPPED_SOURCES[ $supplier_id ];
+        $steps = self::fetch_steps( $supplier_id );
         $run   = [
             'run_id'     => wp_generate_password( 12, false ),
             'trigger'    => $trigger === 'manual' ? 'manual' : 'cron',
@@ -1282,6 +1290,8 @@ class MMI_Pipeline_Cron {
 
             if ( isset( $steps[ $index + 1 ] ) ) {
                 $run['step_index'] = $index + 1;
+                // Both renewed, so a long chain keeps its lock to the last step.
+                MMI_DB::set_job_state( self::fetch_lock_key( $supplier_id ), $run['started_at'], 15 * MINUTE_IN_SECONDS );
                 MMI_DB::set_job_state( self::fetch_run_key( $supplier_id ), $run, 15 * MINUTE_IN_SECONDS );
                 as_schedule_single_action( time() + self::STEP_GAP, self::STEP_HOOK, [ $supplier_id, $index + 1, $run['run_id'] ], self::STEP_GROUP );
                 return;
@@ -1297,8 +1307,8 @@ class MMI_Pipeline_Cron {
     }
 
     /**
-     * Run one step of a stepped fetch: the XChange vendors pass, or one
-     * XChange updater part. Throws for a source with no stepped fetch.
+     * Run one step of a stepped fetch: the XChange vendors pass, one XChange
+     * updater part, or one range of JDS SKUs. Throws for a source with no stepped fetch.
      */
     private static function run_fetch_part( string $supplier_id, string $step ): void {
         if ( $supplier_id === 'xchange' ) {
@@ -1307,6 +1317,10 @@ class MMI_Pipeline_Cron {
                 return;
             }
             ( new MMI_Pipeline_Xchange_Updater() )->run_part( $step );
+            return;
+        }
+        if ( $supplier_id === 'jds' ) {
+            ( new MMI_Pipeline_JDS_Updater() )->run_step( $step );
             return;
         }
         throw new \RuntimeException( "No stepped fetch for \"{$supplier_id}\"." );

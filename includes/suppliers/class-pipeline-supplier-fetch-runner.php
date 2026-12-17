@@ -17,7 +17,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 class MMI_Pipeline_Supplier_Fetch_Runner {
 
     /** Supplier IDs this runner has a dedicated updater for. */
-    public const SUPPORTED_SUPPLIERS = ['xchange', 'skuport', 'plugivery'];
+    public const SUPPORTED_SUPPLIERS = ['xchange', 'skuport', 'plugivery', 'jds'];
 
     /**
      * Updater classes for one supplier, in run order.
@@ -40,6 +40,9 @@ class MMI_Pipeline_Supplier_Fetch_Runner {
 
             case 'plugivery':
                 return [function() use ($plugiveryFull) { (new MMI_Pipeline_Plugivery_Updater($plugiveryFull))->run(); }];
+
+            case 'jds':
+                return [MMI_Pipeline_JDS_Updater::class];
         }
 
         return [];
@@ -83,7 +86,7 @@ class MMI_Pipeline_Supplier_Fetch_Runner {
         // Build updater list based on enabled suppliers
         $updaters = [];
         foreach (self::SUPPORTED_SUPPLIERS as $supplierId) {
-            // audit-ok: loop and haystack are the 3 built-in supplier IDs
+            // audit-ok: loop and haystack are the 4 built-in supplier IDs
             if (in_array($supplierId, $enabled_suppliers)) {
                 $updaters = array_merge($updaters, $this->updatersFor($supplierId, $plugiveryFull));
             }

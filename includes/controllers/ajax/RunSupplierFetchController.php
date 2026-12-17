@@ -132,6 +132,16 @@ add_action('wp_ajax_mmi_run_supplier_fetch', function () {
             $upload_available = class_exists('MMI_Pipeline_Upload_Source_Fetcher');
 
             foreach ($dynamic_selected as $supplier_id) {
+                // Fetched in background steps (JDS): queue them, like "Fetch now".
+                if (\MMI_Pipeline_Cron::is_stepped_source($supplier_id)) {
+                    $queued = \MMI_Pipeline_Cron::queue_manual_fetch($supplier_id);
+                    $output .= empty($queued['started'])
+                        ? "WARNING: {$supplier_id} - a fetch is already running.\n"
+                        : "SUCCESS: {$supplier_id} - fetch started in the background\n";
+                    $results[$supplier_id] = empty($queued['started']) ? 'running' : 'queued';
+                    continue;
+                }
+
                 $is_upload = $upload_available && \MMI_Pipeline_Upload_Source_Fetcher::is_upload_source($supplier_id);
 
                 if (!$is_upload && !$dsm_available) {

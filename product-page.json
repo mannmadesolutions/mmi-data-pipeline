@@ -105,6 +105,12 @@
             "text": "Reference library: help and knowledge-base pages you read in Chrome are kept with their text and dates, ready to search",
             "anchor": "file:includes/product-data/includes/class-mmpt-library.php",
             "since": "3.3.0"
+        },
+        {
+            "id": "jds-source",
+            "text": "JDS Industries as a supplier source: paste the SKUs you sell and import their cost, stock, weight, pictures and descriptions, with your own markup for the price (the SKU list is kept in MMI Distributors)",
+            "anchor": "class:MMI_Pipeline_JDS_Updater",
+            "since": "3.12.0"
         }
     ],
     "sections": [],
