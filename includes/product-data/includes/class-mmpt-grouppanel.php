@@ -32,7 +32,7 @@ final class GroupPanel {
 		$n      = count( $g['ids'] );
 		$parts  = [];
 		foreach ( $shared['parts'] as $k => $p ) {
-			$parts[] = self::part( $k, $p, $facts, $shared['plans'], $n, $mapped );
+			$parts[] = self::part( $k, $p, $facts, $shared['plans'], $n, $mapped, trim( ( $g['brand'] ?? '' ) . ' ' . $g['name'] ) );
 		}
 		$rows  = [];
 		$stock = Store::stock_statuses( $g['ids'] );
@@ -142,7 +142,7 @@ final class GroupPanel {
 	}
 
 	/** One shared part: what they have, and its sources, the one that helps most first. */
-	private static function part( string $k, array $p, array $facts, array $plans, int $n, bool $mapped ): array {
+	private static function part( string $k, array $p, array $facts, array $plans, int $n, bool $mapped, string $name ): array { // $name: what a shop is searched for
 		$sources = [];
 		foreach ( $p['sources'] as $from => $ids ) {
 			$sources[] = [ 'id' => $from, 'n' => count( $ids ), 'ids' => $ids, 'label' => self::source( $k, $from, $p, $facts ) ];
@@ -169,6 +169,9 @@ final class GroupPanel {
 		if ( in_array( $k, self::PICKS, true ) && $first && ( $k === 'pictures' || $mapped ) ) {
 			$to          = $k === 'pictures' && $p['holder'] ? $p['holder'] : $first; // pictures go to the one that has most, and from it to the rest
 			$out['pick'] = [ 'kind' => $k === 'pictures' ? 'pictures' : 'map', 'part' => $k, 'product' => $to, 'title' => (string) $plans[ $to ]['title'] ];
+			if ( $k === 'pictures' ) {
+				$out['look'] = PictureSources::of( $to, $name );
+			}
 		}
 		$text = $k === 'description' && $first ? Descriptions::plain( (string) ( $plans[ $first ]['raw']['description'] ?? '' ) ) : '';
 		if ( $text !== '' ) {

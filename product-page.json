@@ -78,7 +78,7 @@
         },
         {
             "id": "chrome-extension",
-            "text": "Chrome extension: on a maker's product page, see what it gives your product, pick its parts and pictures, choose whether its pictures replace yours or join them, get larger copies of small ones, take pictures and specs from a retailer's page when the maker has none, and review every change before it's written",
+            "text": "Chrome extension: on a maker's product page, see what it gives your product, pick its parts and pictures, choose whether its pictures replace yours or join them, get larger copies of small ones, look for better pictures on the maker's other pages or at a retailer in one click, and review every change before it's written",
             "anchor": "file:browser-extension/panel.js",
             "since": "3.4.11"
         },

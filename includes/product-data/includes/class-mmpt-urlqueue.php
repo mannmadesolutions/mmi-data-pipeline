@@ -364,9 +364,10 @@ class UrlQueue {
 	 *
 	 * @param int[] $terms product_brand term ids.
 	 * @param int[] $skip  Product ids to leave out.
+	 * @param int   $max   How many to hand back.
 	 * @return array<int,array{id:int,title:string,shared:int}>
 	 */
-	public static function pageless( array $terms, string $near, array $skip = [], bool $any = false ): array {
+	public static function pageless( array $terms, string $near, array $skip = [], bool $any = false, int $max = self::PAGELESS_MAX ): array {
 		$terms = array_values( array_filter( array_map( 'intval', $terms ) ) );
 		$rows  = self::pageless_rows( $terms );
 		if ( ! $rows ) {
@@ -395,7 +396,7 @@ class UrlQueue {
 			}
 		}
 		usort( $out, static fn( $a, $b ) => $b['shared'] <=> $a['shared'] ?: strnatcasecmp( $a['title'], $b['title'] ) );
-		return array_slice( $out, 0, self::PAGELESS_MAX );
+		return array_slice( $out, 0, $max );
 	}
 
 	/** How many products of these brands have no maker page (counted up to PAGELESS_SCAN), those marked as having none left out. */

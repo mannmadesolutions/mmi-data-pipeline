@@ -28,7 +28,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 class MapSteps {
 
 	const CACHE_S = 600;
-	const VERSION = 7; // in the cache key: new wording shows at once
+	const VERSION = 8; // in the cache key: new wording shows at once
 	/** The parts the status reads (coverage field => what the step picks). */
 	const WEAK = [
 		'pictures'    => [ 'its pictures', 'a gallery (2 or more pictures)', 'a single picture' ],
@@ -163,10 +163,10 @@ class MapSteps {
 			$c       = (array) ( $l['committed'] ?? [] );
 			$steps[] = [
 				'key'    => 'layout:' . $l['i'],
-				'title'  => $done ? sprintf( 'Layout %s’s map committed', $l['letter'] ) : sprintf( 'Commit Layout %s’s map (%d %s)', $l['letter'], $l['products'], $l['products'] === 1 ? 'product' : 'products' ),
+				'title'  => $done ? sprintf( 'Layout %s’s map committed', $l['letter'] ) : sprintf( 'Commit Layout %s’s map (%d of your products)', $l['letter'], $l['products'] ),
 				'why'    => $done
 					? sprintf( 'Committed %s%s: its pages read with it, and its products were filled.', mysql2date( 'M j, Y', (string) $c['at'] ), ! empty( $c['who'] ) ? ' by ' . $c['who'] : '' )
-					: ( $l['status'] === 'changed' ? 'Its picks changed since it was committed: commit it again from one of its pages, in the extension.' : 'On one of its pages, in the extension: pick what its pages have, mark what they don’t, then Commit vendor product map.' ),
+					: ( $l['status'] === 'changed' ? 'Its picks changed since it was committed: commit it again from one of its pages, in the extension.' : 'On one of its pages, in the extension: pick what its pages have, mark what they don’t, then commit the layout’s map.' ),
 				'done'   => $done,
 				'where'  => 'page',
 				'url'    => $urls[ $l['i'] ] ?? '',

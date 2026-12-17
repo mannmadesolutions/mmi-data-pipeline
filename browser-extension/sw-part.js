@@ -80,7 +80,7 @@
 	 * every page for it until one is used, Stop is pressed or the tab closes. start: opens the site, or $url, a maker's page
 	 * from one of our product pages. visit: opens the product's page with the panel on that product. get, stop: that tab's.
 	 */
-	async function inHand( sender, op, product, title, url ) {
+	async function inHand( sender, op, product, title, url, purpose ) { // purpose: 'pictures' to pick pictures there, else its page is looked for
 		const tab = sender.tab;
 		if ( ! tab || ! tab.id ) {
 			return { ok: false };
@@ -92,7 +92,7 @@
 				return { ok: false, data: { message: MESSAGES.badPage } };
 			}
 			const made = await chrome.tabs.create( { url: to, index: tab.index + 1 } );
-			const carry = op === 'start' ? { [ `hand${ made.id }` ]: { product, title } } : { [ `focus${ made.id }` ]: { product, host: bareHost( to ), title, at: Date.now() } };
+			const carry = op === 'start' ? { [ `hand${ made.id }` ]: { product, title, for: purpose === 'pictures' ? 'pictures' : '' } } : { [ `focus${ made.id }` ]: { product, host: bareHost( to ), title, at: Date.now() } };
 			await chrome.storage.session.set( { ...carry, [ `panel${ made.id }` ]: { open: true, folded: false } } );
 			return { ok: true };
 		}
@@ -465,13 +465,13 @@
 			send: ( msg, sender ) => api( 'ext/send', { url: String( msg.url || '' ), op: String( msg.op || '' ), urls: ( msg.urls || [] ).map( String ), page: String( msg.page || '' ), html: String( msg.html || '' ), gone: Number( msg.gone ) || 0, ids: ( msg.ids || [] ).map( Number ), mode: String( msg.mode || '' ) } ),
 			site: ( msg, sender ) => api( 'ext/site', { url: String( msg.url || '' ), op: String( msg.op || '' ), product: Number( msg.product ) || 0 } ),
 			layout: ( msg, sender ) => api( 'ext/layout', { url: String( msg.url || '' ), op: String( msg.op || '' ), part: String( msg.part || '' ), offset: Number( msg.offset ) || 0, product: Number( msg.product ) || 0, batch: String( msg.batch || '' ), fresh: msg.fresh ? 1 : 0 } ),
-			mapping: ( msg, sender ) => api( 'ext/mapping', { url: String( msg.url || '' ), op: String( msg.op || '' ), product: Number( msg.product ) || 0, was: String( msg.was || '' ), target: String( msg.target || '' ), term: Number( msg.term ) || 0, q: String( msg.q || '' ), html: String( msg.html || '' ), panel: msg.panel ? 1 : 0 } ),
-			layoutmap: ( msg, sender ) => api( 'ext/layoutmap', { url: String( msg.url || '' ), op: String( msg.op || '' ), layout: Number( msg.layout ) || 0, part: String( msg.part || '' ), undo: msg.undo ? 1 : 0, product: Number( msg.product ) || 0, dry: msg.dry ? 1 : 0 } ),
+			mapping: ( msg, sender ) => api( 'ext/mapping', { url: String( msg.url || '' ), op: String( msg.op || '' ), product: Number( msg.product ) || 0, was: String( msg.was || '' ), target: String( msg.target || '' ), term: Number( msg.term ) || 0, q: String( msg.q || '' ), html: String( msg.html || '' ), panel: msg.panel ? 1 : 0, ...( msg.products ? { products: msg.products.slice( 0, 50 ).map( Number ), drill: String( msg.drill || '' ).slice( 0, 40 ), page_title: String( msg.title || '' ).slice( 0, 300 ) } : {} ) } ),
+			layoutmap: ( msg, sender ) => api( 'ext/layoutmap', { url: String( msg.url || '' ), op: String( msg.op || '' ), layout: Number( msg.layout ) || 0, key: String( msg.key || '' ), part: String( msg.part || '' ), undo: msg.undo ? 1 : 0, product: Number( msg.product ) || 0, drill: String( msg.drill || '' ).slice( 0, 40 ), dry: msg.dry ? 1 : 0 } ),
 			sitepart: ( msg, sender ) => api( 'ext/sitepart', { url: String( msg.url || '' ), op: String( msg.op || '' ), part: String( msg.part || '' ), offset: Number( msg.offset ) || 0, product: Number( msg.product ) || 0, batch: String( msg.batch || '' ), fresh: msg.fresh ? 1 : 0 } ),
 			group: ( msg, sender ) => api( 'ext/group', { url: String( msg.url || '' ), key: String( msg.key || '' ), op: String( msg.op || '' ), src: msg.src || {}, only: msg.only || {}, facts: msg.facts || {}, gallery: setOf( msg.gallery ), token: String( msg.token || '' ), html: String( msg.html || '' ) } ),
 			held: ( msg, sender ) => api( 'ext/held', { url: String( msg.url || '' ), product: Number( msg.product ) || 0 } ),
 			reqpage: ( msg, sender ) => api( 'ext/reqpage', { url: String( msg.url || '' ), op: String( msg.op || '' ), page: String( msg.page || '' ), words: String( msg.words || '' ), product: Number( msg.product ) || 0, html: String( msg.html || '' ) } ),
-			hand: ( msg, sender ) => inHand( sender, String( msg.op || '' ), Number( msg.product ) || 0, String( msg.title || '' ), String( msg.url || '' ) ),
+			hand: ( msg, sender ) => inHand( sender, String( msg.op || '' ), Number( msg.product ) || 0, String( msg.title || '' ), String( msg.url || '' ), String( msg.for || '' ) ),
 			disclaimer: ( msg, sender ) => api( 'ext/disclaimer', { url: String( msg.url || '' ), product: Number( msg.product ) || 0, text: String( msg.text || '' ) } ),
 			example: ( msg, sender ) => api( 'ext/example', { url: String( msg.url || '' ), product: Number( msg.product ) || 0, parts: ( msg.parts || [] ).map( String ), scope: String( msg.scope || '' ), stays: msg.stays ? 1 : 0 } ),
 			focus: ( msg, sender ) => keepFocus( sender, Number( msg.product ) || 0, String( msg.url || '' ), String( msg.title || '' ) ),

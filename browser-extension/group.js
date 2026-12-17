@@ -108,7 +108,7 @@
 		.gr-l { margin: 4px 0 0 16px; padding: 0; color: #50575e; font-size: 12px; }
 	`;
 
-	/** @param ui panel.js's helpers: el, act, ask, reading, stockOn, getDetail, working, answered, notice, spinning, pageCopy, exampleBody, peekOn, peekOff, showReview, redraw, draw, and gallery (gallery.js) */
+	/** @param ui panel.js's helpers: el, act, ask, reading, lookLine, stockOn, getDetail, working, answered, notice, spinning, pageCopy, exampleBody, peekOn, peekOff, showReview, redraw, draw, and gallery (gallery.js) */
 	function create( ui ) {
 		const { el } = ui;
 		const fresh = ( key ) => ( { key, src: {}, off: {}, facts: {}, open: 0, lists: {}, set: null } ); // set: the pictures for all, changed here; off: part → the products a person left out of it
@@ -326,6 +326,9 @@
 			}
 			if ( p.pick ) {
 				txt.append( button( 'lk', MESSAGES.pick + ' ›', ( b ) => ui.act( p.pick, b ) ) );
+			}
+			if ( p.look && p.look.length ) {
+				txt.append( ui.lookLine( p.look ) );
 			}
 			row.append( txt );
 			if ( look ) {

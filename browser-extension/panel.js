@@ -121,6 +121,9 @@
 		connect: 'Connect this browser',
 		retry: 'Try again',
 		stockOn: `Stock on ${ STORE_HOST }`,
+		lookElse: 'Look for pictures elsewhere:',
+		layoutHere: 'This page’s',
+		marking: 'Marking…',
 		closePanel: 'Hide the panel',
 		minimize: 'Fold the panel',
 		open: 'Product Data',
@@ -251,6 +254,9 @@
 		noPage: 'No page exists?',
 		handOn: 'Finding the page for %t',
 		handUse: 'Link this URL',
+		handPics: 'Picking pictures for %t',
+		handPick: 'Pick pictures on this page',
+		handDone: 'Done',
 		heldWait: `Getting it from ${ STORE_HOST }…`,
 		heldNoPicture: 'No picture yet',
 		heldNoText: 'No description yet.',
@@ -433,7 +439,23 @@
 		.row.pick { cursor: pointer; }
 		.row.pick:hover, .row.pick:focus-visible, .row.shows:hover { background: var(--mmi-accent-soft); outline: none; box-shadow: inset 0 0 0 1px var(--mmi-accent-line); }
 		.row.pick .go { display: block; margin-top: 2px; color: var(--mmi-accent); font-size: 12px; }
-		.row .b.also { margin-top: 4px; padding: 2px 8px; font-size: 12px; }
+		.row .b.also { margin: 4px 6px 0 0; padding: 2px 8px; font-size: 12px; }
+		.lo { display: flex; flex-wrap: wrap; gap: 2px 12px; margin-top: 6px; color: #50575e; font-size: 12px; }
+		/* The layouts of a site, one chosen at a time. */
+		.lyt { margin: 8px 0 12px; }
+		.lyt .ph { margin-bottom: 6px; color: #1d2327; font-size: 12px; font-weight: 600; }
+		.lyt .pk { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 6px; }
+		.lyt .pk button { display: grid; gap: 1px; justify-items: start; padding: 6px 8px; border: 1px solid #c3c4c7; border-radius: 6px; background: #fff; color: #1d2327; font: inherit; font-size: 12px; line-height: 1.35; text-align: left; cursor: pointer; }
+		.lyt .pk button:hover { border-color: var(--mmi-accent); background: var(--mmi-accent-soft); }
+		.lyt .pk button[aria-pressed="true"] { border-color: var(--mmi-accent); background: var(--mmi-accent-soft); box-shadow: inset 0 0 0 1px var(--mmi-accent); }
+		.lyt .pk b { font-size: 13px; }
+		.lyt .pk .hr { color: #50575e; font-size: 11px; }
+		.lyt .pk .st { color: #6d5100; font-size: 11.5px; }
+		.lyt .pk .st.ok { color: #1e6b34; } .lyt .pk .st.missing { color: #a12224; }
+		.lyt .hp { margin-top: 6px; color: #646970; font-size: 12px; }
+		.ch { margin: 0 0 4px; padding-top: 10px; border-top: 1px solid #dcdcde; }
+		.ch .lh .l { font-size: 14px; font-weight: 600; }
+		.ch .v { color: #50575e; font-size: 12px; overflow-wrap: anywhere; }
 		button.b.bk { min-height: 24px; margin: 0 0 8px; padding: 0 8px 0 4px; border-color: transparent; font-size: 12.5px; }
 		button.b.bk:hover { border-color: var(--mmi-accent-line); }
 		.row .why { margin-top: 2px; color: #50575e; font-size: 12px; }
@@ -658,31 +680,15 @@
 	const state = { product: 0, poll: 0, timer: 0, retryMs: 0, drill: '', site: !! ( window.__mmiExtStart && window.__mmiExtStart.site ), pick: ( window.__mmiExtStart && window.__mmiExtStart.pick ) || null, allowed: true, href: location.href, productFor: 0, scope: 'product', field: '', steps: false, panel: null, more: false, key: false, shown: '', reviews: {}, out: {}, outFor: 0, stale: false, findQ: '', reqWords: {} };
 
 	/**
-	 * Owner 2026-12-06 ("there is simply too much for a user to keep an eye on"): which sections and groups a person opened
-	 * or shut, per site (`host|id`), kept across its pages and reloads; the server's `fold` is the default.
+	 * Owner 2026-12-17 ("default should be closed. Otherwise it's just too much information at once"): every section and
+	 * group starts closed, its heading saying how much is in it, unless the server sends `fold: false` (it is the view
+	 * itself). What a person opens stays open while they are on this page, and is closed again on the next.
 	 */
-	const FOLDS = 'mmiPanelFolds';
 	const REQ_TYPE_MS = 400; // the requirements page's words are counted after a pause this long (Server Load: debounce ≥ 400 ms)
-	const FOLD_HOSTS = 50; // the sites kept, the last used: the oldest site's folds go back to the server's defaults
-	const folds = {};
-	const foldKey = ( id ) => location.host + '|' + id;
-	const isShut = ( id, shut ) => ( foldKey( id ) in folds ? !! folds[ foldKey( id ) ] : !! shut );
-	chrome.storage.local.get( FOLDS ).then( ( r ) => {
-		Object.assign( folds, ( r && r[ FOLDS ] ) || {} );
-		if ( state.panel ) {
-			draw( state.panel ); // drawn before they were read
-		}
-	} ).catch( () => {} );
+	let folds = {};
+	const isShut = ( id, shut ) => ( id in folds ? folds[ id ] : shut !== false );
 	function setShut( id, shut ) {
-		delete folds[ foldKey( id ) ]; // re-added last: keys keep the order they were set in, the oldest site first
-		folds[ foldKey( id ) ] = shut;
-		const hosts = [ ...new Set( Object.keys( folds ).reverse().map( ( k ) => k.split( '|' )[ 0 ] ) ) ];
-		for ( const k of Object.keys( folds ) ) {
-			if ( ! hosts.slice( 0, FOLD_HOSTS ).includes( k.split( '|' )[ 0 ] ) ) {
-				delete folds[ k ];
-			}
-		}
-		chrome.storage.local.set( { [ FOLDS ]: folds } ).catch( () => {} );
+		folds[ id ] = shut;
 		draw( state.panel );
 	}
 
@@ -707,10 +713,12 @@
 			const mine = rows.filter( ( r ) => holds( g, r ) );
 			if ( mine.length ) {
 				const box = el( 'div', 'grp g-' + g.id );
-				const shut = isShut( id + '.' + g.id, g.fold );
+				const shut = isShut( id + '.' + g.id, g.fold ) && ! ( state.field && mine.some( ( r ) => r.key === state.field ) ); // a part opened from elsewhere is in sight
 				box.append( foldButton( id + '.' + g.id, `${ g.title || '' } (${ mine.length })`, shut ) );
 				if ( ! shut ) {
 					mine.forEach( ( r ) => box.append( rowOf( r ) ) );
+				} else {
+					box.append( el( 'div', 'sum', [ ...new Set( mine.map( ( r ) => r.label ) ) ].join( ' · ' ) ) ); // closed, it still names what is in it
 				}
 				out.push( box );
 			}
@@ -762,6 +770,7 @@
 			state.base = '';
 			state.product = 0;
 			state.drill = ''; // a row opened on the page before
+			folds = {};
 			state.took = null;
 			chosenHtml = '';
 			forgetReviews();
@@ -1048,7 +1057,7 @@
 	/** A page that sells one product several ways: its view, with what it needs of this panel. Made once, so what was chosen in it is kept. */
 	function group() {
 		state.group = state.group || GROUP.create( {
-			el, root, act, ask, reading, getDetail, stockOn: MESSAGES.stockOn, working, answered, notice, spinning, pageCopy, exampleBody, peekOn, peekOff, redraw, gallery: GALLERY ? gallery() : null,
+			el, root, act, ask, reading, getDetail, lookLine, stockOn: MESSAGES.stockOn, working, answered, notice, spinning, pageCopy, exampleBody, peekOn, peekOff, redraw, gallery: GALLERY ? gallery() : null,
 			failed: MESSAGES.failed,
 			draw: () => draw( state.panel ),
 			showReview: ( r ) => {
@@ -2020,6 +2029,11 @@
 			chip.title = leftNow ? MESSAGES.rowLeftOut : r.status.help || '';
 			line.append( chip );
 		}
+		if ( r.stock ) {
+			const s = el( 'span', 'chip ' + r.stock.kind, r.stock.word );
+			s.title = MESSAGES.stockOn;
+			line.append( s );
+		}
 		txt.append( line );
 		if ( r.value && /^https?:\/\//.test( r.value_url || '' ) ) { // a maker's page: the value opens it in a new tab
 			const v = el( 'div', 'v' );
@@ -2042,11 +2056,15 @@
 		if ( open ) {
 			txt.append( fieldControls( r ) );
 		}
-		if ( r.also && r.also.action ) { // protocol 12: a second thing the row does (a part not on this layout's pages, or back)
-			const also = el( 'button', 'b also', r.also.label || '' );
+		[].concat( r.also || [] ).filter( ( x ) => x.action ).forEach( ( x ) => { // protocol 12: a second thing the row does (a part not on this layout's pages, or back), or several
+			const also = el( 'button', 'b also', x.label || '' );
 			also.type = 'button';
-			also.addEventListener( 'click', () => act( r.also.action, also ) );
+			also.title = x.help || '';
+			also.addEventListener( 'click', () => act( x.action, also ) );
 			txt.append( also );
+		} );
+		if ( r.look && r.look.length ) {
+			txt.append( lookLine( r.look ) );
 		}
 		if ( ! gal && Array.isArray( r.thumbs ) && r.thumbs.length ) {
 			const th = el( 'div', 'th' );
@@ -2099,6 +2117,57 @@
 		}
 		row.append( txt );
 		return row;
+	}
+
+	/** Where else a product's pictures may be (PictureSources): the maker's other pages, then the shops; each opens there with the product in hand. */
+	function lookLine( list ) {
+		const box = el( 'div', 'lo' );
+		box.append( el( 'span', '', MESSAGES.lookElse ) );
+		list.forEach( ( x ) => {
+			const b = el( 'button', 'lk', x.label + ' ↗' );
+			b.type = 'button';
+			b.title = x.help || '';
+			b.addEventListener( 'click', () => act( x.action, b ) );
+			box.append( b );
+		} );
+		return box;
+	}
+
+	/**
+	 * Owner 2026-12-17 ("a mini UI allowing the user to select layouts of different relevances to be worked/populated with
+	 * layout parameters below once selected"): the site's layouts as small buttons, the one most products use first.
+	 */
+	function chooserOf( p ) {
+		const box = el( 'div', 'lyt' );
+		const set = el( 'div', 'pk' );
+		set.setAttribute( 'role', 'group' );
+		set.setAttribute( 'aria-label', p.label || '' );
+		( p.items || [] ).forEach( ( x ) => {
+			const b = el( 'button' );
+			b.type = 'button';
+			b.title = x.title || '';
+			b.setAttribute( 'aria-pressed', String( !! x.on ) );
+			b.append( el( 'b', '', x.name ), el( 'span', '', x.count || '' ), el( 'span', 'st ' + ( x.status.kind || '' ), x.status.word || '' ) );
+			if ( x.here ) {
+				b.append( el( 'span', 'hr', MESSAGES.layoutHere ) );
+			}
+			b.addEventListener( 'click', () => x.on || act( { kind: 'drill', drill: x.drill }, b ) );
+			set.append( b );
+		} );
+		box.append( el( 'div', 'ph', p.label || '' ), set, el( 'div', 'hp', p.help || '' ) );
+		return box;
+	}
+
+	/** The layout chosen: its name, how far its map is, and whose products are on it. */
+	function chosenOf( c ) {
+		const box = el( 'div', 'ch' );
+		const line = el( 'div', 'lh' );
+		line.append( el( 'div', 'l', c.title || '' ) );
+		if ( c.badge && c.badge.word ) {
+			line.append( el( 'span', 'chip ' + ( c.badge.kind || '' ), c.badge.word ) );
+		}
+		box.append( line, el( 'div', 'v', c.text || '' ) );
+		return box;
 	}
 
 	/** On one of our product pages: its brand, chosen by name. Open at once when it has none. */
@@ -2688,6 +2757,7 @@
 		state.product = panel.product || state.product;
 		if ( state.productFor !== state.product ) { // another product: its own scope, groups and reviews
 			state.productFor = state.product;
+			folds = {};
 			state.scope = 'product';
 			state.field = '';
 			forgetReviews();
@@ -2779,6 +2849,12 @@
 			sec.append( spinning( s.busy ) );
 		}
 		const rows = s.rows || [];
+		if ( s.picker ) {
+			sec.append( chooserOf( s.picker ) );
+		}
+		if ( s.chosen ) {
+			sec.append( chosenOf( s.chosen ) );
+		}
 		sec.append( ...( Array.isArray( s.groups ) && s.groups.length ? tiersOf( s.id || s.title || '', s.groups, rows ) : rows.map( rowOf ) ) );
 		if ( s.find ) {
 			sec.append( findBox( s.find, false ) );
@@ -2902,14 +2978,19 @@
 		const h = state.hand;
 		const bar = el( 'div', 'hand' );
 		const say = el( 'div' );
-		const name = el( 'b', '', MESSAGES.handOn.replace( '%t', h.title ) );
+		const pics = h.for === 'pictures'; // opened to pick pictures from, not to link
+		const name = el( 'b', '', ( pics ? MESSAGES.handPics : MESSAGES.handOn ).replace( '%t', h.title ) );
 		say.append( name );
 		heldCard( h, bar, name );
-		const use = el( 'button', 'b pr', backup ? MESSAGES.handBackup : MESSAGES.handUse );
+		const use = el( 'button', 'b pr', pics ? MESSAGES.handPick : backup ? MESSAGES.handBackup : MESSAGES.handUse );
 		use.type = 'button';
-		const stop = el( 'button', 'b', MESSAGES.handOff );
+		const stop = el( 'button', 'b', pics ? MESSAGES.handDone : MESSAGES.handOff );
 		stop.type = 'button';
 		use.addEventListener( 'click', async () => {
+			if ( pics ) { // it stays in hand: the next page may have more
+				act( { kind: 'pictures', product: h.product, title: h.title, how: 'add' }, use );
+				return;
+			}
 			if ( backup ) {
 				state.hand = null;
 				await ask( { type: 'hand', op: 'stop' } );
@@ -3047,6 +3128,16 @@
 		return act( { kind: 'hand', op: 'visit', url: x.url, product: x.product, title: x.title }, b );
 	}
 
+	/** Products marked as having no maker page, or that taken back; the view they were marked in stays. */
+	function markPages( op, products ) {
+		return ask( { type: 'mapping', url: location.href, op, products: products || [], drill: state.drill, title: document.title } );
+	}
+
+	/** What was marked, and its Undo. */
+	function markedNotice( text, products ) {
+		return notice( 'ok', text, { label: MESSAGES.linkedUndo, run: async ( e ) => answered( await working( e.currentTarget, MESSAGES.undoing, () => markPages( 'haspage', products ) ) ) } );
+	}
+
 	/** What a link leaves to do, where it was done: nothing moved on the product yet, and it can still be taken back. */
 	function linkedNotice( text, x ) {
 		const n = notice( 'ok', text );
@@ -3075,7 +3166,7 @@
 		}
 		if ( res && res.ok ) {
 			if ( d.panel ) {
-				draw( d.panel, text ? ( d.linked ? linkedNotice( text, d.linked ) : notice( 'ok', text ) ) : null );
+				draw( d.panel, text ? ( d.linked ? linkedNotice( text, d.linked ) : ( d.nopage || [] ).length ? markedNotice( text, d.nopage ) : notice( 'ok', text ) ) : null );
 			} else {
 				body.prepend( notice( 'ok', text ) );
 			}
@@ -3093,7 +3184,7 @@
 			busy( MESSAGES.loading );
 		}
 		const href = location.href;
-		const res = await ask( { type: 'page', url: href, product: state.product, site: state.site ? 1 : 0, look: state.look ? 1 : 0, title: document.title, drill: state.drill } );
+		const res = await ask( { type: 'page', url: href, product: state.product || ( ! state.drill && state.hand && state.hand.for === 'pictures' ? state.hand.product : 0 ), site: state.site ? 1 : 0, look: state.look ? 1 : 0, title: document.title, drill: state.drill } );
 		if ( href !== location.href ) {
 			return; // the page moved on while this was asked: follow's own load() draws the new one
 		}
@@ -3184,7 +3275,7 @@
 				break;
 			}
 			case 'hand': { // from one of our product pages: its page, or its maker's site with the product in hand
-				const res = await ask( { type: 'hand', op: a.op, url: a.url, product: a.product, title: a.title } );
+				const res = await ask( { type: 'hand', op: a.op, url: a.url, product: a.product, title: a.title, for: a.for || '' } );
 				answered( res, MESSAGES.handOpened );
 				break;
 			}
@@ -3299,6 +3390,14 @@
 			case 'pagekind': // owner 2026-12-14: products that are one product sold different ways take the whole page, with no block to mark
 				answered( await working( b, MESSAGES.saving, () => ask( { type: 'block', url: location.href, product: a.product || state.product, kind: a.pagekind || '' } ) ) );
 				break;
+			case 'nopage': // owner 2026-12-17: products the maker has no page for; several at once ask again on the button
+				if ( a.confirm && b.dataset.armed !== '1' ) {
+					b.dataset.armed = '1';
+					b.textContent = a.confirm;
+					break;
+				}
+				answered( await working( b, MESSAGES.marking, () => markPages( 'nopage', a.products ) ) );
+				break;
 			case 'next': {
 				const res = await working( b, MESSAGES.finding, () => ask( { type: 'next', url: location.href, product: a.product || state.product } ) );
 				const d = ( res && res.data ) || {};
@@ -3351,7 +3450,7 @@
 				answered( await working( b, MESSAGES.working, () => ask( { type: 'layoutmap', url: location.href, op: 'pagenone', part: a.part || '', undo: a.undo ? 1 : 0, product: state.product } ) ) );
 				break;
 			case 'layoutnone': // protocol 12: a part isn't on this page's layout (or is again)
-				answered( await working( b, MESSAGES.working, () => ask( { type: 'layoutmap', url: location.href, op: 'none', layout: a.layout, part: a.part || '', undo: a.undo ? 1 : 0, product: state.product } ) ) );
+				answered( await working( b, MESSAGES.working, () => ask( { type: 'layoutmap', url: location.href, op: 'none', layout: a.layout, key: a.key || '', part: a.part || '', undo: a.undo ? 1 : 0, product: state.product, drill: state.drill } ) ) );
 				break;
 			case 'layoutcommit': // protocol 12: the layout's map, committed on a second click (the section says what it does)
 				if ( b.dataset.armed !== '1' ) {
@@ -3360,7 +3459,7 @@
 					break;
 				}
 				forgetReviews();
-				answered( await working( b, MESSAGES.working, () => ask( { type: 'layoutmap', url: location.href, op: 'commit', layout: a.layout, product: state.product } ) ) );
+				answered( await working( b, MESSAGES.working, () => ask( { type: 'layoutmap', url: location.href, op: 'commit', layout: a.layout, product: state.product, drill: state.drill } ) ) );
 				break;
 			case 'startmap': // protocol 8: the site's map, then its layouts; the panel asks again until they show
 				state.site = true;

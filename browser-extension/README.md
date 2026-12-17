@@ -35,6 +35,19 @@ On a page of no brand's maker site (a retailer's), the panel asks which product 
 picker, adding by default) and the facts a person selects on the page: system requirements and specifications. They fill
 what the product lacks, are shown before and after, and can be undone. The page is never stored or linked (`BackupSource`).
 
+## Where else a product's pictures may be
+
+Under a product's pictures the panel links to the maker's pages that sit under the product's own (its features, what is new
+in it) and to the shops it knows (`PictureSources::SHOPS`, filter `mmpt_picture_shops`). Each opens in a new tab with the
+product in hand, and the panel there offers Pick pictures on this page until Done. Opened any other way, a page of a maker's
+site that sits under a product's page offers the same for that product. Such a page is never stored or linked to a product.
+
+## Sections start closed
+
+Every section and group starts closed, with what it holds in its heading, unless the server sends `fold: false` (it is the
+view itself). What a person opens stays open while they are on that page and product. A site's layouts are one chooser
+(`picker`), with the chosen layout's parts under it (`chosen`, `rows`).
+
 ## Reference library
 
 The store lists reference sites (help and knowledge-base pages; `Library` on the server, the Chrome extension page's
