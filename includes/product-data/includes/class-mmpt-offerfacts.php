@@ -31,7 +31,10 @@ final class OfferFacts {
 	/** How a title ends once what must be owned is said: the format, the platform, who it is for. */
 	const TAIL      = '/\s*,\s*(?:download|digital|boxed|box|physical|usb|dvd|mac|windows|win|pc|perpetual|subscription|\d+[- ]?(?:year|month)s?|annual|monthly|student(?:\/teacher)?|teacher|academic|edu(?:cation(?:al)?)?|institution(?:al)?)\s*$/i';
 	const PRICE     = '/(?:US)?[$€£]\s?(\d[\d.,]*)/u';
-	const TILE_TEXT = 500;  // a buy box's words at most: past this it holds more than one offer
+	const TILE_TEXT = 500;  // a buy box's words at most, its list left out: past this it holds more than one offer
+	const LIST_TEXT = 6000; // the same with its list (Nuendo 15's crossgrade names 13 products in 870 characters)
+	const ITEM_TEXT = 400;  // one product of that list at most, its editions included
+	const SAID_MAX  = 80;   // characters of what must be owned in a way to buy's name
 	const TILE_UP   = 7;    // levels from an offer's name to the box with its price
 	const TILES_MAX = 40;
 
@@ -83,10 +86,15 @@ final class OfferFacts {
 		];
 	}
 
-	/** A way to buy in words: "Update from Suite 6", "Full version, Student/Teacher". */
-	public static function label( array $f ): string {
+	/** A way to buy in words: "Update from Suite 6", "Full version, Student/Teacher". $whole: a long list of what must be owned isn't cut. */
+	public static function label( array $f, bool $whole = false ): string {
 		$name = $f['offer'] === 'crossgrade' && $f['competitive'] ? 'Competitive crossgrade' : ( self::OFFERS[ $f['offer'] ] ?? ucfirst( (string) $f['offer'] ) );
-		return $name . ( $f['from'] !== '' ? ' from ' . $f['from'] : '' ) . ( $f['audience'] !== 'retail' ? ', ' . ( self::AUDIENCES[ $f['audience'] ] ?? $f['audience'] ) : '' );
+		return $name . ( $f['from'] !== '' ? ' from ' . ( $whole ? $f['from'] : self::short( $f['from'] ) ) : '' ) . ( $f['audience'] !== 'retail' ? ', ' . ( self::AUDIENCES[ $f['audience'] ] ?? $f['audience'] ) : '' );
+	}
+
+	/** What must be owned, cut to fit a line (group.js's short()). */
+	public static function short( string $from ): string {
+		return mb_strlen( $from ) > self::SAID_MAX ? rtrim( mb_substr( $from, 0, self::SAID_MAX ), ' ,' ) . '…' : $from;
 	}
 
 	/**
@@ -137,7 +145,7 @@ final class OfferFacts {
 	private static function box( \DOMElement $el ): ?array {
 		for ( $n = $el, $up = 0; $n instanceof \DOMElement && $up <= self::TILE_UP; $n = $n->parentNode, $up++ ) {
 			$said = self::text( $n );
-			if ( mb_strlen( $said ) > self::TILE_TEXT ) {
+			if ( mb_strlen( $said ) > self::LIST_TEXT || ( mb_strlen( $said ) > self::TILE_TEXT && mb_strlen( self::text( $n, [ 'li' ] ) ) > self::TILE_TEXT ) ) {
 				return null;
 			}
 			$many = preg_match_all( self::PRICE, $said, $m );
@@ -151,12 +159,15 @@ final class OfferFacts {
 		return null;
 	}
 
-	/** What a buy box says must be owned: its list, else the words after "from". @return string[] */
+	/** What a buy box says must be owned: its list, else the words after "from". Nothing when a product of the list can't be read: part of a list would turn customers away. @return string[] */
 	private static function owned( \DOMXPath $xp, \DOMElement $box ): array {
 		$items = [];
 		foreach ( $xp->query( './/li', $box ) as $li ) {
 			$t = self::text( $li );
-			if ( $t !== '' && mb_strlen( $t ) <= 120 && ! preg_match( self::PRICE, $t ) ) {
+			if ( mb_strlen( $t ) > self::ITEM_TEXT ) {
+				return [];
+			}
+			if ( $t !== '' && ! preg_match( self::PRICE, $t ) ) {
 				$items[] = $t;
 			}
 		}
@@ -166,11 +177,11 @@ final class OfferFacts {
 		return array_values( array_unique( $items ) );
 	}
 
-	/** An element's words, a space between its blocks. */
-	private static function text( \DOMNode $n ): string {
+	/** An element's words, a space between its blocks. @param string[] $without elements left out, besides scripts and styles */
+	private static function text( \DOMNode $n, array $without = [] ): string {
 		$out = '';
 		foreach ( $n->childNodes as $c ) {
-			$out .= $c instanceof \DOMText ? $c->nodeValue : ( $c instanceof \DOMElement && ! in_array( $c->nodeName, [ 'script', 'style' ], true ) ? ' ' . self::text( $c ) . ' ' : '' ); // audit-ok: loop is one element's children; haystack is two tag names
+			$out .= $c instanceof \DOMText ? $c->nodeValue : ( $c instanceof \DOMElement && ! in_array( $c->nodeName, [ 'script', 'style', ...$without ], true ) ? ' ' . self::text( $c, $without ) . ' ' : '' ); // audit-ok: loop is one element's children; haystack is three tag names
 		}
 		return trim( (string) preg_replace( '/\s+/u', ' ', $out ) );
 	}
@@ -188,7 +199,7 @@ final class OfferFacts {
 
 	/**
 	 * Which of the page's offers is each product, where that can be told: the same kind of offer, naming the same thing to
-	 * own; with nothing named on the product, the same price; a full version by its price. Each offer goes to one product.
+	 * own, or the whole list of them; with nothing named on the product, the same price; a full version by its price. Each offer goes to one product.
 	 * @return array<int,array> product id → on_page() offer
 	 */
 	public static function matched( array $facts, array $offers ): array {
@@ -205,7 +216,7 @@ final class OfferFacts {
 					}
 					$owns = $bare( $f['from'] );
 					$same = $by === 'named'
-						? $owns !== '' && array_filter( $o['from'], static fn( $x ) => $bare( $x ) === $owns )
+						? $owns !== '' && ( $bare( self::listed( $o['from'] ) ) === $owns || array_filter( $o['from'], static fn( $x ) => $bare( $x ) === $owns ) )
 						: ( $owns === '' && abs( $o['price'] - $f['price'] ) < 0.011 );
 					if ( $same ) {
 						$out[ $id ] = $o;
@@ -220,16 +231,18 @@ final class OfferFacts {
 
 	/**
 	 * What a person should look at: an offer that needs something owned and doesn't say what, or a range written from the
-	 * newest version down ("Suite 5-1"), which isn't read as versions. `use`: what to put there, when it is known.
-	 * @param array|null $page the product's offer on the page (matched()) @return array{say:string,use:string}|null
+	 * newest version down ("Suite 5-1"), which isn't read as versions. `use`: what to put there, when it is known; `list`: the products it names, when the page lists several.
+	 * @param array|null $page the product's offer on the page (matched()) @return array{say:string,use:string,list?:string[]}|null
 	 */
 	public static function check( array $f, ?array $page ): ?array {
 		if ( in_array( 'from', $f['set'], true ) ) {
 			return null; // a person said it
 		}
 		if ( $f['from'] === '' && in_array( $f['offer'], self::NEEDS, true ) ) {
-			$use = $page ? self::listed( $page['from'] ) : '';
-			return [ 'say' => 'The store doesn’t say what the customer must own.' . ( $use !== '' ? ' This page does.' : '' ), 'use' => $use ];
+			$list = $page['from'] ?? [];
+			$many = count( $list );
+			$page = $many > 1 ? sprintf( '. This page names %d products, any one of them.', $many ) : ( $many ? '. This page does.' : ', and it wasn’t found on this page.' . ( $f['save'] ? ' Pick it on the page, or type it.' : '' ) );
+			return [ 'say' => 'Your store doesn’t say what the customer must own' . $page, 'use' => self::listed( $list ), 'list' => $many > 1 ? $list : [] ];
 		}
 		if ( preg_match( '/(?<![\d.])(\d{1,2})\s*[-–]\s*(\d{1,2})(?![\d.])/u', $f['from'], $m ) && (int) $m[1] > (int) $m[2] ) {
 			return [ 'say' => sprintf( '“%1$s” isn’t read as versions. Written as %3$d-%2$d it covers versions %3$d to %2$d.', $m[0], $m[1], $m[2] ), 'use' => str_replace( $m[0], $m[2] . '-' . $m[1], $f['from'] ) ];

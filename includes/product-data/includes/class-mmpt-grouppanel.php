@@ -16,7 +16,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 final class GroupPanel {
 
 	const POLL_MS   = 4000;
-	const FROM_MAX  = 250; // characters of what must be owned
+	const FROM_MAX  = 2000; // characters of what must be owned: a competitive crossgrade lists a dozen products and their editions
 	/** How a part is said of several products: they "have it" or "have them". */
 	const ONE       = [ 'description' ];
 	/** Parts a pick on the page can read (features come from the description's lists). */
@@ -54,6 +54,7 @@ final class GroupPanel {
 				'sel'      => (string) ( $found[ $id ]['sel'] ?? '' ),
 				'check'    => (string) ( $check['say'] ?? '' ),
 				'use'      => $f['save'] ? (string) ( $check['use'] ?? '' ) : '',
+				'list'     => $check['list'] ?? [],
 				'alone'    => isset( $shared['plans'][ $id ] ) ? '' : 'Product Data leaves it alone, so the shared parts don’t go to it.',
 			];
 		}
@@ -72,6 +73,7 @@ final class GroupPanel {
 			'note'      => $save ? '' : 'Read from each product’s title. To change one, change its title.',
 			'offers'    => $save ? self::choices( OfferFacts::OFFERS ) : [],
 			'audiences' => $save ? self::choices( OfferFacts::AUDIENCES ) : [],
+			'from_max'  => self::FROM_MAX,
 		];
 		if ( $last && $last['state'] === 'running' ) {
 			$out['busy'] = sprintf( 'Writing: %d of %d products done…', $last['of'] - count( $last['left'] ), $last['of'] );
@@ -95,7 +97,7 @@ final class GroupPanel {
 		$is  = array_flip( array_map( [ self::class, 'offer_key' ], $found ) );
 		$out = array_map(
 			static fn( $o ) => [
-				'label'   => ( OfferFacts::OFFERS[ $o['offer'] ] ?? ucfirst( $o['offer'] ) ) . ( $o['from'] ? ' from ' . implode( ', ', $o['from'] ) : '' ),
+				'label'   => ( OfferFacts::OFFERS[ $o['offer'] ] ?? ucfirst( $o['offer'] ) ) . ( $o['from'] ? ' from ' . OfferFacts::short( implode( ', ', $o['from'] ) ) : '' ),
 				'price'   => html_entity_decode( wp_strip_all_tags( wc_price( $o['price'] ) ), ENT_QUOTES | ENT_HTML5, 'UTF-8' ),
 				'sel'     => $o['sel'],
 				'product' => (int) ( $is[ self::offer_key( $o ) ] ?? 0 ),
@@ -279,7 +281,10 @@ final class GroupPanel {
 			if ( isset( $f['audience'], OfferFacts::AUDIENCES[ $f['audience'] ] ) && $f['audience'] !== $was[ $id ]['audience'] ) {
 				$new['audience'] = (string) $f['audience'];
 			}
-			$from = isset( $f['from'] ) ? mb_substr( trim( sanitize_text_field( (string) $f['from'] ) ), 0, self::FROM_MAX ) : null;
+			$from = isset( $f['from'] ) ? sanitize_text_field( (string) $f['from'] ) : null;
+			if ( mb_strlen( (string) $from ) > self::FROM_MAX ) { // never cut: the products past the cut would be lost
+				return new \WP_Error( 'mmpt_group', sprintf( 'What the customer must own is too long for #%1$d (%2$d characters, at most %3$d). Pick a smaller part of the page, or shorten it.', $id, mb_strlen( $from ), self::FROM_MAX ), [ 'status' => 400 ] );
+			}
 			if ( $from !== null && $from !== $was[ $id ]['from'] ) {
 				$new['from'] = $from;
 			}
@@ -294,7 +299,7 @@ final class GroupPanel {
 	public static function facts_said( array $c ): array {
 		$out = [];
 		foreach ( $c['facts'] as $id => $new ) {
-			$out[] = [ 'id' => $id, 'was' => OfferFacts::label( $c['was'][ $id ] ), 'now' => OfferFacts::label( $new + $c['was'][ $id ] ) ];
+			$out[] = [ 'id' => $id, 'was' => OfferFacts::label( $c['was'][ $id ], true ), 'now' => OfferFacts::label( $new + $c['was'][ $id ], true ) ];
 		}
 		return $out;
 	}

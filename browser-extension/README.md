@@ -23,7 +23,7 @@ shell's `bridge.js`.
 | `group.js` | The panel's view of a page that sells one product several ways: the page confirmed once, the parts they share, what sets each apart, one review |
 | `pictures.js` | The picture and video picker; on a page several products share, each pick says which products it goes to |
 | `gallery.js` | A product's pictures before and after, as tiles, for `panel.js` and `group.js` |
-| `block.js` | Marks which part of a page several products share is one product's (when the store finds the wrong part) |
+| `block.js` | Marks which part of a page several products share is one product's (when the store finds the wrong part); for `group.js`, takes the words a person points at as what the customer must own |
 | `mapper.js` | The live mapper's bridge |
 | `send.js` | Send this site, from the maker's own tab |
 

@@ -3368,9 +3368,10 @@
 				break;
 			case 'map':
 			case 'pictures':
+			case 'owns': // what the customer must own, pointed at on the page (group.js): its words go to a.take
 			case 'block': {
-				window.__mmiExtPickFor = { product: a.product || state.product, title: a.title || '', part: a.part || '', scope: a.scope || '', marked: !! a.marked, how: a.how || '' }; // scope 'site': a map step saves for the whole site; marked: a block the store keeps (block.js)
-				const res = await working( b, MESSAGES.opening, () => ask( { type: 'inject', set: { map: 'mapper', pictures: 'pictures', block: 'block' }[ a.kind ] } ) );
+				window.__mmiExtPickFor = { product: a.product || state.product, title: a.title || '', part: a.part || '', scope: a.scope || '', marked: !! a.marked, how: a.how || '', take: a.take || null }; // scope 'site': a map step saves for the whole site; marked: a block the store keeps (block.js)
+				const res = await working( b, MESSAGES.opening, () => ask( { type: 'inject', set: { map: 'mapper', pictures: 'pictures', block: 'block', owns: 'block' }[ a.kind ] } ) );
 				if ( res && res.ok ) {
 					stopPolling();
 					forgetReviews();

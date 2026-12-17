@@ -9,6 +9,10 @@
  * some words); a click chooses it; P takes the box around it, C goes back in. Mark it sends the box's selector and the
  * page as drawn; the server keeps the selector for this product on this page and reads the page's products again.
  * Take the mark away (shown when one is kept) lets the store find the block by itself again.
+ *
+ * Opened from a way to buy's "What they must own" (group.js, owner 2026-12-17: "allow the user to select the DOM element"),
+ * the same pointing reads words instead: a list as "A, B or C", anything else as it is written. Nothing is sent: the words
+ * go back to the panel (`take`), which shows them before they are committed.
  */
 ( function () {
 	'use strict';
@@ -19,10 +23,17 @@
 	}
 
 	const HOST_TAG = 'mmi-product-data-block';
-	const LIMITS = { words: 40, climb: 12, steps: 8, value: 60 };
+	const LIMITS = { words: 40, climb: 12, steps: 8, value: 60, item: 400, owned: 2000 }; // item, owned: OfferFacts::ITEM_TEXT, GroupPanel::FROM_MAX
+	const PRICE = /(?:US)?[$€£]\s?\d/;
+	const OFFER = /^(?:competitive\s+)?(?:crossgrade|upgrade|update)s?\s+from:?\s+/i; // the heading over what must be owned
 	const NAME = /^[A-Za-z_][\w-]*$/; // what the store's selector reader takes as an id or class (VendorMaps::css_to_xpath)
 	const AUTO = /\d{4,}|^(?:is|has)-|active|hover|focus|open|show|visible|current|selected|lazy|loaded|animat|swiper-slide-/i; // states and generated names: never part of a kept selector
 	const MESSAGES = {
+		ownsTitle: 'What must the customer own for %t?',
+		ownsHow: 'Point at the list or the sentence that says it. Click to choose it. P: the box around it. C: back in.',
+		ownsTake: 'Use these words',
+		ownsNone: 'There are no words there. Choose another place.',
+		ownsLong: 'That is too much text. Choose a smaller part: the list alone.',
 		title: 'Mark the part of this page about %t',
 		how: 'Point at the box that is only about %t: its picture and its words. Click to choose it. P: the box around it. C: back in.',
 		chosen: 'Chosen: %s',
@@ -49,6 +60,7 @@
 		.muted { color: #646970; font-size: 12px; }
 		code { font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; overflow-wrap: anywhere; }
 		.n { padding: 6px 9px; border-left: 4px solid #dba617; background: #fcf9e8; font-size: 12.5px; }
+		.said { max-height: 30vh; overflow: auto; overflow-wrap: anywhere; }
 		.acts { display: flex; gap: 8px; flex-wrap: wrap; }
 		button.b { min-height: 30px; padding: 0 12px; border: 1px solid var(--mmi-accent); border-radius: 4px; background: #fff; color: var(--mmi-accent); font: inherit; font-weight: 500; cursor: pointer; }
 		button.b.pr { background: var(--mmi-accent); color: #fff; }
@@ -80,7 +92,8 @@
 	layer.append( hoverBox, pickBox );
 	const bar = el( 'div', 'bar' );
 	bar.setAttribute( 'role', 'dialog' );
-	bar.setAttribute( 'aria-label', MESSAGES.title.replace( '%t', pickFor.title || '' ) );
+	const titleOf = () => ( pickFor.take ? MESSAGES.ownsTitle : MESSAGES.title ).replace( '%t', pickFor.title || '' );
+	bar.setAttribute( 'aria-label', titleOf() );
 	root.append( el( 'style', '', THEME + CSS ), layer, bar );
 	document.documentElement.appendChild( host );
 
@@ -106,11 +119,42 @@
 		window.requestAnimationFrame( frame );
 	}
 
+	/** The bar while pointing at what must be owned: the words found, and Use these words / Cancel. */
+	function renderOwned() {
+		const said = state.chosen ? ownedIn( state.chosen ) : '';
+		const parts = [ el( 'h2', '', titleOf() ), el( 'div', 'muted', MESSAGES.ownsHow ) ];
+		const bad = ! state.chosen ? '' : ! said ? MESSAGES.ownsNone : said.length > LIMITS.owned ? MESSAGES.ownsLong : '';
+		if ( bad ) {
+			const n = el( 'div', 'n', bad );
+			n.setAttribute( 'role', 'status' );
+			parts.push( n );
+		} else if ( said ) {
+			parts.push( el( 'div', 'said', said ) );
+		}
+		const acts = el( 'div', 'acts' );
+		const use = el( 'button', 'b pr', MESSAGES.ownsTake );
+		use.type = 'button';
+		use.disabled = ! said || !! bad;
+		use.addEventListener( 'click', () => {
+			pickFor.take( said );
+			close( true );
+		} );
+		const cancel = el( 'button', 'b', MESSAGES.cancel );
+		cancel.type = 'button';
+		cancel.addEventListener( 'click', () => close( true ) );
+		acts.append( use, cancel );
+		bar.replaceChildren( ...parts, acts );
+	}
+
 	/** Redraws the bar: the title and how-to, the chosen box's selector, any note, and Mark it / Take the mark away / Cancel. */
 	function render() {
+		if ( pickFor.take ) {
+			renderOwned();
+			return;
+		}
 		const title = pickFor.title || '';
 		const sel = state.chosen ? selectorOf( state.chosen ) : '';
-		const parts = [ el( 'h2', '', MESSAGES.title.replace( '%t', title ) ), el( 'div', 'muted', MESSAGES.how.replace( '%t', title ) ) ];
+		const parts = [ el( 'h2', '', titleOf() ), el( 'div', 'muted', MESSAGES.how.replace( '%t', title ) ) ];
 		if ( pickFor.marked ) {
 			parts.push( el( 'div', 'muted', MESSAGES.marked ) );
 		}
@@ -151,8 +195,35 @@
 
 	const words = ( e ) => ( e.textContent || '' ).replace( /\s+/g, ' ' ).trim().length;
 
-	/** The box a point is in: the nearest element around it holding a picture and some words. */
+	/** An element's words, a space between its blocks, as the store reads them (OfferFacts::text()). */
+	const textOf = ( e ) => Array.from( e.childNodes ).map( ( n ) => ( n.nodeType === Node.TEXT_NODE ? n.nodeValue : n.nodeType === Node.ELEMENT_NODE && ! /^(?:script|style)$/i.test( n.tagName ) ? ` ${ textOf( n ) } ` : '' ) ).join( '' ).replace( /\s+/g, ' ' ).trim();
+
+	/** What a place on the page says must be owned: its list as "A, B or C", else its words without their "Crossgrade from". */
+	function ownedIn( e ) {
+		const items = [ ...new Set( Array.from( e.querySelectorAll( 'li' ) ).filter( ( li ) => ! li.querySelector( 'li' ) ).map( textOf ).filter( ( t ) => t && ! PRICE.test( t ) ) ) ];
+		const last = items.pop();
+		return last === undefined ? textOf( e ).replace( OFFER, '' ) : items.length ? `${ items.join( ', ' ) } or ${ last }` : last;
+	}
+
+	/** The list an element is a product of, or null: a whole buy box may be a list's item too, so one with a price or much text isn't. */
+	function listOf( e ) {
+		const li = e.closest( 'li' );
+		const said = li ? textOf( li ) : '';
+		return li && said.length <= LIMITS.item && ! PRICE.test( said ) ? li.closest( 'ul, ol' ) : null;
+	}
+
+	/** The topmost element with words at a point, seen through an empty layer over the page (a cookie dialog's backdrop), or null. */
+	function wordsAt( x, y ) {
+		const e = document.elementsFromPoint( x, y ).find( ( n ) => ! /^mmi-/i.test( n.tagName ) && n.textContent.trim() );
+		return ! e || e === document.body || e === document.documentElement ? null : e;
+	}
+
+	/** The box a point is in: the nearest element around it holding a picture and some words; for what must be owned, the list or the words there. */
 	function boxAt( x, y ) {
+		if ( pickFor.take ) {
+			const at = wordsAt( x, y );
+			return at && ( listOf( at ) || at );
+		}
 		let e = document.elementFromPoint( x, y );
 		for ( let i = 0; e && i < LIMITS.climb && e !== document.body && e !== document.documentElement; i++, e = e.parentElement ) {
 			if ( e === host ) {
@@ -238,7 +309,7 @@
 		const box = boxAt( e.clientX, e.clientY );
 		if ( box ) {
 			state.chosen = box;
-			state.inner = [];
+			state.inner = pickFor.take && box.matches( 'ul, ol' ) ? [ wordsAt( e.clientX, e.clientY ).closest( 'li' ) ].filter( ( li ) => li && box.contains( li ) ) : []; // C: the one product pointed at
 			state.note = '';
 			render();
 		}
@@ -322,7 +393,7 @@
 			state.chosen = null;
 			state.inner = [];
 			state.note = '';
-			bar.setAttribute( 'aria-label', MESSAGES.title.replace( '%t', pickFor.title || '' ) );
+			bar.setAttribute( 'aria-label', titleOf() );
 			render();
 		},
 	};

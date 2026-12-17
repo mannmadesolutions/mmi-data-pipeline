@@ -35,6 +35,8 @@
 		changes: '%n will change',
 		noChange: 'No change',
 		pick: 'Pick it on this page',
+		useList: 'Use this page’s list (%n)',
+		showList: 'Show the list',
 		oneSet: 'One set for all of them, as shown below',
 		oneSetHelp: 'These take the place of the pictures of each product ticked.',
 		apart: 'What sets each apart',
@@ -67,6 +69,8 @@
 		undo: 'Undo',
 	};
 
+	const SAID_MAX = 80;
+
 	const CSS = `
 		.gq { margin: 0 0 14px; padding: 10px 12px; border: 1px solid var(--mmi-accent-line); border-radius: 6px; background: var(--mmi-accent-soft); }
 		.gq b { display: block; font-size: 13.5px; }
@@ -77,8 +81,9 @@
 		.gsec h2 .chip { text-transform: none; letter-spacing: 0; }
 		.gsec > .more { padding: 0 0 4px; }
 		.gr-s { display: grid; gap: 3px; margin-top: 6px; color: #50575e; font-size: 12px; }
-		.gr-s select, .gr-s input { width: 100%; min-height: 32px; padding: 4px 8px; border: 1px solid #8c8f94; border-radius: 4px; background: #fff; color: #1d2327; font: inherit; font-size: 13px; }
-		.gr-s select:focus-visible, .gr-s input:focus-visible { outline: 2px solid var(--mmi-accent); outline-offset: 1px; }
+		.gr-s textarea { min-height: 60px; resize: vertical; }
+		.gr-s select, .gr-s input, .gr-s textarea { box-sizing: border-box; width: 100%; min-height: 32px; padding: 4px 8px; border: 1px solid #8c8f94; border-radius: 4px; background: #fff; color: #1d2327; font: inherit; font-size: 13px; }
+		.gr-s select:focus-visible, .gr-s input:focus-visible, .gr-s textarea:focus-visible { outline: 2px solid var(--mmi-accent); outline-offset: 1px; }
 		.gr-t { display: block; width: 100%; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 		.gr-t:hover .l { color: var(--mmi-accent); text-decoration: underline; }
 		.gr-t:focus-visible { outline: 2px solid var(--mmi-accent); outline-offset: 2px; border-radius: 3px; }
@@ -86,7 +91,8 @@
 		.gr-t > .v { display: block; }
 		.gr-t > .v .chip { margin-left: 6px; }
 		.gr-e { display: grid; gap: 2px; margin-top: 6px; padding: 4px 10px 10px; border-radius: 6px; background: var(--mmi-accent-soft); }
-		.gr-e .row2 { margin-top: 8px; }
+		.gr-e .row2 { display: flex; gap: 8px; margin-top: 8px; }
+		.gr-e > .lk { justify-self: start; }
 		.gr-g { margin-top: 6px; padding: 4px 10px 8px; border: 1px solid #dcdcde; border-radius: 6px; background: #fff; }
 		.gr-g label { display: flex; align-items: flex-start; gap: 8px; padding: 5px 0; border-top: 1px solid #f0f0f1; color: #1d2327; font-size: 13px; line-height: 1.4; cursor: pointer; }
 		.gr-g label:first-of-type { border-top: 0; }
@@ -142,6 +148,14 @@
 				chosen.facts[ r.id ] = now;
 			}
 		};
+		/** What must be owned, cut to fit a line (OfferFacts::short()). */
+		const short = ( t ) => ( t.length > SAID_MAX ? t.slice( 0, SAID_MAX ).replace( /[ ,]+$/, '' ) + '…' : t );
+		/** Points at what must be owned on the page itself (block.js): its words join the corrections. */
+		const pickOwned = ( r ) => button( 'lk', MESSAGES.pick + ' ›', ( b ) => ui.act( { kind: 'owns', product: r.id, title: r.title, take: ( text ) => {
+			correct( r, Object.assign( factsOf( r ), { from: text } ) );
+			chosen.open = r.id;
+			ui.draw();
+		} }, b ) );
 		/** Draws the panel again and puts the focus back on what was used. */
 		const again = ( id ) => {
 			ui.draw();
@@ -328,16 +342,16 @@
 			}
 			const f = factsOf( r );
 			const word = ( list, v ) => ( list.find( ( x ) => x[ 0 ] === v ) || [ '', v ] )[ 1 ];
-			return ( f.offer === 'crossgrade' && r.competitive ? MESSAGES.competitive : word( g.offers, f.offer ) ) + ( f.from ? ' from ' + f.from : '' ) + ( f.audience === 'retail' ? '' : ', ' + word( g.audiences, f.audience ) );
+			return ( f.offer === 'crossgrade' && r.competitive ? MESSAGES.competitive : word( g.offers, f.offer ) ) + ( f.from ? ' from ' + short( f.from ) : '' ) + ( f.audience === 'retail' ? '' : ', ' + word( g.audiences, f.audience ) );
 		};
 
 		function editor( g, r ) {
 			const f = factsOf( r );
 			const box = el( 'div', 'gr-e' );
 			const offer = select( g.offers, f.offer );
-			const from = el( 'input' );
-			from.type = 'text';
-			from.maxLength = 250;
+			const from = el( 'textarea' ); // a competitive crossgrade lists a dozen products
+			from.rows = f.from.length > SAID_MAX ? 8 : 2;
+			from.maxLength = g.from_max || 250;
 			from.value = f.from;
 			const aud = select( g.audiences, f.audience );
 			const keep = ( done ) => {
@@ -348,7 +362,12 @@
 				}
 			};
 			[ offer, from, aud ].forEach( ( c ) => c.addEventListener( 'input', () => keep( false ) ) ); // kept as it is typed: a redraw loses nothing
-			from.addEventListener( 'keydown', ( e ) => e.key === 'Enter' && keep( true ) );
+			from.addEventListener( 'keydown', ( e ) => {
+				if ( e.key === 'Enter' ) {
+					e.preventDefault();
+					keep( true );
+				}
+			} );
 			const acts = el( 'div', 'row2' );
 			acts.append( button( 'b', MESSAGES.keep, () => keep( true ) ) );
 			if ( chosen.facts[ r.id ] ) {
@@ -357,7 +376,7 @@
 					again( 'g-row-' + r.id );
 				} ) );
 			}
-			box.append( field( MESSAGES.buys, offer, 'g-offer' ), field( MESSAGES.owns, from, 'g-from' ), field( MESSAGES.audience, aud, 'g-aud' ), acts );
+			box.append( field( MESSAGES.buys, offer, 'g-offer' ), field( MESSAGES.owns, from, 'g-from' ), pickOwned( r ), field( MESSAGES.audience, aud, 'g-aud' ), acts );
 			return box;
 		}
 
@@ -388,11 +407,30 @@
 				const c = el( 'div', 'v' );
 				c.append( el( 'span', 'chip review', MESSAGES.check ), ' ' + r.check );
 				txt.append( c );
+				const list = r.list || [];
+				if ( list.length ) {
+					const id = 'g-list-' + r.id;
+					const shown = !! chosen.lists[ id ];
+					const t = button( 'lk', MESSAGES.showList + ( shown ? ' ▴' : ' ▾' ), () => {
+						chosen.lists[ id ] = ! shown;
+						again( id );
+					} );
+					t.id = id;
+					t.setAttribute( 'aria-expanded', String( shown ) );
+					txt.append( t );
+					if ( shown ) {
+						const ul = el( 'ul', 'gr-l' );
+						list.forEach( ( x ) => ul.append( el( 'li', '', x ) ) );
+						txt.append( ul );
+					}
+				}
 				if ( r.use ) {
-					txt.append( button( 'b also', MESSAGES.use.replace( '%t', r.use ), () => {
+					txt.append( button( 'b also', list.length ? MESSAGES.useList.replace( '%n', list.length ) : MESSAGES.use.replace( '%t', r.use ), () => {
 						correct( r, Object.assign( factsOf( r ), { from: r.use } ) );
 						again( 'g-row-' + r.id );
 					} ) );
+				} else if ( g.edit && ! open ) { // open: its editor has the same link
+					txt.append( pickOwned( r ) );
 				}
 			}
 			if ( r.alone ) {
