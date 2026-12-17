@@ -108,7 +108,7 @@
         },
         {
             "id": "jds-source",
-            "text": "JDS Industries as a supplier source: paste the SKUs you sell and import their cost, stock, weight, pictures and descriptions, with your own markup for the price (the SKU list is kept in MMI Distributors)",
+            "text": "JDS Industries as a supplier source: upload JDS's price list, tick the catalogs you sell (in MMI Distributors) and import their cost, stock, weight, pictures and descriptions, with your own markup for the price",
             "anchor": "class:MMI_Pipeline_JDS_Updater",
             "since": "3.12.0"
         }

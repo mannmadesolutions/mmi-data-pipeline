@@ -71,9 +71,19 @@ class MMI_Pipeline_Upload_Source_Fetcher {
             throw new \RuntimeException( "The uploaded file for \"{$supplier_id}\" is no longer accessible on disk. Please re-upload it." );
         }
 
+        // A dealer price list can be tens of thousands of rows, held in memory whole.
+        wp_raise_memory_limit( 'admin' );
         $records = self::parse_file_with_config( $file_path, $file_config );
 
         self::write_cache( $supplier_id, $records );
+
+        /**
+         * An uploaded file was read into its source's cache.
+         *
+         * @param string $supplier_id Source ID.
+         * @param array  $records     Its records, keyed by column heading.
+         */
+        do_action( 'mmi_pipeline_upload_source_read', $supplier_id, $records );
 
         // Review & Compare's "Create Only" source-data filter schema (see
         // MMI_Pipeline_Config_Validator::calculate_filterable_fields()) is
@@ -316,14 +326,18 @@ class MMI_Pipeline_Upload_Source_Fetcher {
         return array_is_list( $node ) ? $node : [ $node ];
     }
 
+    /** Writes a source's records to its {supplier_id}-products.json. */
+    public static function write_cache( string $supplier_id, array $records ): void {
+        self::write_json( $supplier_id . '-products.json', $records );
+    }
+
     /**
-     * Write atomically — temp file + rename — per AGENTS.md Rule 7, so a
+     * Write a file in the feed folder atomically — temp file + rename — per AGENTS.md Rule 7, so a
      * mid-write failure never leaves a truncated cache where a good one used
      * to be.
      */
-    public static function write_cache( string $supplier_id, array $records ): void {
-        $json_dir = mmi_shared_lib_json_dir();
-        $path     = $json_dir . $supplier_id . '-products.json';
+    public static function write_json( string $filename, array $records ): void {
+        $path     = mmi_shared_lib_json_dir() . $filename;
         $tmp_path = $path . '.tmp-' . wp_generate_password( 8, false, false );
 
         $written = file_put_contents( $tmp_path, wp_json_encode( $records ) );

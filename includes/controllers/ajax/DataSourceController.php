@@ -922,15 +922,16 @@ add_action('wp_ajax_mmi_save_data_source', function () {
         wp_send_json_error(['message' => 'Database error: ' . $wpdb->last_error]);
     }
 
-    // Section heading rows switched on or off: an uploaded file is already on
-    // disk, so its records are rebuilt now rather than at the next fetch —
-    // the Section field (or its absence) then shows in Taxonomy Mapping and
-    // Field Mapping straight away.
+    // Another file picked, or section heading rows switched on or off: an
+    // uploaded file is already on disk, so its records are rebuilt now rather
+    // than at the next fetch, and every screen that reads them shows the new
+    // file straight away.
     $old_file_config = is_array($source['file_config'] ?? null)
         ? $source['file_config']
         : (json_decode((string) ($source['file_config'] ?? '{}'), true) ?: []);
     if ($source_type === 'upload'
-        && !empty($old_file_config['section_rows']) !== $file_config['section_rows']
+        && (!empty($old_file_config['section_rows']) !== $file_config['section_rows']
+            || (int) ($existing_configuration['upload_attachment_id'] ?? 0) !== (int) $configuration['upload_attachment_id'])
         && class_exists('MMI_Pipeline_Upload_Source_Fetcher')) {
         try {
             \MMI_Pipeline_Upload_Source_Fetcher::fetch($supplier_id);
@@ -2341,7 +2342,7 @@ function mmi_ds_get_preconfigured_templates(): array {
             'source_type'         => 'api',
             'auth_type'           => 'api_key_query',
             'documentation_url'   => 'https://www.jdsindustries.com/',
-            'notes'               => 'JDS Industries product API: your cost, case prices, stock, pictures and descriptions for the SKUs you follow (MMI Distributors › JDS › Settings) and every product linked to JDS. Its prices are what you pay, not what you sell for: give Regular Price a markup in Field Mapping. The API key is stored in the Credentials & API Keys vault.',
+            'notes'               => 'JDS Industries product API: your cost, case prices, stock, pictures and descriptions for the SKUs you follow and every product linked to JDS. Upload JDS\'s price list (the Price List Spreadsheet in jdsindustries.com\'s footer) as a data source of its own, then pick its catalogs in MMI Distributors › JDS › Settings. Its prices are what you pay, not what you sell for: give Regular Price a markup in Field Mapping. The API key is stored in the Credentials & API Keys vault.',
             'base_url'            => 'https://api.jdsapp.com/',
             'credential_keys'     => [
                 'api_key' => \MMI_Pipeline_JDS_Updater::API_KEY,

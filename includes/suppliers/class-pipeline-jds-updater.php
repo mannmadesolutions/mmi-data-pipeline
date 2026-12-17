@@ -16,8 +16,10 @@ class MMI_JDS_API_Exception extends RuntimeException {}
  * mmi-admin/docs/api-reference/jds-api.md.
  *
  * JDS has one endpoint: send SKUs, get their details. It can't list its
- * catalog, so a fetch covers the SKUs the store owner follows (SKUS_KEY)
- * plus every product already linked to JDS (_mmi_supplier_sku_jds).
+ * catalog, so a fetch covers the SKUs the store owner follows plus every
+ * product already linked to JDS (_mmi_supplier_sku_jds). Followed SKUs come
+ * from JDS's price list, an ordinary uploaded data source: the owner ticks
+ * its catalogs (CATALOGS_KEY), and SKUS_KEY holds any extra ones.
  *
  * A fetch is a chain of short steps (MMI_Pipeline_Cron's stepped fetch):
  * steps() names them, run_step() does one and saves what it got, so a step
@@ -35,7 +37,15 @@ class MMI_Pipeline_JDS_Updater {
     const LINK_KEY     = '_mmi_supplier_sku_jds';
 
     const SKUS_KEY  = 'mmi_pipeline_jds_skus';
+    const CATALOGS_KEY = 'mmi_pipeline_jds_catalogs';
     const STATE_KEY = 'mmi_pipeline_jds_fetch_state';
+
+    /** JDS's price list as { source, read_at, catalogs: { code: [skus] } }, remade whenever the list is read. */
+    const LIST_FILE    = 'jds-price-list-index.json';
+    const LIST_COLUMNS = ['SKU', 'CATALOG', 'PRICE EACH', 'PRICE BREAK 1'];
+
+    /** The most SKUs to follow: the whole price list (37,000) twice a day is what JDS calls excessive. */
+    const MAX_FOLLOWED = 10000;
 
     // JDS publishes no limits, only that it may cut off "wasteful and excessive" calls.
     const SKUS_PER_REQUEST  = 100;
@@ -54,26 +64,81 @@ class MMI_Pipeline_JDS_Updater {
 
     /* ── Which SKUs ───────────────────────────────────────────────────── */
 
-    /** @return string[] The SKUs the store owner follows, as entered. */
+    /** Hooks the reading of JDS's price list. */
+    public static function register_hooks(): void
+    {
+        add_action('mmi_pipeline_upload_source_read', [__CLASS__, 'index_price_list'], 10, 2);
+    }
+
+    /** Keeps an uploaded JDS price list's SKUs by catalog; any other uploaded file is ignored. */
+    public static function index_price_list(string $source, array $records): void
+    {
+        if (array_diff(self::LIST_COLUMNS, array_keys((array) ($records[0] ?? [])))) {
+            return;
+        }
+        $catalogs = [];
+        foreach ($records as $record) {
+            $sku = trim((string) $record['SKU']);
+            if (preg_match(self::SKU_PATTERN, $sku)) {
+                $catalogs[trim((string) $record['CATALOG'])][$sku] = $sku;
+            }
+        }
+        ksort($catalogs, SORT_NATURAL);
+        MMI_Pipeline_Upload_Source_Fetcher::write_json(self::LIST_FILE, [
+            'source'   => $source,
+            'read_at'  => current_time('mysql'),
+            'catalogs' => array_map('array_values', $catalogs),
+        ]);
+    }
+
+    /** @return array{source:string, read_at:string, catalogs:array<string,string[]>}|null The price list, or null before one is uploaded. */
+    public static function price_list(): ?array
+    {
+        $path = mmi_shared_lib_json_dir() . self::LIST_FILE;
+        $list = file_exists($path) ? json_decode((string) file_get_contents($path), true) : null;
+        return is_array($list) && isset($list['catalogs']) ? $list : null;
+    }
+
+    /** @return string[] The price list's catalogs the store owner follows, by code. */
+    public static function followed_catalogs(): array
+    {
+        return array_values(array_filter((array) MMI_Settings::get(self::CATALOGS_KEY, []), 'is_string'));
+    }
+
+    /** @return string[] Every SKU of these price list catalogs. */
+    private static function catalog_skus(array $codes): array
+    {
+        $list = $codes ? self::price_list() : null;
+        return $list ? array_merge([], ...array_values(array_intersect_key($list['catalogs'], array_flip($codes)))) : [];
+    }
+
+    /** @return string[] The SKUs the store owner entered one by one. */
     public static function followed_skus(): array
     {
         return array_values(array_filter((array) MMI_Settings::get(self::SKUS_KEY, []), 'is_string'));
     }
 
     /**
-     * Replaces the followed SKUs with the ones in $text (a pasted column, or
-     * separated by spaces, commas or semicolons). Case is kept: JDS treats
-     * "lpb004" as a SKU it doesn't sell.
+     * Replaces what is followed: the price list catalogs in $codes, and the
+     * SKUs in $text (a pasted column, or separated by spaces, commas or
+     * semicolons). Case is kept: JDS treats "lpb004" as a SKU it doesn't
+     * sell. Nothing is saved when it comes to more than MAX_FOLLOWED.
      *
-     * @return array{saved:int, rejected:string[]}
+     * @param string[] $codes
+     * @return array{ok:bool, followed:int, rejected:string[]}
      */
-    public static function save_followed_skus(string $text): array
+    public static function save_followed(string $text, array $codes): array
     {
         $entries  = array_unique(preg_split('/[\s,;]+/', $text, -1, PREG_SPLIT_NO_EMPTY) ?: []);
         $skus     = preg_grep(self::SKU_PATTERN, $entries);
         $rejected = array_diff_key($entries, $skus);
+        $followed = count(array_unique(array_merge(array_values($skus), self::catalog_skus($codes))));
+        if ($followed > self::MAX_FOLLOWED) {
+            return ['ok' => false, 'followed' => $followed, 'rejected' => []];
+        }
         MMI_Settings::set(self::SKUS_KEY, array_values($skus));
-        return ['saved' => count($skus), 'rejected' => array_values($rejected)];
+        MMI_Settings::set(self::CATALOGS_KEY, array_values($codes));
+        return ['ok' => true, 'followed' => $followed, 'rejected' => array_values($rejected)];
     }
 
     /** @return string[] Every SKU a fetch asks for: followed and linked ones, sorted so a run's steps cut the same list. */
@@ -86,7 +151,7 @@ class MMI_Pipeline_JDS_Updater {
              WHERE pm.meta_key = %s AND pm.meta_value <> ''",
             self::LINK_KEY
         ));
-        $skus = array_values(array_unique(array_merge(self::followed_skus(), array_map('trim', $linked))));
+        $skus = array_values(array_unique(array_merge(self::followed_skus(), self::catalog_skus(self::followed_catalogs()), array_map('trim', $linked))));
         sort($skus, SORT_STRING);
         return $skus;
     }
@@ -146,10 +211,14 @@ class MMI_Pipeline_JDS_Updater {
             'not_sold'        => [],
         ], $state, ['status' => 'running', 'completed_at' => null, 'last_error' => null]);
 
-        $rows = [];
+        $rows       = [];
+        $catalog_of = [];
+        foreach (self::price_list()['catalogs'] ?? [] as $code => $listed) {
+            $catalog_of += array_fill_keys($listed, (string) $code);
+        }
         try {
             if (!$skus) {
-                throw new RuntimeException('No JDS SKUs to fetch yet. JDS can\'t list its catalog: add the SKUs you sell in Distributors › JDS › Settings.');
+                throw new RuntimeException('No JDS SKUs to fetch yet. Pick the catalogs to follow in Distributors › JDS › Settings.');
             }
             foreach (array_chunk(array_slice($skus, $from - 1, $to - $from + 1), self::SKUS_PER_REQUEST) as $batch) {
                 $answer = $this->request($batch);
@@ -157,7 +226,7 @@ class MMI_Pipeline_JDS_Updater {
                     if (!isset($answer[$sku])) {
                         $state['products_failed']++;
                     } elseif (self::is_sold($answer[$sku])) {
-                        $rows[$sku] = self::feed_row($answer[$sku]);
+                        $rows[$sku] = self::feed_row($answer[$sku]) + ['catalog' => $catalog_of[$sku] ?? ''];
                         $state['products_synced']++;
                     } else {
                         $state['not_sold'][] = $sku;
@@ -209,7 +278,7 @@ class MMI_Pipeline_JDS_Updater {
     /**
      * One JDS record as a feed row: JDS's own field names, numbers as
      * numbers, plus `cost` (one unit, below a full case) and `stock_status`
-     * for field mapping.
+     * for field mapping. fetch_range() adds the price list's `catalog`.
      */
     private static function feed_row(array $raw): array
     {
