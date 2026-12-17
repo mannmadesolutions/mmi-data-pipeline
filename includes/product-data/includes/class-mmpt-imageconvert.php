@@ -320,7 +320,7 @@ class ImageConvert {
 			return $file;
 		}
 		$dim  = (array) @getimagesize( $file ); // phpcs:ignore WordPress.PHP.NoSilencedErrors -- an unreadable file has no size, and is refused below
-		$res  = new \WP_Error( 'mmpt_detail_other', 'Its address gives another picture now.' );
+		$res  = new \WP_Error( 'mmpt_detail_other', empty( $dim[0] ) ? 'Its address gives no picture now.' : 'Its address gives another picture now.' );
 		$mine = PictureMatch::of_attachment( $att );
 		$its  = [ (int) ( $dim[0] ?? 0 ), (int) ( $dim[1] ?? 0 ) ] === [ (int) ( $was['width'] ?? 0 ), (int) ( $was['height'] ?? 0 ) ] ? self::normalize( $file ) : null; // made as the import made ours: an original too large to compare as it is (8000 px) compares too
 		if ( is_array( $its ) ) {
