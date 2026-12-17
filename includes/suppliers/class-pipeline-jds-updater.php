@@ -39,6 +39,8 @@ class MMI_Pipeline_JDS_Updater {
     const SKUS_KEY  = 'mmi_pipeline_jds_skus';
     const CATALOGS_KEY = 'mmi_pipeline_jds_catalogs';
     const STATE_KEY = 'mmi_pipeline_jds_fetch_state';
+    /** The SKU list a run's first step took (job state), so every later step cuts the same list. */
+    const RUN_SKUS_KEY = 'mmi_pipeline_jds_fetch_skus';
 
     /** JDS's price list as { source, read_at, catalogs: { code: [skus] } }, remade whenever the list is read. */
     const LIST_FILE    = 'jds-price-list-index.json';
@@ -131,7 +133,7 @@ class MMI_Pipeline_JDS_Updater {
     {
         $entries  = array_unique(preg_split('/[\s,;]+/', $text, -1, PREG_SPLIT_NO_EMPTY) ?: []);
         $skus     = preg_grep(self::SKU_PATTERN, $entries);
-        $rejected = array_diff_key($entries, $skus);
+        $rejected = array_diff($entries, $skus);
         $followed = count(array_unique(array_merge(array_values($skus), self::catalog_skus($codes))));
         if ($followed > self::MAX_FOLLOWED) {
             return ['ok' => false, 'followed' => $followed, 'rejected' => []];
@@ -197,9 +199,13 @@ class MMI_Pipeline_JDS_Updater {
     /** The work of run_step(): asks for the range and merges it into the feed; what was fetched before a failure is kept. */
     private function fetch_range(string $step): void
     {
-        $skus = self::skus();
         if (sscanf($step, 'SKUs %d-%d', $from, $to) !== 2) {
             throw new InvalidArgumentException("Unknown JDS fetch step \"{$step}\".");
+        }
+        $skus = $from <= 1 ? null : MMI_DB::get_job_state(self::RUN_SKUS_KEY);
+        if (!is_array($skus)) {
+            $skus = self::skus();
+            MMI_DB::set_job_state(self::RUN_SKUS_KEY, $skus, DAY_IN_SECONDS);
         }
         $state = $from <= 1 ? [] : (array) MMI_Settings::get(self::STATE_KEY, []);
         $state = array_merge([

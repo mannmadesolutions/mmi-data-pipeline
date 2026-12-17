@@ -78,7 +78,10 @@ class MMI_Pipeline_Upload_Source_Fetcher {
         self::write_cache( $supplier_id, $records );
 
         /**
-         * An uploaded file was read into its source's cache.
+         * An uploaded file was read into its source's cache. It fires on every
+         * scheduled re-fetch too: a listener checks the first record's columns
+         * and returns at once for a file that isn't its own, as
+         * MMI_Pipeline_JDS_Updater::index_price_list() does.
          *
          * @param string $supplier_id Source ID.
          * @param array  $records     Its records, keyed by column heading.

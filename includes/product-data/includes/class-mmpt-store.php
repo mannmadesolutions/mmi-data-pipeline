@@ -384,7 +384,7 @@ class Store {
 				return [ 'kind' => $kind, 'word' => $of > 1 ? ( $of === 2 ? 'Both ' : 'All ' . $of . ' ' ) . lcfirst( $word ) : $word ];
 			}
 		}
-		return $of ? [ 'kind' => 'review', 'word' => sprintf( '%d of %d in stock', $by['instock'] ?? 0, $of ) ] : null;
+		return $of ? [ 'kind' => 'review', 'word' => sprintf( '%d of %d in stock', $by['instock'] ?? 0, $of ) . ( empty( $by['onbackorder'] ) ? '' : sprintf( ', %d on backorder', $by['onbackorder'] ) ) ] : null;
 	}
 
 	/**

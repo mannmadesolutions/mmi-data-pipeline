@@ -38,10 +38,13 @@ final class PictureDetail {
 	const NO_REPLY = 3;   // times a picture's address may not answer before it is passed over
 	const REFUSALS = 5;   // failures in a row before a site's other pictures are left alone
 	const COUNT_S  = HOUR_IN_SECONDS;
+	const COUNT_HOOK = 'mmpt_picture_detail_count';
+	const SMALL    = 'mmpt_detail_small'; // setting: the last count of pictures to get
 	const LISTED   = 100; // of the ones that couldn't be had, on the screen
 
 	public static function register_hooks(): void {
 		add_action( self::HOOK, [ __CLASS__, 'run' ] );
+		add_action( self::COUNT_HOOK, [ __CLASS__, 'count' ] );
 	}
 
 	/**
@@ -168,6 +171,11 @@ final class PictureDetail {
 		return $out;
 	}
 
+	/** The background job (COUNT_HOOK): how many there are to get, for sweep(). */
+	public static function count(): void {
+		\MMI_Settings::set( self::SMALL, count( self::everywhere() ) );
+	}
+
 	/** Starts it, or goes on with what a Stop left. @return int pictures to get */
 	public static function start(): int {
 		$ids = self::everywhere();
@@ -245,17 +253,17 @@ final class PictureDetail {
 	}
 
 	/**
-	 * Where the whole catalog stands, for Product pictures. small: how many there are to get while it isn't on (counted at most
-	 * once an hour). @return array{on:bool,small:int,left:int,of:int,got:int,missed:int,parked:array<string,int>,today:int,cap:int,done_at:string,why:array}
+	 * Where the whole catalog stands, for Product pictures. small: how many there are to get while it isn't on (counted by
+	 * count() in the background, at most once an hour). @return array{on:bool,small:int,left:int,of:int,got:int,missed:int,parked:array<string,int>,today:int,cap:int,done_at:string,why:array}
 	 */
 	public static function sweep(): array {
 		global $wpdb;
 		$s     = Module::state( self::SWEEP );
 		$on    = ! empty( $s['on'] );
-		$small = $on ? 0 : get_transient( self::SWEEP );
-		if ( $small === false ) {
-			$small = count( self::everywhere() );
-			set_transient( self::SWEEP, $small, self::COUNT_S );
+		$small = $on ? 0 : (int) \MMI_Settings::get( self::SMALL, 0 );
+		if ( ! $on && get_transient( self::SWEEP ) === false ) { // counted in the background, not while the screen waits
+			set_transient( self::SWEEP, 1, self::COUNT_S );
+			as_enqueue_async_action( self::COUNT_HOOK, [], Module::GROUP );
 		}
 		return [
 			'on'      => $on,
