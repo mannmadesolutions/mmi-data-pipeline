@@ -55,6 +55,7 @@
 	const OTHER_PRODUCTS = /upsell|cross-?sell|related|recommend|also-?(?:like|bought|viewed)|you-?may|product[-_]?card|similar-?products/i; // VendorPage::OTHER_PRODUCTS
 	const PEOPLE = /testimonial|endorse|reviewer|review[-_]?(?:image|photo|avatar|author)|quote[-_]?(?:image|photo|author|avatar)|author[-_]?(?:image|photo|avatar|bio)|team[-_]?member|artist[-_]?(?:image|photo|quote)|customer[-_]?(?:review|story|photo)|user[-_]?(?:review|avatar)/i; // VendorPage::PEOPLE
 	const RESCAN_MS = 400; // a page's new players are looked for this long after it changes
+	const KEYS = { browse: 'b' }; // live-mapper.js KEYS.browse
 	const LIMITS = { picks: 40, boxes: 60, small: 300, thumbs: 120, side: 60, natural: 200, levels: 10, check: 60 };
 	const YT_ID = /(?:youtube(?:-nocookie)?\.com\/(?:watch\?(?:.*&)?v=|embed\/|shorts\/|v\/)|youtu\.be\/)([A-Za-z0-9_-]{11})(?![A-Za-z0-9_-])/;
 	const YT_ATTRS = '[data-video-id], [data-videoid], [data-youtube], [data-youtube-id], [data-yt-id], [data-video-url], [data-video-src]';
@@ -77,10 +78,11 @@
 		videosN: 'YouTube videos on this page (%n)%c',
 		videosChosen: ' · %n ticked',
 		noVideos: 'No YouTube videos found on this page.',
-		through: 'Click the page',
-		throughOn: 'Done clicking the page',
-		throughHelp: 'Your clicks reach the page, so a button that opens a video (Watch the overview, Play) can be pressed. The video it opens is ticked.',
-		throughNote: 'Your clicks reach the page now: press the button that opens the video.',
+		through: 'Browse',
+		throughOn: 'Back to picking',
+		throughHelp: 'Your clicks reach the page: open a tab, press a button that opens a video (the video it opens is ticked), or go to another page of this site, where the picker opens again with your picks. B does the same.',
+		throughNote: 'Browsing: your clicks reach the page. Go to another page of this site and the picker opens there with your picks; Back to picking (or B) picks here again.',
+		carried: '%n picture(s) you picked on %p came with you: pick more here, then send them all at once.',
 		opened: 'The page opened %n video(s): ticked below.',
 		titleVideos: 'Pick videos and audio demos for %t',
 		audioN: 'SoundCloud audio demos on this page (%n)%c',
@@ -560,7 +562,7 @@
 			seen = new WeakMap();
 			seenAt = performance.now();
 		}
-		const list = state.picks.filter( ( p ) => shown( p.img ) ).map( ( p ) => [ p.img, 'box', COLORS.pick ] );
+		const list = state.picks.filter( ( p ) => p.img && shown( p.img ) ).map( ( p ) => [ p.img, 'box', COLORS.pick ] );
 		if ( state.hover && ! state.picks.some( ( p ) => p.img === state.hover ) ) {
 			list.push( [ state.hover, 'box hover', COLORS.hover ] );
 		}
@@ -866,18 +868,6 @@
 		} else {
 			scroll.append( el( 'div', 'muted', MESSAGES.noVideos ) );
 		}
-		// Owner 2026-12-09 (airmusictech.com's Tape Echo: its video loads only when "Watch the overview" is pressed): the
-		// page's own buttons can be pressed while picking, and the players they open are listed and ticked.
-		const through = el( 'button', state.through ? 'b on' : 'b', state.through ? MESSAGES.throughOn : MESSAGES.through );
-		through.type = 'button';
-		through.title = MESSAGES.throughHelp;
-		through.setAttribute( 'aria-pressed', String( state.through ) );
-		through.addEventListener( 'click', () => {
-			state.through = ! state.through;
-			state.note = state.through ? MESSAGES.throughNote : '';
-			render();
-		} );
-		scroll.append( through );
 		if ( state.audio.length ) {
 			const fold = el( 'details' );
 			fold.open = state.audioOpen;
@@ -919,10 +909,18 @@
 		send.type = 'button';
 		send.disabled = state.sending;
 		send.addEventListener( 'click', submit );
+		// Owner 2026-12-09 (airmusictech.com's Tape Echo: its video loads only when "Watch the overview" is pressed): the
+		// page's own buttons can be pressed while picking, and the players they open are listed and ticked. Owner 2026-12-18
+		// (Dorico's pictures are on its Features page): it is Browse, and the picks go with it to the site's next page.
+		const through = el( 'button', state.through ? 'b on' : 'b', state.through ? MESSAGES.throughOn : MESSAGES.through );
+		through.type = 'button';
+		through.title = MESSAGES.throughHelp;
+		through.setAttribute( 'aria-pressed', String( state.through ) );
+		through.addEventListener( 'click', () => browse( ! state.through ) );
 		const cancel = el( 'button', 'b', MESSAGES.cancel );
 		cancel.type = 'button';
 		cancel.addEventListener( 'click', () => close( true ) );
-		acts.append( send, cancel );
+		acts.append( send, through, cancel );
 		bar.replaceChildren( top, scroll, acts );
 		scroll.scrollTop = at;
 		const back = focus && typeof focus === 'string' ? bar.querySelector( `#${ focus }` ) : null;
@@ -1115,11 +1113,45 @@
 		}
 	}
 
-	/** Escape on the page closes the picker and opens the panel again. */
+	/**
+	 * Browse on (the page gets its clicks) or off. On, the product and the picks not sent yet are kept for this tab, so the
+	 * site's next page opens the picker again with them (sw-part.js carryPics); off, nothing is kept.
+	 */
+	function browse( on ) {
+		state.through = on;
+		state.note = on ? MESSAGES.throughNote : '';
+		carry( on );
+		render();
+	}
+
+	/** Keeps the product and the picks for the next page of this site, or forgets them (off). */
+	function carry( on ) {
+		chrome.runtime.sendMessage( {
+			type: 'carrypics',
+			off: ! on,
+			url: location.href,
+			product: pickFor.product || 0,
+			title: pickFor.title || '',
+			how: state.how,
+			picks: state.picks.map( ( p ) => ( { src: p.src, w: p.w, h: p.h } ) ),
+		} ).catch( () => null ); // the extension reloaded: the picks stay on this page
+	}
+
+	/** A key typed into the page's own form or editor is the page's. */
+	const typing = ( e ) => !! e.target && ( /^(?:INPUT|TEXTAREA|SELECT)$/.test( e.target.tagName ) || e.target.isContentEditable );
+
+	/** Escape on the page closes the picker and opens the panel again; B browses, or picks again. */
 	function onKey( e ) {
-		if ( e.key === 'Escape' && ! fromBar( e ) ) {
+		if ( fromBar( e ) || typing( e ) ) {
+			return;
+		}
+		if ( e.key === 'Escape' ) {
 			e.preventDefault();
 			close( true );
+		} else if ( ( e.key === KEYS.browse || e.key === KEYS.browse.toUpperCase() ) && ! e.metaKey && ! e.ctrlKey && ! e.altKey && ! state.sending ) {
+			e.preventDefault();
+			e.stopImmediatePropagation();
+			browse( ! state.through );
 		}
 	}
 
@@ -1137,6 +1169,7 @@
 		if ( state.through ) {
 			added.forEach( ( id ) => state.chosen.add( id ) );
 			state.through = false;
+			carry( false );
 			state.note = MESSAGES.opened.replace( '%n', added.length );
 		}
 		state.videosOpen = true;
@@ -1148,6 +1181,9 @@
 
 	/** Stops watching and listening and takes the picker away; back opens the panel again. */
 	function close( back ) {
+		if ( state.through ) {
+			carry( false ); // the picks stay here: nothing goes on to the next page
+		}
 		watch.disconnect();
 		window.clearTimeout( rescan );
 		LISTEN.forEach( ( [ type, fn ] ) => window.removeEventListener( type, fn, true ) );
@@ -1263,6 +1299,18 @@
 		render();
 	}
 
+	if ( pickFor.carried && Array.isArray( pickFor.carried.picks ) ) { // browsed here from another page of the site: its picks came along
+		pickFor.carried.picks.slice( 0, LIMITS.picks ).forEach( ( c ) => {
+			const p = { img: null, src: c.src, key: keyOf( c.src ), w: c.w || 0, h: c.h || 0, for: new Set( [ pickFor.product || 0 ] ), touched: false };
+			state.picks.push( p );
+			if ( ! p.w ) {
+				measure( p );
+			}
+		} );
+		if ( state.picks.length ) {
+			state.note = MESSAGES.carried.replace( '%n', state.picks.length ).replace( '%p', new URL( pickFor.carried.from || location.href ).pathname );
+		}
+	}
 	state.videos = videosOnPage();
 	state.audio = audioOnPage();
 	state.videosOpen = pickFor.part === 'videos';

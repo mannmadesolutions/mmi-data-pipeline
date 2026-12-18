@@ -860,7 +860,7 @@ class ExtBridge {
 		$id    = (int) $out['product'];
 		$name  = $lay ? 'Layout ' . self::letter( (int) $lay['i'] ) : '';
 		$view  = $lay ? LayoutMaps::view( $host, (int) $lay['i'], null, LayoutMaps::CHECK_PAGES ) : null;
-		$lrows = $view ? self::layout_rows( $view, (int) $lay['i'] ) : null;
+		$lrows = $view ? self::layout_rows( $view, (int) $lay['i'], $url ) : null;
 		$steps = MapSteps::of( $host );
 		$now   = MapSteps::now( $steps );
 		$step  = $now ? self::step_action( $host, $url, $here, $now ) : null;
@@ -2306,7 +2306,7 @@ class ExtBridge {
 		if ( ! $v ) {
 			return null;
 		}
-		$l    = self::layout_rows( $v, $i );
+		$l    = self::layout_rows( $v, $i, self::layout_page( $host, $url, $i ) );
 		$name = 'Layout ' . $v['letter'];
 		[ $rows, $done, $mine ] = self::with_steps( $l['rows'], $steps, $host, $url, $here, $i, $pick ); // $mine: an undone commit step it gave no row (said even when the commit can't run yet: $l['said'] tells why)
 		foreach ( $pick ? $rows : [] as $k => $row ) { // the footer's button names the part
@@ -2579,12 +2579,21 @@ class ExtBridge {
 		return null;
 	}
 
+	/** A layout's parts that may be kept on another page of the maker's site, with the words before those pages' links. */
+	const ELSEWHERE_LEADS = [ 'pictures' => 'Pictures may be on another page:', 'requirements' => 'Requirements may be on another page:' ];
+
+	/** One of layout $i's pages to offer the pages under: this page when it is one, else its first. */
+	private static function layout_page( string $host, string $url, int $i ): string {
+		$here = MapTypes::layout_of( $host, $url );
+		return $here && (int) $here['i'] === $i ? $url : (string) ( ( (array) ( MapTypes::layout_pages( $host )[ $i ]['urls'] ?? [] ) )[0] ?? '' );
+	}
+
 	/**
 	 * A layout's map (LayoutMaps::view()) as rows by part, each with its group (GROUPS' layout ones), the line saying
 	 * whether it is committed and what committing does, and the commit as protocol 13's review shows it.
 	 * @return array{rows:array<string,array>,said:string,commit:array}
 	 */
-	private static function layout_rows( array $v, int $i ): array {
+	private static function layout_rows( array $v, int $i, string $page = '' ): array { // $page: one of its pages, whose pages under it are offered for parts that may be elsewhere
 		$name  = 'Layout ' . $v['letter'];
 		$rows  = [];
 		$adds  = [];
@@ -2620,6 +2629,12 @@ class ExtBridge {
 				$row['also'] = [ 'label' => 'It is on this layout', 'action' => [ 'kind' => 'layoutnone', 'layout' => $i, 'part' => $part, 'undo' => 1 ] ];
 			} elseif ( $p['source'] === 'generic' && $n['gap'] ) {
 				$row['also'] = [ 'label' => 'Not on this layout', 'action' => [ 'kind' => 'layoutnone', 'layout' => $i, 'part' => $part ] ];
+			}
+			$lead = self::ELSEWHERE_LEADS[ $part ] ?? '';
+			$near = $lead !== '' && $page !== '' && ( $n['gap'] || $p['source'] === 'none' ) ? PictureSources::near( $page, $part ) : [];
+			if ( $near ) { // owner 2026-12-18: Dorico's pictures are on its Features page, which nothing here led to
+				$row['look']      = $near;
+				$row['look_lead'] = $lead;
 			}
 			$rows[ $part ] = $row;
 			if ( $n['adds'] ) {
@@ -3280,6 +3295,11 @@ class ExtBridge {
 				$row['also'] = [ 'label' => 'It is on this layout', 'action' => $none( (string) $part, [ 'undo' => 1 ] ) ];
 			} elseif ( $p['source'] === 'generic' && ! empty( $p['counts']['gap'] ) ) {
 				$row['also'] = [ 'label' => 'Not on this layout', 'action' => $none( (string) $part ) ];
+			}
+			$lead = self::ELSEWHERE_LEADS[ $part ] ?? '';
+			$near = $lead !== '' && $l['url'] !== '' && ( ! empty( $p['counts']['gap'] ) || $p['source'] === 'none' ) ? PictureSources::near( (string) $l['url'], (string) $part ) : []; // as on one of its own pages (layout_rows())
+			if ( $near ) {
+				$row += [ 'look' => $near, 'look_lead' => $lead ];
 			}
 			$rows[] = $row;
 		}
@@ -4290,6 +4310,11 @@ class ExtBridge {
 		if ( $auds ) {
 			$added  = self::add_audio( $id, $auds );
 			$said[] = $added ? sprintf( '%d audio demo(s) added.', $added ) : 'The product has those audio demos already.';
+		}
+		if ( $away && ! self::is_backup( $url ) ) { // another page of its maker's site: where its pictures are, offered first next time (owner 2026-12-18)
+			foreach ( array_keys( array_filter( [ $id => $pics ] + $also ) ) as $who ) {
+				PictureSources::remember( (int) $who, $url );
+			}
 		}
 		if ( class_exists( 'MMI_Audit_Log' ) ) {
 			\MMI_Audit_Log::record( 'mmi-admin', 'vendor_pictures.ext_pick', [ 'object_type' => 'product', 'object_id' => (string) $id, 'details' => [ 'host' => $host, 'pictures' => count( $pics ), 'videos' => count( $vids ), 'audio' => count( $auds ), 'replace' => $whole, 'also' => array_map( 'count', $also ) ] ] );

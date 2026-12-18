@@ -236,8 +236,10 @@ class LayoutMaps {
 		$own   = (array) ( $t['fields'][ $part ] ?? [] );
 		$sitef = (array) ( $site['fields'][ $part ] ?? [] );
 		$n     = [ 'adds' => 0, 'has' => 0, 'gap' => 0, 'unread' => 0, 'none' => 0 ];
+		$took  = $part === 'pictures' ? PictureSources::decided( array_column( $rows, 'id' ) ) : []; // picked by a person on another page of the maker's site: decided, not a gap
 		foreach ( $rows as $r ) {
 			$c = (string) ( $r['cells'][ $col ][0] ?? '' );
+			$c = $c === 'G' && isset( $took[ (int) $r['id'] ] ) ? 'H' : $c;
 			$k = in_array( $c, self::ADDS, true ) ? 'adds' : ( in_array( $c, self::HAS, true ) ? 'has' : ( $c === 'G' ? 'gap' : ( in_array( $c, self::UNREAD, true ) ? 'unread' : ( $c === '-' ? 'none' : '' ) ) ) );
 			if ( $k !== '' ) {
 				++$n[ $k ];

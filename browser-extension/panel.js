@@ -677,7 +677,7 @@
 	// pick (protocol 11): a map step opened this page for one of its parts, so the mapper opens on it once the panel is drawn.
 	const ASK_AGAIN = { afterMs: 1500, withinMs: 10000 }; // reading(): a look-up lost on the way is asked once more; one that ran to its time limit isn't
 	const RETRY = { firstMs: 10000, maxMs: 60000 }; // lostTouch(): a failed poll's next try
-	const state = { product: 0, poll: 0, timer: 0, retryMs: 0, drill: '', site: !! ( window.__mmiExtStart && window.__mmiExtStart.site ), pick: ( window.__mmiExtStart && window.__mmiExtStart.pick ) || null, allowed: true, href: location.href, productFor: 0, scope: 'product', field: '', steps: false, panel: null, more: false, key: false, shown: '', reviews: {}, out: {}, outFor: 0, stale: false, findQ: '', reqWords: {} };
+	const state = { product: 0, poll: 0, timer: 0, retryMs: 0, drill: '', site: !! ( window.__mmiExtStart && window.__mmiExtStart.site ), pick: ( window.__mmiExtStart && window.__mmiExtStart.pick ) || null, carry: ( window.__mmiExtStart && window.__mmiExtStart.carry ) || null, allowed: true, href: location.href, productFor: 0, scope: 'product', field: '', steps: false, panel: null, more: false, key: false, shown: '', reviews: {}, out: {}, outFor: 0, stale: false, findQ: '', reqWords: {} };
 
 	/**
 	 * Owner 2026-12-17 ("default should be closed. Otherwise it's just too much information at once"): every section and
@@ -2066,7 +2066,7 @@
 			txt.append( also );
 		} );
 		if ( r.look && r.look.length ) {
-			txt.append( lookLine( r.look ) );
+			txt.append( lookLine( r.look, r.look_lead ) );
 		}
 		if ( ! gal && Array.isArray( r.thumbs ) && r.thumbs.length ) {
 			const th = el( 'div', 'th' );
@@ -2121,10 +2121,13 @@
 		return row;
 	}
 
-	/** Where else a product's pictures may be (PictureSources): the maker's other pages, then the shops; each opens there with the product in hand. */
-	function lookLine( list ) {
+	/**
+	 * Where else a product's pictures may be (PictureSources): the maker's other pages, then the shops; each opens there with the product in hand.
+	 * lead: the server's words before the links (a layout's part that may be on another page), else the pictures' own.
+	 */
+	function lookLine( list, lead ) {
 		const box = el( 'div', 'lo' );
-		box.append( el( 'span', '', MESSAGES.lookElse ) );
+		box.append( el( 'span', '', lead || MESSAGES.lookElse ) );
 		list.forEach( ( x ) => {
 			const b = el( 'button', 'lk', x.label + ' ↗' );
 			b.type = 'button';
@@ -3186,7 +3189,7 @@
 			busy( MESSAGES.loading );
 		}
 		const href = location.href;
-		const res = await ask( { type: 'page', url: href, product: state.product || ( ! state.drill && state.hand && state.hand.for === 'pictures' ? state.hand.product : 0 ), site: state.site ? 1 : 0, look: state.look ? 1 : 0, title: document.title, drill: state.drill } );
+		const res = await ask( { type: 'page', url: href, product: state.product || ( ! state.drill && state.hand && state.hand.for === 'pictures' ? state.hand.product : 0 ) || ( state.carry ? state.carry.product : 0 ), site: state.site ? 1 : 0, look: state.look ? 1 : 0, title: document.title, drill: state.drill } );
 		if ( href !== location.href ) {
 			return; // the page moved on while this was asked: follow's own load() draws the new one
 		}
@@ -3202,6 +3205,10 @@
 			const p = state.pick;
 			state.pick = null;
 			act( { kind: 'map', part: String( p.part || '' ), scope: p.scope === 'site' ? 'site' : '' }, el( 'button' ) );
+		} else if ( state.carry && res && res.ok ) { // the picture picker browsed here (pictures.js): it opens again with the picks it had
+			const c = state.carry;
+			state.carry = null;
+			act( { kind: 'pictures', product: c.product, title: c.title, how: c.how, carried: c }, el( 'button' ) );
 		}
 	}
 
@@ -3471,7 +3478,7 @@
 			case 'pictures':
 			case 'owns': // what the customer must own, pointed at on the page (group.js): its words go to a.take
 			case 'block': {
-				window.__mmiExtPickFor = { product: a.product || state.product, title: a.title || '', part: a.part || '', scope: a.scope || '', marked: !! a.marked, how: a.how || '', take: a.take || null }; // scope 'site': a map step saves for the whole site; marked: a block the store keeps (block.js)
+				window.__mmiExtPickFor = { product: a.product || state.product, title: a.title || '', part: a.part || '', scope: a.scope || '', marked: !! a.marked, how: a.how || '', take: a.take || null, carried: a.carried || null }; // carried: picks the picker brought from the page before; scope 'site': a map step saves for the whole site; marked: a block the store keeps (block.js)
 				const res = await working( b, MESSAGES.opening, () => ask( { type: 'inject', set: { map: 'mapper', pictures: 'pictures', block: 'block', owns: 'block' }[ a.kind ] } ) );
 				if ( res && res.ok ) {
 					stopPolling();

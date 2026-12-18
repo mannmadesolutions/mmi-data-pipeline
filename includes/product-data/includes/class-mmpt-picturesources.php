@@ -9,6 +9,12 @@
  * The other way round, a page of a maker's site that sits under a product's page says whose pictures it may have (under()).
  * Nothing here reads a page by itself: the server fetches nothing, and no such page is stored or linked to a product.
  *
+ * Owner 2026-12-18 (Dorico's pictures are on its Features page, and the panel forgot it once they were picked): the page a
+ * person last picked a product's pictures on, when it isn't the product's own (PAGE_META), is remembered. It is offered
+ * first among the links, and a layout counts that product as having its pictures (decided()). A layout's Pictures and
+ * System requirements parts offer the pages under one of its pages that may hold them (near()), each opening in a new tab
+ * so the layout's own tab stays as it was.
+ *
  * @package MannMade\DataPipeline\ProductData
  */
 
@@ -23,10 +29,15 @@ final class PictureSources {
 	/** Shops to look a product up in: name => search address, %s the words. A store changes them with the filter mmpt_picture_shops. */
 	const SHOPS     = [ 'B&H' => 'https://www.bhphotovideo.com/c/search?q=%s' ];
 	const PAGES_MAX = 4;   // the maker's pages offered for one product
+	const LINKS_MAX = 60;  // pages under one page kept, before either kind is chosen from them
 	const UNDER_MAX = 8;   // products (or ways-to-buy groups) offered on a page that sits under theirs
 	const LABEL_MAX = 40;  // characters of a link's words
 	/** Pages under a product's that show what it looks like, offered first. */
 	const FIRST     = '/feature|galler|screenshot|image|media|overview|tour|whats-?new|new-/i';
+	/** Pages under a product's that may hold its system requirements (ReqPages reads them once a person names it so). */
+	const REQ       = '/(?:^|[\/_-])(?:(?:system[-_]?)?requirements?|compatib[a-z]*|specs?|tech[-_]?specs?|specifications?)(?:[\/_.-]|$)/i';
+	/** Where a person last picked a product's pictures, when it isn't its own page: { url, at, by }. */
+	const PAGE_META = '_mmpt_picture_page';
 	/** Pages under a product's that have no pictures of it. */
 	const NEVER     = '/(?:^|[\/_-])(?:trial|demo|buy|shop|cart|checkout|order|download|downloads|install|support|help|faqs?|login|account|manual|docs?|documentation|forum|legal|terms|license|eula|reviews?|testimonials?|press|news|blog|pricing|prices?|compar[a-z]*|compatib[a-z]*|requirements?|specs?|specifications?|release-?notes|changelog|registration|audio-?demos?|getting-?started|tutorials?|free)(?:[\/_.-]|$)/i';
 
@@ -39,8 +50,14 @@ final class PictureSources {
 		$title = html_entity_decode( (string) get_post_field( 'post_title', $id ), ENT_QUOTES | ENT_HTML5, 'UTF-8' );
 		$go    = static fn( string $url ) => [ 'kind' => 'hand', 'op' => 'start', 'url' => $url, 'product' => $id, 'title' => $title, 'for' => 'pictures' ];
 		$out   = [];
-		foreach ( self::pages( (string) get_post_meta( $id, 'vendor_product_url', true ) ) as $p ) {
-			$out[] = [ 'label' => $p['label'], 'help' => 'Opens this page of the maker’s site in a new tab, ready to pick this product’s pictures there.', 'action' => $go( $p['url'] ) ];
+		$kept  = self::kept( $id );
+		if ( $kept ) {
+			$out[] = [ 'label' => 'Where you picked them', 'help' => sprintf( 'You picked its pictures on %s (%s). Opens it again in a new tab, ready to pick more there.', $kept['url'], mysql2date( 'M j, Y', $kept['at'] ) ), 'action' => $go( $kept['url'] ) ];
+		}
+		foreach ( self::pages( (string) get_post_meta( $id, 'vendor_product_url', true ), 'pictures' ) as $p ) {
+			if ( ! $kept || self::path( $p['url'] ) !== self::path( $kept['url'] ) ) {
+				$out[] = [ 'label' => $p['label'], 'help' => 'Opens this page of the maker’s site in a new tab, ready to pick this product’s pictures there.', 'action' => $go( $p['url'] ) ];
+			}
 		}
 		$words = $name !== '' ? $name : trim( (string) preg_replace( '/\s*\([^()]*\)\s*$/', '', $title ) );
 		foreach ( (array) apply_filters( 'mmpt_picture_shops', self::SHOPS, $id ) as $shop => $search ) {
@@ -51,13 +68,61 @@ final class PictureSources {
 		return $out;
 	}
 
-	/** The maker's pages under $page that its stored copy links to, the likeliest to have pictures first. @return array<int,array{label:string,url:string}> */
-	private static function pages( string $page ): array {
+	/**
+	 * A layout's part ($for: pictures or requirements) on a page of the layout: links to the pages under $page that may hold
+	 * it. Each opens in a new tab, where the panel offers the products under it (pictures) or to read requirements from it.
+	 * @return array<int,array{label:string,help:string,action:array}>
+	 */
+	public static function near( string $page, string $for ): array {
+		$help = $for === 'requirements' ? 'Opens this page in a new tab. If it holds some products’ system requirements, its panel offers to read them from there.' : 'Opens this page in a new tab. Its panel lists the products under it, each ready to pick its pictures there.';
+		return array_map( static fn( $p ) => [ 'label' => $p['label'], 'help' => $help, 'action' => [ 'kind' => 'hand', 'op' => 'visit', 'url' => $p['url'], 'product' => 0, 'title' => '' ] ], self::pages( $page, $for ) );
+	}
+
+	/** Remembers $url, a page of the maker's site that isn't product $id's own, as where a person picked its pictures. */
+	public static function remember( int $id, string $url ): void {
+		$u = wp_get_current_user();
+		update_post_meta( $id, self::PAGE_META, [ 'url' => esc_url_raw( $url, [ 'http', 'https' ] ), 'at' => current_time( 'mysql', true ), 'by' => $u && $u->exists() ? (string) $u->display_name : '' ] );
+	}
+
+	/** Where a person last picked product $id's pictures, when it wasn't its own page. @return array{url:string,at:string,by:string}|null */
+	public static function kept( int $id ): ?array {
+		$m = get_post_meta( $id, self::PAGE_META, true );
+		return is_array( $m ) && str_starts_with( (string) ( $m['url'] ?? '' ), 'http' ) ? [ 'url' => (string) $m['url'], 'at' => (string) ( $m['at'] ?? '' ), 'by' => (string) ( $m['by'] ?? '' ) ] : null;
+	}
+
+	/** Of products $ids, those whose pictures a person picked on another page of the maker's site, in one query. @return array<int,true> */
+	public static function decided( array $ids ): array {
+		global $wpdb;
+		$ids = array_values( array_unique( array_filter( array_map( 'intval', $ids ) ) ) );
+		if ( ! $ids ) {
+			return [];
+		}
+		$in  = implode( ',', array_fill( 0, count( $ids ), '%d' ) );
+		$got = $wpdb->get_col( $wpdb->prepare( "SELECT DISTINCT post_id FROM {$wpdb->postmeta} WHERE meta_key = %s AND post_id IN ($in)", self::PAGE_META, ...$ids ) ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- $in is %d placeholders only
+		return array_fill_keys( array_map( 'intval', $got ), true );
+	}
+
+	/**
+	 * The maker's pages under $page that its stored copy links to, kept to those that may hold $for: pictures (the likeliest
+	 * first, never a page that has none) or requirements. @return array<int,array{label:string,url:string}>
+	 */
+	private static function pages( string $page, string $for ): array {
+		$all = self::links_under( $page );
+		if ( $for === 'requirements' ) {
+			return array_slice( array_values( array_filter( $all, static fn( $rest ) => (bool) preg_match( self::REQ, $rest ), ARRAY_FILTER_USE_KEY ) ), 0, self::PAGES_MAX );
+		}
+		$out   = array_filter( $all, static fn( $rest ) => ! preg_match( self::NEVER, $rest ), ARRAY_FILTER_USE_KEY );
+		$first = array_filter( $out, static fn( $rest ) => (bool) preg_match( self::FIRST, $rest ), ARRAY_FILTER_USE_KEY );
+		return array_slice( array_values( $first + $out ), 0, self::PAGES_MAX );
+	}
+
+	/** Every page of the maker's site under $page that its stored copy links to, by the rest of its path. @return array<string,array{label:string,url:string}> */
+	private static function links_under( string $page ): array {
 		$row = $page !== '' ? PageStore::row( $page ) : null;
 		if ( ! $row || $row['status'] !== 'ok' || self::path( $page ) === '' ) { // a home page: every page of the site is under it
 			return [];
 		}
-		$key  = 'mmpt_pic_pages2_' . md5( $page . '|' . $row['content_hash'] );
+		$key  = 'mmpt_pic_pages3_' . md5( $page . '|' . $row['content_hash'] );
 		$kept = get_transient( $key );
 		if ( is_array( $kept ) ) {
 			return $kept;
@@ -71,13 +136,14 @@ final class PictureSources {
 			$path  = self::path( $url );
 			$rest  = str_starts_with( $path . '/', $base ) ? trim( substr( $path, strlen( $base ) ), '/' ) : '';
 			$label = trim( (string) preg_replace( '/\s+/u', ' ', html_entity_decode( wp_strip_all_tags( $words ), ENT_QUOTES | ENT_HTML5, 'UTF-8' ) ) );
-			if ( $rest === '' || isset( $out[ $rest ] ) || str_contains( $label, '[[' ) || VendorMaps::host( $url ) !== $host || preg_match( self::NEVER, $rest ) || preg_match( '/\.(?!html?$|php$|aspx?$)[a-z0-9]{2,5}$/i', $rest ) ) {
+			if ( $rest === '' || isset( $out[ $rest ] ) || str_contains( $label, '[[' ) || VendorMaps::host( $url ) !== $host || preg_match( '/\.(?!html?$|php$|aspx?$)[a-z0-9]{2,5}$/i', $rest ) ) {
 				continue;
+			}
+			if ( count( $out ) >= self::LINKS_MAX ) {
+				break;
 			}
 			$out[ $rest ] = [ 'label' => $label !== '' && mb_strlen( $label ) <= self::LABEL_MAX ? $label : ucfirst( str_replace( [ '-', '_', '/' ], ' ', $rest ) ), 'url' => esc_url_raw( $url, [ 'http', 'https' ] ) ];
 		}
-		$first = array_filter( $out, static fn( $rest ) => (bool) preg_match( self::FIRST, $rest ), ARRAY_FILTER_USE_KEY );
-		$out   = array_slice( array_values( $first + $out ), 0, self::PAGES_MAX );
 		set_transient( $key, $out, DAY_IN_SECONDS );
 		return $out;
 	}

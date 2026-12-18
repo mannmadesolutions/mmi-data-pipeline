@@ -33,6 +33,8 @@
 				.catch( () => ( { ok: false, message: MESSAGES.reloaded } ) );
 		},
 		pageHtml: () => window.__mmiExtPageHtml(),
+		/** Browse on: the next page of this site opens the mapper on $part (sw-part.js carryPick); off: nothing is carried. */
+		browse: ( on, part ) => chrome.runtime.sendMessage( { type: 'carry', url: location.href, part: on ? part : '', scope: window.mmptLiveMapperBridge.scope } ).catch( () => null ),
 		dock: window.__mmiExtDock || null, // where the panels sit (dock.js): the mapper docks where the panel does
 		theme: window.__mmiExtTheme || null, // the extension's colours (theme.js)
 		saved: () => panel() && panel().refresh(),

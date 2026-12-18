@@ -32,6 +32,7 @@
 	};
 	const PANEL_FILES = [ `${ DIR }page-copy.js`, 'theme.js', 'dock.js', `${ DIR }gallery.js`, `${ DIR }group.js`, `${ DIR }panel.js` ]; // theme.js: the extension's colours; dock.js: where the panels sit (one setting for the panel and the mapper)
 	const FOCUS_MS = 15 * 60 * 1000; // a product Next opened is remembered this long
+	const CARRY_MAX = 40; // picks the picture picker carries to the next page: pictures.js LIMITS.picks
 	/** A map part a step may open the mapper on (VendorMaps::FIELDS' keys). */
 	const PARTS = /^[a-z_]{2,20}$/;
 
@@ -187,11 +188,44 @@
 	 * once. Kept for this tab until then (FOCUS_MS at most).
 	 */
 	async function carryPick( sender, url, part, scope ) {
+		if ( sender.tab && sender.tab.id && part === '' ) { // the live mapper stopped browsing on this page: nothing to carry
+			await chrome.storage.session.remove( `pick${ sender.tab.id }` );
+			return { ok: true };
+		}
 		if ( ! sender.tab || ! sender.tab.id || ! originOf( url ) || ! PARTS.test( part ) ) {
 			return { ok: false, data: { message: MESSAGES.badPage } };
 		}
 		await chrome.storage.session.set( { [ `pick${ sender.tab.id }` ]: { part, scope: scope === 'site' ? 'site' : '', host: bareHost( url ), at: Date.now() } } );
 		return { ok: true };
+	}
+
+	/**
+	 * The picture picker browsing (pictures.js, owner 2026-12-18): its product and the picks not sent yet, for the next page
+	 * of the same site, where the picker opens again with them. off: it stopped browsing, or closed, on this page.
+	 */
+	async function carryPics( sender, msg ) {
+		if ( ! sender.tab || ! sender.tab.id ) {
+			return { ok: false };
+		}
+		const key = `carry${ sender.tab.id }`;
+		if ( msg.off || ! originOf( String( msg.url || '' ) ) || ! ( Number( msg.product ) > 0 ) ) {
+			await chrome.storage.session.remove( key );
+			return { ok: true };
+		}
+		const picks = ( Array.isArray( msg.picks ) ? msg.picks : [] ).filter( ( p ) => p && /^https?:\/\//i.test( String( p.src || '' ) ) ).slice( 0, CARRY_MAX ).map( ( p ) => ( { src: String( p.src ), w: Number( p.w ) || 0, h: Number( p.h ) || 0 } ) );
+		await chrome.storage.session.set( { [ key ]: { product: Number( msg.product ), title: String( msg.title || '' ).slice( 0, 300 ), how: msg.how === 'add' ? 'add' : 'replace', picks, from: String( msg.url ), host: bareHost( String( msg.url ) ), at: Date.now() } } );
+		return { ok: true };
+	}
+
+	/** What the picture picker carried to this tab's page, once, on the same site: { product, title, how, picks, from } or null. */
+	async function takeCarry( tabId, url ) {
+		const key = `carry${ tabId }`;
+		const c = ( await chrome.storage.session.get( key ) )[ key ];
+		if ( ! c ) {
+			return null;
+		}
+		await chrome.storage.session.remove( key );
+		return c.host === bareHost( url ) && Date.now() - c.at < FOCUS_MS ? { product: c.product, title: c.title, how: c.how, picks: c.picks, from: c.from } : null;
 	}
 
 	/** The part a map step asked for on this tab's page, once: { part, scope } or null. */
@@ -280,9 +314,10 @@
 		const s = await storeNow();
 		const site = !! ( await chrome.storage.session.get( `site${ tabId }` ) )[ `site${ tabId }` ]; // opened from Makers' ↗: once
 		const pick = await takePick( tabId, url ); // a map step: the mapper on its part, once
-		await chrome.scripting.executeScript( { target: { tabId }, func: ( f, b, st, so, pk ) => {
-			window.__mmiExtStart = { folded: f, build: b, store: st, site: so, pick: pk };
-		}, args: [ folded, await self.mmiExt.buildId(), s ? { origin: s.origin, base: s.base } : null, site, pick ] } );
+		const carry = pick ? null : await takeCarry( tabId, url ); // the picture picker browsed here: it opens again, once
+		await chrome.scripting.executeScript( { target: { tabId }, func: ( f, b, st, so, pk, ca ) => {
+			window.__mmiExtStart = { folded: f, build: b, store: st, site: so, pick: pk, carry: ca };
+		}, args: [ folded, await self.mmiExt.buildId(), s ? { origin: s.origin, base: s.base } : null, site, pick, carry ] } );
 		if ( site ) {
 			await chrome.storage.session.remove( `site${ tabId }` );
 		}
@@ -293,7 +328,8 @@
 	async function reopenTitle( tabId ) {
 		const site = ( await chrome.storage.session.get( `site${ tabId }` ) )[ `site${ tabId }` ];
 		const pick = ( await chrome.storage.session.get( `pick${ tabId }` ) )[ `pick${ tabId }` ];
-		return pick ? `${ TITLE }: click to pick ${ pick.part } on this page` : site ? `${ TITLE }: click to see ${ site.host }’s overview` : '';
+		const carry = ( await chrome.storage.session.get( `carry${ tabId }` ) )[ `carry${ tabId }` ];
+		return pick ? `${ TITLE }: click to pick ${ pick.part } on this page` : carry ? `${ TITLE }: click to go on picking pictures for ${ carry.title || 'the product' }` : site ? `${ TITLE }: click to see ${ site.host }’s overview` : '';
 	}
 
 	/** A page loaded: kept if it is on a reference site; the page Next opened says there is a product to carry on with. */
@@ -442,7 +478,7 @@
 		onClick: ( tab ) => startSend( tab.id ),
 		reopenTitle,
 		onTabLoaded: tabLoaded,
-		onTabClosed: ( tabId ) => chrome.storage.session.remove( [ `focus${ tabId }`, `hand${ tabId }`, `site${ tabId }`, `pick${ tabId }` ] ),
+		onTabClosed: ( tabId ) => chrome.storage.session.remove( [ `focus${ tabId }`, `hand${ tabId }`, `site${ tabId }`, `pick${ tabId }`, `carry${ tabId }` ] ),
 		afterReply: ( msg, sender, res ) => {
 			if ( changes( msg, res ) ) {
 				tellOthers( sender, Number( msg.product ) );
@@ -480,6 +516,7 @@
 			openoverview: ( msg, sender ) => openOverview( sender, String( msg.host || '' ) ),
 			openpick: ( msg, sender ) => openOverview( sender, '', String( msg.url || '' ), String( msg.part || '' ), String( msg.scope || '' ) ),
 			carry: ( msg, sender ) => carryPick( sender, String( msg.url || '' ), String( msg.part || '' ), String( msg.scope || '' ) ),
+			carrypics: ( msg, sender ) => carryPics( sender, msg ),
 			sendstop: ( msg, sender ) => stopSend( String( msg.host || '' ) ),
 			sendsay: ( msg, sender ) => relaySend( sender, msg ),
 			libstate: ( msg, sender ) => libState( sender ),

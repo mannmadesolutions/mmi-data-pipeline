@@ -110,7 +110,7 @@
 		savedNone: 'It finds nothing on this page as it is now. Test on stored pages says what it finds on the pages the reader uses.',
 		hint: 'Click %part% on the page: each click adds an element, or takes a picked one back out. Tabs open as usual. P wider, C narrower, B browse; Escape stops.',
 		hintReplace: 'Click %part% on the page: each click replaces what is picked. Tabs open as usual. P wider, C narrower, B browse; Escape stops.',
-		browsing: 'Browsing: clicks work on the page as usual, so you can open what you need. Press Add or Replace, or B, to pick again. A link to another page closes the mapper, and picks not saved go with it.',
+		browsing: 'Browsing: clicks work on the page as usual, so you can open what you need. Press Add or Replace, or B, to pick again. A link to another page of this site opens the mapper there on the same part; picks not saved stay behind.',
 		tabOpened: 'Opened “%name%”. Click what you want in it.',
 		effectLooking: 'Looking at what this does: %n% of %t% products…',
 		effectBusy: 'The server is busy, so what this does to its products can wait: the commit report still says it.',
@@ -1070,16 +1070,27 @@ details.pages a { color: var(--mmi-accent); text-decoration: underline; overflow
 	/** Gives the page its clicks back (on) or takes them for picking again (off). */
 	function setBrowse( on ) {
 		state.browse = on;
+		if ( BRIDGE.browse ) { // the extension: browsing, the site's next page opens the mapper on this part (owner 2026-12-18)
+			BRIDGE.browse( on, state.part );
+		}
 		state.hover = null;
 		tip.hidden = true;
 		state.note = { text: on ? MESSAGES.browsing : hint( state.part ), type: 'info' };
 		render();
 	}
 
+	/** Browsing ends without a page change: nothing goes on to the next page. */
+	function endBrowse() {
+		if ( state.browse && BRIDGE.browse ) {
+			BRIDGE.browse( false, state.part );
+		}
+		state.browse = false;
+	}
+
 	/** Starts picking: clicks on the page become picks for the part, and the saved pick's outlines step aside. */
 	function startPicking() {
 		state.picking = true;
-		state.browse = false;
+		endBrowse();
 		state.showSaved = false;
 		state.note = { text: ( state.away ? fill( MESSAGES.pageAway, { h: state.away } ) + ' ' : '' ) + hint( state.part ), type: 'info' };
 		render();
@@ -1088,7 +1099,7 @@ details.pages a { color: var(--mmi-accent); text-decoration: underline; overflow
 	/** Stops picking; the note goes back to what this page is, unless keepNote is true. */
 	function stopPicking( keepNote ) {
 		state.picking = false;
-		state.browse = false;
+		endBrowse();
 		if ( keepNote !== true && state.map ) {
 			state.note = { text: thisPage(), type: 'info' };
 		}
@@ -1989,6 +2000,7 @@ details.pages a { color: var(--mmi-accent); text-decoration: underline; overflow
 
 	/** Closes the mapper: stops listening, takes the panel off the page and tells the extension. */
 	function teardown() {
+		endBrowse(); // closed on this page: nothing goes on to the next
 		effectRun++;
 		window.clearTimeout( effectTimer );
 		shieldFrames( false );
