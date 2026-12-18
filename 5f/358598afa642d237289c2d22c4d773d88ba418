@@ -1,3 +1,11 @@
 lint pass ship 2 files
 audit pass ship 2 files
 site-rules pass ship 2 files
+shared-lib pass 9 scenarios dirty:9
+ui-check pass 191 dirty:9
+ui-e2e pass 344 dirty:9
+customer-site pass 27 ok on 5f35859 as installed dirty:9
+page pass 17 features, 15 screenshots; 7 warnings dirty:9
+ajax-timing pass 25 timed, 1 slow, 0 failed dirty:9
+release-audit pass 0 dead, 0 high, 0 new dirty:9
+review fail 3 open, 8 fixed, 5 not real dirty:9
