@@ -3204,7 +3204,7 @@
 		if ( state.pick && res && res.ok ) { // the map step that opened this page: its part, picking
 			const p = state.pick;
 			state.pick = null;
-			act( { kind: 'map', part: String( p.part || '' ), scope: p.scope === 'site' ? 'site' : '' }, el( 'button' ) );
+			act( { kind: 'map', part: String( p.part || '' ), scope: p.scope === 'site' || p.scope === 'layout' ? p.scope : '' }, el( 'button' ) ); // 'layout': a layout's row browsed here, and its pick goes on
 		} else if ( state.carry && res && res.ok ) { // the picture picker browsed here (pictures.js): it opens again with the picks it had
 			const c = state.carry;
 			state.carry = null;

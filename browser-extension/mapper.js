@@ -35,6 +35,13 @@
 		pageHtml: () => window.__mmiExtPageHtml(),
 		/** Browse on: the next page of this site opens the mapper on $part (sw-part.js carryPick); off: nothing is carried. */
 		browse: ( on, part ) => chrome.runtime.sendMessage( { type: 'carry', url: location.href, part: on ? part : '', scope: window.mmptLiveMapperBridge.scope } ).catch( () => null ),
+		/**
+		 * The pick not saved yet for $part and $layout (-1: the whole site), kept by the extension for this site (sw-part.js
+		 * mapDraft): no $draft reads it ({ pages, letter } or null), null drops it, an object keeps it.
+		 */
+		draft: ( part, layout, draft ) => chrome.runtime.sendMessage( { type: 'mapdraft', url: location.href, part, layout, op: draft === undefined ? 'get' : ( draft ? 'set' : 'drop' ), draft: draft || null } )
+			.then( ( res ) => ( res && res.ok ? res.data || null : null ) )
+			.catch( () => null ),
 		dock: window.__mmiExtDock || null, // where the panels sit (dock.js): the mapper docks where the panel does
 		theme: window.__mmiExtTheme || null, // the extension's colours (theme.js)
 		saved: () => panel() && panel().refresh(),

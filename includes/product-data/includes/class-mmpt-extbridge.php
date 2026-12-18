@@ -2622,7 +2622,7 @@ class ExtBridge {
 			];
 			if ( $p['pickable'] && $p['source'] !== 'none' ) {
 				$row['pick']   = self::pick_switch( (string) $p['source'], false, $name );
-				$row['action'] = [ 'kind' => 'map', 'part' => $part ];
+				$row['action'] = [ 'kind' => 'map', 'part' => $part, 'scope' => 'layout' ]; // owner 2026-12-18: a layout's pick is that layout's; the mapper doesn't offer the whole site here
 				$row['hint']   = $p['source'] === 'generic' ? 'Pick it on this page' : 'Change the pick';
 			}
 			if ( $p['source'] === 'none' ) {

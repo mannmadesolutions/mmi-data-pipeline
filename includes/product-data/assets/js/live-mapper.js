@@ -110,7 +110,7 @@
 		savedNone: 'It finds nothing on this page as it is now. Test on stored pages says what it finds on the pages the reader uses.',
 		hint: 'Click %part% on the page: each click adds an element, or takes a picked one back out. Tabs open as usual. P wider, C narrower, B browse; Escape stops.',
 		hintReplace: 'Click %part% on the page: each click replaces what is picked. Tabs open as usual. P wider, C narrower, B browse; Escape stops.',
-		browsing: 'Browsing: clicks work on the page as usual, so you can open what you need. Press Add or Replace, or B, to pick again. A link to another page of this site opens the mapper there on the same part; picks not saved stay behind.',
+		browsing: 'Browsing: clicks work on the page as usual, so you can open what you need. Press Add or Replace, or B, to pick again. A link to another page of this site opens the mapper there on the same part, and your picks not saved yet come with you.',
 		tabOpened: 'Opened “%name%”. Click what you want in it.',
 		effectLooking: 'Looking at what this does: %n% of %t% products…',
 		effectBusy: 'The server is busy, so what this does to its products can wait: the commit report still says it.',
@@ -152,6 +152,15 @@
 		saved: '%part% saved: found on %found% of %of% stored pages. When the site’s map looks right, confirm it with Fill in Product Data → Site maps.',
 		savedContents: '%part% saved: it names products on %found% of %of% bundle pages. It writes nothing to products. %said%',
 		stop: 'Stop picking',
+		draft: {
+			back: 'Your pick isn’t saved yet: it is back as you left it. Save it when it is complete.',
+			backN: 'Your pick isn’t saved yet: it is back, with what you picked on %n% other page(s) of layout %l%. Pick more here, or Save when it is complete.',
+			elsewhere: 'An unsaved %part% pick for layout %l% waits on that layout’s pages. Open one of them to go on with it.',
+			head: 'Picked on other pages (%n%)',
+			here: 'takes %n% element(s) on this page too',
+			notHere: 'nothing on this page',
+		},
+		scopeFixed: 'Saves for layout %l%: the %n% pages built like this one. Other pages of layout %l% can add to this pick: open one, and the mapper keeps what you picked here.',
 		give: {
 			head: 'What each product gets',
 			own: 'What its own page says',
@@ -237,7 +246,7 @@
 		fullWidest: ', up to %w% px wide',
 		measuring: 'Measuring the pictures at full size…',
 		plainText: 'Descriptions are written as plain text: links, buttons and the page’s styling aren’t kept, only paragraphs, headings and lists.',
-		spot: { saved: 'saved', chrome: 'header / menu / footer', banner: 'banner', logo: 'logo or icon', extra: 'not picked', alike: 'also read', built: 'built by scripts' },
+		spot: { carried: 'picked on another page', saved: 'saved', chrome: 'header / menu / footer', banner: 'banner', logo: 'logo or icon', extra: 'not picked', alike: 'also read', built: 'built by scripts' },
 		warn: {
 			chrome: 'part of it sits in the site’s header, menu, footer or a cookie notice.',
 			banner: 'it looks like a full-width banner (a hero or lifestyle photo), not a product picture.',
@@ -404,6 +413,7 @@ details.pages a { color: var(--mmi-accent); text-decoration: underline; overflow
 	const state = {
 		map: null, products: 0, host: location.hostname.replace( /^www\./, '' ), part: fromRow ? BRIDGE.part : 'pictures', focus: fromRow, greeted: false, ref: 'delivered',
 		picking: fromRow, mode: 'add', proposals: {}, picks: [], stack: [], sel: '', custom: false, matched: [], extras: [], alike: [], layout: null, scope: 'site', dismissed: new Set(), dismissedFor: '', shown: {}, flash: null, shell: null, storedAt: '', testedSel: '',
+		carried: [], carriedHere: [], ownSel: '', draftFor: '', // carried: [ { url, sel, pics } ] picked on this layout's other pages, not saved yet (keepDraft()); ownSel: this page's share of sel
 		hover: null, tipText: '', browse: false, effect: null, showSaved: false, saved: [], pageMode: false, away: '',
 		note: { text: MESSAGES.connecting, type: 'info', busy: true }, test: null, busy: false, editTimer: 0,
 	};
@@ -748,18 +758,20 @@ details.pages a { color: var(--mmi-accent); text-decoration: underline; overflow
 	function recompute() {
 		const read = picksRead();
 		if ( ! state.custom ) {
-			state.sel = read.length ? shortFor( SEL.combine( document, read ), read ) : '';
+			state.ownSel = read.length ? shortFor( SEL.combine( document, read ), read ) : '';
 		}
+		state.sel = joinSel( [ ...state.carried.map( ( c ) => c.sel ), state.ownSel ] ); // the layout's other pages' picks, then this page's
 		const m = state.sel ? SEL.matchAll( document, state.sel ) : [];
 		state.matched = m || [];
 		state.selError = m === null;
+		state.carriedHere = topOnly( [ ...new Set( state.carried.flatMap( ( c ) => SEL.matchAll( document, c.sel ) || [] ) ) ] ); // what the other pages' picks take here: the person's, never "unlike your picks"
 		if ( state.picks.length || state.custom ) {
 			state.showSaved = false; // the person's picks take over from the saved pick's outlines
 		}
 		// What the selector takes beyond the picks: elements beside a pick and of its kind (soundiron's other requirement
 		// badges) are read as wanted, "also read"; the rest is a warning (owner 2026-10-31: matches like the pick drawn as
 		// red warnings read as the UI overruling the person).
-		const extras = state.sel && m ? SEL.extrasOf( document, state.sel, read, state.part ) : [];
+		const extras = state.sel && m ? SEL.extrasOf( document, state.sel, [ ...read, ...state.carriedHere ], state.part ) : [];
 		// Bundle contents: the same kind of element in the list's other items or rows is the rest of the list (a product
 		// link in each li of its own).
 		const item = ( e ) => ( state.part === 'contents' ? e.closest( 'li, tr, dt' ) || e : e );
@@ -771,6 +783,68 @@ details.pages a { color: var(--mmi-accent); text-decoration: underline; overflow
 			state.check = null;
 		}
 		effectSoon();
+		keepDraft();
+	}
+
+	/** A selector list from several, each part once (the server reads "a, b" as either). */
+	const joinSel = ( sels ) => [ ...new Set( sels.flatMap( splitSel ) ) ].join( ', ' );
+
+	/** This page's address as a draft names it: no query or fragment, so a tab or a tracking tag is the same page. */
+	const pageKey = () => `${ location.origin }${ location.pathname }`;
+
+	/** The layout (or -1, the whole site) a pick made now is saved for: a draft is kept per part and per that. */
+	const draftScope = () => ( scoped().layout !== undefined ? scoped().layout : -1 );
+
+	/**
+	 * Keeps the pick not saved yet where the extension holds it for this site (owner 2026-12-18: a maker's layout pictures took
+	 * more than one page, and ‹ Back lost them): the other pages' picks and this page's, each with the pictures it took,
+	 * so a page of the same layout, or this one opened again, goes on with it. Nothing picked: nothing kept.
+	 */
+	function keepDraft() {
+		if ( ! BRIDGE.draft || state.draftFor !== state.part ) {
+			return; // this part's draft isn't read yet (restoreDraft()), and an empty pick would wipe it
+		}
+		const pages = state.carried.slice();
+		if ( state.ownSel && ! state.selError ) {
+			const els = topOnly( SEL.matchAll( document, state.ownSel ) || [] );
+			pages.push( { url: pageKey(), sel: state.ownSel, pics: state.part === 'pictures' ? picturesOf( els ).slice( 0, LIMITS.strip ).map( ( x ) => x.src ) : [] } );
+		}
+		BRIDGE.draft( state.part, draftScope(), pages.length ? { pages, letter: state.layout ? state.layout.letter : '' } : null );
+	}
+
+	/**
+	 * Puts back the pick not saved yet for this part and scope: this page's own picks as they were, the other pages' as
+	 * a list beside them. The note it gives, or '' when there was none.
+	 */
+	async function restoreDraft() {
+		const part = state.part;
+		const d = BRIDGE.draft ? await BRIDGE.draft( part, draftScope() ) : null;
+		if ( part !== state.part ) {
+			return ''; // another part was chosen meanwhile: its own restore runs
+		}
+		state.draftFor = part;
+		if ( ! d || ! Array.isArray( d.pages ) || ! d.pages.length || state.picks.length ) {
+			return '';
+		}
+		const mine = d.pages.find( ( x ) => x.url === pageKey() );
+		state.carried = d.pages.filter( ( x ) => x.url !== pageKey() );
+		if ( mine ) {
+			state.ownSel = mine.sel;
+			state.custom = true;
+			state.picks = topOnly( SEL.matchAll( document, mine.sel ) || [] ).slice( 0, LIMITS.picks );
+		}
+		recompute();
+		return state.carried.length ? fill( MESSAGES.draft.backN, { n: state.carried.length, l: d.letter || ( state.layout && state.layout.letter ) || '' } ) : MESSAGES.draft.back;
+	}
+
+	/** The pick is saved, cleared or decided: nothing waits on other pages any more. */
+	function dropDraft() {
+		state.carried = [];
+		state.carriedHere = [];
+		state.ownSel = '';
+		if ( BRIDGE.draft && state.draftFor === state.part ) {
+			BRIDGE.draft( state.part, draftScope(), null );
+		}
 	}
 
 	/* ── What a pick would do (ExtBridge::map_effect()) ─────────────────── */
@@ -1127,18 +1201,26 @@ details.pages a { color: var(--mmi-accent); text-decoration: underline; overflow
 			state.pageMode = state.pageMode || !! state.away;
 			state.layout = r.data.layout || null;
 			// A map step (BRIDGE.scope 'site') saves for the whole site: a pick for one layout leaves the site map without it.
-			state.scope = BRIDGE.scope !== 'site' && state.layout && state.layout.pages >= 2 ? 'layout' : 'site';
+			// A layout's row (BRIDGE.scope 'layout') saves for that layout only: the site is not the question there (owner 2026-12-18).
+			state.scope = BRIDGE.scope !== 'site' && state.layout && ( BRIDGE.scope === 'layout' || state.layout.pages >= 2 ) ? 'layout' : 'site';
 			state.proposals = r.data.proposals || {};
 			state.undo = r.data.undo || {}; // parts whose site pick can be put back (VendorMaps::undoable())
 			const waiting = Object.values( state.proposals ).filter( ( p ) => p.status === 'proposed' ).length;
 			state.note = state.away ? { text: fill( MESSAGES.pageAway, { h: state.away } ), type: 'info' } : r.data.map ? { text: thisPage() + ( waiting ? fill( MESSAGES.waiting, { n: waiting } ) : '' ), type: 'info' } : { text: MESSAGES.noMap, type: 'warning' };
 		}
+		const back = r.ok && r.data.map ? await restoreDraft() : '';
 		if ( r.ok && r.data.map && state.focus ) {
 			startPicking(); // opened from the extension panel's row for this part
 			showProposal( state.part );
 			showSavedPick();
+			if ( back ) {
+				state.note = { text: back, type: 'info' };
+			}
 			render();
 			return;
+		}
+		if ( back ) {
+			state.note = { text: back, type: 'info' };
 		}
 		if ( state.picking ) {
 			stopPicking( true ); // no map here, or no answer: nothing to save picks to, and the note says why
@@ -1156,11 +1238,12 @@ details.pages a { color: var(--mmi-accent); text-decoration: underline; overflow
 	 */
 	function showProposal( k, force ) {
 		const p = state.proposals[ k ];
-		if ( ! p || ! p.sel || ( state.picks.length && ! force ) || ( p.status !== 'proposed' && ! force ) ) {
+		if ( ! p || ! p.sel || ( ( state.picks.length || state.carried.length ) && ! force ) || ( p.status !== 'proposed' && ! force ) ) {
 			return;
 		}
 		window.clearTimeout( state.editTimer );
-		state.sel = p.sel;
+		state.carried = [];
+		state.ownSel = p.sel;
 		state.custom = true;
 		state.picks = topOnly( SEL.matchAll( document, p.sel ) || [] ).slice( 0, LIMITS.picks );
 		state.stack = [];
@@ -1192,9 +1275,9 @@ details.pages a { color: var(--mmi-accent); text-decoration: underline; overflow
 			const scope = scopeOf( p );
 			state.note = { text: fill( decision === 'approve' ? MESSAGES.approved : MESSAGES.rejected, { part: partName( p.field ), scope, found: p.found, of: p.of } ), type: 'success' };
 			state.picks = [];
-			state.sel = '';
 			state.custom = false;
 			state.inspecting = 0;
+			dropDraft();
 			recompute();
 			if ( BRIDGE.saved ) {
 				BRIDGE.saved( r.data );
@@ -1410,8 +1493,8 @@ details.pages a { color: var(--mmi-accent); text-decoration: underline; overflow
 				BRIDGE.saved( r.data );
 			}
 			state.picks = [];
-			state.sel = '';
 			state.custom = false;
+			dropDraft();
 			recompute();
 			stopPicking( true );
 			showSavedPick();
@@ -1463,6 +1546,7 @@ details.pages a { color: var(--mmi-accent); text-decoration: underline; overflow
 			state.saved.forEach( ( el ) => list.push( [ el, 'saved', COLORS[ k ], MESSAGES.spot.saved ] ) );
 		}
 		state.alike.forEach( ( el ) => list.push( [ el, 'extra', COLORS[ k ], MESSAGES.spot.alike ] ) );
+		state.carriedHere.forEach( ( el ) => list.push( [ el, 'extra', COLORS[ k ], MESSAGES.spot.carried ] ) );
 		state.extras.forEach( ( el ) => list.push( [ el, 'extra', COLORS.extra, MESSAGES.spot.extra ] ) );
 		if ( state.sel || state.picks.length ) { // what each warning is about, labelled on the page
 			warnings().filter( ( x ) => x.key !== 'extra' ).forEach( ( x ) => x.spots.forEach( ( sp ) => list.push( [ sp.el, 'flag', COLORS.extra, sp.label ] ) ) );
@@ -1676,11 +1760,14 @@ details.pages a { color: var(--mmi-accent); text-decoration: underline; overflow
 		state.part = k;
 		state.picks = [];
 		state.stack = [];
-		state.sel = '';
+		state.carried = []; // the other part's draft stays kept; this part's comes back when the mapper next opens on it
+		state.carriedHere = [];
+		state.ownSel = '';
 		state.custom = false;
 		state.showSaved = false;
 		state.pageMode = !! state.away;
 		state.inspecting = 0;
+		state.draftFor = '';
 		recompute();
 		showProposal( k );
 		showSavedPick();
@@ -1688,6 +1775,14 @@ details.pages a { color: var(--mmi-accent); text-decoration: underline; overflow
 			state.note = { text: hint( k ), type: 'info' };
 		}
 		render();
+		if ( state.greeted && state.map ) {
+			restoreDraft().then( ( back ) => {
+				if ( back ) {
+					state.note = { text: back, type: 'info' };
+					render();
+				}
+			} );
+		}
 	}
 
 	/** Shows or hides the saved pick's outlines. */
@@ -1759,6 +1854,25 @@ details.pages a { color: var(--mmi-accent); text-decoration: underline; overflow
 	}
 
 	/**
+	 * A page's picks brought from another page of the layout: that page (a link), its selector, the pictures it took
+	 * there and what it takes here, and × to leave it out of the pick.
+	 */
+	function carriedItem( c, i ) {
+		const here = topOnly( SEL.matchAll( document, c.sel ) || [] );
+		const pics = ( c.pics || [] ).map( ( src ) => ( { src } ) );
+		const li = h( 'li', {},
+			h( 'div', { class: 'top' }, h( 'a', { href: c.url, target: '_blank', rel: 'noopener', title: c.url, text: c.url.replace( /^https?:\/\/[^/]+/, '' ) || c.url } ), h( 'button', { type: 'button', class: 'icon', 'aria-label': 'Remove', text: '×', onclick: () => {
+				state.carried.splice( i, 1 );
+				recompute();
+				render();
+			} } ) ),
+			h( 'code', { text: c.sel } ),
+			pics.length ? thumbStrip( pics ) : null,
+			h( 'span', { class: 'muted', text: here.length ? fill( MESSAGES.draft.here, { n: here.length } ) : MESSAGES.draft.notHere } ) );
+		return here.length ? peekOn( li, here ) : li;
+	}
+
+	/**
 	 * The panel's work area for the chosen part: Pick, the saved pick, Claude's proposal and, once there are picks, the
 	 * picks, the selector, what it gives, the scope and Requirements choices, warnings, test results, Test and Save.
 	 */
@@ -1788,18 +1902,22 @@ details.pages a { color: var(--mmi-accent); text-decoration: underline; overflow
 			box.append( inspectBox( state.proposals[ k ] ) );
 		}
 		const said = state.effect ? h( 'div', { class: 'effect', role: 'status', text: state.effect } ) : null;
-		if ( ! state.picks.length && ! state.custom ) {
+		if ( ! state.picks.length && ! state.custom && ! state.carried.length ) {
 			if ( said ) {
 				box.append( said );
 			}
 			return box;
+		}
+		if ( state.carried.length ) {
+			box.append( h( 'div', { class: 'muted', text: fill( MESSAGES.draft.head, { n: state.carried.length } ) } ), h( 'ul', { class: 'picklist' }, state.carried.map( carriedItem ) ) );
 		}
 		box.append( h( 'div', { class: 'muted', text: fill( MESSAGES.picks, { n: state.picks.length } ) } ), h( 'ul', { class: 'picklist' }, state.picks.map( pickItem ) ) );
 		const input = h( 'input', { class: 'sel', type: 'text', value: state.sel, 'aria-label': MESSAGES.selector, spellcheck: 'false' } );
 		input.addEventListener( 'input', () => {
 			window.clearTimeout( state.editTimer );
 			state.editTimer = window.setTimeout( () => {
-				state.sel = input.value.trim();
+				state.ownSel = input.value.trim(); // the box is the whole pick: what other pages added is in it now
+				state.carried = [];
 				state.custom = true;
 				recompute();
 				render( true );
@@ -1820,7 +1938,10 @@ details.pages a { color: var(--mmi-accent); text-decoration: underline; overflow
 			const distinct = new Set( imgs.map( ( i ) => SEL.keyOf( SEL.bestSrc( i ) ) ) ).size;
 			const widest = Math.max( 0, ...widths.filter( ( x ) => x ) );
 			box.append( h( 'div', { class: 'muted', text: widths.includes( null ) ? MESSAGES.measuring : fill( MESSAGES.fullSizes, { n: distinct, w: widest ? fill( MESSAGES.fullWidest, { w: widest } ) : '' } ) } ) );
-			box.append( thumbStrip( picturesOf( state.matched.length ? state.matched : state.picks ) ) ); // everything the selector takes, not only the elements clicked
+			const strip = thumbStrip( picturesOf( state.matched.length ? state.matched : state.picks ) ); // everything the selector takes, not only the elements clicked
+			if ( strip ) {
+				box.append( strip ); // append( null ) would write "null" on the panel
+			}
 			if ( ! state.custom && state.picks.some( ( p ) => p.closest( SEL.GALLERY ) ) ) {
 				box.append( h( 'div', { class: 'muted', text: MESSAGES.wholeGallery } ) );
 			}
@@ -1831,7 +1952,9 @@ details.pages a { color: var(--mmi-accent); text-decoration: underline; overflow
 		if ( state.extras.length ) {
 			box.append( h( 'div', { class: 'muted', text: fill( MESSAGES.takesExtra, { n: state.extras.length } ) } ) );
 		}
-		if ( state.layout && state.layout.pages >= 2 ) {
+		if ( state.layout && BRIDGE.scope === 'layout' ) {
+			box.append( h( 'div', { class: 'muted', text: fill( MESSAGES.scopeFixed, { l: state.layout.letter, n: state.layout.pages } ) } ) );
+		} else if ( state.layout && state.layout.pages >= 2 ) {
 			const total = state.sitePages;
 			box.append( choices( MESSAGES.scope, 'mmpt-lm-scope', state.scope, [
 				{ value: 'layout', title: fill( MESSAGES.scopeLayout, { l: state.layout.letter } ), hint: fill( total ? MESSAGES.scopeLayoutHint : MESSAGES.scopeLayoutHintN, { n: state.layout.pages, t: total } ) },
@@ -1870,7 +1993,8 @@ details.pages a { color: var(--mmi-accent); text-decoration: underline; overflow
 					x.spots.length ? h( 'button', { type: 'button', onclick: () => showSpot( x ), text: x.spots.length > 1 ? fill( MESSAGES.showN, { i: ( ( state.shown[ x.key ] || 0 ) % x.spots.length ) + 1, n: x.spots.length } ) : MESSAGES.show } ) : null,
 					x.use ? h( 'button', { type: 'button', class: 'use', title: fill( state.ref === 'stored' ? MESSAGES.stored.useTitle : MESSAGES.useDeliveredTitle, { sel: x.use.sel } ), onclick: () => {
 						window.clearTimeout( state.editTimer ); // a selector still being typed doesn't come back over it
-						state.sel = x.use.sel;
+						state.ownSel = x.use.sel;
+						state.carried = [];
 						state.custom = true;
 						// What it takes replaces the picks, so its own slides aren't marked "unlike your picks".
 						state.picks = topOnly( SEL.matchAll( document, x.use.sel ) || [] ).slice( 0, LIMITS.picks );
@@ -1899,7 +2023,7 @@ details.pages a { color: var(--mmi-accent); text-decoration: underline; overflow
 						h( 'div', { text: l.text } ),
 						( l.examples || [] ).length ? h( 'div', { class: 'ex' }, ...l.examples.map( ( x ) => h( 'span', {}, h( 'a', { href: x.url, target: '_blank', rel: 'noopener', title: x.url, text: x.title || x.url.replace( /^https?:\/\/[^/]+/, '' ) || x.url } ), stockOf( x ) ) ) ) : null ) ) ) );
 		}
-		const ready = state.map && state.sel && ! state.selError && state.matched.length && ! state.busy; // picks can start before the server has answered
+		const ready = state.map && state.sel && ! state.selError && ( state.matched.length || state.carried.length ) && ! state.busy; // picks made on another page may take nothing on this one // picks can start before the server has answered
 		if ( said ) {
 			box.append( said );
 		}

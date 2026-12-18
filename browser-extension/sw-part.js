@@ -33,6 +33,7 @@
 	const PANEL_FILES = [ `${ DIR }page-copy.js`, 'theme.js', 'dock.js', `${ DIR }gallery.js`, `${ DIR }group.js`, `${ DIR }panel.js` ]; // theme.js: the extension's colours; dock.js: where the panels sit (one setting for the panel and the mapper)
 	const FOCUS_MS = 15 * 60 * 1000; // a product Next opened is remembered this long
 	const CARRY_MAX = 40; // picks the picture picker carries to the next page: pictures.js LIMITS.picks
+	const DRAFT = { ms: 12 * 60 * 60 * 1000, pages: 12, sel: 2000, pics: 12 }; // a mapper pick not saved yet (mapDraft): kept 12 hours, this much of it
 	/** A map part a step may open the mapper on (VendorMaps::FIELDS' keys). */
 	const PARTS = /^[a-z_]{2,20}$/;
 
@@ -178,7 +179,7 @@
 		if ( ! s || ! ( await saved() ).token ) {
 			return { ok: true, data: { allowed: false, message: MESSAGES.notConnected } };
 		}
-		const flag = page ? ( part ? { [ `pick${ tab.id }` ]: { part, scope: scope === 'site' ? 'site' : '', host: bareHost( url ), at: Date.now() } } : {} ) : { [ `site${ tab.id }` ]: { host } }; // no part: the page with its panel (a layout's map)
+		const flag = page ? ( part ? { [ `pick${ tab.id }` ]: { part, scope: scopeOf( scope ), host: bareHost( url ), at: Date.now() } } : {} ) : { [ `site${ tab.id }` ]: { host } }; // no part: the page with its panel (a layout's map)
 		await chrome.storage.session.set( { [ `panel${ tab.id }` ]: { open: true, folded: false }, ...flag } );
 		return { ok: true, data: { allowed: await allowed( url ) } };
 	}
@@ -195,8 +196,44 @@
 		if ( ! sender.tab || ! sender.tab.id || ! originOf( url ) || ! PARTS.test( part ) ) {
 			return { ok: false, data: { message: MESSAGES.badPage } };
 		}
-		await chrome.storage.session.set( { [ `pick${ sender.tab.id }` ]: { part, scope: scope === 'site' ? 'site' : '', host: bareHost( url ), at: Date.now() } } );
+		await chrome.storage.session.set( { [ `pick${ sender.tab.id }` ]: { part, scope: scopeOf( scope ), host: bareHost( url ), at: Date.now() } } );
 		return { ok: true };
+	}
+
+	/** A map step's scope as carried: 'site' (the whole site), 'layout' (a layout's row: that layout only) or '' (the mapper decides). */
+	const scopeOf = ( scope ) => ( scope === 'site' || scope === 'layout' ? scope : '' );
+
+	/**
+	 * The live mapper's pick not saved yet (owner 2026-12-18: a layout's pictures took more than one page, and ‹ Back lost
+	 * them), per site, part and layout (-1: the whole site), so any tab of the site goes on with it: get, set or drop.
+	 * Session storage only: it goes when the browser closes, and after DRAFT.ms. Only this site's pages are kept in it.
+	 */
+	async function mapDraft( msg ) {
+		const url = String( msg.url || '' );
+		const part = String( msg.part || '' );
+		const layout = Math.trunc( Number( msg.layout ) );
+		if ( ! originOf( url ) || ! PARTS.test( part ) || ! Number.isFinite( layout ) ) {
+			return { ok: false, data: { message: MESSAGES.badPage } };
+		}
+		const host = bareHost( url );
+		const key = `mapdraft:${ host }:${ part }:${ layout }`;
+		if ( msg.op === 'drop' ) {
+			await chrome.storage.session.remove( key );
+			return { ok: true, data: null };
+		}
+		if ( msg.op === 'set' ) {
+			const d = msg.draft || {};
+			const pages = ( Array.isArray( d.pages ) ? d.pages : [] ).filter( ( p ) => p && originOf( String( p.url || '' ) ) && bareHost( String( p.url ) ) === host && String( p.sel || '' ).trim() )
+				.slice( 0, DRAFT.pages ).map( ( p ) => ( { url: String( p.url ), sel: String( p.sel ).slice( 0, DRAFT.sel ), pics: ( Array.isArray( p.pics ) ? p.pics : [] ).map( String ).filter( ( src ) => /^https?:\/\//i.test( src ) ).slice( 0, DRAFT.pics ) } ) );
+			await ( pages.length ? chrome.storage.session.set( { [ key ]: { pages, letter: String( d.letter || '' ).slice( 0, 3 ), at: Date.now() } } ) : chrome.storage.session.remove( key ) );
+			return { ok: true, data: null };
+		}
+		const kept = ( await chrome.storage.session.get( key ) )[ key ];
+		if ( kept && Date.now() - kept.at > DRAFT.ms ) {
+			await chrome.storage.session.remove( key );
+			return { ok: true, data: null };
+		}
+		return { ok: true, data: kept ? { pages: kept.pages, letter: kept.letter } : null };
 	}
 
 	/**
@@ -517,6 +554,7 @@
 			openpick: ( msg, sender ) => openOverview( sender, '', String( msg.url || '' ), String( msg.part || '' ), String( msg.scope || '' ) ),
 			carry: ( msg, sender ) => carryPick( sender, String( msg.url || '' ), String( msg.part || '' ), String( msg.scope || '' ) ),
 			carrypics: ( msg, sender ) => carryPics( sender, msg ),
+			mapdraft: ( msg ) => mapDraft( msg ),
 			sendstop: ( msg, sender ) => stopSend( String( msg.host || '' ) ),
 			sendsay: ( msg, sender ) => relaySend( sender, msg ),
 			libstate: ( msg, sender ) => libState( sender ),
