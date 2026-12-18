@@ -4311,10 +4311,8 @@ class ExtBridge {
 			$added  = self::add_audio( $id, $auds );
 			$said[] = $added ? sprintf( '%d audio demo(s) added.', $added ) : 'The product has those audio demos already.';
 		}
-		if ( $away && ! self::is_backup( $url ) ) { // another page of its maker's site: where its pictures are, offered first next time (owner 2026-12-18)
-			foreach ( array_keys( array_filter( [ $id => $pics ] + $also ) ) as $who ) {
-				PictureSources::remember( (int) $who, $url );
-			}
+		if ( $away && $pics && ! self::is_backup( $url ) ) { // another page of its maker's site: where its pictures are, offered first next time (owner 2026-12-18); $also products' own page is this one (also_for()), never kept as elsewhere
+			PictureSources::remember( $id, $url );
 		}
 		if ( class_exists( 'MMI_Audit_Log' ) ) {
 			\MMI_Audit_Log::record( 'mmi-admin', 'vendor_pictures.ext_pick', [ 'object_type' => 'product', 'object_id' => (string) $id, 'details' => [ 'host' => $host, 'pictures' => count( $pics ), 'videos' => count( $vids ), 'audio' => count( $auds ), 'replace' => $whole, 'also' => array_map( 'count', $also ) ] ] );

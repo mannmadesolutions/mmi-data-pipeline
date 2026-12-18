@@ -1275,6 +1275,7 @@
 		} );
 		const byKey = new Map();
 		found.forEach( ( src ) => byKey.has( keyOf( src ) ) || byKey.set( keyOf( src ), src ) );
+		found.forEach( ( src, img ) => state.picks.forEach( ( p ) => p.img || p.key !== keyOf( src ) || ( p.img = img ) ) ); // a pick carried from another page that this page shows too: framed like one picked here
 		const srcs = [ ...byKey.values() ].slice( 0, LIMITS.check );
 		if ( ! srcs.length || ! pickFor.product ) {
 			return;
