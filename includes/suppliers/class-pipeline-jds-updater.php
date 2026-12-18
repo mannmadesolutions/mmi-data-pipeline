@@ -248,6 +248,7 @@ class MMI_Pipeline_JDS_Updater {
         } finally {
             if ($state['status'] !== 'running') {
                 $state['completed_at'] = current_time('mysql');
+                MMI_DB::delete_job_state(self::RUN_SKUS_KEY); // the run is over: no later run may cut this list
             }
             $this->save_rows($rows, $skus, $state['not_sold']);
             MMI_Settings::set(self::STATE_KEY, $state);

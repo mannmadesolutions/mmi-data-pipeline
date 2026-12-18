@@ -765,12 +765,14 @@
 			return;
 		}
 		if ( location.href !== state.href ) {
+			if ( new URL( location.href ).pathname !== new URL( state.href ).pathname ) {
+				folds = {}; // the next page: closed again (a query the page itself adds, ?variant=, is the same page: what was opened stays)
+			}
 			state.href = location.href;
 			state.look = false;
 			state.base = '';
 			state.product = 0;
 			state.drill = ''; // a row opened on the page before
-			folds = {};
 			state.took = null;
 			chosenHtml = '';
 			forgetReviews();

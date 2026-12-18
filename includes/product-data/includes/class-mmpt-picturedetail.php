@@ -39,6 +39,7 @@ final class PictureDetail {
 	const REFUSALS = 5;   // failures in a row before a site's other pictures are left alone
 	const COUNT_S  = HOUR_IN_SECONDS;
 	const COUNT_HOOK = 'mmpt_picture_detail_count';
+	const COUNTING = 'mmpt_detail_counting'; // transient: count() was queued within the last COUNT_S
 	const SMALL    = 'mmpt_detail_small'; // setting: the last count of pictures to get
 	const LISTED   = 100; // of the ones that couldn't be had, on the screen
 
@@ -180,13 +181,13 @@ final class PictureDetail {
 	public static function start(): int {
 		$ids = self::everywhere();
 		Module::set_state( self::SWEEP, [ 'on' => $ids ? 1 : 0, 'ids' => $ids, 'of' => count( $ids ), 'got' => 0, 'missed' => 0, 'tries' => [], 'streak' => [], 'parked' => [], 'started_at' => current_time( 'mysql', true ), 'done_at' => '' ] );
-		delete_transient( self::SWEEP );
+		delete_transient( self::COUNTING );
 		return count( $ids );
 	}
 
 	public static function stop(): void {
 		Module::set_state( self::SWEEP, [ 'on' => 0 ] );
-		delete_transient( self::SWEEP );
+		delete_transient( self::COUNTING );
 	}
 
 	/** Today's count, starting at 0 each day (UTC). */
@@ -261,8 +262,8 @@ final class PictureDetail {
 		$s     = Module::state( self::SWEEP );
 		$on    = ! empty( $s['on'] );
 		$small = $on ? 0 : (int) \MMI_Settings::get( self::SMALL, 0 );
-		if ( ! $on && get_transient( self::SWEEP ) === false ) { // counted in the background, not while the screen waits
-			set_transient( self::SWEEP, 1, self::COUNT_S );
+		if ( ! $on && get_transient( self::COUNTING ) === false ) { // counted in the background, not while the screen waits
+			set_transient( self::COUNTING, 1, self::COUNT_S );
 			as_enqueue_async_action( self::COUNT_HOOK, [], Module::GROUP );
 		}
 		return [
