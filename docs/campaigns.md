@@ -63,7 +63,7 @@ Bricks needs no plugin template:
 
 - mmi-google-services (2.13.9) writes the first campaign's name to `g:custom_label_0`, so Merchant Center can report per campaign.
 - mmi-reverb-integration reads `reverb_sale_id` to add the campaign's live listings to that Reverb sales event (see its docs).
-- mmi-email-customizer's campaign mailing takes a campaign slug and sends its products to opted-in subscribers (see its docs).
+- mmi-email's campaign mailing takes a campaign slug and sends its products to opted-in subscribers (see its docs).
 
 ## Gotchas
 
