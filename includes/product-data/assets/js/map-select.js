@@ -953,14 +953,35 @@
 
 	/**
 	 * A shop's resized copy → its full-size address, the server's rules (Enrichment::full_size()): Shopify, WordPress,
-	 * imgix, Cloudinary, Wix, Squarespace, BigCommerce, Magento. Unknown addresses come back as they are.
+	 * imgix, Cloudinary, Wix, Squarespace, BigCommerce, Magento, Rails, and the big shops' own servers (B&H, Sweetwater,
+	 * Thomann, Guitar Center and Musician's Friend, Amazon). A Cloudflare-resized copy is its original first. Unknown
+	 * addresses come back as they are.
 	 */
 	function fullSize( u ) {
 		try {
 			const x = new URL( u );
+			const resized = /^\/cdn-cgi\/image\/[^/]+\/(.+)$/.exec( x.pathname );
+			if ( resized ) {
+				return fullSize( new URL( /^https?:\/\//i.test( resized[ 1 ] ) ? resized[ 1 ] : `/${ resized[ 1 ] }`, x.origin ).href );
+			}
 			const p = x.pathname;
 			const drop = ( ...keys ) => keys.forEach( ( k ) => x.searchParams.delete( k ) );
-			if ( /(^|\.)shopify\.com$/.test( x.hostname ) || p.includes( '/cdn/shop/' ) ) {
+			if ( /(^|\.)(?:bhphoto|bhphotovideo)\.com$/.test( x.hostname ) && /^\/images\/(?:multiple_images\/)?(?:thumbnails|smallimages|largeimages|images\d+x\d+)\//.test( p ) ) {
+				x.hostname = 'static.bhphoto.com'; // the page's slide and its thumbnail come from two hosts: one picture, one address
+				x.pathname = p.replace( /^(\/images\/(?:multiple_images\/)?)[^/]+\/(?:[a-z0-9_]+_)?(\d{9,11}_[^/]+)$/i, '$1images2500x2500/$2' ); // and the long name a big copy has
+			} else if ( x.hostname === 'media.sweetwater.com' && p.startsWith( '/m/products/' ) ) {
+				drop( 'width', 'height', 'quality' );
+			} else if ( x.hostname === 'thumbs.static-thomann.de' && /^\/thumb\/[^/]+\/pics\//.test( p ) ) {
+				x.hostname = 'images.static-thomann.de';
+				x.pathname = p.replace( /^\/thumb\/[^/]+/, '' );
+			} else if ( /\/is\/image\/MMGS7\//.test( p ) ) {
+				drop( 'wid', 'hei' );
+				x.pathname = p.replace( /-(\d{2})-\d+x\d+(?=\.\w+$)/, '-$1-2000x2000' );
+			} else if ( /(^|\.)(?:media-amazon|ssl-images-amazon)\.com$/.test( x.hostname ) && p.startsWith( '/images/I/' ) ) {
+				x.pathname = p.replace( /^(\/images\/I\/[^./]+)\.[^/]*?(\.\w+)$/, '$1$2' );
+			} else if ( p.includes( '/rails/active_storage/representations/' ) ) {
+				x.pathname = p.replace( /\/representations\/(redirect|proxy)\/([^/]+)\/[^/]+\//, '/blobs/$1/$2/' );
+			} else if ( /(^|\.)shopify\.com$/.test( x.hostname ) || p.includes( '/cdn/shop/' ) ) {
 				drop( 'width', 'height', 'crop' );
 				x.pathname = p.replace( /_(?:\d+x\d*|\d*x\d+)(?:_crop_\w+)?(?=(?:@\dx)?\.\w+$)/, '' ).replace( /_(?:pico|icon|thumb|small|compact|medium|large|grande|master|original)(?:_cropped)?(?=(?:@\dx)?\.\w+$)/, '' ); // and the older named sizes ("_small_cropped")
 			} else if ( p.includes( '/wp-content/uploads/' ) ) {

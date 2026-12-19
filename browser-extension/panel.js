@@ -121,7 +121,10 @@
 		connect: 'Connect this browser',
 		retry: 'Try again',
 		stockOn: `Stock on ${ STORE_HOST }`,
-		lookElse: 'Look for pictures elsewhere:',
+		lookElse: 'Look for it elsewhere:',
+		lookShops: 'Shops',
+		lookSearch: 'Search ↗',
+		lookShopHelp: 'Searches the shop you choose in a new tab, with this product in hand.',
 		layoutHere: 'This page’s',
 		marking: 'Marking…',
 		closePanel: 'Hide the panel',
@@ -256,6 +259,10 @@
 		handUse: 'Link this URL',
 		handPics: 'Picking pictures for %t',
 		handPick: 'Pick pictures on this page',
+		handVideos: 'Picking videos for %t',
+		handPickVideos: 'Pick videos on this page',
+		handReq: 'Looking for the system requirements of %t: select them on the page, then take them in its row below.',
+		handRead: 'Reading about %t. Nothing is taken from a shop’s text.',
 		handDone: 'Done',
 		heldWait: `Getting it from ${ STORE_HOST }…`,
 		heldNoPicture: 'No picture yet',
@@ -440,7 +447,10 @@
 		.row.pick:hover, .row.pick:focus-visible, .row.shows:hover { background: var(--mmi-accent-soft); outline: none; box-shadow: inset 0 0 0 1px var(--mmi-accent-line); }
 		.row.pick .go { display: block; margin-top: 2px; color: var(--mmi-accent); font-size: 12px; }
 		.row .b.also { margin: 4px 6px 0 0; padding: 2px 8px; font-size: 12px; }
-		.lo { display: flex; flex-wrap: wrap; gap: 2px 12px; margin-top: 6px; color: #50575e; font-size: 12px; }
+		.lo { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 12px; margin-top: 6px; color: #50575e; font-size: 12px; }
+		.lo .lshop { display: inline-flex; align-items: center; gap: 6px; }
+		.lo select { min-height: 24px; max-width: 160px; padding: 0 4px; border: 1px solid #8c8f94; border-radius: 4px; background: #fff; color: #1d2327; font: inherit; font-size: 12px; }
+		.lo select:focus-visible { outline: 2px solid var(--mmi-accent); outline-offset: 1px; }
 		/* The layouts of a site, one chosen at a time. */
 		.lyt { margin: 8px 0 12px; }
 		.lyt .ph { margin-bottom: 6px; color: #1d2327; font-size: 12px; font-weight: 600; }
@@ -2122,19 +2132,41 @@
 	}
 
 	/**
-	 * Where else a product's pictures may be (PictureSources): the maker's other pages, then the shops; each opens there with the product in hand.
-	 * lead: the server's words before the links (a layout's part that may be on another page), else the pictures' own.
+	 * Where else a part may be (PictureSources): the maker's other pages as links, then the shops as one chooser (owner
+	 * 2026-12-19: "other resellers should be available from which to choose"); each opens there with the product in hand.
+	 * lead: the server's words before the links (the part's own, or a layout's part that may be on another page).
 	 */
 	function lookLine( list, lead ) {
 		const box = el( 'div', 'lo' );
 		box.append( el( 'span', '', lead || MESSAGES.lookElse ) );
-		list.forEach( ( x ) => {
-			const b = el( 'button', 'lk', x.label + ' ↗' );
+		list.filter( ( x ) => ! x.shop ).forEach( ( x ) => {
+			const b = el( 'button', 'lk', `${ x.label } ↗` );
 			b.type = 'button';
 			b.title = x.help || '';
 			b.addEventListener( 'click', () => act( x.action, b ) );
 			box.append( b );
 		} );
+		const shops = list.filter( ( x ) => x.shop );
+		if ( shops.length ) {
+			const wrap = el( 'span', 'lshop' );
+			const pick = el( 'select' );
+			pick.setAttribute( 'aria-label', MESSAGES.lookShops );
+			shops.forEach( ( x, i ) => {
+				const o = el( 'option', '', x.label );
+				o.value = String( i );
+				pick.append( o );
+			} );
+			const go = el( 'button', 'lk', MESSAGES.lookSearch );
+			go.type = 'button';
+			const said = () => {
+				go.title = shops[ Number( pick.value ) ].help || MESSAGES.lookShopHelp;
+			};
+			said();
+			pick.addEventListener( 'change', said );
+			go.addEventListener( 'click', () => act( shops[ Number( pick.value ) ].action, go ) );
+			wrap.append( pick, go );
+			box.append( wrap );
+		}
 		return box;
 	}
 
@@ -2978,22 +3010,27 @@
 		return box;
 	}
 
-	/** The product in hand: this page, whichever it is, can become its page; a backup source, the page to take from. */
+	/**
+	 * The product in hand: this page, whichever it is, can become its page; a backup source, the page to take from. Opened
+	 * for a part (h.for, PictureSources::FOR), it stays in hand from page to page: pictures and videos are picked from the
+	 * bar, system requirements are taken in the panel's row, and a description is only read.
+	 */
 	function handBar( backup ) {
 		const h = state.hand;
 		const bar = el( 'div', 'hand' );
 		const say = el( 'div' );
-		const pics = h.for === 'pictures'; // opened to pick pictures from, not to link
-		const name = el( 'b', '', ( pics ? MESSAGES.handPics : MESSAGES.handOn ).replace( '%t', h.title ) );
+		const said = { pictures: MESSAGES.handPics, videos: MESSAGES.handVideos, requirements: MESSAGES.handReq, description: MESSAGES.handRead }[ h.for ] || '';
+		const pics = h.for === 'pictures' || h.for === 'videos'; // opened to pick from, not to link
+		const name = el( 'b', '', ( said || MESSAGES.handOn ).replace( '%t', h.title ) );
 		say.append( name );
 		heldCard( h, bar, name );
-		const use = el( 'button', 'b pr', pics ? MESSAGES.handPick : backup ? MESSAGES.handBackup : MESSAGES.handUse );
+		const use = el( 'button', 'b pr', pics ? ( h.for === 'videos' ? MESSAGES.handPickVideos : MESSAGES.handPick ) : backup ? MESSAGES.handBackup : MESSAGES.handUse );
 		use.type = 'button';
-		const stop = el( 'button', 'b', pics ? MESSAGES.handDone : MESSAGES.handOff );
+		const stop = el( 'button', 'b', said ? MESSAGES.handDone : MESSAGES.handOff );
 		stop.type = 'button';
 		use.addEventListener( 'click', async () => {
 			if ( pics ) { // it stays in hand: the next page may have more
-				act( { kind: 'pictures', product: h.product, title: h.title, how: 'add' }, use );
+				act( { kind: 'pictures', product: h.product, title: h.title, how: 'add', part: h.for === 'videos' ? 'videos' : '' }, use );
 				return;
 			}
 			if ( backup ) {
@@ -3019,7 +3056,7 @@
 			await ask( { type: 'hand', op: 'stop' } );
 			bar.remove();
 		} );
-		bar.append( say, use, stop );
+		bar.append( say, ...( said && ! pics ? [] : [ use ] ), stop );
 		return bar;
 	}
 
@@ -3189,7 +3226,7 @@
 			busy( MESSAGES.loading );
 		}
 		const href = location.href;
-		const res = await ask( { type: 'page', url: href, product: state.product || ( ! state.drill && state.hand && state.hand.for === 'pictures' ? state.hand.product : 0 ) || ( state.carry ? state.carry.product : 0 ), site: state.site ? 1 : 0, look: state.look ? 1 : 0, title: document.title, drill: state.drill } );
+		const res = await ask( { type: 'page', url: href, product: state.product || ( ! state.drill && state.hand && state.hand.for ? state.hand.product : 0 ) || ( state.carry ? state.carry.product : 0 ), site: state.site ? 1 : 0, look: state.look ? 1 : 0, title: document.title, drill: state.drill } );
 		if ( href !== location.href ) {
 			return; // the page moved on while this was asked: follow's own load() draws the new one
 		}

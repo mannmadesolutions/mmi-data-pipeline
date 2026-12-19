@@ -477,8 +477,13 @@ class Enrichment {
 	 * fullSize(), the same rules): Shopify "x.jpg?width=917" / "x_400x400.jpg" / "x_small_cropped.jpg" → "x.jpg"; WordPress "x-300x300.jpg" →
 	 * "x.jpg"; and (owner 2026-11-02: "most sites have an easy to guess/determine image URL structure") imgix's w/h/fit
 	 * parameters, Cloudinary's transformation segment, Wix's /v1/fill/…, Squarespace's ?format=, BigCommerce's
-	 * /stencil/<size>/ → original, Magento's /cache/<hash>/. Those six, and Shopify's named sizes, are conventions, not promises: their full-size
-	 * address is used once it answered with a picture (exists(), kept FULL_DAYS); otherwise the address as found.
+	 * /stencil/<size>/ → original, Magento's /cache/<hash>/. Rails' resized copies → the stored file, and (owner 2026-12-19: a shop's
+	 * picker took its 55 px thumbnails) the big shops' own image servers: B&H's size folders → images2500x2500, Sweetwater's
+	 * width/height, Thomann's /thumb/<size>/, Guitar Center's and Musician's Friend's -WxH → 2000x2000, Amazon's ._AC_…_ size
+	 * codes. A Cloudflare-resized copy (/cdn-cgi/image/<options>/<original>) is its original first. The guessed sizes (B&H's,
+	 * Thomann's, Guitar Center's, imgix, Cloudinary, Wix, Squarespace, BigCommerce, Magento, Shopify's named sizes) are
+	 * conventions, not promises: their full-size address is used once it answered with a picture (exists(), kept FULL_DAYS);
+	 * otherwise the address as found.
 	 */
 	public static function full_size( string $url, bool $check = true ): string {
 		[ $out, $sure ] = self::full_size_of( $url );
@@ -499,9 +504,32 @@ class Enrichment {
 		}
 		$host = strtolower( (string) $p['host'] );
 		$path = (string) $p['path'];
+		if ( preg_match( '#^/cdn-cgi/image/[^/]+/(.+)$#', $path, $m ) ) { // Cloudflare's resized copy names its original
+			$inner = preg_match( '#^https?://#i', $m[1] ) ? $m[1] : ( $p['scheme'] ?? 'https' ) . '://' . $p['host'] . '/' . $m[1];
+			[ $full, $sure ] = self::full_size_of( $inner );
+			return [ $full, $sure && $full === $inner ];
+		}
 		parse_str( (string) ( $p['query'] ?? '' ), $q );
 		$sure = false;
-		if ( preg_match( '/(^|\.)shopify\.com$/', $host ) || strpos( $path, '/cdn/shop/' ) !== false ) {
+		if ( preg_match( '/(^|\.)(?:bhphoto|bhphotovideo)\.com$/', $host ) && preg_match( '#^/images/(?:multiple_images/)?(?:thumbnails|smallimages|largeimages|images\d+x\d+)/#', $path ) ) {
+			$p['host'] = 'static.bhphoto.com'; // the page's slide and its thumbnail come from two hosts: one picture, one address
+			$path = (string) preg_replace( '#^(/images/(?:multiple_images/)?)[^/]+/(?:[a-z0-9_]+_)?(\d{9,11}_[^/]+)$#i', '$1images2500x2500/$2', $path ); // and the long name a big copy has
+		} elseif ( $host === 'media.sweetwater.com' && str_starts_with( $path, '/m/products/' ) ) {
+			$q    = array_diff_key( $q, [ 'width' => 1, 'height' => 1, 'quality' => 1 ] );
+			$sure = true;
+		} elseif ( $host === 'thumbs.static-thomann.de' && preg_match( '#^/thumb/[^/]+/pics/#', $path ) ) {
+			$p['host'] = 'images.static-thomann.de';
+			$path      = (string) preg_replace( '#^/thumb/[^/]+#', '', $path );
+		} elseif ( strpos( $path, '/is/image/MMGS7/' ) !== false ) {
+			$q    = array_diff_key( $q, [ 'wid' => 1, 'hei' => 1 ] );
+			$path = (string) preg_replace( '/-(\d{2})-\d+x\d+(?=\.\w+$)/', '-$1-2000x2000', $path );
+		} elseif ( preg_match( '/(^|\.)(?:media-amazon|ssl-images-amazon)\.com$/', $host ) && str_starts_with( $path, '/images/I/' ) ) {
+			$path = (string) preg_replace( '#^(/images/I/[^./]+)\.[^/]*?(\.\w+)$#', '$1$2', $path );
+			$sure = true;
+		} elseif ( strpos( $path, '/rails/active_storage/representations/' ) !== false ) {
+			$path = (string) preg_replace( '#/representations/(redirect|proxy)/([^/]+)/[^/]+/#', '/blobs/$1/$2/', $path );
+			$sure = true;
+		} elseif ( preg_match( '/(^|\.)shopify\.com$/', $host ) || strpos( $path, '/cdn/shop/' ) !== false ) {
 			$q    = array_diff_key( $q, [ 'width' => 1, 'height' => 1, 'crop' => 1 ] );
 			$path = (string) preg_replace( '/_(?:\d+x\d*|\d*x\d+)(?:_crop_\w+)?(?=(?:@\dx)?\.\w+$)/', '', $path, -1, $sized );
 			$path = (string) preg_replace( '/_(?:' . self::SHOPIFY_NAMED . ')(?:_cropped)?(?=(?:@\dx)?\.\w+$)/', '', $path, -1, $named ); // Shopify's older named sizes ("_small_cropped": soundiron's thumbnails)

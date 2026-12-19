@@ -77,12 +77,15 @@
 		return { ok: true };
 	}
 
+	/** The parts a page elsewhere is opened for, with the product in hand (PictureSources::FOR). */
+	const HAND_FOR = [ 'pictures', 'videos', 'requirements', 'description' ];
+
 	/**
 	 * A product "in hand": its right page is being looked for on the site, in a tab of its own, and the panel there offers
 	 * every page for it until one is used, Stop is pressed or the tab closes. start: opens the site, or $url, a maker's page
 	 * from one of our product pages. visit: opens the product's page with the panel on that product. get, stop: that tab's.
 	 */
-	async function inHand( sender, op, product, title, url, purpose ) { // purpose: 'pictures' to pick pictures there, else its page is looked for
+	async function inHand( sender, op, product, title, url, purpose ) { // purpose: a part to take there (HAND_FOR), else its page is looked for
 		const tab = sender.tab;
 		if ( ! tab || ! tab.id ) {
 			return { ok: false };
@@ -94,7 +97,7 @@
 				return { ok: false, data: { message: MESSAGES.badPage } };
 			}
 			const made = await chrome.tabs.create( { url: to, index: tab.index + 1 } );
-			const carry = op === 'start' ? { [ `hand${ made.id }` ]: { product, title, for: purpose === 'pictures' ? 'pictures' : '' } } : { [ `focus${ made.id }` ]: { product, host: bareHost( to ), title, at: Date.now() } };
+			const carry = op === 'start' ? { [ `hand${ made.id }` ]: { product, title, for: HAND_FOR.includes( purpose ) ? purpose : '' } } : { [ `focus${ made.id }` ]: { product, host: bareHost( to ), title, at: Date.now() } };
 			await chrome.storage.session.set( { ...carry, [ `panel${ made.id }` ]: { open: true, folded: false } } );
 			return { ok: true };
 		}

@@ -328,7 +328,7 @@
 				txt.append( button( 'lk', MESSAGES.pick + ' ›', ( b ) => ui.act( p.pick, b ) ) );
 			}
 			if ( p.look && p.look.length ) {
-				txt.append( ui.lookLine( p.look ) );
+				txt.append( ui.lookLine( p.look, p.look_lead ) );
 			}
 			row.append( txt );
 			if ( look ) {

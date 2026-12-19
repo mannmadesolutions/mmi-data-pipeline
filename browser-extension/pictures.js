@@ -227,13 +227,14 @@
 	const state = { picks: [], hover: null, videos: [], chosen: new Set(), note: '', sending: false, galleries: [], gi: 0, kinds: new Map(), tags: [], summary: '', videosOpen: false, through: false, hoverGal: null, layout: null, saving: false, audio: [], heard: new Set(), audioOpen: false, owners: new Map(), products: [], sel: new Set(), now: [], how: pickFor.how === 'add' ? 'add' : 'replace', keep: new Set() }; // now: the product's pictures; keep: those that stay when the picks replace them
 
 	/**
-	 * A picture worth offering: drawn at a usable size (or large behind a thumbnail), not in the site's header, menus or
-	 * footer or a sign-up or cookie pop-up, not a logo, icon or drawing (svg); never one of ours.
+	 * A picture worth offering: drawn at a usable size, or large behind a thumbnail (a big file, or a shop's thumbnail
+	 * address whose full-size copy is known: owner 2026-12-19, a shop's 55 px gallery strip went uncounted), not in the
+	 * site's header, menus or footer or a sign-up or cookie pop-up, not a logo, icon or drawing (svg); never one of ours.
 	 */
 	const offered = ( img ) => {
 		const r = img.getBoundingClientRect();
 		const src = img.currentSrc || img.src || '';
-		return ( r.width >= LIMITS.side || r.height >= LIMITS.side || img.naturalWidth >= LIMITS.natural )
+		return ( r.width >= LIMITS.side || r.height >= LIMITS.side || img.naturalWidth >= LIMITS.natural || ( src !== '' && window.mmptMapSelect.fullSize( src ) !== src ) )
 			&& ! img.closest( CHROME_AREAS ) && ! /\.svg(?:[?#]|$)/i.test( src )
 			&& ! LOGO_RE.test( `${ src } ${ img.alt || '' } ${ typeof img.className === 'string' ? img.className : '' }` )
 			&& ! ( typeof host !== 'undefined' && host.contains( img ) ) && ! inOverlay( img );
@@ -415,7 +416,10 @@
 		state.picks = state.picks.filter( ( p ) => ! keys.has( p.key ) );
 	}
 
-	/** A pick's real size: its full-size copy loaded once (the thumbnail on the page says nothing of it). */
+	/**
+	 * A pick's real size: its full-size copy loaded once (the thumbnail on the page says nothing of it). A guessed full-size
+	 * address that doesn't load gives way to the biggest copy the page itself names, so a pick is never lost to a guess.
+	 */
 	function measure( p ) {
 		const im = new Image();
 		im.referrerPolicy = 'no-referrer';
@@ -425,6 +429,12 @@
 			render();
 		};
 		im.onerror = () => {
+			const offer = SEL.bestOffered( p.img );
+			if ( offer && offer !== p.src ) {
+				p.src = offer;
+				im.src = offer;
+				return;
+			}
 			p.failed = true;
 			render();
 		};

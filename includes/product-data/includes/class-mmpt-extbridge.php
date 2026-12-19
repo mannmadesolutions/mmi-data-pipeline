@@ -1449,7 +1449,7 @@ class ExtBridge {
 		}
 		if ( ! $left && empty( $client['look'] ) && self::backup_product( $id ) ) { // with its page open, the Pictures row there has them
 			$n      = count( Pictures::current( $id ) );
-			$rows[] = [ 'label' => 'Pictures', 'value' => $n ? $n . ' now' : 'None now', 'state' => $n ? '' : 'missing', 'look' => PictureSources::of( $id ) ];
+			$rows[] = [ 'label' => 'Pictures', 'value' => $n ? $n . ' now' : 'None now', 'state' => $n ? '' : 'missing', 'look' => PictureSources::of( $id ), 'look_lead' => PictureSources::lead( 'pictures' ) ];
 		}
 
 		$first = (string) array_key_first( $sites );
@@ -1722,9 +1722,11 @@ class ExtBridge {
 			}
 			unset( $row );
 		}
-		foreach ( $sec['rows'] as $k => $row ) {
-			if ( $row['label'] === 'Pictures' && $plan['skip'] === '' ) {
-				$sec['rows'][ $k ]['look'] = PictureSources::of( $id );
+		foreach ( $sec['rows'] as $k => $row ) { // each part a page elsewhere may give: the maker's other pages and the shops (owner 2026-12-19)
+			$for = PictureSources::FOR[ $row['label'] ] ?? '';
+			if ( $for !== '' && $plan['skip'] === '' ) {
+				$sec['rows'][ $k ]['look']      = PictureSources::of( $id, '', $for );
+				$sec['rows'][ $k ]['look_lead'] = PictureSources::lead( $for );
 			}
 		}
 		$lay = null;

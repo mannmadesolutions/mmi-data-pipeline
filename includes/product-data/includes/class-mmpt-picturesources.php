@@ -15,6 +15,11 @@
  * System requirements parts offer the pages under one of its pages that may hold them (near()), each opening in a new tab
  * so the layout's own tab stays as it was.
  *
+ * Owner 2026-12-19 ("this should apply to all meta, and other resellers should be available from which to choose"): the links
+ * sit under each part a page elsewhere may give (FOR), and the shops are a list to choose one from (each link says shop: true,
+ * and the panel draws them as one chooser). A shop's page gives pictures, videos and system requirements (BackupSource);
+ * under Description its links are for reading only, since a shop's text is never taken (owner, the same day).
+ *
  * @package MannMade\DataPipeline\ProductData
  */
 
@@ -26,8 +31,34 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 final class PictureSources {
 
-	/** Shops to look a product up in: name => search address, %s the words. A store changes them with the filter mmpt_picture_shops. */
-	const SHOPS     = [ 'B&H' => 'https://www.bhphotovideo.com/c/search?q=%s' ];
+	/**
+	 * Shops to look a product up in: name => search address, %s the words. Two have no search address a link can open (their
+	 * search is a form post or ignores its words), so a search engine looks on their site instead. A store changes them with
+	 * the filter mmpt_picture_shops.
+	 */
+	const SHOPS     = [
+		'B&H'               => 'https://www.bhphotovideo.com/c/search?q=%s',
+		'Sweetwater'        => 'https://www.sweetwater.com/store/search?s=%s',
+		'Thomann'           => 'https://www.thomannmusic.com/search_dir.html?sw=%s',
+		'Guitar Center'     => 'https://www.guitarcenter.com/search?Ntt=%s',
+		'Musician’s Friend' => 'https://www.musiciansfriend.com/search?Ntt=%s',
+		'Amazon'            => 'https://www.amazon.com/s?k=%s',
+		'Vintage King'      => 'https://vintageking.com/search?q=%s',
+		'Perfect Circuit'   => 'https://www.perfectcircuit.com/catalogsearch/result?q=%s',
+		'Plugin Boutique'   => 'https://www.pluginboutique.com/search?q=%s',
+		'JRRshop'           => 'https://www.jrrshop.com/catalogsearch/result/?q=%s',
+		'Best Service'      => 'https://www.google.com/search?q=site%3Abestservice.com+%s', // site-rules-ok: a shop in the default list, not one store's brand rule
+		'KVR Marketplace'   => 'https://www.google.com/search?q=site%3Akvraudio.com%2Fmarketplace+%s',
+	];
+	/** The parts a page elsewhere may give, as the panel's rows name them => what the links open the page for. */
+	const FOR       = [ 'Description' => 'description', 'Pictures' => 'pictures', 'Videos' => 'videos', 'System requirements' => 'requirements' ];
+	/** The words before a part's links. */
+	const LEADS     = [
+		'description'  => 'Read about it elsewhere:',
+		'pictures'     => 'Look for pictures elsewhere:',
+		'videos'       => 'Look for videos elsewhere:',
+		'requirements' => 'Look for its system requirements elsewhere:',
+	];
 	const PAGES_MAX = 4;   // the maker's pages offered for one product
 	const LINKS_MAX = 60;  // pages under one page kept, before either kind is chosen from them
 	const UNDER_MAX = 8;   // products (or ways-to-buy groups) offered on a page that sits under theirs
@@ -42,30 +73,49 @@ final class PictureSources {
 	const NEVER     = '/(?:^|[\/_-])(?:trial|demo|buy|shop|cart|checkout|order|download|downloads|install|support|help|faqs?|login|account|manual|docs?|documentation|forum|legal|terms|license|eula|reviews?|testimonials?|press|news|blog|pricing|prices?|compar[a-z]*|compatib[a-z]*|requirements?|specs?|specifications?|release-?notes|changelog|registration|audio-?demos?|getting-?started|tutorials?|free)(?:[\/_.-]|$)/i';
 
 	/**
-	 * The links for product $id, the maker's pages first, then the shops; each opens its page in a new tab with the product
-	 * in hand. $name: the words a shop is searched for, when its title says more than that.
-	 * @return array<int,array{label:string,help:string,action:array}>
+	 * The links for product $id's part $for (a FOR value), the maker's pages first, then the shops (shop: true); each opens its
+	 * page in a new tab with the product in hand. $name: the words a shop is searched for, when its title says more than that.
+	 * @return array<int,array{label:string,help:string,action:array,shop?:bool}>
 	 */
-	public static function of( int $id, string $name = '' ): array {
+	public static function of( int $id, string $name = '', string $for = 'pictures' ): array {
+		$for   = in_array( $for, self::FOR, true ) ? $for : 'pictures';
 		$title = html_entity_decode( (string) get_post_field( 'post_title', $id ), ENT_QUOTES | ENT_HTML5, 'UTF-8' );
-		$go    = static fn( string $url ) => [ 'kind' => 'hand', 'op' => 'start', 'url' => $url, 'product' => $id, 'title' => $title, 'for' => 'pictures' ];
+		$go    = static fn( string $url ) => [ 'kind' => 'hand', 'op' => 'start', 'url' => $url, 'product' => $id, 'title' => $title, 'for' => $for ];
 		$out   = [];
-		$kept  = self::kept( $id );
+		$kept  = $for === 'pictures' ? self::kept( $id ) : null;
 		if ( $kept ) {
 			$out[] = [ 'label' => 'Where you picked them', 'help' => sprintf( 'You picked its pictures on %s (%s). Opens it again in a new tab, ready to pick more there.', $kept['url'], mysql2date( 'M j, Y', $kept['at'] ) ), 'action' => $go( $kept['url'] ) ];
 		}
-		foreach ( self::pages( (string) get_post_meta( $id, 'vendor_product_url', true ), 'pictures' ) as $p ) {
+		$page = [
+			'description'  => 'Opens this page of the maker’s site in a new tab, to read what it says of this product.',
+			'pictures'     => 'Opens this page of the maker’s site in a new tab, ready to pick this product’s pictures there.',
+			'videos'       => 'Opens this page of the maker’s site in a new tab, ready to pick this product’s videos there.',
+			'requirements' => 'Opens this page of the maker’s site in a new tab. If it holds this product’s system requirements, its panel offers to read them from there.',
+		][ $for ];
+		foreach ( self::pages( (string) get_post_meta( $id, 'vendor_product_url', true ), $for === 'requirements' ? 'requirements' : 'pictures' ) as $p ) {
 			if ( ! $kept || self::path( $p['url'] ) !== self::path( $kept['url'] ) ) {
-				$out[] = [ 'label' => $p['label'], 'help' => 'Opens this page of the maker’s site in a new tab, ready to pick this product’s pictures there.', 'action' => $go( $p['url'] ) ];
+				$out[] = [ 'label' => $p['label'], 'help' => $page, 'action' => $go( $p['url'] ) ];
 			}
 		}
 		$words = $name !== '' ? $name : trim( (string) preg_replace( '/\s*\([^()]*\)\s*$/', '', $title ) );
+		$then  = [
+			'description'  => 'Open the product there to read about it. Nothing is taken from a shop’s text: write the product’s own.',
+			'pictures'     => 'Open the product there, then pick its pictures. Take only the maker’s own pictures.',
+			'videos'       => 'Open the product there, then pick its videos. Take only the maker’s own videos.',
+			'requirements' => 'Open the product there, then select its system requirements on the page and take them. They fill what the product lacks.',
+		][ $for ];
 		foreach ( (array) apply_filters( 'mmpt_picture_shops', self::SHOPS, $id ) as $shop => $search ) {
 			if ( is_string( $search ) && preg_match( '#^https://[^/]+/.*%s#i', $search ) && $words !== '' ) {
-				$out[] = [ 'label' => (string) $shop, 'help' => sprintf( 'Searches %s for “%s” in a new tab. Open the product there, then pick its pictures. Take only the maker’s own pictures.', $shop, $words ), 'action' => $go( str_replace( '%s', rawurlencode( $words ), $search ) ) ];
+				$url   = str_replace( '%s', rawurlencode( $words ), $search );
+				$out[] = [ 'label' => (string) $shop, 'help' => sprintf( 'Searches %s for “%s” in a new tab. %s', $shop, $words, $then ), 'action' => $go( $url ), 'shop' => true ];
 			}
 		}
 		return $out;
+	}
+
+	/** The words before part $for's links. */
+	public static function lead( string $for ): string {
+		return self::LEADS[ $for ] ?? self::LEADS['pictures'];
 	}
 
 	/**

@@ -169,9 +169,11 @@ final class GroupPanel {
 		if ( in_array( $k, self::PICKS, true ) && $first && ( $k === 'pictures' || $mapped ) ) {
 			$to          = $k === 'pictures' && $p['holder'] ? $p['holder'] : $first; // pictures go to the one that has most, and from it to the rest
 			$out['pick'] = [ 'kind' => $k === 'pictures' ? 'pictures' : 'map', 'part' => $k, 'product' => $to, 'title' => (string) $plans[ $to ]['title'] ];
-			if ( $k === 'pictures' ) {
-				$out['look'] = PictureSources::of( $to, $name );
-			}
+		}
+		if ( $first && in_array( $k, PictureSources::FOR, true ) ) { // where else it may be: the maker's other pages and the shops (owner 2026-12-19: every part)
+			$to               = $k === 'pictures' && $p['holder'] ? $p['holder'] : $first;
+			$out['look']      = PictureSources::of( $to, $name, $k );
+			$out['look_lead'] = PictureSources::lead( $k );
 		}
 		$text = $k === 'description' && $first ? Descriptions::plain( (string) ( $plans[ $first ]['raw']['description'] ?? '' ) ) : '';
 		if ( $text !== '' ) {
