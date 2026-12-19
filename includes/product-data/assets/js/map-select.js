@@ -967,8 +967,12 @@
 			const p = x.pathname;
 			const drop = ( ...keys ) => keys.forEach( ( k ) => x.searchParams.delete( k ) );
 			if ( /(^|\.)(?:bhphoto|bhphotovideo)\.com$/.test( x.hostname ) && /^\/images\/(?:multiple_images\/)?(?:thumbnails|smallimages|largeimages|images\d+x\d+)\//.test( p ) ) {
+				const big = /^(\/images\/(?:multiple_images\/)?)[^/]+\/(?:[a-z0-9_]+_)?(\d{9,11}_[^/]+)$/i.exec( p ); // and the long name a big copy has
+				if ( ! big ) {
+					return u;
+				}
 				x.hostname = 'static.bhphoto.com'; // the page's slide and its thumbnail come from two hosts: one picture, one address
-				x.pathname = p.replace( /^(\/images\/(?:multiple_images\/)?)[^/]+\/(?:[a-z0-9_]+_)?(\d{9,11}_[^/]+)$/i, '$1images2500x2500/$2' ); // and the long name a big copy has
+				x.pathname = `${ big[ 1 ] }images2500x2500/${ big[ 2 ] }`;
 			} else if ( x.hostname === 'media.sweetwater.com' && p.startsWith( '/m/products/' ) ) {
 				drop( 'width', 'height', 'quality' );
 			} else if ( x.hostname === 'thumbs.static-thomann.de' && /^\/thumb\/[^/]+\/pics\//.test( p ) ) {

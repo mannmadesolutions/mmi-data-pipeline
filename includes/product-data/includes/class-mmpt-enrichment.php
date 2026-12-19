@@ -512,8 +512,11 @@ class Enrichment {
 		parse_str( (string) ( $p['query'] ?? '' ), $q );
 		$sure = false;
 		if ( preg_match( '/(^|\.)(?:bhphoto|bhphotovideo)\.com$/', $host ) && preg_match( '#^/images/(?:multiple_images/)?(?:thumbnails|smallimages|largeimages|images\d+x\d+)/#', $path ) ) {
+			if ( ! preg_match( '#^(/images/(?:multiple_images/)?)[^/]+/(?:[a-z0-9_]+_)?(\d{9,11}_[^/]+)$#i', $path, $big ) ) { // and the long name a big copy has
+				return [ $url, true ];
+			}
 			$p['host'] = 'static.bhphoto.com'; // the page's slide and its thumbnail come from two hosts: one picture, one address
-			$path = (string) preg_replace( '#^(/images/(?:multiple_images/)?)[^/]+/(?:[a-z0-9_]+_)?(\d{9,11}_[^/]+)$#i', '$1images2500x2500/$2', $path ); // and the long name a big copy has
+			$path      = $big[1] . 'images2500x2500/' . $big[2];
 		} elseif ( $host === 'media.sweetwater.com' && str_starts_with( $path, '/m/products/' ) ) {
 			$q    = array_diff_key( $q, [ 'width' => 1, 'height' => 1, 'quality' => 1 ] );
 			$sure = true;
