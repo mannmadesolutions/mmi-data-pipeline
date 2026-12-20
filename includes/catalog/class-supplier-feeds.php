@@ -218,7 +218,11 @@ final class Supplier_Feeds {
 		if ( ! is_array( $stored ) || empty( $stored['ids'] ) ) {
 			return;
 		}
-		$left = array_values( array_diff( array_map( 'intval', (array) $stored['ids'] ), array_map( 'intval', $ids ) ) );
+		$was  = array_map( 'intval', (array) $stored['ids'] );
+		$left = array_values( array_diff( $was, array_map( 'intval', $ids ) ) );
+		if ( count( $left ) === count( $was ) ) {
+			return;
+		}
 		\MMI_DB::set_setting( self::HOLD, [ 'ids' => $left ] + $stored );
 		if ( ! $left && class_exists( '\MMI_Audit_Log' ) ) {
 			\MMI_Audit_Log::record( 'mmi-data-pipeline', 'feed_sync.review_done', [ 'object_type' => 'setting', 'object_id' => self::HOLD, 'details' => [ 'since' => (string) ( $stored['since'] ?? '' ) ] ] );
