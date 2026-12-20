@@ -190,7 +190,7 @@ final class Rule_Efficacy {
                 LEFT JOIN {$wpdb->postmeta} c ON c.post_id = p.ID AND c.meta_key = 'canonical'
                 WHERE p.ID IN ({$in})
                   AND NOT EXISTS ( SELECT 1 FROM {$wpdb->postmeta} o WHERE o.post_id = p.ID AND o.meta_key = '_mmi_stock_override' AND o.meta_value = %s )
-            " . ( $action === 'force_outofstock' ? " AND COALESCE( c.meta_value, '' ) NOT IN ( 'FALSE', 'false', 'False', '0', 'not applicable', 'Not Applicable' )" : '' ), $action ) );
+            " . ( $action === 'force_outofstock' ? ' AND NOT ' . \MMI_Pipeline_Catalog_Updater::DUPLICATE_SQL : '' ), $action ) );
         }
         return $n;
     }

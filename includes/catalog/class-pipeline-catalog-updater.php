@@ -18,6 +18,12 @@ class MMI_Pipeline_Catalog_Updater
      */
     private const RESTOCK_QUANTITY = '9999';
 
+    /**
+     * SQL: the product joined as `c` (its `canonical` meta) is a duplicate listing, in any spelling. Feed sync never
+     * puts one back in stock; Rule_Efficacy counts by the same rule.
+     */
+    public const DUPLICATE_SQL = "UPPER( TRIM( COALESCE( c.meta_value, '' ) ) ) IN ( 'FALSE', '0', 'NOT APPLICABLE' )";
+
     /** @var string */
     protected $json_dir;
 
@@ -803,7 +809,7 @@ class MMI_Pipeline_Catalog_Updater
                 LEFT JOIN {$wpdb->postmeta} c ON c.post_id = p.ID AND c.meta_key = 'canonical'
                 WHERE p.ID IN ({$in}) AND p.ID NOT IN ({$hold})
                   AND COALESCE( s.meta_value, '' ) <> 'instock'
-                  AND COALESCE( c.meta_value, '' ) NOT IN ( 'FALSE', 'false', 'False', '0', 'not applicable', 'Not Applicable' )
+                  AND NOT " . self::DUPLICATE_SQL . "
                   AND NOT EXISTS ( SELECT 1 FROM {$wpdb->postmeta} o WHERE o.post_id = p.ID AND o.meta_key = '_mmi_stock_override' AND o.meta_value = 'force_outofstock' )
                 GROUP BY p.ID
             " ) ) ); // phpcs:ignore WordPress.DB.PreparedSQL -- $in and $hold join ints
