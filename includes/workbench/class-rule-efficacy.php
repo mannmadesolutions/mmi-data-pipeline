@@ -19,7 +19,7 @@
 
 namespace MannMade\DataPipeline\Workbench;
 
-use MannMade\DataPipeline\Catalog\Catalog_Phase_Runner;
+use MannMade\DataPipeline\Catalog\Supplier_Feeds;
 use MannMade\DataPipeline\Custom_Rule_Actions;
 use MannMade\DataPipeline\Stock_Override_Resolver;
 
@@ -50,9 +50,6 @@ final class Rule_Efficacy {
 
     /** Matching alone taking this long (ms) leaves too little of a run for anything else. */
     const SLOW_MATCH_MS = 5000;
-
-    /** `canonical` values feed sync treats as a duplicate listing and leaves alone. */
-    const NOT_CANONICAL = [ 'FALSE', 'false', 'False', '0', 'not applicable', 'Not Applicable' ];
 
     /** Runs in a row with the same products changed before it counts as a tug-of-war. */
     const CHURN_RUNS = 3;
@@ -165,32 +162,35 @@ final class Rule_Efficacy {
     }
 
     /**
-     * Matched products feed sync reverses every run: no per-product override
-     * (which feed sync respects), and the supplier's feed still lists the
-     * product (Force Out) or doesn't list it (Force In).
+     * Matched products Feed sync reverses every run, by its own checks
+     * (Supplier_Feeds and MMI_Pipeline_Catalog_Updater::sync_supplier_feed_public()):
+     * no override of this rule's kind (which Feed sync respects), not in a
+     * canonical group, and a believed feed still lists the product (Force Out,
+     * canonical listings only) or no feed does (Force In, outside the review hold).
      */
     private static function feed_sync_fight( array $ids, string $action ): int {
-        $n = 0;
-        foreach ( array_chunk( $ids, 500 ) as $chunk ) {
-            update_meta_cache( 'post', $chunk );
-            foreach ( $chunk as $id ) {
-                if ( get_post_meta( $id, '_mmi_stock_override', true ) === $action ) {
-                    continue;
-                }
-                // Feed sync's own scope: its feeds, the feed's distribution
-                // term, and canonical listings only.
-                $supplier = Stock_Override_Resolver::product_supplier( $id );
-                $feed     = Catalog_Phase_Runner::FEEDS[ $supplier ] ?? null;
-                if ( ! $feed || ! has_term( $feed['term_slug'], 'distribution', $id )
-                    || in_array( (string) get_post_meta( $id, 'canonical', true ), self::NOT_CANONICAL, true ) ) {
-                    continue;
-                }
-                $listed = Stock_Override_Resolver::raw_feed_item( $id ) !== [];
-                if ( $action === 'force_outofstock' ? $listed : ! $listed ) {
-                    $n++;
+        global $wpdb;
+        if ( $action === 'force_instock' ) {
+            $theirs = array_diff_key( Supplier_Feeds::gone(), array_flip( Supplier_Feeds::held() ) );
+        } else {
+            $theirs = [];
+            foreach ( array_keys( Supplier_Feeds::sources() ) as $source ) {
+                if ( Supplier_Feeds::state( (string) $source )['code'] === 'ok' ) {
+                    $theirs += array_flip( Supplier_Feeds::listed_ids( (string) $source ) );
                 }
             }
-            wp_cache_flush_runtime();
+        }
+        $ids = array_keys( array_diff_key( array_intersect_key( $theirs, array_flip( array_map( 'intval', $ids ) ) ), ( new \MMI_Pipeline_Catalog_Updater() )->associated_ids_public() ) );
+        $n   = 0;
+        foreach ( array_chunk( $ids, 1000 ) as $chunk ) { // audit-ok: one query per 1,000 products
+            $in = implode( ',', array_map( 'intval', $chunk ) );
+            // phpcs:ignore WordPress.DB.PreparedSQL -- $in joins ints; the canonical clause is a fixed string
+            $n += (int) $wpdb->get_var( $wpdb->prepare( "
+                SELECT COUNT(*) FROM {$wpdb->posts} p
+                LEFT JOIN {$wpdb->postmeta} c ON c.post_id = p.ID AND c.meta_key = 'canonical'
+                WHERE p.ID IN ({$in})
+                  AND NOT EXISTS ( SELECT 1 FROM {$wpdb->postmeta} o WHERE o.post_id = p.ID AND o.meta_key = '_mmi_stock_override' AND o.meta_value = %s )
+            " . ( $action === 'force_outofstock' ? " AND COALESCE( c.meta_value, '' ) NOT IN ( 'FALSE', '0', 'not applicable' )" : '' ), $action ) );
         }
         return $n;
     }

@@ -1,4 +1,5 @@
 <?php
+use MannMade\DataPipeline\Catalog\Supplier_Feeds;
 use MannMade\Integrations\Helpers\MMI_Updater_Trait;
 if (!defined('ABSPATH'))
     exit;
@@ -36,30 +37,28 @@ class MMI_Pipeline_Catalog_Updater
      * each hourly import "corrected" ~5,100 products back, re-saving them
      * all (2026-09-29 → 2026-10-03, ~80k attribute-lookup jobs a day).
      *
-     * @param string $quoted   Already esc_sql()'d, quoted, comma-joined SKU list.
-     * @param string $sku_meta Meta key holding the supplier SKU.
+     * @param string $in Comma-joined product ids (ints only).
      * @return int Products whose quantity was set.
      */
-    protected function ensure_restock_quantity( string $quoted, string $sku_meta ): int
+    protected function ensure_restock_quantity( string $in ): int
     {
         global $wpdb;
         $held     = $this->held_ids_sql();
         $post_ids = $wpdb->get_col( "
-            SELECT DISTINCT pm_sku.post_id
-            FROM {$wpdb->postmeta} pm_sku
+            SELECT DISTINCT p.ID
+            FROM {$wpdb->posts} p
             LEFT JOIN {$wpdb->postmeta} pm_qty
-                ON pm_qty.post_id = pm_sku.post_id AND pm_qty.meta_key = '_stock'
-            WHERE pm_sku.meta_key   = '{$sku_meta}'
-              AND pm_sku.meta_value IN ({$quoted})
-              AND pm_sku.post_id NOT IN ({$held})
+                ON pm_qty.post_id = p.ID AND pm_qty.meta_key = '_stock'
+            WHERE p.ID IN ({$in})
+              AND p.ID NOT IN ({$held})
               AND ( pm_qty.meta_id IS NULL OR pm_qty.meta_value = '' OR CAST(pm_qty.meta_value AS DECIMAL(20,4)) <= 0 )
               AND NOT EXISTS (
                   SELECT 1 FROM {$wpdb->postmeta} pm_ov
-                  WHERE pm_ov.post_id    = pm_sku.post_id
+                  WHERE pm_ov.post_id    = p.ID
                     AND pm_ov.meta_key   = '_mmi_stock_override'
                     AND pm_ov.meta_value = 'force_outofstock'
               )
-        " );
+        " ); // phpcs:ignore WordPress.DB.PreparedSQL -- $in and $held join ints
         foreach ( $post_ids as $pid ) {
             update_post_meta( (int) $pid, '_stock', self::RESTOCK_QUANTITY );
         }
@@ -200,534 +199,15 @@ class MMI_Pipeline_Catalog_Updater
     }
 
     /**
-     * Entry point — wraps run_internal() with a concurrency lock.
-     *
-     * The updater runs hourly via the mmi_vip_update_catalog WP-Cron hook and does
-     * heavy multi-distributor SQL across the whole catalog. A run can outlast the
-     * hour (it scans every distributor's full SKU set and diffs stock for each),
-     * and a second, overlapping instance writes the same
-     * postmeta/wc_product_meta_lookup rows the Import Pipeline's per-profile
-     * imports write: InnoDB row-lock contention slowed a product's stock override
-     * from ~0.1s to 3-30s.
+     * Starts a catalog run: the phases, lock and Action Scheduler chain the
+     * schedule and Run upkeep now use (MMI_Pipeline_Cron::run_catalog_update()).
+     * MMI Admin's Catalog Updater button calls this. It used to run an older
+     * copy of the whole update with a feed list of its own (removed 2026-12-20,
+     * when Feed sync came to cover every supplier feed).
      */
     public function run(): void
     {
-        $lock_key = 'mmi_catalog_updater_lock';
-        // This file is namespaced (MannMade\Integrations\Updaters\CLI) — MMI_DB is a
-        // global class, so every reference here must be \MMI_DB, not the bare name
-        // (which PHP resolves relative to the current namespace and fails to find).
-        if ( class_exists( '\\MMI_DB' ) && \MMI_DB::get_job_state( $lock_key ) ) {
-            $this->log( 'Run skipped — another CatalogUpdater run is already in progress' );
-            return;
-        }
-
-        if ( class_exists( '\\MMI_DB' ) ) {
-            // TTL intentionally less than the hourly cron interval (Rule 4: TTL
-            // should match actual runtime, not a safe-feeling overestimate) — but
-            // generous enough that a legitimately long run isn't double-started.
-            \MMI_DB::set_job_state( $lock_key, current_time( 'mysql' ), 3300 );
-        }
-
-        register_shutdown_function( static function () use ( $lock_key ) {
-            if ( class_exists( '\\MMI_DB' ) ) {
-                \MMI_DB::delete_job_state( $lock_key );
-            }
-        } );
-
-        try {
-            $this->run_internal();
-        } finally {
-            if ( class_exists( '\\MMI_DB' ) ) {
-                \MMI_DB::delete_job_state( $lock_key );
-            }
-        }
-    }
-
-    /**
-     * The catalog update itself: cleans duplicate stock meta, enforces canonical stock rules,
-     * assigns categories, diffs each distribution's Woo SKUs against its feed (out of stock /
-     * back in stock), then runs the SKU-prefix brand scanner in dry-run mode.
-     */
-    private function run_internal(): void
-    {
-        $this->log('Run: CatalogUpdater::run() started');
-        $this->held_ids_sql_cache = null;
-
-        // Clean up any duplicate stock status entries before processing
-        $this->cleanup_duplicate_stock_meta();
-
-        $this->enforce_canonical_stock_rules();
-        
-        // Auto-assign categories to uncategorized products using comprehensive scanner
-        try {
-            $this->log('Invoking product category auto-assignment scanner');
-            $this->assign_categories_comprehensive('uncategorized', false, 50);
-        } catch (\Exception $e) {
-            $this->log('Error invoking category auto-assignment: ' . $e->getMessage());
-        }
-
-        // Load canonical groups from product meta (no JetEngine relation).
-        // Memory-optimized: bulk SQL replaces per-post get_post_meta() loops that
-        // filled the WP object cache with all meta for every product.
-        global $wpdb;
-        $canonicalIds = $wpdb->get_col( "
-            SELECT DISTINCT pm.post_id
-            FROM {$wpdb->postmeta} pm
-            JOIN {$wpdb->posts} p ON p.ID = pm.post_id
-            WHERE pm.meta_key = 'canonical'
-              AND pm.meta_value = 'TRUE'
-              AND p.post_type = 'product'
-        " );
-
-        $cfgData = ['groups' => []];
-
-        if ( ! empty( $canonicalIds ) ) {
-            $id_list = implode( ',', array_map( 'intval', $canonicalIds ) );
-
-            // Bulk-fetch all three candidate meta keys in a single query.
-            $assoc_meta_keys = [ 'canonical_associated_products', 'associated_products', 'associated_product_ids' ];
-            $key_placeholders = implode( ',', array_fill( 0, count( $assoc_meta_keys ), '%s' ) );
-            $assoc_rows = $wpdb->get_results(
-                $wpdb->prepare(
-                    "SELECT post_id, meta_key, meta_value
-                     FROM {$wpdb->postmeta}
-                     WHERE meta_key IN ({$key_placeholders})
-                       AND post_id IN ({$id_list})",
-                    ...$assoc_meta_keys
-                )
-            );
-
-            // Index by post_id and meta_key priority order.
-            $assoc_meta = []; // [ post_id => meta_value (first non-empty wins) ]
-            $key_priority = array_flip( $assoc_meta_keys ); // lower index = higher priority
-            foreach ( $assoc_rows as $r ) {
-                $pid_key = (int) $r->post_id;
-                $existing_priority = isset( $assoc_meta[ $pid_key ] )
-                    ? ( $key_priority[ $assoc_meta[ $pid_key ]['_key'] ] ?? 99 )
-                    : 99;
-                $this_priority = $key_priority[ $r->meta_key ] ?? 99;
-                if ( $this_priority < $existing_priority ) {
-                    $assoc_meta[ $pid_key ] = [
-                        '_key'  => $r->meta_key,
-                        'value' => maybe_unserialize( $r->meta_value ),
-                    ];
-                }
-            }
-
-            // Collect all candidate associated IDs for a bulk type/status lookup.
-            $candidate_ids = [];
-            $pending_groups = [];
-            foreach ( $canonicalIds as $canonId ) {
-                $canonId = (int) $canonId;
-                $raw     = $assoc_meta[ $canonId ]['value'] ?? null;
-                $raw     = empty( $raw ) ? null : $raw;
-
-                $ids = [];
-                if ( is_array( $raw ) ) {
-                    foreach ( $raw as $row_item ) {
-                        $id = 0;
-                        if ( is_array( $row_item ) ) {
-                            $id = intval(
-                                $row_item['associated_product_id']
-                                ?? $row_item['product_id']
-                                ?? $row_item['ID']
-                                ?? $row_item['id']
-                                ?? 0
-                            );
-                        } elseif ( is_object( $row_item ) ) {
-                            $id = intval(
-                                $row_item->associated_product_id
-                                ?? $row_item->product_id
-                                ?? $row_item->ID
-                                ?? $row_item->id
-                                ?? 0
-                            );
-                        } else {
-                            $id = intval( $row_item );
-                        }
-                        if ( $id && $id !== $canonId ) {
-                            $ids[] = $id;
-                        }
-                    }
-                } elseif ( is_string( $raw ) && trim( $raw ) !== '' ) {
-                    foreach ( preg_split( '/[,\|\s]+/', $raw ) as $part ) {
-                        $id = intval( $part );
-                        if ( $id && $id !== $canonId ) {
-                            $ids[] = $id;
-                        }
-                    }
-                }
-
-                $ids                      = array_unique( $ids );
-                $candidate_ids            = array_merge( $candidate_ids, $ids );
-                $pending_groups[ $canonId ] = $ids;
-            }
-
-            // Single bulk query for post_type + post_status of all candidate IDs.
-            $post_info = []; // [ id => ['type'=>..., 'status'=>...] ]
-            if ( ! empty( $candidate_ids ) ) {
-                $candidate_ids = array_unique( array_map( 'intval', $candidate_ids ) );
-                $cand_list     = implode( ',', $candidate_ids );
-                $post_rows     = $wpdb->get_results( "
-                    SELECT ID, post_type, post_status
-                    FROM {$wpdb->posts}
-                    WHERE ID IN ({$cand_list})
-                " );
-                foreach ( $post_rows as $pr ) {
-                    $post_info[ (int) $pr->ID ] = [ 'type' => $pr->post_type, 'status' => $pr->post_status ];
-                }
-            }
-
-            $valid_statuses = [ 'publish', 'private' ];
-            foreach ( $canonicalIds as $canonId ) {
-                $canonId  = (int) $canonId;
-                $products = [ $canonId ];
-                foreach ( $pending_groups[ $canonId ] ?? [] as $id ) {
-                    $info = $post_info[ $id ] ?? null;
-                    // audit-ok: haystack is the 2 fixed statuses publish/private
-                    if ( $info && $info['type'] === 'product' && in_array( $info['status'], $valid_statuses, true ) ) {
-                        $products[] = $id;
-                    } else {
-                        $ptype = $info['type'] ?? 'unknown';
-                        $pstat = $info['status'] ?? 'unknown';
-                        $this->log( "Skipped associated ID {$id} (type/status invalid: {$ptype}/{$pstat})" );
-                    }
-                }
-                $products             = array_values( array_unique( array_map( 'intval', $products ) ) );
-                $cfgData['groups'][] = [ 'canonical' => $canonId, 'products' => $products ];
-            }
-        }
-
-        $this->log( 'Loaded ' . count( $cfgData['groups'] ) . ' canonical products (meta-based).' );
-
-        $skuToCanonical = [];
-
-        // Load current promotions
-        $promoData = $this->loadJson($this->json_dir . 'xchange-promotions.json');
-        $promoMap = [];
-        if (isset($promoData['promotions']) && is_array($promoData['promotions'])) {
-            foreach ($promoData['promotions'] as $promo) {
-                $now = time();
-                $start = strtotime($promo['start_date']);
-                $end = strtotime($promo['end_date']);
-                if ($now >= $start && $now <= $end) {
-                    $promoMap[$promo['sku']] = floatval($promo['promo_price']);
-                }
-            }
-        }
-        $feeds = [
-            'xchange' => [
-                'term_slug' => 'x',
-                'file' => 'xchange-products.json',
-                'key' => 'products',
-                'sku_meta' => '_mmi_supplier_sku_xchange',
-                'sku_field' => 'sku'
-            ],
-
-            'skuport' => [
-                'term_slug' => 's',
-                'file' => 'skuport-products.json',
-                'key' => null,
-                'sku_meta' => '_sku',
-                'sku_field' => 'id'
-            ],
-            // Plugivery feed: products list simplified array file; use primary Woo _sku meta for mapping
-            'plugivery' => [
-                'term_slug' => 'p',
-                'file' => 'plugivery_products_items.json', // simplified array root
-                'key' => null, // already an array
-                'sku_meta' => '_sku',
-                'sku_field' => 'id'
-            ],
-            // Prism Sound feed: dealer price list converted from CSV
-            'prism-sound' => [
-                'term_slug' => 'prism-sound',
-                'file' => 'prism-sound-products.json',
-                'key' => 'products',
-                'sku_meta' => '_sku',
-                'sku_field' => 'sku'
-            ],
-        ];
-        $allSkusMap = [];
-        foreach ($feeds as $dist => $cfg) {
-            $raw = $this->loadJson($this->json_dir . $cfg['file']);
-            $items = ($cfg['key'] && isset($raw[$cfg['key']]) && is_array($raw[$cfg['key']]))
-                ? $raw[$cfg['key']]
-                : (is_array($raw) ? $raw : []);
-            $skus = array_column($items, $cfg['sku_field']);
-            $allSkusMap[$dist] = array_flip($skus);
-            $this->log("[{$dist}] Feed items: " . count($items) . ", Feed SKUs: " . count($skus));
-        }
-
-        // Build full SKU→dealer_price map from xchange feed
-        $dealerPriceMap = [];
-        // Load the Xchange feed JSON
-        $rawXchange = $this->loadJson($this->json_dir . $feeds['xchange']['file']);
-        if (
-            $feeds['xchange']['key']
-            && isset($rawXchange[$feeds['xchange']['key']])
-            && is_array($rawXchange[$feeds['xchange']['key']])
-        ) {
-            foreach ($rawXchange[$feeds['xchange']['key']] as $item) {
-                $dealerPriceMap[$item['sku']] = floatval($item['dealer_price']);
-            }
-        }
-
-        // Add Prism Sound dealer prices to the map
-        $rawPrismSound = $this->loadJson($this->json_dir . $feeds['prism-sound']['file']);
-        if (
-            $feeds['prism-sound']['key']
-            && isset($rawPrismSound[$feeds['prism-sound']['key']])
-            && is_array($rawPrismSound[$feeds['prism-sound']['key']])
-        ) {
-            foreach ($rawPrismSound[$feeds['prism-sound']['key']] as $item) {
-                if (!empty($item['dealer_price'])) {
-                    $dealerPriceMap[$item['sku']] = floatval($item['dealer_price']);
-                }
-            }
-            $this->log('[prism-sound] Added ' . count($rawPrismSound[$feeds['prism-sound']['key']]) . ' dealer prices to map');
-        } else {
-            $this->log('[prism-sound] Unable to load dealer prices from JSON file');
-        }
-
-        // No dynamic override: respect manually-set canonical products.
-        // Associated products will not be modified by this updater.
-        $this->log('Canonical override disabled: not touching associated products or flipping stock based on group scoring.');
-
-        // Build list of associated (non-canonical) SKUs to exclude from feed-driven stock updates
-        $allGroupSkus = [];
-        if ($cfgData && isset($cfgData['groups']) && is_array($cfgData['groups'])) {
-            foreach ($cfgData['groups'] as $group) {
-                $canonId = isset($group['canonical']) ? (int) $group['canonical'] : 0;
-                foreach ($group['products'] as $pid) {
-                    $postId = (int) $pid;
-                    if ($canonId && $postId === $canonId) {
-                        // Do not skip the canonical product; let feed logic manage its stock
-                        continue;
-                    }
-                    $sku = get_post_meta($postId, '_mmi_supplier_sku_xchange', true) ?: get_post_meta($postId, 'sku_xchange', true) ?: get_post_meta($postId, '_sku', true);
-                    if ($sku) {
-                        $allGroupSkus[] = $sku;
-                    }
-                }
-            }
-            $allGroupSkus = array_values(array_unique($allGroupSkus));
-            if ($allGroupSkus) {
-                $this->log('Feed skiplist: excluding ' . count($allGroupSkus) . ' associated SKUs from stock updates: ' . implode(', ', $allGroupSkus));
-            } else {
-                $this->log('Feed skiplist: no associated SKUs found to exclude.');
-            }
-        }
-
-        // Build list of WooCommerce SKUs per distribution
-        $wooSkusMap = [];
-        foreach ($feeds as $dist => $cfg) {
-            $sku_meta = $cfg['sku_meta'];
-            $term_slug = $cfg['term_slug'];
-            // Get term_id for this distribution term slug
-            $this->log("[{$dist}] Looking up term slug '{$term_slug}'");
-            // audit-ok: one prepared query per supplier feed in the fixed $feeds list (~4 feeds)
-            $term_id = $wpdb->get_var(
-                $wpdb->prepare(
-                    "SELECT t.term_id
-                     FROM {$wpdb->terms} t
-                     JOIN {$wpdb->term_taxonomy} tt ON tt.term_id = t.term_id
-                     WHERE tt.taxonomy = 'distribution' AND t.slug = %s",
-                    $term_slug
-                )
-            );
-            $this->log("[{$dist}] Found distribution term_id {$term_id} for slug '{$term_slug}'");
-            if (!$term_id) {
-                $wooSkusMap[$dist] = [];
-                continue;
-            }
-            // Fetch all SKUs for products in this distribution
-            // audit-ok: one prepared query per supplier feed in the fixed $feeds list (~4 feeds)
-            $SKUs = $wpdb->get_col(
-                $wpdb->prepare(
-                    "SELECT pm.meta_value
-                     FROM {$wpdb->postmeta} pm
-                     JOIN {$wpdb->term_relationships} tr ON tr.object_id = pm.post_id
-                     JOIN {$wpdb->term_taxonomy} tt ON tt.term_taxonomy_id = tr.term_taxonomy_id
-                     WHERE tt.taxonomy = 'distribution'
-                       AND tt.term_id = %d
-                       AND pm.meta_key = %s",
-                    $term_id,
-                    $sku_meta
-                )
-            );
-            $wooSkusMap[$dist] = $SKUs;
-            $this->log("[{$dist}] Woo SKUs retrieved: " . count($SKUs));
-        }
-
-        // Diff/intersect logic: mark gone vs. back SKUs
-        foreach (['xchange', 'skuport', 'plugivery', 'prism-sound'] as $dist) {
-            $cfg = $feeds[$dist];
-            $sku_meta = $cfg['sku_meta'];
-            $feedSkus = array_keys($allSkusMap[$dist]);
-            $wooSkus = $wooSkusMap[$dist] ?? [];
-
-            // Remove grouped SKUs from feed logic entirely
-            if (!empty($allGroupSkus)) {
-                $wooSkus = array_diff($wooSkus, $allGroupSkus);
-                $feedSkus = array_diff($feedSkus, $allGroupSkus);
-            }
-
-            $this->log("[{$dist}] Comparing Woo SKUs (" . count($wooSkus) . ") vs feed SKUs (" . count($feedSkus) . ")");
-
-            // Guard: an empty/missing feed file must never be treated as "every
-            // product is gone." array_diff($wooSkus, []) === $wooSkus, so with no
-            // guard here a missing feed file (confirmed live: plugivery_products_items.json
-            // has never existed on disk, silently marking all 890 Plugivery products
-            // out of stock on every run since at least 2026-08-09) marks the ENTIRE
-            // distribution out of stock. Skip this distribution's diff entirely when
-            // its feed is empty — see the identical guard in sync_supplier_feed_public().
-            if (empty($feedSkus)) {
-                $this->log("[{$dist}] Feed is empty or missing ('" . $cfg['file'] . "') — skipping diff to avoid marking the whole distribution out of stock.");
-                continue;
-            }
-
-            // SKUs no longer in feed → mark out of stock + zero quantity
-            $skusGone = array_diff($wooSkus, $feedSkus);
-
-            // — log each individual SKU we’re about to mark OOS
-            foreach ($skusGone as $sku) {
-                $this->log("[{$dist}] Out-of-stock detected: {$sku}");
-            }
-            if ($skusGone) {
-                $this->log("[{$dist}] SKUs gone: " . count($skusGone));
-                $this->mark_skus_out_of_stock($skusGone, $sku_meta);
-            }
-
-            // SKUs back in feed → mark in stock
-            $skusBack = array_intersect($wooSkus, $feedSkus);
-
-            // Filter out SKUs where canonical=FALSE (allow NULL, TRUE, or any other value).
-            // Bulk-fetched via one JOIN instead of a per-SKU $wpdb->get_var() + get_post_meta()
-            // pair — the per-SKU form triggers update_meta_cache() for every distinct post it
-            // touches, growing the WP object cache unboundedly across a large "back in stock"
-            // batch until the process exhausts its memory limit (matches the fix already
-            // applied in enforce_canonical_stock_rules(), below).
-            $eligibleSkusBack = [];
-            $false_values = ['FALSE', 'false', 'False', '0', 0, 'not applicable', 'Not Applicable'];
-            if (!empty($skusBack)) {
-                $sku_list = "'" . implode("','", array_map('esc_sql', $skusBack)) . "'";
-                $back_rows = $wpdb->get_results("
-                    SELECT pm_sku.meta_value AS sku, pm_canon.meta_value AS canonical
-                    FROM {$wpdb->postmeta} pm_sku
-                    LEFT JOIN {$wpdb->postmeta} pm_canon
-                        ON pm_canon.post_id = pm_sku.post_id AND pm_canon.meta_key = 'canonical'
-                    WHERE pm_sku.meta_key = '{$sku_meta}'
-                      AND pm_sku.meta_value IN ({$sku_list})
-                ");
-                foreach ($back_rows as $row) {
-                    $canonical = $row->canonical;
-                    // audit-ok: haystack is the 7 fixed "canonical is false" literals
-                    if (!in_array($canonical, $false_values, true)) {
-                        $eligibleSkusBack[] = $row->sku;
-                        $this->log("[{$dist}] SKU '{$row->sku}' eligible for in-stock (canonical=" . var_export($canonical, true) . ")");
-                    } else {
-                        $this->log("[{$dist}] SKU '{$row->sku}' excluded (canonical=FALSE)");
-                    }
-                }
-            }
-            if ($eligibleSkusBack) {
-                $quoted = "'" . implode("','", array_map('esc_sql', $eligibleSkusBack)) . "'";
-                $held   = $this->held_ids_sql();
-
-                // Update stock status to instock
-                $updated = $wpdb->query("
-                    UPDATE {$wpdb->postmeta} pm_status
-                    JOIN {$wpdb->postmeta} pm_sku USING(post_id)
-                    SET pm_status.meta_value = 'instock'
-                    WHERE pm_status.meta_key   = '_stock_status'
-                      AND pm_sku.meta_key       = '{$sku_meta}'
-                      AND pm_sku.meta_value     IN ({$quoted})
-                      AND pm_status.meta_value != 'instock'
-                      AND pm_status.post_id NOT IN ({$held})
-                ");
-                
-                $restocked_qty = $this->ensure_restock_quantity($quoted, $sku_meta);
-
-                // Ensure products without existing stock_status meta get it created
-                // Use update_post_meta instead of add_post_meta to prevent duplicates
-                $post_ids_status = $wpdb->get_col("
-                    SELECT DISTINCT pm_sku.post_id
-                    FROM {$wpdb->postmeta} pm_sku
-                    LEFT JOIN {$wpdb->postmeta} pm_status ON pm_sku.post_id = pm_status.post_id AND pm_status.meta_key = '_stock_status'
-                    WHERE pm_sku.meta_key = '{$sku_meta}'
-                      AND pm_sku.meta_value IN ({$quoted})
-                      AND pm_status.meta_id IS NULL
-                      AND pm_sku.post_id NOT IN ({$held})
-                ");
-                foreach ($post_ids_status as $pid) {
-                    update_post_meta($pid, '_stock_status', 'instock');
-                }
-
-                // Restore search visibility for all products coming back in stock
-                $ids_back_instock = $wpdb->get_col("
-                    SELECT DISTINCT post_id
-                    FROM {$wpdb->postmeta}
-                    WHERE meta_key = '{$sku_meta}'
-                      AND meta_value IN ({$quoted})
-                      AND post_id NOT IN ({$held})
-                ");
-                foreach ($ids_back_instock as $pid) {
-                    $this->set_catalog_visibility_visible((int) $pid);
-                }
-                $this->sync_stock_lookup($ids_back_instock);
-
-                $this->log("[{$dist}] Marked {$updated} returned products in stock ({$restocked_qty} had no quantity and got " . self::RESTOCK_QUANTITY . "). SKUs: [" . implode(', ', $eligibleSkusBack) . "]");
-
-                // Raw SQL writes above never fire woocommerce_product_set_stock_status,
-                // which mmi-reverb-integration's change detector listens on — queue an
-                // explicit async resync so these stock changes actually reach Reverb.
-                if (function_exists('mmi_reverb_queue_resync') && !empty($ids_back_instock)) {
-                    mmi_reverb_queue_resync(array_map('intval', $ids_back_instock));
-                }
-            }
-            if (empty($skusBack) && !empty($feedSkus)) {
-                $this->log("[{$dist}] No canonical SKUs to mark in stock after filtering.");
-            }
-            if (empty($skusGone) && empty($skusBack)) {
-                $this->log("[{$dist}] No SKU changes detected.");
-            }
-        }
-        // Run the SKU-prefix brand assignment scanner in dry-run mode so that
-        // proposals are generated and available for admins (and then optionally
-        // run apply when invoked from the admin UI by an authorized user).
-        try {
-            $this->log("Invoking SKU-prefix brand assignment scanner (dry-run)");
-            $this->assign_brands_from_sku_prefix('all', false, 50);
-        } catch (\Exception $e) {
-            $this->log('Error invoking SKU-prefix assignment (dry-run): ' . $e->getMessage());
-        }
-
-        // If this updater is being run from the WP Admin UI by a user with
-        // sufficient capability, perform the APPLY step immediately so the
-        // brand matching runs "for real". The scanner itself enforces the
-        // policy to only assign brands to products that currently have no
-        // product_brand term and will not create terms.
-        try {
-            if (!defined('WP_CLI') || !WP_CLI) {
-                // Only allow apply from the admin UI context and when the
-                // current user can manage options (typically admins).
-                if (function_exists('is_admin') && is_admin() && function_exists('current_user_can') && current_user_can( mmi_data_pipeline_required_capability( 'manage_options' ) )) {
-                    $this->log('Admin context detected; invoking SKU-prefix brand assignment scanner (APPLY)');
-                    // Use a larger batch size for admin-triggered apply
-                    $this->assign_brands_from_sku_prefix('all', true, 200);
-                } else {
-                    $this->log('Not running APPLY: not in admin context or insufficient capability.');
-                }
-            } else {
-                // When run via WP-CLI, do not auto-apply here — use the WP-CLI wrapper.
-                $this->log('WP-CLI context detected; skipping admin auto-apply. Use wp mmi assign-brands --apply to perform applies via CLI.');
-            }
-        } catch (\Exception $e) {
-            $this->log('Error invoking SKU-prefix assignment (apply): ' . $e->getMessage());
-        }
-
-        $this->log("Catalog update complete.");
+        MMI_Pipeline_Cron::run_catalog_update();
     }
 
     /**
@@ -840,152 +320,63 @@ class MMI_Pipeline_Catalog_Updater
     }
 
     /**
-     * Bulk-mark given SKUs out of stock (status + qty zero).
+     * Takes products off sale: out of stock, quantity 0, out of search, the
+     * lookup table and a Reverb resync for the ones that really changed. By
+     * product id: a write by SKU value also hit every other listing sharing
+     * that key (see held_ids_sql()).
+     *
+     * @param int[] $ids
+     * @return int[] The products that were in stock before.
      */
-    protected function mark_skus_out_of_stock(array $skus, string $sku_meta)
+    public function mark_out_of_stock_public( array $ids ): array
     {
         global $wpdb;
-        if (empty($skus)) {
-            return;
+        $newly_out = [];
+        foreach ( array_chunk( array_values( array_unique( array_filter( array_map( 'intval', $ids ) ) ) ), 1000 ) as $chunk ) { // audit-ok: a few queries per 1,000 products
+            $in = implode( ',', $chunk );
+            // phpcs:disable WordPress.DB.PreparedSQL -- $in joins ints
+            $was_in = array_map( 'intval', $wpdb->get_col( "
+                SELECT p.ID FROM {$wpdb->posts} p
+                LEFT JOIN {$wpdb->postmeta} s ON s.post_id = p.ID AND s.meta_key = '_stock_status'
+                WHERE p.ID IN ({$in}) AND COALESCE( s.meta_value, '' ) <> 'outofstock'
+                GROUP BY p.ID
+            " ) );
+            // Search visibility only where it isn't already off: a taxonomy write per unchanged product is what timed out.
+            $hidden = array_map( 'intval', $wpdb->get_col( $wpdb->prepare( "
+                SELECT tr.object_id FROM {$wpdb->term_relationships} tr
+                JOIN {$wpdb->term_taxonomy} tt ON tt.term_taxonomy_id = tr.term_taxonomy_id AND tt.taxonomy = 'product_visibility'
+                JOIN {$wpdb->terms} t ON t.term_id = tt.term_id AND t.slug = %s
+                WHERE tr.object_id IN ({$in})
+            ", 'exclude-from-search' ) ) );
+            $wpdb->query( "UPDATE {$wpdb->postmeta} SET meta_value = 'outofstock' WHERE meta_key = '_stock_status' AND post_id IN ({$in}) AND meta_value <> 'outofstock'" );
+            $wpdb->query( "UPDATE {$wpdb->postmeta} SET meta_value = '0' WHERE meta_key = '_stock' AND post_id IN ({$in}) AND meta_value <> '0'" );
+            $no_status = $wpdb->get_col( "SELECT p.ID FROM {$wpdb->posts} p LEFT JOIN {$wpdb->postmeta} s ON s.post_id = p.ID AND s.meta_key = '_stock_status' WHERE p.ID IN ({$in}) AND s.meta_id IS NULL" );
+            $no_qty    = $wpdb->get_col( "SELECT p.ID FROM {$wpdb->posts} p LEFT JOIN {$wpdb->postmeta} q ON q.post_id = p.ID AND q.meta_key = '_stock' WHERE p.ID IN ({$in}) AND q.meta_id IS NULL" );
+            // phpcs:enable
+            foreach ( $no_status as $pid ) {
+                update_post_meta( (int) $pid, '_stock_status', 'outofstock' );
+            }
+            foreach ( $no_qty as $pid ) {
+                update_post_meta( (int) $pid, '_stock', '0' );
+            }
+            foreach ( array_diff( $chunk, $hidden ) as $pid ) {
+                $this->set_catalog_visibility_shop_only( (int) $pid );
+            }
+            $this->sync_stock_lookup( $chunk );
+            foreach ( $chunk as $pid ) {
+                clean_post_cache( $pid );
+            }
+            $newly_out = array_merge( $newly_out, $was_in );
         }
-
-        // Treat these as "FALSE" for canonical
-        $false_values = ['FALSE', 'false', 'False', 0, '0', '', null, 'NULL', 'null', 'not applicable', 'Not Applicable'];
-
-        // Bulk-fetched via one JOIN instead of a per-SKU $wpdb->get_var() + get_post_meta()
-        // pair — see the identical fix/rationale in run_internal()'s "eligible SKUs back in
-        // stock" loop, above.
-        $filtered_skus = [];
-        $skipped_skus = [];
-        $found_skus = [];
-        $sku_list = "'" . implode("','", array_map('esc_sql', $skus)) . "'";
-        $gone_rows = $wpdb->get_results("
-            SELECT pm_sku.meta_value AS sku, pm_canon.meta_value AS canonical
-            FROM {$wpdb->postmeta} pm_sku
-            LEFT JOIN {$wpdb->postmeta} pm_canon
-                ON pm_canon.post_id = pm_sku.post_id AND pm_canon.meta_key = 'canonical'
-            WHERE pm_sku.meta_key = '{$sku_meta}'
-              AND pm_sku.meta_value IN ({$sku_list})
-        ");
-        foreach ($gone_rows as $row) {
-            $found_skus[$row->sku] = true;
-            $canonical = $row->canonical;
-            // Check against all possible "false" values - only exclude if explicitly FALSE
-            // audit-ok: haystack is the 11 fixed "canonical is false" literals
-            if (!in_array($canonical, $false_values, true)) {
-                $filtered_skus[] = $row->sku;
-                $this->log("[stock] Marking SKU '{$row->sku}' out of stock (canonical=" . var_export($canonical, true) . ")");
-            } else {
-                $skipped_skus[] = $row->sku;
-                $this->log("[stock] Skipping SKU '{$row->sku}' (canonical=FALSE)");
+        if ( $newly_out ) {
+            $this->log( '[stock] Out of stock: ' . count( $newly_out ) . ' product(s): ' . implode( ', ', $newly_out ) );
+            // Raw SQL writes never fire woocommerce_product_set_stock_status, which mmi-reverb-integration's change
+            // detector listens on: queue the resync so the change reaches Reverb.
+            if ( function_exists( 'mmi_reverb_queue_resync' ) ) {
+                mmi_reverb_queue_resync( $newly_out );
             }
         }
-        foreach ($skus as $sku) {
-            if (!isset($found_skus[$sku])) {
-                $skipped_skus[] = $sku;
-                $this->log("[stock] Skipping SKU '{$sku}' (no post found)");
-            }
-        }
-
-        // Summary logs
-        if (!empty($filtered_skus)) {
-            $this->log("[stock] SKUs marked out of stock: [" . implode(', ', $filtered_skus) . "]");
-        }
-        if (!empty($skipped_skus)) {
-            $this->log("[stock] SKUs skipped (canonical=FALSE or not found): [" . implode(', ', $skipped_skus) . "]");
-        }
-
-        if (empty($filtered_skus)) {
-            $this->log(__METHOD__ . ": No eligible SKUs to mark out of stock (all canonical=FALSE or not found).");
-            return;
-        }
-        $quoted = "'" . implode("','", array_map('esc_sql', $filtered_skus)) . "'";
-        
-        // Get product IDs that will be marked out of stock for visibility updates
-        $product_ids_to_update = $wpdb->get_col("
-            SELECT DISTINCT pm_sku.post_id
-            FROM {$wpdb->postmeta} pm_sku
-            WHERE pm_sku.meta_key = '{$sku_meta}'
-              AND pm_sku.meta_value IN ({$quoted})
-        ");
-        // Visibility writes only where the product isn't already excluded from search —
-        // a taxonomy write per product for thousands of unchanged products is what timed out.
-        $already_hidden = $wpdb->get_col( $wpdb->prepare( "
-            SELECT tr.object_id FROM {$wpdb->term_relationships} tr
-            JOIN {$wpdb->term_taxonomy} tt ON tt.term_taxonomy_id = tr.term_taxonomy_id AND tt.taxonomy = 'product_visibility'
-            JOIN {$wpdb->terms} t ON t.term_id = tt.term_id AND t.slug = %s
-            WHERE tr.object_id IN (" . ( $product_ids_to_update ? implode( ',', array_map( 'intval', $product_ids_to_update ) ) : '0' ) . ")
-        ", 'exclude-from-search' ) );
-        $needs_hiding = array_diff( array_map( 'intval', $product_ids_to_update ), array_map( 'intval', $already_hidden ) );
-        // Products that really change state this run (not already out of stock) — the only
-        // ones Reverb needs to hear about.
-        $newly_out = $product_ids_to_update ? array_map( 'intval', $wpdb->get_col( "
-            SELECT DISTINCT post_id FROM {$wpdb->postmeta}
-            WHERE meta_key = '_stock_status' AND meta_value != 'outofstock'
-              AND post_id IN (" . implode( ',', array_map( 'intval', $product_ids_to_update ) ) . ")
-        " ) ) : [];
-        
-        // status
-        $updatedStatus = $wpdb->query("
-            UPDATE {$wpdb->postmeta} pm_status
-            JOIN {$wpdb->postmeta} pm_sku USING(post_id)
-            SET pm_status.meta_value = 'outofstock'
-            WHERE pm_status.meta_key = '_stock_status'
-              AND pm_sku.meta_key    = '{$sku_meta}'
-              AND pm_sku.meta_value IN ({$quoted})
-              AND pm_status.meta_value != 'outofstock'
-        ");
-        
-        // Update catalog visibility for products being marked out of stock
-        foreach ($needs_hiding as $product_id) {
-            $this->set_catalog_visibility_shop_only((int)$product_id);
-        }
-        // qty
-        $updatedQty = $wpdb->query("
-            UPDATE {$wpdb->postmeta} pm_qty
-            JOIN {$wpdb->postmeta} pm_sku USING(post_id)
-            SET pm_qty.meta_value = '0'
-            WHERE pm_qty.meta_key = '_stock'
-              AND pm_sku.meta_key  = '{$sku_meta}'
-              AND pm_sku.meta_value IN ({$quoted})
-              AND pm_qty.meta_value != '0'
-        ");
-        // Ensure products without existing stock meta get created
-        // Use update_post_meta instead of add_post_meta to prevent duplicates
-        if ($updatedStatus < count($filtered_skus)) {
-            $missingStatusIds = $wpdb->get_col("
-                SELECT pm2.post_id FROM {$wpdb->postmeta} pm2
-                LEFT JOIN {$wpdb->postmeta} pm_status ON pm2.post_id = pm_status.post_id AND pm_status.meta_key = '_stock_status'
-                WHERE pm2.meta_key   = '{$sku_meta}'
-                  AND pm2.meta_value IN ({$quoted})
-                  AND pm_status.meta_id IS NULL
-            ");
-            foreach ($missingStatusIds as $postId) {
-                update_post_meta($postId, '_stock_status', 'outofstock');
-                $this->set_catalog_visibility_shop_only((int)$postId);
-            }
-        }
-        if ($updatedQty < count($filtered_skus)) {
-            $missingQtyIds = $wpdb->get_col("
-                SELECT pm3.post_id FROM {$wpdb->postmeta} pm3
-                LEFT JOIN {$wpdb->postmeta} pm_qty ON pm3.post_id = pm_qty.post_id AND pm_qty.meta_key = '_stock'
-                WHERE pm3.meta_key   = '{$sku_meta}'
-                  AND pm3.meta_value IN ({$quoted})
-                  AND pm_qty.meta_id IS NULL
-            ");
-            foreach ($missingQtyIds as $postId) {
-                update_post_meta($postId, '_stock', '0');
-            }
-        }
-        $this->sync_stock_lookup(array_merge($product_ids_to_update, $missingStatusIds ?? [], $missingQtyIds ?? []));
-        $this->log(__METHOD__ . ": Marked " . count($filtered_skus) . " SKUs as out of stock. SKUs: [" . implode(', ', $filtered_skus) . "]");
-
-        // Raw SQL writes above never fire woocommerce_product_set_stock_status,
-        // which mmi-reverb-integration's change detector listens on — queue an
-        // explicit async resync so these stock changes actually reach Reverb.
-        if (function_exists('mmi_reverb_queue_resync') && !empty($newly_out)) {
-            mmi_reverb_queue_resync($newly_out);
-        }
+        return $newly_out;
     }
 
     /**
@@ -1230,7 +621,7 @@ class MMI_Pipeline_Catalog_Updater
      * silently suppressed nothing. maybe_unserialize() on a genuine flat string
      * returns it unchanged (not valid serialized PHP), so that shape still
      * falls through to the same preg_split as before. Mirrors the fallback-key
-     * chain get_associated_sku_skiplist() below already uses for the array
+     * chain the canonical step already used for the array
      * shape, generalized to also accept the flat-string shape it doesn't.
      *
      * @param mixed $raw
@@ -1260,110 +651,55 @@ class MMI_Pipeline_Catalog_Updater
         return array_map( 'intval', preg_split( '/[\,\|\s]+/', trim( $raw ) ) );
     }
 
-    /** Memo for get_associated_sku_skiplist() — computed once per instance. */
-    private ?array $associated_sku_skiplist_cache = null;
+    /** Memo for associated_ids() — computed once per instance. */
+    private ?array $associated_ids_cache = null;
 
     /**
-     * SKUs of products associated with a canonical=TRUE "parent" product —
-     * these are ignored by the feed-sync stock diff, since their stock state
-     * is driven by canonical grouping (enforce_canonical_stock_rules()), not
-     * by whether their own SKU is present in a supplier feed.
+     * Products associated with a canonical=TRUE "parent" product, as keys.
+     * Feed sync leaves them alone: their stock follows their group
+     * (enforce_canonical_stock_rules()), not their own feed. Two bulk
+     * queries, no per-product get_post_meta() (object-cache growth on a large
+     * catalog); memoized so a run's feed_sync phases compute it once.
      *
-     * Two bulk queries, no per-product get_post_meta() — mirrors the fix
-     * already applied in enforce_canonical_stock_rules() above, for the
-     * identical reason: a per-product get_post_meta() call in a loop fills
-     * the WP object cache with every meta row for every touched post,
-     * exhausting the memory limit on a large catalog. Memoized on the
-     * instance so a full catalog-update run (4 feed_sync phases) computes
-     * this once, not once per supplier.
+     * @return array<int,true>
      */
-    protected function get_associated_sku_skiplist(): array
+    protected function associated_ids(): array
     {
-        if ( $this->associated_sku_skiplist_cache !== null ) {
-            return $this->associated_sku_skiplist_cache;
+        if ( $this->associated_ids_cache !== null ) {
+            return $this->associated_ids_cache;
         }
-
         global $wpdb;
-
-        $canonical_ids = $wpdb->get_col( "
-            SELECT DISTINCT pm.post_id
-            FROM {$wpdb->postmeta} pm
-            JOIN {$wpdb->posts} p ON p.ID = pm.post_id
-            WHERE pm.meta_key = 'canonical'
-              AND pm.meta_value = 'TRUE'
-              AND p.post_type = 'product'
+        $rows = $wpdb->get_results( "
+            SELECT a.post_id, a.meta_key, a.meta_value
+            FROM {$wpdb->postmeta} a
+            JOIN {$wpdb->postmeta} c ON c.post_id = a.post_id AND c.meta_key = 'canonical' AND c.meta_value = 'TRUE'
+            JOIN {$wpdb->posts} p ON p.ID = a.post_id AND p.post_type = 'product'
+            WHERE a.meta_key IN ('canonical_associated_products', 'associated_products', 'associated_product_ids')
         " );
-
-        $skiplist = [];
-        if ( ! empty( $canonical_ids ) ) {
-            $placeholders = implode( ',', array_map( 'intval', $canonical_ids ) );
-            $assoc_rows   = $wpdb->get_results( "
-                SELECT post_id, meta_key, meta_value
-                FROM {$wpdb->postmeta}
-                WHERE post_id IN ({$placeholders})
-                  AND meta_key IN ('canonical_associated_products', 'associated_products', 'associated_product_ids')
-            " );
-
-            // First meta key found wins per parent, matching the original
-            // per-product fallback chain's precedence (canonical_associated_products
-            // > associated_products > associated_product_ids).
-            $priority   = [ 'canonical_associated_products' => 0, 'associated_products' => 1, 'associated_product_ids' => 2 ];
-            $chosen_raw = [];
-            foreach ( $assoc_rows as $row ) {
-                $pid = (int) $row->post_id;
-                if ( ! isset( $chosen_raw[ $pid ] ) || $priority[ $row->meta_key ] < $priority[ $chosen_raw[ $pid ]['key'] ] ) {
-                    $chosen_raw[ $pid ] = [ 'key' => $row->meta_key, 'value' => $row->meta_value ];
-                }
+        // First meta key found wins per parent: canonical_associated_products > associated_products > associated_product_ids.
+        $priority = [ 'canonical_associated_products' => 0, 'associated_products' => 1, 'associated_product_ids' => 2 ];
+        $chosen   = [];
+        foreach ( $rows as $row ) {
+            $pid = (int) $row->post_id;
+            if ( ! isset( $chosen[ $pid ] ) || $priority[ $row->meta_key ] < $priority[ $chosen[ $pid ]['key'] ] ) {
+                $chosen[ $pid ] = [ 'key' => $row->meta_key, 'value' => $row->meta_value ];
             }
-
-            $associated_ids = [];
-            foreach ( $chosen_raw as $cid => $raw ) {
-                $assoc = maybe_unserialize( $raw['value'] );
-                if ( ! is_array( $assoc ) ) {
-                    continue;
-                }
-                foreach ( $assoc as $item ) {
-                    $id = is_array( $item )
-                        ? (int) ( $item['associated_product_id'] ?? $item['product_id'] ?? $item['ID'] ?? $item['id'] ?? 0 )
-                        : (int) $item;
-                    if ( $id && $id !== $cid ) {
-                        $associated_ids[ $id ] = true;
-                    }
-                }
-            }
-
-            if ( ! empty( $associated_ids ) ) {
-                $id_placeholders = implode( ',', array_map( 'intval', array_keys( $associated_ids ) ) );
-                // Fallback: some products carry their SKU under the supplier-specific
-                // '_mmi_supplier_sku_xchange' meta key instead of the generic '_sku'.
-                $sku_rows = $wpdb->get_results( "
-                    SELECT post_id, meta_key, meta_value
-                    FROM {$wpdb->postmeta}
-                    WHERE post_id IN ({$id_placeholders})
-                      AND meta_key IN ('_mmi_supplier_sku_xchange', '_sku')
-                      AND meta_value != ''
-                " );
-                $sku_priority = [ '_mmi_supplier_sku_xchange' => 0, '_sku' => 1 ];
-                $chosen_sku   = [];
-                foreach ( $sku_rows as $row ) {
-                    $pid = (int) $row->post_id;
-                    if ( ! isset( $chosen_sku[ $pid ] ) || $sku_priority[ $row->meta_key ] < $sku_priority[ $chosen_sku[ $pid ]['key'] ] ) {
-                        $chosen_sku[ $pid ] = [ 'key' => $row->meta_key, 'value' => $row->meta_value ];
-                    }
-                }
-                foreach ( $chosen_sku as $row ) {
-                    $skiplist[] = $row['value'];
+        }
+        $ids = [];
+        foreach ( $chosen as $parent => $raw ) {
+            foreach ( self::parse_associated_product_ids( $raw['value'] ) as $id ) {
+                if ( $id && $id !== $parent ) {
+                    $ids[ $id ] = true;
                 }
             }
         }
+        return $this->associated_ids_cache = $ids;
+    }
 
-        $skiplist = array_values( array_unique( $skiplist ) );
-        if ( $skiplist ) {
-            $this->log( 'Feed skiplist: excluding ' . count( $skiplist ) . ' associated SKUs from stock updates: ' . implode( ', ', $skiplist ) );
-        }
-
-        $this->associated_sku_skiplist_cache = $skiplist;
-        return $skiplist;
+    /** associated_ids(), for "Gone from its source" (a group member is one Feed sync leaves alone). @return array<int,true> */
+    public function associated_ids_public(): array
+    {
+        return $this->associated_ids();
     }
 
     /* ── Public API for the phased AJAX catalog updater ─────────────────── */
@@ -1414,208 +750,105 @@ class MMI_Pipeline_Catalog_Updater
     }
 
     /**
-     * Sync stock for a single supplier's feed diff.
-     * Called by CatalogUpdateController for each 'feed_sync' phase.
+     * Feed sync for one source (Catalog upkeep runs one per source, each its
+     * own short Action Scheduler action). What a feed lists and which products
+     * have left every feed that supplied them is Supplier_Feeds' answer, the
+     * same one Needs a decision's "Gone from its source" reports from.
      *
-     * @param string $supplier  Supplier ID: 'xchange', 'skuport', 'plugivery', 'prism-sound'
-     * @return array{gone: int, back: int}
+     * Out of stock: products this source supplied that no feed lists any more
+     * and that are in stock, except bundle members (their group decides), a
+     * product with Force In Stock, and the owner's review hold. Back in stock:
+     * products this source lists that aren't, except duplicates (canonical
+     * FALSE or held) and a product with Force Out of Stock.
+     *
+     * @return array{gone:int,back:int,held:int,skipped?:bool,reason?:string}
      */
-    public function sync_supplier_feed_public( string $supplier ): array
+    public function sync_supplier_feed_public( string $source ): array
     {
         global $wpdb;
         // The phase runner reuses one instance across a run's phases; re-read
-        // held duplicates per supplier so a hold changed in between counts.
+        // held duplicates per source so a hold changed in between counts.
         $this->held_ids_sql_cache = null;
 
-        $feeds = [
-            'xchange'     => ['term_slug' => 'x',          'file' => 'xchange-products.json',         'key' => 'products', 'sku_meta' => '_mmi_supplier_sku_xchange', 'sku_field' => 'sku'],
-            'skuport'     => ['term_slug' => 's',          'file' => 'skuport-products.json',         'key' => null,       'sku_meta' => '_sku',                    'sku_field' => 'id'],
-            'plugivery'   => ['term_slug' => 'p',          'file' => 'plugivery_products_items.json', 'key' => null,       'sku_meta' => '_sku',                    'sku_field' => 'id'],
-            'prism-sound' => ['term_slug' => 'prism-sound','file' => 'prism-sound-products.json',     'key' => 'products', 'sku_meta' => '_sku',                    'sku_field' => 'sku'],
-        ];
-
-        if ( ! isset( $feeds[$supplier] ) ) {
-            $this->log( "sync_supplier_feed_public: unrecognised supplier '{$supplier}'" );
-            return ['gone' => 0, 'back' => 0];
+        $state = Supplier_Feeds::state( $source );
+        if ( $state['code'] !== 'ok' ) {
+            $this->log( "[{$source}] Feed sync skipped: {$state['reason']}." );
+            return [ 'gone' => 0, 'back' => 0, 'held' => 0, 'skipped' => true, 'reason' => $state['reason'] ];
         }
+        $skip = $this->associated_ids();
 
-        $cfg       = $feeds[$supplier];
-        $sku_meta  = $cfg['sku_meta'];
-        $term_slug = $cfg['term_slug'];
-
-        // 1. Load feed SKUs.
-        $raw   = $this->loadJson( $this->json_dir . $cfg['file'] );
-        $items = ( $cfg['key'] && isset( $raw[ $cfg['key'] ] ) && is_array( $raw[ $cfg['key'] ] ) )
-            ? $raw[ $cfg['key'] ] : ( is_array( $raw ) ? $raw : [] );
-        $feedSkus = array_column( $items, $cfg['sku_field'] );
-        $this->log( "[{$supplier}] Feed items: " . count( $items ) . ", Feed SKUs: " . count( $feedSkus ) );
-
-        // Guard: an empty/missing feed file must never be treated as "every product
-        // is gone." array_diff($wooSkus, []) === $wooSkus, so with no guard here a
-        // missing feed file (confirmed live: plugivery_products_items.json has never
-        // existed on disk, silently marking all 890 Plugivery products out of stock
-        // on every 6-hourly run since at least 2026-08-09) marks the ENTIRE
-        // distribution out of stock. Skip the sync entirely when the feed is empty —
-        // this is a "we don't know," not a "everything left," signal.
-        if ( empty( $feedSkus ) ) {
-            $this->log( "[{$supplier}] Feed is empty or missing ('" . $cfg['file'] . "') — skipping sync to avoid marking the whole distribution out of stock." );
-            return ['gone' => 0, 'back' => 0, 'skipped' => true];
+        // 1. Gone from every feed that supplied it.
+        $gone   = array_keys( array_filter( Supplier_Feeds::gone(), static fn( $sources ) => isset( $sources[ $source ] ) ) );
+        $review = array_flip( Supplier_Feeds::held() );
+        $held   = count( array_intersect_key( array_flip( $gone ), $review ) );
+        $out    = [];
+        foreach ( array_chunk( array_keys( array_diff_key( array_flip( $gone ), $skip, $review ) ), 1000 ) as $chunk ) { // audit-ok: one query per 1,000 products
+            $in  = implode( ',', array_map( 'intval', $chunk ) );
+            $out = array_merge( $out, $wpdb->get_col( "
+                SELECT DISTINCT s.post_id FROM {$wpdb->postmeta} s
+                WHERE s.meta_key = '_stock_status' AND s.meta_value = 'instock' AND s.post_id IN ({$in})
+                  AND NOT EXISTS ( SELECT 1 FROM {$wpdb->postmeta} o WHERE o.post_id = s.post_id AND o.meta_key = '_mmi_stock_override' AND o.meta_value = 'force_instock' )
+            " ) ); // phpcs:ignore WordPress.DB.PreparedSQL -- $in joins ints
         }
+        $out_count = count( $this->mark_out_of_stock_public( $out ) );
 
-        // 2. Build canonical skiplist (associated / non-canonical products ignored by feed logic).
-        // Memoized per instance: rebuilding it with per-product get_post_meta()
-        // calls on every call (once per supplier per run) is the N+1 /
-        // update_meta_cache() object-cache growth that
-        // enforce_canonical_stock_rules() avoids with bulk reads.
-        $allGroupSkus = $this->get_associated_sku_skiplist();
-
-        // 3. Load WooCommerce SKUs for this distribution term.
-        $term_id = $wpdb->get_var( $wpdb->prepare(
-            "SELECT t.term_id FROM {$wpdb->terms} t
-             JOIN {$wpdb->term_taxonomy} tt ON tt.term_id = t.term_id
-             WHERE tt.taxonomy = 'distribution' AND t.slug = %s",
-            $term_slug
-        ) );
-        if ( ! $term_id ) {
-            $this->log( "[{$supplier}] Distribution term '{$term_slug}' not found; skipping feed sync." );
-            return ['gone' => 0, 'back' => 0];
+        // 2. Listed again.
+        $back = [];
+        $hold = $this->held_ids_sql();
+        foreach ( array_chunk( array_keys( array_diff_key( array_flip( Supplier_Feeds::listed_ids( $source ) ), $skip ) ), 1000 ) as $chunk ) { // audit-ok: one query per 1,000 products
+            $in   = implode( ',', array_map( 'intval', $chunk ) );
+            $back = array_merge( $back, array_map( 'intval', $wpdb->get_col( "
+                SELECT p.ID FROM {$wpdb->posts} p
+                LEFT JOIN {$wpdb->postmeta} s ON s.post_id = p.ID AND s.meta_key = '_stock_status'
+                LEFT JOIN {$wpdb->postmeta} c ON c.post_id = p.ID AND c.meta_key = 'canonical'
+                WHERE p.ID IN ({$in}) AND p.ID NOT IN ({$hold})
+                  AND COALESCE( s.meta_value, '' ) <> 'instock'
+                  AND COALESCE( c.meta_value, '' ) NOT IN ( 'FALSE', '0', 'not applicable' )
+                  AND NOT EXISTS ( SELECT 1 FROM {$wpdb->postmeta} o WHERE o.post_id = p.ID AND o.meta_key = '_mmi_stock_override' AND o.meta_value = 'force_outofstock' )
+                GROUP BY p.ID
+            " ) ) ); // phpcs:ignore WordPress.DB.PreparedSQL -- $in and $hold join ints
         }
-        $wooSkus = $wpdb->get_col( $wpdb->prepare(
-            "SELECT pm.meta_value
-             FROM {$wpdb->postmeta} pm
-             JOIN {$wpdb->term_relationships} tr ON tr.object_id = pm.post_id
-             JOIN {$wpdb->term_taxonomy} tt ON tt.term_taxonomy_id = tr.term_taxonomy_id
-             WHERE tt.taxonomy = 'distribution'
-               AND tt.term_id = %d
-               AND pm.meta_key = %s",
-            $term_id, $sku_meta
-        ) ) ?: [];
-        $this->log( "[{$supplier}] WooCommerce SKUs: " . count( $wooSkus ) );
-
-        // 4. Apply skiplist.
-        if ( ! empty( $allGroupSkus ) ) {
-            $wooSkus  = array_values( array_diff( $wooSkus,  $allGroupSkus ) );
-            $feedSkus = array_values( array_diff( $feedSkus, $allGroupSkus ) );
-        }
-
-        // 5. Gone: SKUs present in WC but missing from feed → out of stock.
-        $skusGone = array_diff( $wooSkus, $feedSkus );
-        foreach ( $skusGone as $sku ) {
-            $this->log( "[{$supplier}] Out-of-stock detected: {$sku}" );
-        }
-        if ( $skusGone ) {
-            $this->mark_skus_out_of_stock( $skusGone, $sku_meta );
-        }
-
-        // 6. Back: SKUs in both WC and feed → restore in stock (if canonical rules allow).
-        // Bulk-fetched via one JOIN instead of a per-SKU $wpdb->get_var() + get_post_meta()
-        // pair — see the identical fix/rationale in run_internal(), above.
-        $false_values = ['FALSE', 'false', 'False', '0', 0, 'not applicable', 'Not Applicable'];
-        $eligibleBack = [];
-        $backCandidates = array_values( array_intersect( $wooSkus, $feedSkus ) );
-        if ( ! empty( $backCandidates ) ) {
-            $sku_list = "'" . implode( "','", array_map( 'esc_sql', $backCandidates ) ) . "'";
-            $back_rows = $wpdb->get_results( "
-                SELECT pm_sku.meta_value AS sku, pm_canon.meta_value AS canonical
-                FROM {$wpdb->postmeta} pm_sku
-                LEFT JOIN {$wpdb->postmeta} pm_canon
-                    ON pm_canon.post_id = pm_sku.post_id AND pm_canon.meta_key = 'canonical'
-                WHERE pm_sku.meta_key = '{$sku_meta}'
-                  AND pm_sku.meta_value IN ({$sku_list})
-            " );
-            foreach ( $back_rows as $row ) {
-                $canonical = $row->canonical;
-                // audit-ok: haystack is the 7 fixed "canonical is false" literals
-                if ( ! in_array( $canonical, $false_values, true ) ) {
-                    $eligibleBack[] = $row->sku;
-                } else {
-                    $this->log( "[{$supplier}] SKU '{$row->sku}' excluded (canonical=FALSE)" );
-                }
+        foreach ( array_chunk( $back, 1000 ) as $chunk ) { // audit-ok: a few writes per 1,000 products
+            $in = implode( ',', $chunk );
+            // phpcs:disable WordPress.DB.PreparedSQL -- $in joins ints
+            $wpdb->query( "UPDATE {$wpdb->postmeta} SET meta_value = 'instock' WHERE meta_key = '_stock_status' AND post_id IN ({$in}) AND meta_value <> 'instock'" );
+            $no_status = $wpdb->get_col( "SELECT p.ID FROM {$wpdb->posts} p LEFT JOIN {$wpdb->postmeta} s ON s.post_id = p.ID AND s.meta_key = '_stock_status' WHERE p.ID IN ({$in}) AND s.meta_id IS NULL" );
+            // phpcs:enable
+            foreach ( $no_status as $pid ) {
+                update_post_meta( (int) $pid, '_stock_status', 'instock' );
+            }
+            $this->ensure_restock_quantity( $in );
+            foreach ( $chunk as $pid ) {
+                clean_post_cache( $pid );
             }
         }
-        if ( ! empty( $eligibleBack ) ) {
-            $quoted = "'" . implode( "','", array_map( 'esc_sql', $eligibleBack ) ) . "'";
-            $held   = $this->held_ids_sql();
-            // Exclude products that have a per-product stock override set to force_outofstock.
-            // Without this guard the SQL bypasses the Stock_Override_Resolver entirely,
-            // causing any flag_match or per-product override to be silently undone.
-            $wpdb->query( "
-                UPDATE {$wpdb->postmeta} pm_status
-                JOIN {$wpdb->postmeta} pm_sku USING(post_id)
-                SET pm_status.meta_value = 'instock'
-                WHERE pm_status.meta_key   = '_stock_status'
-                  AND pm_sku.meta_key       = '{$sku_meta}'
-                  AND pm_sku.meta_value     IN ({$quoted})
-                  AND pm_status.meta_value != 'instock'
-                  AND pm_status.post_id NOT IN ({$held})
-                  AND NOT EXISTS (
-                      SELECT 1 FROM {$wpdb->postmeta} pm_ov
-                      WHERE pm_ov.post_id   = pm_status.post_id
-                        AND pm_ov.meta_key  = '_mmi_stock_override'
-                        AND pm_ov.meta_value = 'force_outofstock'
-                  )
-            " );
-            $restocked_qty = $this->ensure_restock_quantity( $quoted, $sku_meta );
 
-            // Backfill: create _stock_status rows for any matched product
-            // that has none at all — the UPDATE above only touches rows that
-            // already exist. The same _mmi_stock_override exclusion as above
-            // applies, or a force_outofstock product with no _stock_status row
-            // would be backfilled to instock.
-            $override_skus = $wpdb->get_col( "
-                SELECT pm_sku.meta_value
-                FROM {$wpdb->postmeta} pm_sku
-                JOIN {$wpdb->postmeta} pm_ov ON pm_ov.post_id = pm_sku.post_id
-                WHERE pm_sku.meta_key   = '{$sku_meta}'
-                  AND pm_sku.meta_value IN ({$quoted})
-                  AND pm_ov.meta_key    = '_mmi_stock_override'
-                  AND pm_ov.meta_value  = 'force_outofstock'
-            " );
-            $backfillEligible = array_values( array_diff( $eligibleBack, $override_skus ) );
-            if ( ! empty( $backfillEligible ) ) {
-                $backfillQuoted = "'" . implode( "','", array_map( 'esc_sql', $backfillEligible ) ) . "'";
-                $post_ids_status = $wpdb->get_col( "
-                    SELECT DISTINCT pm_sku.post_id
-                    FROM {$wpdb->postmeta} pm_sku
-                    LEFT JOIN {$wpdb->postmeta} pm_status ON pm_sku.post_id = pm_status.post_id AND pm_status.meta_key = '_stock_status'
-                    WHERE pm_sku.meta_key = '{$sku_meta}'
-                      AND pm_sku.meta_value IN ({$backfillQuoted})
-                      AND pm_status.meta_id IS NULL
-                      AND pm_sku.post_id NOT IN ({$held})
-                " );
-                foreach ( $post_ids_status as $pid ) {
-                    update_post_meta( (int) $pid, '_stock_status', 'instock' );
-                }
-            }
-
-            $this->log( "[{$supplier}] Restored " . count( $eligibleBack ) . " SKUs to in-stock ({$restocked_qty} had no quantity and got " . self::RESTOCK_QUANTITY . ")." );
-
-            // Restore search visibility — only for products that are in stock now AND still
-            // excluded from search. A taxonomy write for every SKU still in the feed (~6k for
-            // XChange) outlasts PHP's 45-60 s limit, and the phases after it (bulk custom
-            // rules, categories) would never run.
-            $ids_back_instock = $wpdb->get_col( $wpdb->prepare( "
-                SELECT DISTINCT pm_sku.post_id
-                FROM {$wpdb->postmeta} pm_sku
-                JOIN {$wpdb->postmeta} pm_status ON pm_status.post_id = pm_sku.post_id AND pm_status.meta_key = '_stock_status' AND pm_status.meta_value = 'instock'
-                JOIN {$wpdb->term_relationships} tr ON tr.object_id = pm_sku.post_id
+        // 3. Search visibility back for listed products in stock and still out of search (not just this run's: one a
+        // person put back in stock keeps its hidden term otherwise). Only those, not every listed product: a taxonomy
+        // write for every product still in the Xchange feed outlasts PHP's limit.
+        $shown = [];
+        foreach ( array_chunk( Supplier_Feeds::listed_ids( $source ), 1000 ) as $chunk ) { // audit-ok: one query per 1,000 products
+            $in    = implode( ',', array_map( 'intval', $chunk ) );
+            $shown = array_merge( $shown, $wpdb->get_col( $wpdb->prepare( "
+                SELECT DISTINCT tr.object_id FROM {$wpdb->term_relationships} tr
                 JOIN {$wpdb->term_taxonomy} tt ON tt.term_taxonomy_id = tr.term_taxonomy_id AND tt.taxonomy = 'product_visibility'
                 JOIN {$wpdb->terms} t ON t.term_id = tt.term_id AND t.slug = %s
-                WHERE pm_sku.meta_key = '{$sku_meta}'
-                  AND pm_sku.meta_value IN ({$quoted})
-                  AND pm_sku.post_id NOT IN ({$held})
-            ", 'exclude-from-search' ) );
-            foreach ( $ids_back_instock as $pid ) {
-                $this->set_catalog_visibility_visible( (int) $pid );
-            }
-
-            $this->sync_stock_lookup( $wpdb->get_col( "
-                SELECT DISTINCT post_id FROM {$wpdb->postmeta}
-                WHERE meta_key = '{$sku_meta}' AND meta_value IN ({$quoted})
-            " ) );
+                JOIN {$wpdb->postmeta} s ON s.post_id = tr.object_id AND s.meta_key = '_stock_status' AND s.meta_value = 'instock'
+                WHERE tr.object_id IN ({$in}) AND tr.object_id NOT IN ({$hold})
+            ", 'exclude-from-search' ) ) ); // phpcs:ignore WordPress.DB.PreparedSQL -- $in and $hold join ints
         }
+        foreach ( $shown as $pid ) {
+            $this->set_catalog_visibility_visible( (int) $pid );
+        }
+        if ( $back ) {
+            $this->sync_stock_lookup( $back );
+            if ( function_exists( 'mmi_reverb_queue_resync' ) ) {
+                mmi_reverb_queue_resync( $back );
+            }
+        }
+        $this->log( "[{$source}] Feed sync: {$out_count} out of stock, " . count( $back ) . " back in stock, {$held} held for review." . ( $back ? ' Back: ' . implode( ', ', $back ) : '' ) );
 
-        return ['gone' => count( $skusGone ), 'back' => count( $eligibleBack )];
+        return [ 'gone' => $out_count, 'back' => count( $back ), 'held' => $held ];
     }
 
     /**

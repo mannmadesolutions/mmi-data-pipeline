@@ -17,8 +17,8 @@
  *   action   one click, done on the server: `virtual:yes|no`, `add_cat:{term id}`, and
  *            `move_cat:{term id}:{within}`, which puts the product in that category and takes it out of every
  *            other category under {within} (owner 2026-11-13: a product put in Software Bundles leaves Plug-Ins),
- *            and `pictures:find`, which queues the product for the picture runner (its suppliers' pictures, then its
- *            maker page's)
+ *            `pictures:find`, which queues the product for the picture runner (its suppliers' pictures, then its
+ *            maker page's), and `stock:out`, which sets a product Feed sync held for review out of stock (LeftSource)
  *
  * Picture issues (owner 2026-11-13, "identify products without images"): `no_picture` (no featured picture and no
  * gallery) and `picture_error` (the runner failed on it last run), worded from the runner's own record of it.
@@ -832,7 +832,7 @@ final class Issues {
 	private static function fix_action( int $id, string $action ) {
 		$row     = Store::get( $id );
 		$offered = [];
-		$issues  = array_merge( $row ? self::for_row( $row, Store::missing_for( [ $id ] )[ $id ] ?? [] ) : [], self::picture_issues( [ $id ] )[ $id ] ?? [] );
+		$issues  = array_merge( $row ? self::for_row( $row, Store::missing_for( [ $id ] )[ $id ] ?? [] ) : [], self::picture_issues( [ $id ] )[ $id ] ?? [], LeftSource::issues( [ $id ] )[ $id ] ?? [] );
 		foreach ( (array) ( apply_filters( 'mmi_pipeline_waiting_flags', [], [ $id ] )[ $id ] ?? [] ) as $flag => $detail ) {
 			$issues[] = self::normalize( self::describe_flag( (string) $flag, (string) $detail, $id ) + [ 'key' => (string) $flag ] );
 		}
@@ -845,6 +845,9 @@ final class Issues {
 		}
 		if ( ! in_array( $action, $offered, true ) ) {
 			return new \WP_Error( 'mmpt_bad', __( 'That fix isn’t offered for this product any more. Reload the list.', 'mmi-data-pipeline' ), [ 'status' => 409 ] );
+		}
+		if ( $action === LeftSource::FIX ) {
+			return LeftSource::set_out( $id );
 		}
 		if ( $action === 'pictures:find' ) {
 			$n = Pictures::enqueue( [ $id ], 'manual', true );

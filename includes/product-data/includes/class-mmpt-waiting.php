@@ -16,8 +16,8 @@
  *   flag:{name}    a flag on a written title the store says still holds (filter mmi_pipeline_waiting_flags):
  *                  stored flags on written titles aren't recomputed, so only a live check may list them
  *   picture_error  the picture runner failed on it in its last run
- *   left_source    in stock here while none of its sources lists it any more (LeftSource), and left_source_{why}: why
- *                  the stock sync didn't catch it
+ *   left_source    in stock here while none of its sources lists it any more, and Feed sync couldn't set it out of stock
+ *                  (LeftSource); left_source_{why}: why it left it
  *
  * The list filters by a chip (kind=titles…) or by one key (kind=key:{key}); its `keys` say every key on the listed
  * products with its label, tone and count, so each has its own filter pill (owner 2026-11-13). A row carries its

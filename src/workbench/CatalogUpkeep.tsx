@@ -11,13 +11,56 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, api } from "./api";
 import { page } from "./globals";
 import { MESSAGES, fill, num, plural } from "./messages";
-import type { PhaseResult, RunPhase, Upkeep } from "./types";
+import type { PhaseResult, RunPhase, Upkeep, UpkeepStep } from "./types";
 import { BusyButton, Section, useColumnResize } from "./ui";
 
 type StepState = { state: "pending" | "running" | "done" | "skipped" | "error"; detail: string };
 
 /** Minute choices for an hourly schedule ("00:MM", as the Schedules panel stores them). */
 const MINUTES = Array.from({ length: 12 }, (_, i) => `00:${String(i * 5).padStart(2, "0")}`);
+
+/** One line of the Feed sync row: a supplier feed, and its state in this run (null when not running). */
+type FeedPart = { source: string; s: StepState | null; skipped: boolean; reason: string };
+type Row = { key: string; label: string; step: UpkeepStep | undefined; s: StepState | null; parts: FeedPart[] | null };
+
+const stateText = (s: StepState) => s.state === "pending" ? "Waiting" : s.state === "running" ? "Running…" : s.detail || (s.state === "done" ? "Done" : s.state);
+
+/** A whole row's state from its feeds' states: running or failed if one is, done when all are. */
+function partsState(parts: FeedPart[]): StepState | null {
+  const states = parts.map((p) => p.s).filter((s): s is StepState => !!s);
+  if (!states.length) return null;
+  const state = states.some((s) => s.state === "running") ? "running" : states.some((s) => s.state === "error") ? "error"
+    : states.every((s) => s.state === "skipped") ? "skipped" : states.every((s) => s.state === "done" || s.state === "skipped") ? "done" : "pending";
+  return { state, detail: "" };
+}
+
+/**
+ * The table's rows. Feed sync runs one phase per supplier feed (each its own short action), but it is one step:
+ * its feeds are lines of one row, before and during a run.
+ */
+function upkeepRows(up: Upkeep, run: { phases: RunPhase[]; steps: StepState[] } | null): Row[] {
+  if (!run) {
+    return up.steps.map((step) => ({ key: `${step.phase}-${step.label}`, label: step.label, step, s: null,
+      parts: step.sources ? step.sources.map((x) => ({ source: x.label, s: null, skipped: x.skipped, reason: x.skip_reason })) : null }));
+  }
+  const rows: Row[] = [];
+  run.phases.forEach((p, i) => {
+    const s = run.steps[i]!;
+    if (p.phase !== "feed_sync") {
+      rows.push({ key: `${p.phase}-${i}`, label: p.label, step: up.steps.find((u) => u.label === p.label), s, parts: null });
+      return;
+    }
+    let row = rows.find((r) => r.key === "feed_sync");
+    if (!row) {
+      const step = up.steps.find((u) => u.phase === "feed_sync");
+      row = { key: "feed_sync", label: step?.label ?? "Feed sync", step, s: null, parts: [] };
+      rows.push(row);
+    }
+    row.parts!.push({ source: p.source ?? p.label, s, skipped: p.skipped, reason: p.skip_reason });
+  });
+  for (const r of rows) if (r.parts) r.s = partsState(r.parts);
+  return rows;
+}
 
 function phaseDetail(r: PhaseResult): string {
   if (r.skipped) return r.message || "skipped";
@@ -182,27 +225,32 @@ export function CatalogUpkeep({ onRunFinished }: { onRunFinished: () => void }) 
             <table ref={tableRef} className="wp-list-table widefat striped mmi-wb-upkeep-table" id="mmi-wb-upkeep-steps">
               <thead><tr><th data-resize-col="step">Step</th><th data-resize-col="kind">Kind</th><th data-resize-col="status">{run ? "This run" : "Status"}</th></tr></thead>
               <tbody>
-                {(run ? run.phases.map((p, i) => ({ p, s: run.steps[i]! })) : up.steps.map((p) => ({ p, s: null }))).map(({ p, s }, i) => {
-                  const step = up.steps.find((u) => u.label === p.label);
+                {upkeepRows(up, run).map(({ key, label, step, s, parts }) => {
                   return (
-                    <tr key={`${p.phase}-${i}`} className={s ? `mmi-wb-step-${s.state}` : ""}>
-                      <td><strong>{p.label}</strong>{step?.about && <span className="mmi-wb-step-about">{step.about}</span>}</td>
+                    <tr key={key} className={s ? `mmi-wb-step-${s.state}` : ""} data-step={step?.phase}>
+                      <td><strong>{label}</strong>{step?.about && <span className="mmi-wb-step-about">{step.about}</span>}</td>
                       <td>{step?.kind ?? ""}</td>
                       <td>
-                        {s && (
+                        {parts && parts.map((x) => (
+                          <span key={x.source} className={`mmi-wb-step-part ${x.s ? "mmi-wb-step-state" : x.skipped ? "mmi-wb-none" : "mmi-wb-step-active"}`}>
+                            {x.s?.state === "running" ? <span className="mmi-loading" aria-hidden="true" /> : null}
+                            {x.source}: {x.s ? stateText(x.s) : x.skipped ? fill(MESSAGES.STEP_SKIPPED, { reason: x.reason }) : MESSAGES.STEP_ACTIVE}
+                          </span>
+                        ))}
+                        {!parts && s && (
                           <span className="mmi-wb-step-state">
                             {s.state === "running" ? <span className="mmi-loading" aria-hidden="true" /> : null}
-                            {s.state === "pending" ? "Waiting" : s.state === "running" ? "Running…" : s.detail || (s.state === "done" ? "Done" : s.state)}
+                            {stateText(s)}
                           </span>
                         )}
-                        {!s && step?.switch && (
+                        {!parts && !s && step?.switch && (
                           <label className="mmi-toggle-switch" title={step.on ? "On" : "Off"}>
                             <input type="checkbox" checked={!!step.on} disabled={saving} aria-label={`${step.label} on`}
                               onChange={(e) => setSwitch(step.switch, e.target.checked)} />
                             <span className="mmi-toggle-slider" />
                           </label>
                         )}
-                        {!s && step && !step.switch && (
+                        {!parts && !s && step && !step.switch && (
                           <span className={step.skipped ? "mmi-wb-none" : "mmi-wb-step-active"}>
                             {step.skipped ? fill(MESSAGES.STEP_SKIPPED, { reason: step.skip_reason }) : MESSAGES.STEP_ACTIVE}
                           </span>

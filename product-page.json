@@ -12,7 +12,7 @@
     "features": [
         {
             "id": "left-source",
-            "text": "Reports products you still sell that their supplier's feed no longer lists, with why the stock sync missed them: an alert on each product and one notice on the dashboard.",
+            "text": "Reports products you still sell that no supplier feed lists any more and that Feed sync could not set out of stock, with the reason: an alert on each product and one notice on the dashboard.",
             "anchor": "class:LeftSource",
             "since": "3.10.5"
         },
@@ -300,7 +300,7 @@
             "caption": "The steps every catalog run takes, in order.",
             "features": [
                 "Clean up duplicate stock data and apply main-listing rules",
-                "Feed sync marks XChange and SkuPort products out of stock when they leave the feed, and back when they return",
+                "Feed sync covers every supplier feed: a product goes out of stock when no feed lists it, and back when one does. A feed that is old or cut short is skipped",
                 "Assign categories to products that have none",
                 "Runs on a schedule or now; switch each step on or off"
             ],

@@ -69,7 +69,8 @@ export class MockBackend {
     schedule: { frequency: "hourly", time: "00:40", next: "20 mins from now", options: { disabled: "Disabled", hourly: "Every hour", daily: "Daily" } },
     steps: [
       { phase: "cleanup", label: "Clean up duplicate stock metadata", about: "Removes duplicate stock rows.", kind: "Maintenance", switch: "cleanup_stock_meta", on: true, skipped: false, skip_reason: "" },
-      { phase: "feed_sync", label: "Feed sync: Example", about: "Feed presence.", kind: "From data sources", switch: "", on: null, skipped: false, skip_reason: "" },
+      { phase: "feed_sync", label: "Feed sync", about: "Feed presence.", kind: "From data sources", switch: "", on: null, skipped: false, skip_reason: "",
+        sources: [{ label: "Example", skipped: false, skip_reason: "" }, { label: "Other", skipped: true, skip_reason: "No products linked to it yet" }] },
       { phase: "override_stock", label: "Apply standing rules", about: "Applies the rules.", kind: "Standing rules", switch: "", on: null, skipped: false, skip_reason: "" },
     ],
     last_run: { at: "2026-10-30 14:43:28", ago: "1 hour ago", duration: "3 min", processed: 6553 },
@@ -269,7 +270,13 @@ export class MockBackend {
         this.upkeep.schedule.time = body.get("time") ?? "";
         return this.reply(route, {});
       case "mmi_catalog_start_run":
-        return this.reply(route, { run_id: "run-1", phases: this.upkeep.steps, total: this.upkeep.steps.length });
+      {
+        // As Catalog_Phase_Runner::build_phases(): one feed_sync phase per supplier feed.
+        const phases = this.upkeep.steps.flatMap((s) => s.sources
+          ? s.sources.map((f) => ({ phase: s.phase, label: `Feed sync: ${f.label}`, source: f.label, skipped: f.skipped, skip_reason: f.skip_reason }))
+          : [{ phase: s.phase, label: s.label, skipped: s.skipped, skip_reason: s.skip_reason }]);
+        return this.reply(route, { run_id: "run-1", phases, total: phases.length });
+      }
       case "mmi_catalog_run_phase":
         return this.reply(route, { items_processed: 12, duration_ms: 1500 });
       case "mmi_catalog_finish_run":

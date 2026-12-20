@@ -75,14 +75,22 @@ function mmi_workbench_upkeep_state(): array {
     $about    = [
         'cleanup'        => 'Removes empty and duplicate stock-status rows that cause wrong stock readings.',
         'canonical'      => 'Keeps listings marked as duplicates (canonical = FALSE) out of stock and out of search.',
-        'feed_sync'      => 'Puts products out of stock when their SKU leaves this supplier\'s feed, and back in stock when it returns.',
+        'feed_sync'      => 'Puts a product out of stock when no supplier feed that supplied it lists it any more, and back in stock when one lists it again. Every data source with a feed is covered; one that can’t be read safely is skipped that run.',
         'override_stock' => 'Applies the standing rules above, in their order.',
         'categories'     => 'Gives uncategorized products categories from their names and other taxonomies.',
         'brands'         => 'Gives unbranded products a brand from their SKU prefix. Only adds, never removes.',
     ];
     $kinds    = [ 'feed_sync' => 'From data sources', 'override_stock' => 'Standing rules' ];
     $steps    = [];
+    $sources  = []; // the feed_sync phases, one per supplier feed, shown as one step
     foreach ( $phases as $p ) {
+        if ( $p['phase'] === 'feed_sync' ) {
+            if ( ! $sources ) {
+                $steps[] = [ 'phase' => 'feed_sync', 'label' => 'Feed sync', 'about' => $about['feed_sync'], 'kind' => $kinds['feed_sync'], 'switch' => '', 'on' => null, 'skipped' => false, 'skip_reason' => '' ];
+            }
+            $sources[] = [ 'label' => (string) ( $p['source'] ?? $p['label'] ), 'skipped' => (bool) $p['skipped'], 'skip_reason' => (string) $p['skip_reason'] ];
+            continue;
+        }
         $key     = $keys[ $p['phase'] ] ?? '';
         $steps[] = [
             'phase'       => $p['phase'],
@@ -95,6 +103,14 @@ function mmi_workbench_upkeep_state(): array {
             'skip_reason' => (string) $p['skip_reason'],
         ];
     }
+    foreach ( $steps as &$step ) {
+        if ( $step['phase'] === 'feed_sync' ) {
+            $step['sources'] = $sources;
+            $step['skipped'] = ! array_filter( $sources, static fn( $s ) => ! $s['skipped'] );
+            $step['skip_reason'] = $step['skipped'] ? 'No supplier feed can be read safely' : '';
+        }
+    }
+    unset( $step );
     $freq = (string) MMI_DB::get_setting( 'mmi_schedule_catalog_update', 'sixhourly' );
     $next = wp_next_scheduled( 'mmi_scheduled_catalog_update' );
     $lock = Catalog_Run_State::is_locked() ? Catalog_Run_State::get_lock_row() : null;

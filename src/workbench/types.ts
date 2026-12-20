@@ -266,6 +266,8 @@ export interface UpkeepStep {
   on: boolean | null;
   skipped: boolean;
   skip_reason: string;
+  /** Feed sync only: one line per supplier feed it covers. */
+  sources?: { label: string; skipped: boolean; skip_reason: string }[];
 }
 
 /** Catalog upkeep's state (mmi_workbench_upkeep). */
@@ -279,7 +281,7 @@ export interface Upkeep {
 }
 
 /** One phase of a catalog run as mmi_catalog_start_run lists it. */
-export interface RunPhase { phase: string; label: string; skipped: boolean; skip_reason: string }
+export interface RunPhase { phase: string; label: string; skipped: boolean; skip_reason: string; /** Feed sync: the supplier feed's name. */ source?: string }
 
 /** mmi_catalog_run_phase's reply (Catalog_Phase_Runner::run_phase()). */
 export interface PhaseResult { skipped?: boolean; error?: string; message?: string; items_processed?: number; duration_ms?: number }

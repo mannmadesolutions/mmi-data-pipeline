@@ -330,6 +330,9 @@ test("catalog upkeep runs every step in order and saves its switches and schedul
   await openSection(page, "upkeep");
   const up = page.locator("#mmi-wb-upkeep");
   await expect(up.locator("#mmi-wb-upkeep-steps tbody tr")).toHaveCount(3);
+  // Feed sync is one step, a line per supplier feed.
+  const feed = up.locator("tr[data-step='feed_sync']");
+  await expect(feed.locator(".mmi-wb-step-part")).toHaveText(["Example: Runs", "Other: Skipped: No products linked to it yet"]);
   await up.locator("#mmi-wb-upkeep-steps").getByRole("checkbox").uncheck();
   await expect.poll(() => backend.callsTo("mmi_save_catalog_rules").length).toBe(1);
   expect(backend.callsTo("mmi_save_catalog_rules")[0]!.body.get("toggles[cleanup_stock_meta]")).toBe("");
@@ -337,7 +340,8 @@ test("catalog upkeep runs every step in order and saves its switches and schedul
   await expect(up.locator("#mmi-wb-upkeep-message")).toContainText("Schedule saved");
   await up.locator("#mmi-wb-upkeep-run").click();
   await expect(up.locator("#mmi-wb-upkeep-message")).toContainText("6,553 products processed");
-  expect(backend.callsTo("mmi_catalog_run_phase").map((c) => c.body.get("index"))).toEqual(["0", "1", "2"]);
+  expect(backend.callsTo("mmi_catalog_run_phase").map((c) => c.body.get("index"))).toEqual(["0", "1", "2", "3"]);
+  await expect(up.locator("#mmi-wb-upkeep-steps tbody tr")).toHaveCount(3);
   expect(backend.callsTo("mmi_catalog_finish_run")[0]!.body.get("aborted")).toBeNull();
   expect(errors).toEqual([]);
 });

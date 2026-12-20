@@ -614,6 +614,11 @@ td.mmi-wb-col-thumb img,
     color: var(--mmi-wb-muted);
 }
 
+/* Feed sync's row: one line per supplier feed. */
+.mmi-wb-step-part {
+    display: block;
+}
+
 .mmi-wb-step-state .mmi-loading {
     margin-right: 6px;
     vertical-align: middle;

@@ -69,24 +69,6 @@ final class Catalog_Phase_Runner {
     }
 
     /**
-     * Distribution/feed map for the feed_sync phase: a fixed, small set of
-     * stock-reconciliation feeds — NOT the same concept as wp_mmi_data_sources
-     * (the Import Profile data-source list), which has no "distribution term"
-     * concept and includes upload sources (e.g. one-off category/brand
-     * corrections) that this stock diff doesn't apply to. These are
-     * distribution-term + feed-file pairs from this class alone, independent
-     * of what's configured on the Import tab.
-     *
-     * Plugivery and Prism Sound have no entry. To reconcile Plugivery stock,
-     * add it here pointed at the file MMI_Pipeline_Plugivery_Updater writes
-     * (plugivery-master-products-items.json) in mmi_shared_lib_json_dir().
-     */
-    const FEEDS = [
-        'xchange' => [ 'label' => 'Xchange', 'term_slug' => 'x', 'file' => 'xchange-products.json' ],
-        'skuport' => [ 'label' => 'SkuPort', 'term_slug' => 's', 'file' => 'skuport-products.json' ],
-    ];
-
-    /**
      * The one copy of the catalog-rules defaults, merged with the saved
      * settings. override_stock has no toggle: it always runs when stock
      * override rules exist.
@@ -138,14 +120,17 @@ final class Catalog_Phase_Runner {
             'skip_reason' => $rules['enforce_canonical_rules'] ? '' : 'Disabled in Catalog Rules',
         ];
 
-        foreach ( self::FEEDS as $supplier_id => $feed ) {
-            $skip_reason = self::feed_skip_reason( $feed );
+        // Feed sync: one phase per supplier feed (Supplier_Feeds::sources(): every data source that isn't an
+        // upload), each its own short action. Catalog upkeep shows them as one step.
+        foreach ( Supplier_Feeds::sources() as $source_id => $source ) {
+            $state    = Supplier_Feeds::state( (string) $source_id );
             $phases[] = [
                 'phase'       => 'feed_sync',
-                'label'       => 'Feed sync: ' . $feed['label'],
-                'args'        => [ 'supplier' => $supplier_id ],
-                'skipped'     => $skip_reason !== '',
-                'skip_reason' => $skip_reason,
+                'label'       => 'Feed sync: ' . $source['label'],
+                'source'      => $source['label'],
+                'args'        => [ 'supplier' => (string) $source_id ],
+                'skipped'     => $state['code'] !== 'ok',
+                'skip_reason' => $state['reason'],
             ];
         }
 
@@ -182,42 +167,6 @@ final class Catalog_Phase_Runner {
         ];
 
         return $phases;
-    }
-
-    /**
-     * Empty string when the feed is usable; a human reason otherwise.
-     * This is the fix for the confirmed-live bug where a missing/empty feed
-     * file (plugivery_products_items.json has never existed) was silently
-     * treated as "every product in that distribution is gone," marking all
-     * 890 real Plugivery products out of stock on every run.
-     */
-    private static function feed_skip_reason( array $feed ): string {
-        global $wpdb;
-
-        $term_id = $wpdb->get_var( $wpdb->prepare(
-            "SELECT t.term_id FROM {$wpdb->terms} t
-             JOIN {$wpdb->term_taxonomy} tt ON tt.term_id = t.term_id
-             WHERE tt.taxonomy = 'distribution' AND t.slug = %s",
-            $feed['term_slug']
-        ) );
-        if ( ! $term_id ) {
-            return 'No distribution term configured';
-        }
-
-        $path = mmi_shared_lib_json_dir() . $feed['file'];
-        if ( ! is_readable( $path ) || filesize( $path ) === 0 ) {
-            return 'Feed file missing or empty';
-        }
-
-        $raw   = json_decode( (string) file_get_contents( $path ), true );
-        $items = is_array( $raw ) && isset( $raw['products'] ) && is_array( $raw['products'] )
-            ? $raw['products']
-            : ( is_array( $raw ) ? $raw : [] );
-        if ( empty( $items ) ) {
-            return 'Feed file has zero products';
-        }
-
-        return '';
     }
 
     /**
@@ -322,10 +271,17 @@ final class Catalog_Phase_Runner {
                 return [ $changed, $message ];
 
             case 'feed_sync':
-                $result    = $updater->sync_supplier_feed_public( $phase_def['args']['supplier'] ?? '' );
-                $gone      = $result['gone'] ?? 0;
-                $back      = $result['back'] ?? 0;
-                return [ $gone + $back, "{$gone} marked out of stock, {$back} marked in stock" ];
+                $result = $updater->sync_supplier_feed_public( $phase_def['args']['supplier'] ?? '' );
+                if ( ! empty( $result['skipped'] ) ) {
+                    return [ 0, 'Skipped: ' . ( $result['reason'] ?? '' ) ];
+                }
+                $gone    = (int) $result['gone'];
+                $back    = (int) $result['back'];
+                $message = "{$gone} out of stock, {$back} back in stock";
+                if ( $result['held'] ) {
+                    $message .= "; {$result['held']} waiting for your review (Needs a decision › Gone from its source)";
+                }
+                return [ $gone + $back, $message ];
 
             case 'override_stock':
                 if ( ! class_exists( 'MannMade\\DataPipeline\\Stock_Override_Resolver' ) ) {
@@ -367,7 +323,7 @@ final class Catalog_Phase_Runner {
     /**
      * One MMI_Pipeline_Catalog_Updater instance per run, memoized statically
      * so run_phase()'s per-request calls (AJAX: one per HTTP request; AS
-     * chain: one per queued action) still share get_associated_sku_skiplist()'s
+     * chain: one per queued action) still share associated_ids()'s
      * memoization within a single PHP process.
      */
     private static array $updater_cache = [];
