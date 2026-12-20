@@ -198,13 +198,41 @@ add_action( 'plugins_loaded', function () {
     MMI_Pipeline_SEO_Campaigns::register_hooks();
 } );
 
+/**
+ * admin_notices while the license or trial has ended, on the Dashboard and the
+ * Data Pipeline screen, for a site that once ran it: imports no longer run, so
+ * supplier stock and prices stay as they were last imported. Embargo holds and
+ * stock overrides are stored on the products and stay in force.
+ */
+function mmi_pipeline_locked_notice() {
+    $screen = function_exists( 'get_current_screen' ) ? get_current_screen() : null;
+    if ( ! current_user_can( 'manage_options' ) || ! $screen || ( $screen->id !== 'dashboard' && strpos( (string) $screen->id, 'mmi-data-pipeline' ) === false ) ) {
+        return;
+    }
+    $last = (int) MMI_Settings::get( 'mmi_pipeline_last_open', 0 );
+    if ( $last <= 0 ) {
+        return; // never ran here: nothing was imported, so nothing is out of date
+    }
+    $buy = class_exists( 'MMI_Feature_Gate' ) ? MMI_Feature_Gate::plugin( 'mmi-data-pipeline' )['product_url'] : ''; // the license panel's Buy link
+    $text = sprintf(
+        /* translators: %s: date */
+        __( 'MMI Data Pipeline’s license has ended, so your supplier imports stopped around %s. Stock and prices stay as they were last imported: a product a supplier runs out of or drops can still be sold. Update those by hand, or buy a license to start the imports again.', 'mmi-data-pipeline' ),
+        wp_date( get_option( 'date_format' ), $last )
+    );
+    echo '<div class="notice notice-warning mmi-pipeline-locked-notice"><p>' . esc_html( $text );
+    if ( $buy !== '' ) {
+        echo ' <a class="button button-primary" href="' . esc_url( $buy ) . '" target="_blank" rel="noopener">' . esc_html__( 'Buy a License', 'mmi-data-pipeline' ) . '</a>';
+    }
+    echo '</p></div>';
+}
+
 add_action( 'plugins_loaded', function () {
-    // License-or-trial guard. mmi_is_licensed_or_trialing() (shared library)
-    // silently starts/resumes this domain's 14-day trial the first time this
-    // returns false for a never-before-seen domain — see licensing-helpers.php.
-    // A site past its trial with no purchased key correctly returns false
-    // here from then on.
-    if ( function_exists( 'mmi_is_licensed_or_trialing' ) && ! mmi_is_licensed_or_trialing( 'mmi-data-pipeline' ) ) {
+    // License-or-trial guard (MMI_License_Gate, shared library): a trial counts
+    // as licensed, and the plugin fails closed when the gate is absent (AGENTS.md,
+    // Standalone Plugin Independence, "Fail-open licensing bug").
+    if ( ! class_exists( 'MMI_License_Gate' ) || ! MMI_License_Gate::is_open( 'mmi-data-pipeline' ) ) {
+        // Imports stop, so supplier stock and prices stay as last imported: say so (owner, 2026-12-20).
+        add_action( 'admin_notices', 'mmi_pipeline_locked_notice' );
         // The Chrome extension still asks: it is told why nothing happens, instead of WordPress's "no route".
         add_action( 'rest_api_init', static function () {
             register_rest_route( 'mmpt/v1', '/ext/(?P<route>[a-z/-]+)', [
@@ -222,6 +250,11 @@ add_action( 'plugins_loaded', function () {
             ] );
         } );
         return;
+    }
+
+    // Seen open: a later lapse names what stopped (mmi_pipeline_locked_notice()). At most once every 6 hours.
+    if ( time() - (int) MMI_Settings::get( 'mmi_pipeline_last_open', 0 ) > 6 * HOUR_IN_SECONDS ) {
+        MMI_Settings::set( 'mmi_pipeline_last_open', time() );
     }
 
     // Self-contained helpers (no external plugin dependencies)
