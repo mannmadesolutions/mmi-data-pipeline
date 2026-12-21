@@ -676,7 +676,6 @@ $status_badge_map = [
                         <option value="none">None (Public)</option>
                         <option value="basic">Basic Auth</option>
                         <option value="bearer">Bearer Token</option>
-                        <option value="timed_token">API Key + Token Key (Xchange-style)</option>
                         <option value="api_key_header">API Key (Header)</option>
                         <option value="api_key_query">API Key (Query Param)</option>
                         <option value="oauth2_client_credentials">OAuth2 Client Credentials</option>
@@ -822,7 +821,7 @@ $status_badge_map = [
             <?php /* ─── Taxonomies Tab (2026-10-07) ─────────────────────────
                  Which raw feed field holds this source's brand, category,
                  etc. — stored as configuration.taxonomy_fields, seeded from
-                 the source's template (mmi_ds_complete_template_setup()).
+                 the feed itself (MMI_Pipeline_Supplier_Feeds::add()).
                  This one declaration is what Field Mapping's "Enable for X"
                  toggles on product_brand/product_cat, Taxonomy Mapping's
                  source list and this table's mapped count all read, so a
@@ -854,7 +853,7 @@ $status_badge_map = [
                             <span class="dashicons dashicons-search"></span> Suggest from feed
                         </button>
                         <button type="button" class="button mmi-action-btn mmi-is-hidden" id="mmi-reset-taxonomy-fields-btn" title="Restore the fields this integration's template declares">
-                            <span class="dashicons dashicons-image-rotate"></span> Reset to template
+                            <span class="dashicons dashicons-image-rotate"></span> Reset to the feed's own
                         </button>
                     </div>
                     <div id="mmi-taxonomy-field-suggestions" class="mmi-taxonomy-field-suggestions mmi-is-hidden"></div>
@@ -1020,11 +1019,16 @@ $status_badge_map = [
                     <span class="mmi-tile-icon dashicons dashicons-cloud-saved"></span>
                     <span class="mmi-tile-label">Google Drive</span>
                 </button>
-                <button type="button" class="mmi-source-tile" data-type="api">
-                    <span class="mmi-tile-icon dashicons dashicons-rest-api"></span>
-                    <span class="mmi-tile-label">API</span>
-                </button>
             </div>
+
+            <p class="mmi-add-source-feeds">
+                <?php
+                esc_html_e( 'XChange, SkuPort, Plugivery and JDS are connected in MMI Distributors, which adds their feeds here.', 'mmi-data-pipeline' );
+                echo ' ';
+                // Greyed and locked without MMI Distributors: the connection is that plugin's.
+                MMI_Feature_Gate::render_overlay( 'distributors.feeds', '<a href="' . esc_url( admin_url( 'admin.php?page=mmi-distributors' ) ) . '">' . esc_html__( 'Open Distributors', 'mmi-data-pipeline' ) . '</a>' );
+                ?>
+            </p>
 
             <!-- Hidden tracking field — updated by JS tile clicks -->
             <input type="hidden" id="add-source-type" value="upload">
@@ -1174,38 +1178,6 @@ $status_badge_map = [
                     <span class="mmi-format-pill">XLSX</span>
                 </p>
             </div><!-- /add-panel-gdrive -->
-
-            <?php /* ══════════════════════════════════════════════════════
-                 API PANEL
-            ═══════════════════════════════════════════════════════ */ ?>
-            <div class="mmi-add-source-panel mmi-is-hidden" id="add-panel-api">
-                <div class="mmi-config-field">
-                    <label for="add-api-integration">API Integration <span class="mmi-required">*</span></label>
-                    <?php
-                    // From the one template list (mmi_ds_get_preconfigured_templates()),
-                    // not a hardcoded pair — Plugivery was missing here, so it could
-                    // only ever be added by a script. One instance per integration:
-                    // an integration that already has a source is listed but disabled.
-                    $mmi_added_source_ids = array_column( $all_sources, 'supplier_id' );
-                    ?>
-                    <select id="add-api-integration">
-                        <option value="" disabled selected>— Select an integration —</option>
-                        <?php foreach ( ( function_exists( '\\MannMade\\DataPipeline\\Controllers\\AJAX\\mmi_ds_get_preconfigured_templates' ) ? \MannMade\DataPipeline\Controllers\AJAX\mmi_ds_get_preconfigured_templates() : [] ) as $mmi_tpl_id => $mmi_tpl ) :
-                            // audit-ok: haystack is the configured data-source IDs, a handful of suppliers
-                            $mmi_tpl_added = in_array( $mmi_tpl['supplier_id'], $mmi_added_source_ids, true );
-                        ?>
-                            <option value="<?php echo esc_attr( $mmi_tpl_id ); ?>"<?php disabled( $mmi_tpl_added ); ?>>
-                                <?php echo esc_html( $mmi_tpl['supplier_name'] . ( $mmi_tpl_added ? ' (already added)' : '' ) ); ?>
-                            </option>
-                        <?php endforeach; ?>
-                    </select>
-                    <small class="mmi-field-description">
-                        <span class="dashicons dashicons-lock"></span>
-                        API integrations are preconfigured. Only your credentials need to be entered.
-                        New integrations are added as they are developed.
-                    </small>
-                </div>
-            </div><!-- /add-panel-api -->
 
         </div><!-- /mmi-config-modal-body -->
         <div class="mmi-config-modal-footer">

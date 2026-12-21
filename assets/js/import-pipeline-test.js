@@ -108,7 +108,6 @@
                     credentials: credentials,
                     custom_headers: authCustomHeaders,
                     token_url:    credentials.token_url || '',
-                    api_url:      credentials.api_url || '',
                     scope:        credentials.scope || '',
                     auth_url:     credentials.auth_url || '',
                     redirect_uri: credentials.redirect_uri || '',
@@ -134,11 +133,11 @@
             };
 
             // Client-side validation before firing the request
-            const sourceType  = currentConfig.connection.source_type || 'api';
+            const sourceType  = currentConfig.connection.source_type;
             const baseUrl     = currentConfig.connection.base_url || '';
             const hasEp       = currentConfig.endpoints.some(ep => ep.endpoint_url);
             const activeTab   = $('.mmi-config-tab.active').data('tab') || 'connection';
-            const nonHttpLabels = { upload: 'file', dropbox: 'Dropbox file', gdrive: 'Google Drive file' };
+            const nonHttpLabels = { upload: 'file', dropbox: 'Dropbox file', gdrive: 'Google Drive file', api: 'connection' };
             const isNonHttp   = !!nonHttpLabels[sourceType];
 
             // HTTP types require a URL before testing; non-HTTP types skip this check
@@ -165,11 +164,7 @@
                 const hasCredentials = Object.keys(currentConfig.auth.credentials || {})
                                             .some(k => currentConfig.auth.credentials[k]);
                 let loadingHint = '';
-                if (authType === 'timed_token') {
-                    loadingHint = '<span class="mmi-test-hint">' +
-                        'Testing the API endpoint with your API Key and Token Key \u2014 this may take a moment.' +
-                        '</span>';
-                } else if (authType === 'none' || !hasCredentials) {
+                if (authType === 'none' || !hasCredentials) {
                     loadingHint = '<span class="mmi-test-hint">' +
                         'No authentication configured \u2014 if this API requires credentials the result will tell you where to add them.' +
                         '</span>';
@@ -253,10 +248,7 @@
                         let hint = '';
 
                         if (statusCode === 401 || statusCode === 403) {
-                            if (errAuthType === 'timed_token') {
-                                // XChange validates only the API Key; the Token Key is a reference value.
-                                hint = '<span class="mmi-test-hint">The API rejected the request. Two likely causes: (1) your <strong>API Key</strong> is incorrect — <a class="mmi-tab-jump" data-jump-tab="auth">verify it in the Authentication tab</a>; or (2) the <strong>endpoint URL is missing a resource path</strong> (e.g. the URL should end with <code>/products</code>, not just the base URL) — <a class="mmi-tab-jump" data-jump-tab="endpoints">check the Endpoints tab</a>.</span>';
-                            } else if (errAuthType === 'none') {
+                            if (errAuthType === 'none') {
                                 hint = '<span class="mmi-test-hint">This endpoint requires authentication but <strong>None</strong> is selected. <a class="mmi-tab-jump" data-jump-tab="auth">Open the Authentication tab</a>, choose the correct auth type, and enter your credentials.</span>';
                             } else {
                                 hint = '<span class="mmi-test-hint">Credentials were rejected. <a class="mmi-tab-jump" data-jump-tab="auth">Check the Authentication tab</a> \u2014 verify each credential value and confirm the auth type matches what the API expects.</span>';

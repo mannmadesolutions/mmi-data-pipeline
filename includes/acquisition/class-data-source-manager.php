@@ -64,9 +64,14 @@ class Data_Source_Manager {
             throw new \RuntimeException( "Data source \"{$supplier_id}\" not found." );
         }
 
-        $source_type = $source['source_type'] ?? 'api';
-        if ( ! in_array( $source_type, [ 'api', 'url', 'dropbox', 'gdrive' ], true ) ) {
-            throw new \RuntimeException( "Data_Source_Manager does not handle source type \"{$source_type}\" for \"{$supplier_id}\" — it covers url/api/dropbox/gdrive only." );
+        $source_type = (string) $source['source_type'];
+        // A distributor's feed: MMI Distributors fetches it and writes the cache file itself.
+        if ( $source_type === \MMI_Pipeline_Supplier_Feeds::SOURCE_TYPE ) {
+            \MMI_Pipeline_Supplier_Feeds::run( $supplier_id );
+            return [];
+        }
+        if ( ! in_array( $source_type, [ 'url', 'dropbox', 'gdrive' ], true ) ) {
+            throw new \RuntimeException( "Data_Source_Manager does not handle source type \"{$source_type}\" for \"{$supplier_id}\" — it covers url/dropbox/gdrive only." );
         }
 
         $start_time = microtime( true );

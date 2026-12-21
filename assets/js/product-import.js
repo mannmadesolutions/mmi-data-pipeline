@@ -9,22 +9,13 @@
     /* ── Button label constants ────────────────────────────────────────────── */
     const SPINNER_HTML     = '<span class="mmi-loading"></span>';
     const LABEL_FETCHING   = `${SPINNER_HTML} Fetching...`;
-    const LABEL_IMPORTING  = `${SPINNER_HTML} Importing...`;
-    const LABEL_RUNNING    = `${SPINNER_HTML} Running...`;
     const LABEL_FETCH_IDLE   = '<span class="dashicons dashicons-download"></span> Fetch Selected';
     const LABEL_REFRESH_IDLE = '<span class="dashicons dashicons-update"></span> Refresh Selected';
     const LABEL_REFRESHING   = `${SPINNER_HTML} Refreshing...`;
-    const LABEL_IMPORT_IDLE  = '<span class="dashicons dashicons-products"></span> Import Selected';
-    const LABEL_CATALOG_IDLE = '<span class="dashicons dashicons-admin-tools"></span> Update Store Catalog';
-    const LABEL_RUN_NOW_IDLE = '<span class="dashicons dashicons-controls-play"></span> Run Now';
 
-    // Suppliers with dedicated CLI updater classes (SupplierFetchRunner) — these
-    // are the only ones the 'mmi_run_process' AJAX handler recognizes.
-    // Every other data source (url/upload/dropbox/gdrive, or any newly-added API
-    // source) is 'dynamic' and must be routed through 'mmi_run_supplier_fetch'
-    // (Data_Source_Manager), which is the only handler that understands those
-    // source types. See RunSupplierFetchController.php's own $legacy_suppliers list.
-    const LEGACY_FETCH_SUPPLIERS = ['xchange', 'skuport'];
+    // A distributor's feed (MMI Distributors) is fetched in the background: its row is
+    // followed, one status request at a time, until the fetch ends.
+    const FOLLOW = { INTERVAL_MS: 5000, MAX_POLLS: 180 };
 
     /** Escapes a value for HTML; null and undefined give an empty string. */
     function escHtml(s){ return String(s == null ? '' : s).replace(/[&<>"']/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
@@ -78,9 +69,6 @@
 
             // Handle "Fetch Selected" button
             $(document).on('click', '#run-selected-fetch', this.runSelectedFetch.bind(this));
-            
-            // Handle "Import Selected" button
-            $(document).on('click', '#run-selected-import', this.runSelectedImport.bind(this));
             
             // Handle "View Logs" button
             $(document).on('click', '#view-logs-all', this.viewLogs.bind(this));
@@ -210,27 +198,7 @@
             
             $button.css('min-width', $button.outerWidth() + 'px').prop('disabled', true).addClass('mmi-is-loading').html(isRefresh ? LABEL_REFRESHING : LABEL_FETCHING);
             
-            const processes = selectedSuppliers.map(s => s + '_fetch');
-            this.runProcessesSequentially(processes, 0, 'fetch', $button);
-        },
-        
-        /** Import Selected: asks to confirm, then imports each checked, usable source in turn. */
-        runSelectedImport: function(e) {
-            const $button = $(e.currentTarget);
-            const selectedSuppliers = this.getSelectedSuppliers();
-            
-            if (selectedSuppliers.length === 0) {
-                alert('Please select at least one supplier.');
-                return;
-            }
-            
-            const confirmation = confirm(`Import products for ${selectedSuppliers.length} selected supplier(s)?`);
-            if (!confirmation) return;
-            
-            $button.css('min-width', $button.outerWidth() + 'px').prop('disabled', true).addClass('mmi-is-loading').html(LABEL_IMPORTING);
-            
-            const processes = selectedSuppliers.map(s => s + '_import');
-            this.runProcessesSequentially(processes, 0, 'import', $button);
+            this.fetchSequentially(selectedSuppliers, 0, $button);
         },
         
         /** The checked sources that are enabled and configured: the ones a run can use. */
@@ -262,101 +230,60 @@
         },
         
         /**
-         * Runs processes[index] ("<supplier>_fetch" or "<supplier>_import"),
-         * then the next one a second after it finishes, highlighting its row and
-         * updating its Last Fetch cell. Puts the button back after the last one.
+         * Fetches suppliers[index], then the next one a second after it finishes.
+         * Puts the button back after the last one.
          */
-        runProcessesSequentially: function(processes, index, type, $button) {
-            if (index >= processes.length) {
-                let buttonText = LABEL_IMPORT_IDLE;
-                if (type === 'fetch') {
-                    buttonText = this.isUploadOnlySelection() ? LABEL_REFRESH_IDLE : LABEL_FETCH_IDLE;
-                }
-                $button.prop('disabled', false).removeClass('mmi-is-loading').html(buttonText).css('min-width', '');
-                this.showFlashMessage(`All ${type} processes completed!`, 'success', $('.mmi-import-settings-wrap'));
+        fetchSequentially: function(suppliers, index, $button) {
+            if (index >= suppliers.length) {
+                const label = this.isUploadOnlySelection() ? LABEL_REFRESH_IDLE : LABEL_FETCH_IDLE;
+                $button.prop('disabled', false).removeClass('mmi-is-loading').html(label).css('min-width', '');
                 return;
             }
-            
-            const processKey = processes[index];
-            const supplier = processKey.replace('_fetch', '').replace('_import', '');
-            const $row = $(`tr[data-supplier="${supplier}"]`);
-
-            // Sources outside LEGACY_FETCH_SUPPLIERS (url/upload/dropbox/gdrive, or any
-            // newly-added API source) aren't recognized by the 'mmi_run_process' handler —
-            // route them through 'mmi_run_supplier_fetch' instead.
-            if (type === 'fetch' && LEGACY_FETCH_SUPPLIERS.indexOf(supplier) === -1) {
-                this.runDynamicSupplierFetch(processes, index, $row, supplier, $button);
-                return;
-            }
-            
-            // Highlight the row while the request is in flight
-            $row.addClass('mmi-row-pending');
-            
-            $.ajax({
-                url: (window.mmiGlobal && window.mmiGlobal.ajaxUrl) || window.ajaxurl,
-                method: 'POST',
-                data: {
-                    action: 'mmi_run_process',
-                    process: processKey,
-                    nonce: mmiProductImportData?.nonce || ''
-                },
-                success: (response) => {
-                    $row.removeClass('mmi-row-pending').addClass(response.success ? 'mmi-row-success' : 'mmi-row-error');
-
-                    const supplierLabel = supplier.charAt(0).toUpperCase() + supplier.slice(1);
-                    const message = response.success
-                        ? `\u2713 ${supplierLabel} ${type} completed`
-                        : `\u2717 ${supplierLabel} ${type} failed`;
-                    this.showNotification(message, response.success ? 'success' : 'error');
-
-                    // Update Last Fetch cell immediately from fetch response data
-                    if (response.success && type === 'fetch') {
-                        const count = response.data && response.data.fetch_count
-                            ? ' \u00b7 ' + Number(response.data.fetch_count).toLocaleString() + ' products'
-                            : '';
-                        $row.find('.mmi-last-fetch-cell').html(
-                            '<span class="mmi-text-success">Just now' + count + '</span>'
-                        );
-
-                        // Confirmatory refresh after brief delay — reads the
-                        // authoritative, file-mtime-based freshness (see
-                        // refreshLastFetchCell()'s own docblock) rather than
-                        // trusting the optimistic "Just now" above forever.
-                        setTimeout(() => {
-                            if (window.MMIDataPipeline && window.MMIDataPipeline.refreshLastFetchCell) {
-                                window.MMIDataPipeline.refreshLastFetchCell(supplier);
-                            }
-                        }, 1500);
-
-                        if (typeof window.MMIImportPreview !== 'undefined' && window.MMIImportPreview.scheduleRefresh) {
-                            setTimeout(() => { window.MMIImportPreview.scheduleRefresh(500); }, 1000);
-                        }
-                    }
-
-                    setTimeout(() => {
-                        $row.removeClass('mmi-row-pending mmi-row-success mmi-row-error');
-                        this.runProcessesSequentially(processes, index + 1, type, $button);
-                    }, 1000);
-                },
-                error: () => {
-                    $row.removeClass('mmi-row-pending').addClass('mmi-row-error');
-                    setTimeout(() => {
-                        $row.removeClass('mmi-row-pending mmi-row-success mmi-row-error');
-                        this.runProcessesSequentially(processes, index + 1, type, $button);
-                    }, 1000);
-                }
-            });
+            this.fetchSource(suppliers, index, $button);
         },
 
         /**
-         * Fetch/refresh a single dynamic data source (one outside
-         * LEGACY_FETCH_SUPPLIERS) through 'mmi_run_supplier_fetch', which reads
-         * api/url/dropbox/gdrive sources with Data_Source_Manager and re-parses
-         * uploads with MMI_Pipeline_Upload_Source_Fetcher. Mirrors the row
-         * highlighting, notifications, and sequencing of the 'mmi_run_process'
-         * path above so the two routes look the same to the user.
+         * Watches sources being fetched in the background and updates each row when
+         * its fetch ends. One request every FOLLOW.INTERVAL_MS however many there
+         * are, and none while the tab is hidden.
          */
-        runDynamicSupplierFetch: function(processes, index, $row, supplier, $button) {
+        followFetch: function(supplier) {
+            this.followed = this.followed || [];
+            if (this.followed.some((f) => f.supplier === supplier)) return;
+            this.followed.push({ supplier: supplier, polls: 0 });
+            if (this.followed.length === 1) this.pollFollowed();
+        },
+
+        /** Asks about the source at the head of the list, then puts it at the back if it is still being fetched. */
+        pollFollowed: function() {
+            setTimeout(() => {
+                if (!this.followed.length) return;
+                if (document.hidden) { this.pollFollowed(); return; }
+
+                const entry = this.followed.shift();
+                const next = (stillRunning) => {
+                    if (stillRunning && ++entry.polls < FOLLOW.MAX_POLLS) this.followed.push(entry);
+                    if (this.followed.length) this.pollFollowed();
+                };
+                $.post((window.mmiGlobal && window.mmiGlobal.ajaxUrl) || window.ajaxurl, {
+                    action:      'mmi_pipeline_source_status',
+                    nonce:       (window.mmiImportSettings && window.mmiImportSettings.nonce) || '',
+                    supplier_id: entry.supplier,
+                    filename:    `${entry.supplier}-products.json`
+                }).done((response) => {
+                    const data = response && response.success ? response.data : null;
+                    if (!data || data.fetching) { next(true); return; }
+                    $(`tr[data-supplier="${entry.supplier}"]`).removeClass('mmi-row-pending');
+                    window.MMIDataPipeline.applySourceStatusToRow(entry.supplier, data);
+                    next(false);
+                }).fail(() => next(true));
+            }, FOLLOW.INTERVAL_MS);
+        },
+
+        /** Fetches one source (or re-reads an uploaded file) through 'mmi_run_supplier_fetch', highlighting its row. */
+        fetchSource: function(suppliers, index, $button) {
+            const supplier  = suppliers[index];
+            const $row      = $(`tr[data-supplier="${supplier}"]`);
             const isRefresh = $row.attr('data-source-type') === 'upload';
 
             $row.addClass('mmi-row-pending');
@@ -370,10 +297,22 @@
                     nonce: (window.mmiImportSettings && window.mmiImportSettings.nonce) || ''
                 },
                 success: (response) => {
-                    const ok = !!(response.success && response.data && response.data.results && response.data.results[supplier] === 'success');
+                    const outcome = (response.success && response.data && response.data.results && response.data.results[supplier]) || 'error';
+                    const supplierLabel = $row.find('td strong').first().text() || supplier;
+
+                    if (outcome === 'queued' || outcome === 'running') {
+                        this.showNotification(outcome === 'queued'
+                            ? `${supplierLabel} is being fetched in the background`
+                            : `${supplierLabel} was already being fetched`, 'info');
+                        $row.find('.mmi-last-fetch-cell').text('Fetching…');
+                        this.followFetch(supplier);
+                        this.fetchSequentially(suppliers, index + 1, $button);
+                        return;
+                    }
+
+                    const ok = outcome === 'success';
                     $row.removeClass('mmi-row-pending').addClass(ok ? 'mmi-row-success' : 'mmi-row-error');
 
-                    const supplierLabel = $row.find('td strong').first().text() || supplier;
                     const verb = isRefresh ? 'refresh' : 'fetch';
                     const message = ok
                         ? `\u2713 ${supplierLabel} ${verb} completed`
@@ -398,14 +337,14 @@
 
                     setTimeout(() => {
                         $row.removeClass('mmi-row-pending mmi-row-success mmi-row-error');
-                        this.runProcessesSequentially(processes, index + 1, 'fetch', $button);
+                        this.fetchSequentially(suppliers, index + 1, $button);
                     }, 1000);
                 },
                 error: () => {
                     $row.removeClass('mmi-row-pending').addClass('mmi-row-error');
                     setTimeout(() => {
                         $row.removeClass('mmi-row-pending mmi-row-success mmi-row-error');
-                        this.runProcessesSequentially(processes, index + 1, 'fetch', $button);
+                        this.fetchSequentially(suppliers, index + 1, $button);
                     }, 1000);
                 }
             });
@@ -518,118 +457,6 @@
             });
         },
         
-        /** Shows a success or error message at the top of $container for five seconds. */
-        showFlashMessage: function(message, type, $container) {
-            const $flash = $('<div>', {
-                class: `mmi-flash-message mmi-flash-${type}`,
-                text: (type === 'success' ? '✅ ' : '❌ ') + message,
-            });
-            
-            $container.prepend($flash);
-            
-            setTimeout(function() {
-                $flash.fadeOut(400, function() {
-                    $(this).remove();
-                });
-            }, 5000);
-        },
-
-        /** Runs a supplier card's process (the Run Now button's data-process) and shows the result on the card. */
-        runProcess: function(e) {
-            e.preventDefault();
-            console.log('MMI Product Import: Run button clicked');
-            
-            const $button = $(e.currentTarget);
-            const process = $button.data('process');
-            const $card = $button.closest('.mmi-supplier-card');
-            
-            console.log('MMI Product Import: Process:', process);
-            console.log('MMI Product Import: Card found:', $card.length);
-            console.log('MMI Product Import: AJAX URL:', window.mmiProductImportData ? window.mmiProductImportData.ajaxurl : 'MISSING');
-            console.log('MMI Product Import: Nonce:', window.mmiProductImportData ? window.mmiProductImportData.nonce : 'MISSING');
-            
-            if (!window.mmiProductImportData || !window.mmiProductImportData.nonce) {
-                console.error('MMI Product Import: mmiProductImportData not found!');
-                this.showFlashMessage('Configuration error: nonce not found', 'error', $card);
-                return;
-            }
-            
-            // Remove existing flash messages
-            $card.find('> div[style*="animation"]').remove();
-            
-            // Update button state
-            $button.css('min-width', $button.outerWidth() + 'px').prop('disabled', true).addClass('mmi-is-loading').html(LABEL_RUNNING);
-            
-            console.log('MMI Product Import: Making AJAX request...');
-            
-            // Make AJAX request
-            $.ajax({
-                url: window.mmiProductImportData.ajaxurl,
-                method: 'POST',
-                data: {
-                    action: 'mmi_run_process',
-                    process: process,
-                    nonce: window.mmiProductImportData.nonce
-                },
-                /** Logs the request's start. */
-                beforeSend: function() {
-                    console.log('MMI Product Import: AJAX request starting...');
-                },
-                /** Shows the result on the card and updates its last run time. */
-                success: function(response) {
-                    console.log('MMI Product Import: AJAX response:', response);
-                    
-                    if (response.success) {
-                        MMIProductImport.showFlashMessage(
-                            response.data?.message || 'Process completed successfully!',
-                            'success',
-                            $card
-                        );
-                        
-                        // Update last run time if available
-                        if (response.data?.last_run) {
-                            $card.find('.mmi-status-row').each(function() {
-                                const $label = $(this).find('.mmi-status-label');
-                                if ($label.text().toLowerCase().includes('last run')) {
-                                    $(this).find('span:last').text(response.data.last_run);
-                                }
-                            });
-                        }
-                        
-                        // Log details for debugging
-                        if (response.data?.unique_id) {
-                            console.log('MMI Product Import: Backend ID:', response.data.unique_id);
-                        }
-                        if (response.data?.command_run) {
-                            console.log('MMI Product Import: Command:', response.data.command_run);
-                        }
-                    } else {
-                        MMIProductImport.showFlashMessage(
-                            'Error: ' + (response.data?.message || 'Unknown error'),
-                            'error',
-                            $card
-                        );
-                    }
-                },
-                /** Shows the request's failure on the card. */
-                error: function(xhr, status, error) {
-                    console.error('MMI Product Import: AJAX error:', error);
-                    console.error('MMI Product Import: Status:', status);
-                    console.error('MMI Product Import: Response:', xhr.responseText);
-                    
-                    MMIProductImport.showFlashMessage(
-                        'AJAX error: ' + error,
-                        'error',
-                        $card
-                    );
-                },
-                /** Puts the Run Now button back. */
-                complete: function() {
-                    $button.prop('disabled', false).removeClass('mmi-is-loading').html(LABEL_RUN_NOW_IDLE).css('min-width', '');
-                }
-            });
-        },
-
         /** Saves one unified schedule select as soon as it changes. */
         autoSaveSchedule: function(e) {
             const $select = $(e.currentTarget);

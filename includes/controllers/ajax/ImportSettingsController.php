@@ -637,6 +637,14 @@ add_action('wp_ajax_mmi_pipeline_ensure_source_cache', function () {
         return;
     }
 
+    // A distributor's first fetch can take minutes: queue it rather than hold this request open.
+    if (MMI_Pipeline_Supplier_Feeds::is_feed_source($supplier_id)) {
+        $queued = MMI_Pipeline_Cron::queue_manual_fetch($supplier_id);
+        if (!empty($queued['started']) || ($queued['reason'] ?? '') === 'running') {
+            wp_send_json_error(['message' => 'This source is being fetched for the first time. Try again in a few minutes.']);
+        }
+    }
+
     if (!class_exists('\MannMade\Integrations\Acquisition\Data_Source_Manager')) {
         wp_send_json_error(['message' => 'Data source fetch mechanism unavailable']);
         return;

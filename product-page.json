@@ -107,10 +107,10 @@
             "since": "3.3.0"
         },
         {
-            "id": "jds-source",
-            "text": "JDS Industries as a supplier source: upload JDS's price list, tick the catalogs you sell (in MMI Distributors) and import their cost, stock, weight, pictures and descriptions, with your own markup for the price",
-            "anchor": "class:MMI_Pipeline_JDS_Updater",
-            "since": "3.12.0"
+            "id": "distributor-feeds",
+            "text": "XChange, SkuPort, Plugivery and JDS feeds as data sources, connected and fetched by MMI Distributors and imported here on your schedule, with your own markup for the price",
+            "anchor": "class:MMI_Pipeline_Supplier_Feeds",
+            "since": "3.14.0"
         }
     ],
     "sections": [],

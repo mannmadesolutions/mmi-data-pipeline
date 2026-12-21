@@ -34,7 +34,6 @@ class ProductImportController {
         add_action('wp_ajax_mmi_save_import_schedule', [$this, 'handle_save_schedule']);
         add_action('wp_ajax_mmi_save_fetch_schedule', [$this, 'handle_save_fetch_schedule']);
         add_action('wp_ajax_mmi_get_supplier_stats', [$this, 'handle_get_supplier_stats']);
-        add_action('wp_ajax_mmi_run_process', [$this, 'handle_run_process']);
 
         // Import settings handlers
         add_action('wp_ajax_mmi_pipeline_test_all_mappings',     [$this, 'test_all_mappings']);
@@ -287,7 +286,6 @@ class ProductImportController {
             // Get settings
             $enabled = isset($_POST['enabled']) && $_POST['enabled'] === 'true';
             $frequency = sanitize_text_field($_POST['frequency'] ?? 'daily');
-            $plugivery_full_auto = isset($_POST['plugivery_full_auto']) && $_POST['plugivery_full_auto'] === 'true';
             
             // Validate frequency
             $valid_frequencies = ['hourly', 'twicedaily', 'daily', 'weekly'];
@@ -298,11 +296,10 @@ class ProductImportController {
             // Save settings
             MMI_DB::set_setting( 'mmi_scheduled_fetch_enabled', $enabled );
             MMI_DB::set_setting( 'mmi_fetch_schedule_frequency', $frequency );
-            MMI_DB::set_setting( 'mmi_fetch_plugivery_full_auto', $plugivery_full_auto );
 
             mmi_data_pipeline_audit('schedule.update', [
                 'outcome' => 'success',
-                'details' => ['keys' => ['mmi_scheduled_fetch_enabled', 'mmi_fetch_schedule_frequency', 'mmi_fetch_plugivery_full_auto'], 'enabled' => (bool) $enabled, 'frequency' => $frequency],
+                'details' => ['keys' => ['mmi_scheduled_fetch_enabled', 'mmi_fetch_schedule_frequency'], 'enabled' => (bool) $enabled, 'frequency' => $frequency],
             ]);
             
             // Clear any existing scheduled event first
@@ -324,116 +321,6 @@ class ProductImportController {
             MMI_Logger::error( 'Save Fetch Schedule Error: ' . $e->getMessage(), [], 'general', 'MMI_Pipeline_Product_Import_Controller' );
             wp_send_json_error(['message' => 'Error: ' . $e->getMessage()]);
         }
-    }
-
-    /**
-     * Manually run a CLI-updater supplier's fetch: the "Fetch Selected"
-     * button's path for xchange/skuport (the two suppliers with dedicated CLI
-     * updater classes; every other source type routes through the separate
-     * mmi_run_supplier_fetch action instead). Runs
-     * MMI_Pipeline_Supplier_Fetch_Runner::runOne() in-process, the same call
-     * the scheduled-cron fetch path uses
-     * (MMI_Pipeline_Cron::run_scheduled_source_fetch()), so no shell command
-     * or guessed `wp` binary path is involved.
-     *
-     * Nonce: mmi_product_importer_nonce (matches mmiProductImportData.nonce
-     * in product-import.js's runProcessesSequentially()).
-     */
-    public function handle_run_process() {
-        check_ajax_referer('mmi_product_importer_nonce', 'nonce');
-
-        if (!mmi_data_pipeline_user_can( 'manage_options' )) {
-            wp_send_json_error(['message' => __('Insufficient permissions', 'mmi-data-pipeline')]);
-            return;
-        }
-
-        $process      = sanitize_text_field($_POST['process'] ?? '');
-        $supplier_map = [
-            'xchange_fetch' => 'xchange',
-            'skuport_fetch' => 'skuport',
-        ];
-
-        if (!isset($supplier_map[$process])) {
-            wp_send_json_error(['message' => __('Invalid or unsupported process', 'mmi-data-pipeline')]);
-            return;
-        }
-
-        if (!class_exists('MMI_Pipeline_Supplier_Fetch_Runner')) {
-            wp_send_json_error(['message' => __('Supplier fetch runner not available', 'mmi-data-pipeline')]);
-            return;
-        }
-
-        $supplier_id = $supplier_map[$process];
-
-        mmi_data_pipeline_audit('source.fetch', [
-            'object_type' => 'data_source',
-            'object_id'   => $supplier_id,
-            'outcome'     => 'success',
-            'details'     => ['trigger' => 'manual', 'process' => $process],
-        ]);
-
-        try {
-            (new \MMI_Pipeline_Supplier_Fetch_Runner())->runOne($supplier_id);
-        } catch (\Throwable $e) {
-            MMI_Logger::error("Manual fetch failed for \"{$supplier_id}\": " . $e->getMessage(), [], 'sync', 'ProductImportController');
-            wp_send_json_error(['message' => $e->getMessage()]);
-            return;
-        }
-
-        MMI_DB::set_setting('mmi_last_run_' . $process, current_time('mysql'));
-
-        // Count products from the just-refreshed JSON file and update
-        // wp_mmi_data_sources — matches the shape refreshSupplierStats()'s
-        // response.data.fetch_count expects.
-        $fetch_count = 0;
-        $json_dir    = mmi_shared_lib_json_dir();
-        $json_file   = $json_dir . $supplier_id . '-products.json';
-        if (file_exists($json_file)) {
-            $data = json_decode(file_get_contents($json_file), true);
-            if (is_array($data)) {
-                if (isset($data[0])) {
-                    $fetch_count = count($data);
-                } elseif (isset($data['products']) && is_array($data['products'])) {
-                    $fetch_count = count($data['products']);
-                } elseif (isset($data['data']) && is_array($data['data'])) {
-                    $fetch_count = count($data['data']);
-                } elseif (isset($data['items']) && is_array($data['items'])) {
-                    $fetch_count = count($data['items']);
-                } else {
-                    $non_product_keys = ['wa_count', 'debug', 'timezone', 'server_zone', 'zone_offset', 'api_time', 'status', 'metadata', 'meta'];
-                    $fetch_count = count(array_diff_key($data, array_flip($non_product_keys)));
-                }
-            }
-        }
-
-        if ($fetch_count > 0) {
-            global $wpdb;
-            $ds_table = $wpdb->prefix . 'mmi_data_sources';
-            if ($wpdb->get_var($wpdb->prepare('SHOW TABLES LIKE %s', $ds_table)) === $ds_table) {
-                $wpdb->update(
-                    $ds_table,
-                    [
-                        'last_fetch_at'     => current_time('mysql'),
-                        'last_fetch_status' => 'success',
-                        'last_fetch_count'  => $fetch_count,
-                        'updated_at'        => current_time('mysql'),
-                    ],
-                    ['supplier_id' => $supplier_id]
-                );
-            }
-        }
-
-        // Schedule Catalog Update 5 minutes after a successful manual fetch —
-        // matches the scheduled-cron path's post-fetch trigger. Avoid
-        // duplicating if one's already queued.
-        if (!wp_next_scheduled('mmi_scheduled_catalog_update')) {
-            wp_schedule_single_event(time() + 300, 'mmi_scheduled_catalog_update');
-        }
-
-        wp_send_json_success([
-            'message'     => sprintf(__('%s completed successfully', 'mmi-data-pipeline'), $process),
-            'fetch_count' => $fetch_count > 0 ? $fetch_count : null,
-        ]);
     }
 
     /**

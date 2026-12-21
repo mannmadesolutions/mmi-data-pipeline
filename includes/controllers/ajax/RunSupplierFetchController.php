@@ -8,7 +8,6 @@ if (!defined('ABSPATH')) {
 
 use MMI_DB;
 use MMI_Logger;
-use MMI_Pipeline_Supplier_Fetch_Runner;
 
 /**
  * Run Supplier Fetch AJAX Controller
@@ -24,9 +23,6 @@ add_action('wp_ajax_mmi_run_supplier_fetch', function () {
             return;
         }
 
-        // Get options
-        $options = isset($_POST['options']) ? $_POST['options'] : [];
-        $plugiveryFull = !empty($options['plugivery_full']);
         $selected_suppliers = isset($_POST['suppliers']) && is_array($_POST['suppliers'])
             ? array_map('sanitize_text_field', $_POST['suppliers'])
             : [];
@@ -34,106 +30,27 @@ add_action('wp_ajax_mmi_run_supplier_fetch', function () {
         mmi_data_pipeline_audit('source.fetch', [
             'object_type' => 'data_source',
             'outcome'     => 'success',
-            'details'     => ['trigger' => 'manual', 'suppliers' => $selected_suppliers ?: ['all'], 'plugivery_full' => $plugiveryFull],
+            'details'     => ['trigger' => 'manual', 'suppliers' => $selected_suppliers],
         ]);
 
         // Update tracking
         MMI_DB::set_setting( 'mmi_supplier_fetch_last_run', current_time( 'mysql' ) );
         MMI_DB::increment_setting( 'mmi_supplier_fetch_runs' );
 
-        // Built-in suppliers with dedicated updater classes ($legacy_* below)
-        $legacy_suppliers = ['xchange', 'skuport', 'plugivery'];
         $results = [];
-        $output = '';
+        $output  = '';
 
-        // Split selected suppliers into built-in and dynamic
-        $legacy_selected = [];
-        $dynamic_selected = [];
-
-        if (empty($selected_suppliers)) {
-            // No specific selection = run every built-in supplier's updater
-            $legacy_selected = $legacy_suppliers;
-        } else {
-            foreach ($selected_suppliers as $sid) {
-                // audit-ok: haystack is the 3 built-in supplier IDs
-                if (in_array($sid, $legacy_suppliers)) {
-                    $legacy_selected[] = $sid;
-                } else {
-                    $dynamic_selected[] = $sid;
-                }
-            }
-        }
-
-        // Run the built-in suppliers' updaters
-        if (!empty($legacy_selected)) {
-            if (class_exists(MMI_Pipeline_Supplier_Fetch_Runner::class)) {
-                $runner = new MMI_Pipeline_Supplier_Fetch_Runner();
-                ob_start();
-                $runner->runAll($plugiveryFull);
-                $output .= ob_get_clean();
-                $results['legacy'] = 'completed';
-
-                // Update fetch metadata for built-in suppliers in wp_mmi_data_sources
-                global $wpdb;
-                $ds_table = $wpdb->prefix . 'mmi_data_sources';
-                if ($wpdb->get_var("SHOW TABLES LIKE '{$ds_table}'") === $ds_table) {
-                    foreach ($legacy_selected as $sid) {
-                        $json_dir = mmi_shared_lib_json_dir();
-                        $json_file = $json_dir . $sid . '-products.json';
-                        if ($sid === 'xchange') {
-                            $json_file = $json_dir . 'xchange-products.json';
-                        }
-
-                        $fetch_count = 0;
-                        if (file_exists($json_file)) {
-                            $data = json_decode(file_get_contents($json_file), true);
-                            if (is_array($data)) {
-                                // Top-level array — every element is a product
-                                if (isset($data[0])) {
-                                    $fetch_count = count($data);
-                                // Wrapper object — use known product-array sub-keys
-                                } elseif (isset($data['products']) && is_array($data['products'])) {
-                                    $fetch_count = count($data['products']);
-                                } elseif (isset($data['data']) && is_array($data['data'])) {
-                                    $fetch_count = count($data['data']);
-                                } elseif (isset($data['items']) && is_array($data['items'])) {
-                                    $fetch_count = count($data['items']);
-                                } else {
-                                    // Flat SKU-keyed dict — exclude known metadata keys
-                                    $meta_keys = ['wa_count','debug','timezone','server_zone','zone_offset','api_time','status','metadata','meta'];
-                                    $fetch_count = count(array_diff_key($data, array_flip($meta_keys)));
-                                }
-                            }
-                        }
-
-                        $wpdb->update($ds_table, [
-                            'last_fetch_at'     => current_time('mysql'),
-                            'last_fetch_status'  => 'success',
-                            'last_fetch_count'   => $fetch_count,
-                            'updated_at'         => current_time('mysql'),
-                        ], ['supplier_id' => $sid]);
-
-                        // NOTE: fetch_count and consecutive_failures columns do not exist in this schema.
-                        // last_fetch_at / last_fetch_count are sufficient for the status card.
-                    }
-                }
-            } else {
-                $output .= "WARNING: SupplierFetchRunner not available for legacy suppliers.\n";
-                $results['legacy'] = 'unavailable';
-            }
-        }
-
-        // Run dynamic fetch for every other supplier. Upload sources need no
+        // Upload sources need no
         // network fetch — the file is already on disk via its WP attachment —
         // so MMI_Pipeline_Upload_Source_Fetcher builds them; the other source
         // types go through Data_Source_Manager.
-        if (!empty($dynamic_selected)) {
+        if ($selected_suppliers) {
             $dsm_available = class_exists('MannMade\\Integrations\\Acquisition\\Data_Source_Manager');
             $upload_available = class_exists('MMI_Pipeline_Upload_Source_Fetcher');
 
-            foreach ($dynamic_selected as $supplier_id) {
-                // Fetched in background steps (JDS): queue them, like "Fetch now".
-                if (\MMI_Pipeline_Cron::is_stepped_source($supplier_id)) {
+            foreach ($selected_suppliers as $supplier_id) {
+                // A distributor's feed is fetched in the background, like "Fetch now".
+                if (\MMI_Pipeline_Supplier_Feeds::is_feed_source($supplier_id)) {
                     $queued = \MMI_Pipeline_Cron::queue_manual_fetch($supplier_id);
                     $output .= empty($queued['started'])
                         ? "WARNING: {$supplier_id} - a fetch is already running.\n"
@@ -184,6 +101,11 @@ add_action('wp_ajax_mmi_run_supplier_fetch', function () {
 
                     // NOTE: consecutive_failures column does not exist in this schema.
                 }
+            }
+
+            // Stock follows the new feeds, as after a scheduled fetch.
+            if (in_array('queued', $results, true) && 'disabled' !== MMI_DB::get_setting('mmi_schedule_catalog_update', 'sixhourly') && !wp_next_scheduled('mmi_scheduled_catalog_update')) {
+                wp_schedule_single_event(time() + 300, 'mmi_scheduled_catalog_update');
             }
         }
 

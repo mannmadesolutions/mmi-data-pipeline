@@ -14,15 +14,6 @@
 
     const nonce = (window.mmiImportSettings && window.mmiImportSettings.nonce) || '';
 
-    // Preconfigured API integration templates — localized from PHP
-    // (mmi_ds_preconfigured_templates_for_js()), the one list.
-    const preconfiguredApiTemplates = (window.mmiImportSettings && window.mmiImportSettings.preconfiguredTemplates) || {};
-
-    // Supplier name lookup for preconfigured templates (convenience shorthand)
-    const preconfiguredNames = Object.fromEntries(
-        Object.entries(preconfiguredApiTemplates).map(([k, v]) => [k, v.supplierName])
-    );
-
     // ─── Source preview: freshness + on-demand fetch ────────────────────────
 
     const SOURCE_PREVIEW = {
@@ -262,8 +253,8 @@
                 clearTimeout(self._autoSaveTimer);
                 self._autoSaveTimer = null;
                 self._configDirty = false;
-                // Clean up preconfigured lock state so next open starts fresh
-                $('#mmi-preconfigured-lock-banner').remove();
+                // Clean up the feed source's banner so next open starts fresh
+                $('#mmi-feed-source-banner').remove();
                 $('.mmi-config-tab').show();
                 self.closeModal('#mmi-config-modal');
                 // If this config modal followed a wizard handoff (Add Data
@@ -278,8 +269,8 @@
                     clearTimeout(self._autoSaveTimer);
                     self._autoSaveTimer = null;
                     self._configDirty = false;
-                    // Clean up preconfigured lock state so next open starts fresh
-                    $('#mmi-preconfigured-lock-banner').remove();
+                    // Clean up the feed source's banner so next open starts fresh
+                    $('#mmi-feed-source-banner').remove();
                     $('.mmi-config-tab').show();
                     self.closeModal('#mmi-config-modal');
                 }
@@ -293,8 +284,8 @@
                     clearTimeout(self._autoSaveTimer);
                     self._autoSaveTimer = null;
                     self._configDirty = false;
-                    // Clean up preconfigured lock state so next open starts fresh
-                    $('#mmi-preconfigured-lock-banner').remove();
+                    // Clean up the feed source's banner so next open starts fresh
+                    $('#mmi-feed-source-banner').remove();
                     $('.mmi-config-tab').show();
                     self.closeModal('.mmi-config-modal:visible');
                 }
@@ -501,7 +492,7 @@
             $(document).on('input change',
                 '#add-url-input, #add-url-supplier-name, ' +
                 '#add-dropbox-path, #add-dropbox-token, #add-dropbox-supplier-name, ' +
-                '#add-gdrive-supplier-name, #add-supplier-name, #add-api-integration',
+                '#add-gdrive-supplier-name, #add-supplier-name',
                 function() {
                     self.validateAddSourceBtn();
                 }
@@ -1456,7 +1447,6 @@
             $('#add-dropbox-path, #add-dropbox-token, #add-dropbox-supplier-name').val('');
             $('#add-gdrive-input, #add-gdrive-supplier-name').val('');
             $('#add-gdrive-id-display').addClass('mmi-is-hidden');
-            $('#add-api-integration').val('');
 
             // Confirm button starts disabled
             $('#mmi-add-source-confirm-btn').prop('disabled', true);
@@ -1499,9 +1489,6 @@
                 case 'gdrive':
                     ok = !!this.extractGDriveFileId($('#add-gdrive-input').val()) &&
                          !!$('#add-gdrive-supplier-name').val().trim();
-                    break;
-                case 'api':
-                    ok = !!$('#add-api-integration').val();
                     break;
             }
 
@@ -1671,8 +1658,6 @@
     MMIDataPipeline._endpointRowHtml        = endpointRowHtml;
     MMIDataPipeline._kvRowHtml              = kvRowHtml;
     MMIDataPipeline._escAttr                = escAttr;
-    MMIDataPipeline._preconfiguredNames     = preconfiguredNames;
-    MMIDataPipeline._preconfiguredApiTemplates = preconfiguredApiTemplates;
 
     $(document).ready(function() {
         MMIDataPipeline.init();

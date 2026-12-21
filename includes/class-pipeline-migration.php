@@ -37,51 +37,98 @@ class MMI_Pipeline_Migration {
      */
     const FLAG_V3_TAX_MAPPINGS_PROFILE_ID = 'mmi_pipeline_migration_v3_tax_mappings_profile_id_done';
 
-    /**
-     * Template setup level applied to existing template data sources. Bump
-     * TEMPLATE_SETUP_VERSION when mmi_ds_get_preconfigured_templates() gains
-     * something existing rows need, and the next admin load applies it.
-     */
-    const FLAG_TEMPLATE_SETUP    = 'mmi_pipeline_template_setup_version';
-    const TEMPLATE_SETUP_VERSION = 2; // 2 (2026-10-07): taxonomy_fields seeded from the template
+    /** Set once the data source tables exist. */
+    const FLAG_SOURCE_TABLES = 'mmi_pipeline_source_tables_done';
 
     /**
      * Hook into plugins_loaded (priority 20, after MMI_DB is available).
      */
     public static function init(): void {
         add_action( 'plugins_loaded', [ __CLASS__, 'maybe_run' ], 20 );
-        add_action( 'plugins_loaded', [ __CLASS__, 'maybe_run_v2_distribution_term' ], 20 );
-        add_action( 'plugins_loaded', [ __CLASS__, 'maybe_run_v3_tax_mappings_profile_id' ], 20 );
-        // admin_init, not plugins_loaded: DataSourceController.php (which
-        // defines mmi_ds_complete_template_setup()) loads on plugins_loaded 20.
-        add_action( 'admin_init', [ __CLASS__, 'maybe_complete_template_sources' ] );
+        // Called, not hooked: this plugin boots on plugins_loaded 20 itself, and a callback added to a
+        // priority that is already running never fires.
+        self::maybe_create_source_tables();
+        self::maybe_run_v2_distribution_term();
+        self::maybe_run_v3_tax_mappings_profile_id();
     }
 
     /**
-     * Run mmi_ds_complete_template_setup() over every existing data source
-     * created from a template. A source added any way other than Add Data
-     * Source (Plugivery was inserted by a script) skipped that setup, and the
-     * v2 Distribution backfill above only ever ran once, before it existed.
+     * The data source tables, on a site that never had them. Without them
+     * nothing can be added on the Data Sources table. A site that has them
+     * keeps them untouched.
      */
-    public static function maybe_complete_template_sources(): void {
-        if ( (int) MMI_Settings::get( self::FLAG_TEMPLATE_SETUP, 0 ) >= self::TEMPLATE_SETUP_VERSION ) {
+    public static function maybe_create_source_tables(): void {
+        if ( MMI_Settings::get( self::FLAG_SOURCE_TABLES ) ) {
             return;
-        }
-        // DataSourceController.php is namespaced; its functions are not global.
-        if ( ! function_exists( '\\MannMade\\DataPipeline\\Controllers\\AJAX\\mmi_ds_complete_template_setup' ) ) {
-            return; // Controllers not loaded on this request — try again later.
         }
 
         global $wpdb;
-        $table = $wpdb->prefix . 'mmi_data_sources';
-        if ( $wpdb->get_var( "SHOW TABLES LIKE '{$table}'" ) !== $table ) {
-            return;
-        }
+        $sources   = $wpdb->prefix . 'mmi_data_sources';
+        $endpoints = $wpdb->prefix . 'mmi_data_source_endpoints';
+        $charset   = $wpdb->get_charset_collate();
 
-        foreach ( (array) $wpdb->get_col( "SELECT supplier_id FROM {$table}" ) as $supplier_id ) {
-            \MannMade\DataPipeline\Controllers\AJAX\mmi_ds_complete_template_setup( (string) $supplier_id );
+        $wpdb->query( "CREATE TABLE IF NOT EXISTS {$sources} (
+            id bigint(20) unsigned NOT NULL AUTO_INCREMENT,
+            supplier_id varchar(50) NOT NULL,
+            supplier_name varchar(100) NOT NULL,
+            distribution_term_slug varchar(20) DEFAULT NULL,
+            source_type varchar(30) NOT NULL,
+            configuration longtext DEFAULT NULL,
+            auth_config longtext DEFAULT NULL,
+            file_config longtext DEFAULT NULL,
+            enabled tinyint(1) NOT NULL DEFAULT 0,
+            config_status varchar(20) NOT NULL DEFAULT 'unconfigured',
+            display_order int(11) NOT NULL DEFAULT 0,
+            last_fetch_at datetime DEFAULT NULL,
+            last_fetch_duration int(11) DEFAULT NULL,
+            last_fetch_status varchar(20) DEFAULT NULL,
+            last_fetch_count int(11) DEFAULT NULL,
+            last_validated_at datetime DEFAULT NULL,
+            created_at datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            updated_at datetime NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+            field_mapping longtext DEFAULT NULL,
+            validation_message text DEFAULT NULL,
+            last_fetch_error text DEFAULT NULL,
+            last_fetch_duration_ms int(11) DEFAULT NULL,
+            fetch_count int(11) NOT NULL DEFAULT 0,
+            last_data_hash varchar(64) DEFAULT NULL,
+            last_change_detected_at datetime DEFAULT NULL,
+            data_quality_score decimal(5,2) DEFAULT NULL,
+            avg_response_time_ms int(11) DEFAULT NULL,
+            success_rate decimal(5,2) DEFAULT NULL,
+            consecutive_failures int(11) NOT NULL DEFAULT 0,
+            notes text DEFAULT NULL,
+            documentation_url varchar(500) DEFAULT NULL,
+            PRIMARY KEY (id),
+            UNIQUE KEY supplier_id (supplier_id),
+            KEY enabled (enabled),
+            KEY config_status (config_status),
+            KEY display_order (display_order)
+        ) {$charset}" );
+        $wpdb->query( "CREATE TABLE IF NOT EXISTS {$endpoints} (
+            id bigint(20) unsigned NOT NULL AUTO_INCREMENT,
+            source_id bigint(20) unsigned NOT NULL,
+            endpoint_name varchar(100) NOT NULL,
+            endpoint_url varchar(500) NOT NULL,
+            http_method varchar(10) NOT NULL DEFAULT 'GET',
+            request_headers longtext DEFAULT NULL,
+            response_format varchar(20) NOT NULL DEFAULT 'json',
+            data_root_path varchar(255) DEFAULT '',
+            enabled tinyint(1) NOT NULL DEFAULT 1,
+            endpoint_type varchar(50) DEFAULT 'products',
+            is_primary tinyint(1) DEFAULT 0,
+            configuration longtext DEFAULT NULL,
+            created_at datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            updated_at datetime NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+            request_body longtext DEFAULT NULL,
+            PRIMARY KEY (id),
+            KEY source_id (source_id),
+            KEY is_primary (is_primary)
+        ) {$charset}" );
+
+        if ( $wpdb->get_var( "SHOW TABLES LIKE '{$sources}'" ) === $sources && $wpdb->get_var( "SHOW TABLES LIKE '{$endpoints}'" ) === $endpoints ) {
+            MMI_Settings::set( self::FLAG_SOURCE_TABLES, time() );
         }
-        MMI_Settings::set( self::FLAG_TEMPLATE_SETUP, self::TEMPLATE_SETUP_VERSION );
     }
 
     /**

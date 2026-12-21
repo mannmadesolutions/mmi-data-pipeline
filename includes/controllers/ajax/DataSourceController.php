@@ -274,58 +274,22 @@ add_action('wp_ajax_mmi_get_data_source', function () {
         );
     }
 
-    // Some rows hold the API base URL as auth_config.api_url (timed_token auth) instead of
-    // configuration.base_url. Promote the value so the Connection tab shows it correctly.
-    if (empty($source['configuration']['base_url']) && !empty($source['auth_config']['api_url'])) {
-        $source['configuration']['base_url'] = $source['auth_config']['api_url'];
-    }
-
-    // Preconfigured templates resolve base_url from the credential vault. A row whose
-    // stored value is empty (saved before the vault key was filled) couldn't Test
-    // Connection, so re-resolve from the vault at load.
-    // Fall back to supplier_id when preconfigured_template isn't recorded: for
-    // every built-in supplier the template array key equals the supplier_id, so
-    // this still resolves correctly; for unknown/custom suppliers the lookup below
-    // just no-ops.
-    $template_name = $source['configuration']['preconfigured_template'] ?: $source['supplier_id'];
-    if ($template_name && function_exists('mmi_ds_get_preconfigured_templates')) {
-        $template = mmi_ds_get_preconfigured_templates()[$template_name] ?? null;
-        if ($template) {
-            $mmi_table = class_exists( 'MMI_Settings' ) ? \MMI_Settings::ensure_table() : $wpdb->prefix . 'mmi';
-            $vault_tab = 'Credentials & API Keys';
-            $resolve_vault = function (string $key) use ($wpdb, $mmi_table, $vault_tab) {
-                if (empty($key) || $wpdb->get_var("SHOW TABLES LIKE '{$mmi_table}'") !== $mmi_table) {
-                    return '';
-                }
-                return mmi_ds_reveal((string) $wpdb->get_var($wpdb->prepare(
-                    "SELECT field_value FROM {$mmi_table} WHERE tab_name = %s AND field_name = %s",
-                    $vault_tab,
-                    $key
-                )));
-            };
-            if (empty($source['configuration']['base_url']) && !empty($template['base_url_vault_key'])) {
-                $resolved = $resolve_vault($template['base_url_vault_key']);
-                if ($resolved !== '') {
-                    $source['configuration']['base_url'] = $resolved;
-                }
-            }
-        }
-    }
-
     // Credential values for the config form. Secret (password-type) fields are
     // sent as a bullet mask only — never the stored secret. The JS treats a
     // bullet run as "value lives in the vault" and sends nothing back for it,
     // and the save/test handlers skip bullet runs, so the stored value is kept.
     $source['auth_config']['resolved_values'] = mmi_ds_resolve_credentials_masked($source['auth_config']);
 
-    // XChange credentials are managed by mmi-distributors' XChange module when it is
-    // installed and licensed: the fields here still show the vault values but don't
-    // control what the pipeline fetches with, so mark them read-only.
-    $source['managed_by_xchange_plugin'] = (
-        $supplier_id === 'xchange'
-        && class_exists('MMI_Xchange_API')
-        && \MMI_Xchange_API::is_active()
-    );
+    // A distributor's feed: MMI Distributors holds its connection, so the modal links there.
+    if ($source['source_type'] === \MMI_Pipeline_Supplier_Feeds::SOURCE_TYPE) {
+        $feed = \MMI_Pipeline_Supplier_Feeds::get($supplier_id);
+        $source['feed'] = [
+            'available'       => $feed !== null,
+            'message'         => $feed ? '' : \MMI_Pipeline_Supplier_Feeds::missing_message(),
+            'settings_url'    => $feed['settings_url'] ?? '',
+            'taxonomy_fields' => $feed['taxonomy_fields'] ?? [],
+        ];
+    }
 
     // Load endpoints
     if ($wpdb->get_var("SHOW TABLES LIKE '{$endpoints_table}'") === $endpoints_table) {
@@ -363,20 +327,11 @@ add_action('wp_ajax_mmi_add_data_source', function () {
 
     $supplier_id   = sanitize_key($_POST['supplier_id'] ?? '');
     $supplier_name = sanitize_text_field($_POST['supplier_name'] ?? '');
-    $source_type   = sanitize_text_field($_POST['source_type'] ?? 'api');
-    $template      = sanitize_key($_POST['template'] ?? '');
+    $source_type   = sanitize_text_field($_POST['source_type'] ?? '');
 
-    // ── Preconfigured API template: override supplier details and pre-fill config ──
-    $templates           = mmi_ds_get_preconfigured_templates();
-    $template_insert     = null; // will hold the template definition if one is selected
-    $template_endpoints  = [];
-
-    if (!empty($template) && isset($templates[$template])) {
-        $tpl           = $templates[$template];
-        $supplier_id   = $tpl['supplier_id'];
-        $supplier_name = $tpl['supplier_name'];
-        $source_type   = $tpl['source_type'];
-        $template_insert = $tpl;
+    // Distributors' feeds are added from MMI Distributors (MMI_Pipeline_Supplier_Feeds::add()).
+    if (!in_array($source_type, ['upload', 'url', 'dropbox', 'gdrive'], true)) {
+        wp_send_json_error(['message' => 'Unknown source type']);
     }
 
     if (empty($supplier_id) || empty($supplier_name)) {
@@ -388,12 +343,11 @@ add_action('wp_ajax_mmi_add_data_source', function () {
     }
 
     global $wpdb;
-    $table          = $wpdb->prefix . 'mmi_data_sources';
-    $endpoints_table = $wpdb->prefix . 'mmi_data_source_endpoints';
+    $table = $wpdb->prefix . 'mmi_data_sources';
 
     // Ensure table exists before attempting insert
     if ($wpdb->get_var("SHOW TABLES LIKE '{$table}'") !== $table) {
-        wp_send_json_error(['message' => 'Data sources table not found. Please deactivate and reactivate the MMI VIP plugin.']);
+        wp_send_json_error(['message' => 'Data sources table not found. Deactivate and activate MMI Data Pipeline again.']);
     }
 
     // Check for duplicate
@@ -403,123 +357,68 @@ add_action('wp_ajax_mmi_add_data_source', function () {
     ));
 
     if ($exists) {
-        $label = $template_insert ? "A \"{$supplier_name}\" data source" : 'A data source with this ID';
-        wp_send_json_error(['message' => "{$label} already exists. Only one instance of each preconfigured integration is allowed."]);
+        wp_send_json_error(['message' => 'A data source with this ID already exists.']);
     }
 
     // Get next display order
     $max_order = (int) $wpdb->get_var("SELECT MAX(display_order) FROM {$table}");
     $now = current_time('mysql');
 
-    // Default config status — may be overridden below for wizard-populated non-API sources
-    $wizard_config_status = 'unconfigured';
+    // ── Build initial configuration ───────────────────────────────────────────
+    // The wizard may name an expected file format
+    $file_format_param = sanitize_text_field($_POST['file_format'] ?? 'json');
+    $allowed_formats   = ['json', 'csv', 'tsv', 'xml', 'txt', 'excel', 'numbers'];
+    $initial_file_fmt  = in_array($file_format_param, $allowed_formats, true) ? $file_format_param : 'json';
 
-    // ── Build initial configuration ──────────────────────────────────────────
-    if ($template_insert !== null) {
-        // Resolve any base URL already stored in the credential vault
-        $resolved_base_url  = $template_insert['base_url'] ?? ''; // an address the integration fixes
-        $mmi_table = class_exists( 'MMI_Settings' ) ? \MMI_Settings::ensure_table() : $wpdb->prefix . 'mmi';
-        $vault_tab = 'Credentials & API Keys';
+    // ── Collect type-specific fields passed from the creation wizard ──
+    $base_url_init      = '';
+    $att_id_init        = 0;
+    $dropbox_path_init  = '';
+    $gdrive_id_init     = '';
 
-        if (!empty($template_insert['base_url_vault_key']) && $wpdb->get_var("SHOW TABLES LIKE '{$mmi_table}'") === $mmi_table) {
-            $resolved_base_url = $wpdb->get_var($wpdb->prepare(
-                "SELECT field_value FROM {$mmi_table} WHERE tab_name = %s AND field_name = %s",
-                $vault_tab,
-                $template_insert['base_url_vault_key']
-            )) ?: '';
-            $resolved_base_url = mmi_ds_reveal($resolved_base_url);
+    if ($source_type === 'url') {
+        $base_url_init = esc_url_raw(sanitize_text_field($_POST['base_url'] ?? ''));
+    } elseif ($source_type === 'upload') {
+        $att_id_init = max(0, (int) ($_POST['upload_attachment_id'] ?? 0));
+    } elseif ($source_type === 'dropbox') {
+        $dropbox_path_init = sanitize_text_field($_POST['dropbox_file_path'] ?? '');
+        $dropbox_token     = sanitize_text_field($_POST['dropbox_access_token'] ?? '');
+        if (!empty($dropbox_token)) {
+            mmi_ds_save_credential($supplier_id . '-dropbox_access_token', $dropbox_token);
         }
-
-        $initial_config = [
-            'base_url'             => $resolved_base_url,
-            'documentation_url'    => $template_insert['documentation_url'] ?? '',
-            'notes'                => $template_insert['notes'] ?? '',
-            'timeout'              => 60,
-            'retries'              => 3,
-            'cache_duration'       => 0,
-            'detect_changes'       => true,
-            'preconfigured_template' => $template,  // lock config modal to credentials-only editing
-        ];
-
-        $initial_auth = [
-            'type'            => $template_insert['auth_type'],
-            'credential_keys' => $template_insert['credential_keys'],
-            'credential_tab'  => $vault_tab,
-        ];
-        // Extra request headers (e.g. SkuPort Accept header)
-        if (!empty($template_insert['extra_headers'])) {
-            $initial_auth['custom_headers'] = $template_insert['extra_headers'];
-        }
-
-        $initial_file = [
-            'format'         => 'json',
-            'delimiter'      => ',',
-            'has_header'     => true,
-            'encoding'       => 'UTF-8',
-            'data_root_path' => $template_insert['data_root_path'] ?? '',
-        ];
-
-        $template_endpoints = $template_insert['endpoints'] ?? [];
-        $initial_base_url   = $resolved_base_url;
-
-    } else {
-        // ── Blank (custom) data source ────────────────────────────────────
-        // For non-API sources the user may specify an expected file format
-        $file_format_param = sanitize_text_field($_POST['file_format'] ?? 'json');
-        $allowed_formats   = ['json', 'csv', 'tsv', 'xml', 'txt', 'excel', 'numbers'];
-        $initial_file_fmt  = in_array($file_format_param, $allowed_formats, true) ? $file_format_param : 'json';
-
-        // ── Collect type-specific fields passed from the creation wizard ──
-        $base_url_init      = '';
-        $att_id_init        = 0;
-        $dropbox_path_init  = '';
-        $gdrive_id_init     = '';
-
-        if ($source_type === 'url') {
-            $base_url_init = esc_url_raw(sanitize_text_field($_POST['base_url'] ?? ''));
-        } elseif ($source_type === 'upload') {
-            $att_id_init = max(0, (int) ($_POST['upload_attachment_id'] ?? 0));
-        } elseif ($source_type === 'dropbox') {
-            $dropbox_path_init = sanitize_text_field($_POST['dropbox_file_path'] ?? '');
-            $dropbox_token     = sanitize_text_field($_POST['dropbox_access_token'] ?? '');
-            if (!empty($dropbox_token)) {
-                mmi_ds_save_credential($supplier_id . '-dropbox_access_token', $dropbox_token);
-            }
-        } elseif ($source_type === 'gdrive') {
-            $gdrive_id_init = sanitize_text_field($_POST['gdrive_file_id'] ?? '');
-        }
-
-        // Determine initial config_status: 'configured' if minimum required fields present
-        $wizard_config_status = 'unconfigured';
-        if ($source_type === 'url'     && !empty($base_url_init))    { $wizard_config_status = 'configured'; }
-        if ($source_type === 'upload'  && $att_id_init > 0)          { $wizard_config_status = 'configured'; }
-        if ($source_type === 'dropbox' && !empty($dropbox_path_init) && !empty($dropbox_token)) { $wizard_config_status = 'configured'; }
-        if ($source_type === 'gdrive'  && !empty($gdrive_id_init))   { $wizard_config_status = 'configured'; }
-
-        $initial_config = [
-            'base_url'             => $base_url_init,
-            'timeout'              => 60,
-            'retries'              => 3,
-            'cache_duration'       => 0,
-            'detect_changes'       => true,
-            'upload_attachment_id' => $att_id_init,
-            'dropbox_file_path'    => $dropbox_path_init,
-            'gdrive_file_id'       => $gdrive_id_init,
-        ];
-        $initial_auth = [
-            'type'           => 'none',
-            'credential_keys'=> [],
-            'credential_tab' => 'Credentials & API Keys',
-        ];
-        $initial_file = [
-            'format'        => $initial_file_fmt,
-            'delimiter'     => ',',
-            'has_header'    => true,
-            'encoding'      => 'UTF-8',
-            'data_root_path'=> '',
-        ];
-        $initial_base_url = $base_url_init;
+    } elseif ($source_type === 'gdrive') {
+        $gdrive_id_init = sanitize_text_field($_POST['gdrive_file_id'] ?? '');
     }
+
+    // Determine initial config_status: 'configured' if minimum required fields present
+    $wizard_config_status = 'unconfigured';
+    if ($source_type === 'url'     && !empty($base_url_init))    { $wizard_config_status = 'configured'; }
+    if ($source_type === 'upload'  && $att_id_init > 0)          { $wizard_config_status = 'configured'; }
+    if ($source_type === 'dropbox' && !empty($dropbox_path_init) && !empty($dropbox_token)) { $wizard_config_status = 'configured'; }
+    if ($source_type === 'gdrive'  && !empty($gdrive_id_init))   { $wizard_config_status = 'configured'; }
+
+    $initial_config = [
+        'base_url'             => $base_url_init,
+        'timeout'              => 60,
+        'retries'              => 3,
+        'cache_duration'       => 0,
+        'detect_changes'       => true,
+        'upload_attachment_id' => $att_id_init,
+        'dropbox_file_path'    => $dropbox_path_init,
+        'gdrive_file_id'       => $gdrive_id_init,
+    ];
+    $initial_auth = [
+        'type'           => 'none',
+        'credential_keys'=> [],
+        'credential_tab' => 'Credentials & API Keys',
+    ];
+    $initial_file = [
+        'format'        => $initial_file_fmt,
+        'delimiter'     => ',',
+        'has_header'    => true,
+        'encoding'      => 'UTF-8',
+        'data_root_path'=> '',
+    ];
 
     $result = $wpdb->insert($table, [
         'supplier_id'   => $supplier_id,
@@ -529,7 +428,7 @@ add_action('wp_ajax_mmi_add_data_source', function () {
         'auth_config'   => wp_json_encode($initial_auth),
         'file_config'   => wp_json_encode($initial_file),
         'enabled'       => 0,
-        'config_status' => $wizard_config_status ?? 'unconfigured',
+        'config_status' => $wizard_config_status,
         'display_order' => $max_order + 1,
         'created_at'    => $now,
         'updated_at'    => $now,
@@ -537,37 +436,6 @@ add_action('wp_ajax_mmi_add_data_source', function () {
 
     if ($result === false) {
         wp_send_json_error(['message' => 'Failed to create data source']);
-    }
-
-    $new_source_id = $wpdb->insert_id;
-
-    // ── Insert preconfigured endpoints ────────────────────────────────────
-    if (!empty($template_endpoints) && $wpdb->get_var("SHOW TABLES LIKE '{$endpoints_table}'") === $endpoints_table) {
-        foreach ($template_endpoints as $ep) {
-            $ep_url = !empty($initial_base_url)
-                ? rtrim($initial_base_url, '/') . $ep['path']
-                : $ep['path'];
-
-            if (!empty($ep['params'])) {
-                $ep_url .= '?' . $ep['params'];
-            }
-
-            $wpdb->insert($endpoints_table, [
-                'source_id'       => $new_source_id,
-                'endpoint_name'   => $ep['name'],
-                'endpoint_url'    => $ep_url,
-                'http_method'     => 'GET',
-                'response_format' => $ep['format'] ?? 'json',
-                'data_root_path'  => $ep['data_root_path'] ?? '',
-                'is_primary'      => !empty($ep['is_primary']) ? 1 : 0,
-                'enabled'         => 1,
-                'created_at'      => $now,
-            ]);
-        }
-    }
-
-    if ($template_insert !== null) {
-        mmi_ds_complete_template_setup($supplier_id);
     }
 
     $source = $wpdb->get_row($wpdb->prepare(
@@ -579,26 +447,18 @@ add_action('wp_ajax_mmi_add_data_source', function () {
     $source['auth_config']   = json_decode($source['auth_config'] ?: '{}', true);
     $source['file_config']   = json_decode($source['file_config'] ?: '{}', true);
 
-    // Load created endpoints
     $source['endpoints'] = [];
-    if ($wpdb->get_var("SHOW TABLES LIKE '{$endpoints_table}'") === $endpoints_table) {
-        $source['endpoints'] = $wpdb->get_results($wpdb->prepare(
-            "SELECT * FROM {$endpoints_table} WHERE source_id = %d ORDER BY is_primary DESC, id ASC",
-            $new_source_id
-        ), ARRAY_A);
-    }
 
     mmi_data_pipeline_audit('source.create', [
         'object_type' => 'data_source',
         'object_id'   => $supplier_id,
         'outcome'     => 'success',
-        'details'     => ['source_type' => $source_type, 'template' => $template ?: ''],
+        'details'     => ['source_type' => $source_type],
     ]);
 
     wp_send_json_success([
         'message'  => 'Data source created',
         'source'   => $source,
-        'template' => $template ?: null,
     ]);
 });
 
@@ -633,16 +493,21 @@ add_action('wp_ajax_mmi_save_data_source', function () {
         wp_send_json_error(['message' => 'Data source not found']);
     }
 
+    $existing_configuration = json_decode($source['configuration'] ?: '{}', true) ?: [];
+
+    // A distributor's feed: the taxonomy fields are all there is to save here, the rest is MMI Distributors'.
+    if ($source['source_type'] === \MMI_Pipeline_Supplier_Feeds::SOURCE_TYPE) {
+        $existing_configuration['taxonomy_fields'] = \MMI_Pipeline_Field_Mapping_Defaults::normalize_taxonomy_fields($config['taxonomy_fields'] ?? []);
+        $wpdb->update(
+            $table,
+            ['configuration' => wp_json_encode($existing_configuration), 'updated_at' => current_time('mysql')],
+            ['supplier_id' => $supplier_id]
+        );
+        mmi_ds_send_saved_source($supplier_id);
+    }
+
     // Build configuration JSON
     $connection = $config['connection'] ?? [];
-
-    // Existing configuration is decoded further down ($existing_auth) but not
-    // otherwise re-read here — preconfigured_template (set only at creation,
-    // see mmi_add_data_source) must be explicitly carried forward or this
-    // wholesale rebuild below silently drops it on every save, which would
-    // un-lock a preconfigured Xchange/SkuPort integration's Connection tab
-    // the first time its credentials are edited.
-    $existing_configuration = json_decode($source['configuration'] ?: '{}', true) ?: [];
 
     $configuration = [
         'base_url'             => esc_url_raw($connection['base_url'] ?? ''),
@@ -657,7 +522,6 @@ add_action('wp_ajax_mmi_save_data_source', function () {
         'upload_attachment_id' => max(0, (int) ($connection['upload_attachment_id'] ?? 0)),
         'dropbox_file_path'    => sanitize_text_field($connection['dropbox_file_path'] ?? ''),
         'gdrive_file_id'       => sanitize_text_field($connection['gdrive_file_id'] ?? ''),
-        'preconfigured_template' => sanitize_key($existing_configuration['preconfigured_template'] ?? ''),
     ];
 
     // Keys this modal does not edit but other screens own — rebuilt from
@@ -798,13 +662,6 @@ add_action('wp_ajax_mmi_save_data_source', function () {
         $auth_config['param_name'] = sanitize_text_field($auth['param_name'] ?? 'api_key');
     }
 
-    // A template's fixed auth params are not shown in the modal, so nothing
-    // posted can be trusted for them; the template decides.
-    $save_template = mmi_ds_template_for_source(['supplier_id' => $supplier_id, 'configuration' => $configuration]);
-    foreach ((array) ($save_template['auth_params'] ?? []) as $fixed_key => $fixed_value) {
-        $auth_config[$fixed_key] = $fixed_value;
-    }
-
     // HMAC specific
     if ($auth_type === 'hmac') {
         $auth_config['algorithm'] = sanitize_text_field($auth['algorithm'] ?? 'sha256');
@@ -890,7 +747,7 @@ add_action('wp_ajax_mmi_save_data_source', function () {
             $config_status = 'configured';
         }
     } else {
-        // HTTP source types (api, url): require a base URL.
+        // Direct URL: requires a base URL.
         $has_url = !empty($configuration['base_url']);
         if (!$has_url) {
             $config_status = 'unconfigured';
@@ -976,18 +833,6 @@ add_action('wp_ajax_mmi_save_data_source', function () {
         }
     }
 
-    // Reload the saved source
-    $saved = $wpdb->get_row($wpdb->prepare(
-        "SELECT * FROM {$table} WHERE supplier_id = %s",
-        $supplier_id
-    ), ARRAY_A);
-    $saved['configuration']    = json_decode($saved['configuration'] ?: '{}', true);
-    $saved['auth_config']      = json_decode($saved['auth_config'] ?: '{}', true);
-    $saved['file_config']      = json_decode($saved['file_config'] ?: '{}', true);
-    // Hoist these into root so JS can read s.documentation_url / s.notes
-    $saved['documentation_url'] = $saved['configuration']['documentation_url'] ?? '';
-    $saved['notes']             = $saved['configuration']['notes'] ?? '';
-
     mmi_data_pipeline_audit('source.update', [
         'object_type' => 'data_source',
         'object_id'   => $supplier_id,
@@ -1004,12 +849,29 @@ add_action('wp_ajax_mmi_save_data_source', function () {
         ]);
     }
 
+    mmi_ds_send_saved_source($supplier_id);
+});
+
+/** Ends a save with the stored row, as the Configure modal reads it back. */
+function mmi_ds_send_saved_source(string $supplier_id): void {
+    global $wpdb;
+    $saved = $wpdb->get_row($wpdb->prepare(
+        "SELECT * FROM {$wpdb->prefix}mmi_data_sources WHERE supplier_id = %s",
+        $supplier_id
+    ), ARRAY_A);
+    foreach (['configuration', 'auth_config', 'file_config'] as $column) {
+        $saved[$column] = json_decode($saved[$column] ?: '{}', true);
+    }
+    // Hoist these into root so JS can read s.documentation_url / s.notes
+    $saved['documentation_url'] = $saved['configuration']['documentation_url'] ?? '';
+    $saved['notes']             = $saved['configuration']['notes'] ?? '';
+
     wp_send_json_success([
         'message'       => 'Configuration saved',
         'source'        => $saved,
-        'config_status' => $config_status,
+        'config_status' => $saved['config_status'],
     ]);
-});
+}
 
 /**
  * Delete a data source
@@ -1150,6 +1012,20 @@ add_action('wp_ajax_mmi_test_data_source', function () {
         wp_send_json_error(['message' => 'Data source not found. Save the configuration first, or provide connection details before testing.']);
     }
 
+    // A distributor's feed checks itself: only MMI Distributors has its credentials and knows its API.
+    if ($source && $source['source_type'] === \MMI_Pipeline_Supplier_Feeds::SOURCE_TYPE) {
+        $check = \MMI_Pipeline_Supplier_Feeds::check($supplier_id);
+        if (!$check['ok']) {
+            wp_send_json_error(['message' => esc_html($check['message'])]);
+        }
+        wp_send_json_success([
+            'message'          => esc_html($check['message']),
+            'response_time_ms' => 0,
+            'product_count'    => 0,
+            'sample_data'      => [],
+        ]);
+    }
+
     // Use provided config or fall back to saved config
     if (!empty($config_json)) {
         $config = json_decode($config_json, true);
@@ -1164,45 +1040,8 @@ add_action('wp_ajax_mmi_test_data_source', function () {
     $source_type = sanitize_text_field(
         $config['connection']['source_type']
         ?? $source['source_type']
-        ?? 'api'
+        ?? 'url'
     );
-
-    // ── Plugivery and JDS: test via their updater's own check ─────────
-    // The generic API test below would spend a real Plugivery read (300/day
-    // cap, revocation risk) outside the updater's quota ledger; its check
-    // uses act=info, uncounted but still enforcing the IP allowlist and
-    // token. JDS takes a POST with the key in the body, which the generic
-    // test can't send, and answers a wrong key with HTTP 200.
-    $own_check = [
-        'plugivery' => \MMI_Pipeline_Plugivery_Updater::class,
-        'jds'       => \MMI_Pipeline_JDS_Updater::class,
-    ][$supplier_id] ?? null;
-    if ($own_check !== null && class_exists($own_check)) {
-        try {
-            $check = (new $own_check())->check_connection();
-        } catch (\Throwable $e) {
-            $check = ['ok' => false, 'message' => $e->getMessage()];
-        }
-        if (!$check['ok']) {
-            wp_send_json_error(['message' => esc_html($check['message'])]);
-        }
-        if ($source) {
-            $wpdb->update(
-                $table,
-                ['config_status' => 'validated', 'last_validated_at' => current_time('mysql'), 'updated_at' => current_time('mysql')],
-                ['supplier_id' => $supplier_id],
-                ['%s', '%s', '%s'],
-                ['%s']
-            );
-            mmi_ds_sync_enabled_suppliers();
-        }
-        wp_send_json_success([
-            'message'          => esc_html($check['message']),
-            'response_time_ms' => 0,
-            'product_count'    => 0,
-            'sample_data'      => [],
-        ]);
-    }
 
     // ── Upload: verify attachment exists on disk ──────────────────────
     if ($source_type === 'upload') {
@@ -1442,10 +1281,10 @@ add_action('wp_ajax_mmi_test_data_source', function () {
     $form_auth = $config['auth'] ?? [];
     $auth_config = $saved_auth_config;
     $auth_config['type'] = sanitize_text_field($form_auth['type'] ?? $saved_auth_config['type'] ?? 'none');
-    foreach (['token_url', 'api_url', 'scope', 'auth_url', 'redirect_uri', 'header_name', 'param_name', 'algorithm'] as $nc_key) {
+    foreach (['token_url', 'scope', 'auth_url', 'redirect_uri', 'header_name', 'param_name', 'algorithm'] as $nc_key) {
         if (!empty($form_auth[$nc_key] ?? '')) {
             $nc_val = $form_auth[$nc_key];
-            if (in_array($nc_key, ['token_url', 'api_url', 'auth_url', 'redirect_uri'])) {
+            if (in_array($nc_key, ['token_url', 'auth_url', 'redirect_uri'])) {
                 $auth_config[$nc_key] = esc_url_raw($nc_val);
             } else {
                 $auth_config[$nc_key] = sanitize_text_field($nc_val);
@@ -1463,38 +1302,6 @@ add_action('wp_ajax_mmi_test_data_source', function () {
             if (is_string($cval) && $cval !== '' && !preg_match('/^\x{2022}+$/u', $cval)) {
                 $test_cred_overrides[sanitize_key($ckey)] = sanitize_text_field($cval);
             }
-        }
-    }
-
-    // ── Pre-flight: timed_token needs both keys before the request is worth sending.
-    // XChange issues no timed tokens (its notice of 2026-12-07): the Token Key is
-    // sent as the reference value in the Basic-Auth header, with no token call first.
-    if ($auth_config['type'] === 'timed_token') {
-        $pf_creds = array_merge(mmi_ds_resolve_credentials($auth_config), $test_cred_overrides);
-        if (empty($pf_creds['token_key']) || empty($pf_creds['api_key'])) {
-            wp_send_json_error([
-                'message'          => 'Credentials not found in vault. Enter your Token Key and API Key in the Authentication tab, then save the configuration before testing.',
-                'status_code'      => 0,
-                'auth_stage'       => 'preflight',
-                'response_time_ms' => 0,
-            ]);
-        }
-    }
-
-    // ── Guard: for timed_token, if the test URL is just the base API URL with no
-    // resource path, the API rejects the request (403) even when the Basic-Auth
-    // header built from the Token Key and API Key is valid: the base URL is not a
-    // resource. Detect this early and return a targeted error pointing to the Endpoints tab.
-    if ( $auth_config['type'] === 'timed_token' ) {
-        $base_api_url = rtrim( $auth_config['api_url'] ?? '', '/' );
-        if ( $base_api_url && rtrim( $test_url, '/' ) === $base_api_url ) {
-            wp_send_json_error([
-                'message'     => 'The endpoint URL is set to the base API URL with no resource path. '
-                               . 'Please open the Endpoints tab and update the URL to include a specific '
-                               . 'resource path (e.g. ' . $base_api_url . '/products).',
-                'status_code' => 0,
-                'auth_stage'  => 'endpoint_config',
-            ]);
         }
     }
 
@@ -1519,14 +1326,6 @@ add_action('wp_ajax_mmi_test_data_source', function () {
         'headers'  => $headers,
         'sslverify' => true,
     ];
-
-    // Mirror the domain-specific header injection that HTTPClient::getJson applies.
-    // xchangemarketb2b.com sits behind a WAF that rejects the default WordPress
-    // user-agent with 403 before it ever evaluates the Authorization header.
-    if ( strpos( $test_url, 'xchangemarketb2b.com' ) !== false ) {
-        $request_args['headers']['User-Agent'] = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/114.0.0.0 Safari/537.36';
-        $request_args['headers']['Referer']    = 'https://xchangemarketb2b.com/';
-    }
 
     $start_time = microtime(true);
 
@@ -1831,17 +1630,6 @@ function mmi_ds_build_auth_headers(string $supplier_id, array $auth_config, arra
             }
             break;
 
-        case 'timed_token':
-            // Basic Auth of API Key + Token Key. XChange deprecated the timed-token
-            // call (notice of 2026-12-07) but still wants a value in the second half
-            // of the header; only the API key is validated. No token request first.
-            $token_key = $creds['token_key'] ?? '';
-            $api_key   = $creds['api_key'] ?? '';
-            if ($token_key && $api_key) {
-                $headers['Authorization'] = 'Basic ' . base64_encode("{$api_key}:{$token_key}");
-            }
-            break;
-
         case 'api_key_header':
             $header_name = $auth_config['header_name'] ?? 'X-API-Key';
             $api_key = $creds['api_key'] ?? '';
@@ -2093,10 +1881,6 @@ function mmi_ds_get_auth_type_fields(string $type): array {
         'bearer' => [
             ['key' => 'token', 'label' => 'Bearer Token', 'type' => 'password', 'required' => true],
         ],
-        'timed_token' => [
-            ['key' => 'token_key', 'label' => 'Token Key', 'type' => 'password', 'required' => true, 'description' => 'Sent as the reference value in the Basic Auth header'],
-            ['key' => 'api_key', 'label' => 'API Key', 'type' => 'password', 'required' => true, 'description' => 'Sent as the username in the Basic Auth header'],
-        ],
         'api_key_header' => [
             ['key' => 'header_name', 'label' => 'Header Name', 'type' => 'text', 'required' => true, 'placeholder' => 'X-API-Key'],
             ['key' => 'api_key', 'label' => 'API Key', 'type' => 'password', 'required' => true],
@@ -2195,287 +1979,3 @@ function mmi_ds_render_auth_fields_html(string $auth_type, array $fields): strin
 
     return $html;
 }
-
-/**
- * Definitions for the preconfigured (first-party) API integrations.
- *
- * Each template pre-populates the data source authentication config and
- * default endpoints so the user only needs to verify credentials before
- * enabling the source.  The `credential_keys` map points to the same vault
- * field names already in use, so existing credentials are picked up without
- * re-entry.
- *
- * Template keys beyond connection/auth (2026-10-06):
- *   auth_params            — auth settings the integration fixes (not credentials);
- *                            enforced on setup and save, hidden in the Configure modal.
- *   distribution_term_slug — Distribution term for the source's products when a
- *                            profile does not map Distribution itself.
- *   taxonomy_fields        — the feed fields that hold brand/category, offered in
- *                            Taxonomy Mapping before any profile maps them.
- * mmi_ds_complete_template_setup() applies all of them, so a source row created
- * any way (Add Data Source, a script, an older version) ends up fully set up.
- *
- * @return array<string, array>
- */
-function mmi_ds_get_preconfigured_templates(): array {
-    return [
-
-        // ── Xchange ────────────────────────────────────────────────
-        'xchange' => [
-            'supplier_id'         => 'xchange',
-            'supplier_name'       => 'Xchange',
-            'source_type'         => 'api',
-            'auth_type'           => 'timed_token',
-            'documentation_url'   => '',
-            'notes'               => 'Xchange B2B API. Fetches products and promotions with Basic Auth (API Key + Token Key; XChange no longer issues timed tokens). Both keys are stored in the Credentials & API Keys vault.',
-            // Vault field name for the base URL
-            'base_url_vault_key'  => 'xchange-api-url',   // stored in vault as full base URL
-            // Credential key references: param name → vault field name
-            'credential_keys'     => [
-                'token_key' => 'xchange-token-key',
-                'api_key'   => 'xchange-api-key',
-            ],
-            // Default endpoints (paths relative to base_url)
-            'endpoints' => [
-                [
-                    'name'           => 'Products',
-                    'path'           => '/products/',
-                    'params'         => 'include_long_desc=yes&include_webassets=yes',
-                    'format'         => 'json',
-                    'data_root_path' => 'products',
-                    'is_primary'     => true,
-                ],
-                [
-                    'name'           => 'Promotions',
-                    'path'           => '/promotions/',
-                    'params'         => 'include_long_desc=yes&include_webassets=yes',
-                    'format'         => 'json',
-                    'data_root_path' => 'promotions',
-                    'is_primary'     => false,
-                ],
-            ],
-            'data_root_path' => 'products',
-            'distribution_term_slug' => 'x',
-            'taxonomy_fields' => [
-                [ 'source_field' => 'brand',                         'wc_taxonomy' => 'product_brand' ],
-                [ 'source_field' => 'master_category+sub_category', 'wc_taxonomy' => 'product_cat' ],
-            ],
-        ],
-
-        // ── SkuPort ──────────────────────────────────────────────────────
-        'skuport' => [
-            'supplier_id'         => 'skuport',
-            'supplier_name'       => 'SkuPort',
-            'source_type'         => 'api',
-            'auth_type'           => 'basic',
-            'documentation_url'   => '',
-            'notes'               => 'SkuPort inventory API. Authenticates with HTTP Basic Auth. Credentials are stored in the Credentials & API Keys vault.',
-            'base_url_vault_key'  => 'skuport-api-url',
-            'credential_keys'     => [
-                'username' => 'skuport-remote-username',
-                'password' => 'skuport-remote-password',
-            ],
-            // SkuPort requires a specific Accept header on every request
-            'extra_headers' => [
-                'Accept' => 'application/skuport-v2+json',
-            ],
-            'endpoints' => [
-                [
-                    'name'           => 'Products',
-                    'path'           => '/products',
-                    'params'         => '',
-                    'format'         => 'json',
-                    'data_root_path' => '',
-                    'is_primary'     => true,
-                ],
-                [
-                    'name'           => 'Promos',
-                    'path'           => '/promos',
-                    'params'         => '',
-                    'format'         => 'json',
-                    'data_root_path' => '',
-                    'is_primary'     => false,
-                ],
-            ],
-            'data_root_path' => '',
-            'distribution_term_slug' => 's',
-            'taxonomy_fields' => [
-                [ 'source_field' => 'developer', 'wc_taxonomy' => 'product_brand' ],
-            ],
-        ],
-
-        // ── Plugivery ────────────────────────────────────────────────────
-        // Fetched by MMI_Pipeline_Plugivery_Updater (quota-ledgered, 300
-        // reads/day) — never the generic endpoint fetcher, so no endpoints
-        // here; Test uses the updater's free act=info check instead.
-        'plugivery' => [
-            'supplier_id'         => 'plugivery',
-            'supplier_name'       => 'Plugivery',
-            'source_type'         => 'api',
-            'auth_type'           => 'api_key_query',
-            'documentation_url'   => 'https://www.plugivery.com/store/help/dev/',
-            'notes'               => 'Plugivery Catalog API v1.31. Token (query parameter) + IP allowlist; 300 reads/day, 4,000/month. Credentials are stored in the Credentials & API Keys vault.',
-            'base_url_vault_key'  => 'plugivery-api-url',
-            'credential_keys'     => [
-                'api_key' => 'plugivery-api-token',
-            ],
-            // The token goes in ?token= (MMI_Pipeline_Plugivery_Updater::request()).
-            // Fixed by the integration, so the Configure modal does not ask for it.
-            'auth_params'    => [
-                'param_name' => 'token',
-            ],
-            'endpoints'      => [],
-            'data_root_path' => '',
-            'distribution_term_slug' => 'p',
-            'taxonomy_fields' => [
-                [ 'source_field' => 'brand_name', 'wc_taxonomy' => 'product_brand' ],
-                [ 'source_field' => 'cat_name',   'wc_taxonomy' => 'product_cat' ],
-            ],
-        ],
-
-        // ── JDS Industries ───────────────────────────────────────────────
-        // Fetched by MMI_Pipeline_JDS_Updater (a POST of the SKUs to look up),
-        // never the generic endpoint fetcher, so no endpoints here.
-        'jds' => [
-            'supplier_id'         => 'jds',
-            'supplier_name'       => 'JDS',
-            'source_type'         => 'api',
-            'auth_type'           => 'api_key_query',
-            'documentation_url'   => 'https://www.jdsindustries.com/',
-            'notes'               => 'JDS Industries product API: your cost, case prices, stock, pictures and descriptions for the SKUs you follow and every product linked to JDS. Upload JDS\'s price list (the Price List Spreadsheet in jdsindustries.com\'s footer) as a data source of its own, then pick its catalogs in MMI Distributors › JDS › Settings. Its prices are what you pay, not what you sell for: give Regular Price a markup in Field Mapping. The API key is stored in the Credentials & API Keys vault.',
-            'base_url'            => 'https://api.jdsapp.com/',
-            'credential_keys'     => [
-                'api_key' => \MMI_Pipeline_JDS_Updater::API_KEY,
-            ],
-            // Sent as `token` in the request body. Fixed by the integration.
-            'auth_params'    => [
-                'param_name' => 'token',
-            ],
-            'endpoints'      => [],
-            'data_root_path' => '',
-            'distribution_term_slug' => 'jds',
-        ],
-
-    ];
-}
-
-/**
- * The template a data source row was created from, or null for a custom
- * source. Rows created before preconfigured_template was recorded match by
- * supplier_id, the same fallback the Configure modal uses.
- *
- * @param array $source Row from wp_mmi_data_sources (configuration raw or decoded).
- */
-function mmi_ds_template_for_source(array $source): ?array {
-    $configuration = is_array($source['configuration'] ?? null)
-        ? $source['configuration']
-        : (json_decode((string) ($source['configuration'] ?? ''), true) ?: []);
-    $name = (string) ($configuration['preconfigured_template'] ?? '') ?: (string) ($source['supplier_id'] ?? '');
-    return mmi_ds_get_preconfigured_templates()[$name] ?? null;
-}
-
-/**
- * Bring a template source's row up to its template: everything Add Data
- * Source sets, plus the template's fixed auth params and Distribution term.
- * Fills what is missing and never overwrites a value the admin set, except
- * auth_params, which the integration fixes.
- *
- * Idempotent. Called after Add Data Source creates a template source, and by
- * MMI_Pipeline_Migration for rows that already exist (Plugivery was inserted
- * by a script on 2026-09-25 and never got these).
- *
- * @return string[] What was filled in (empty when nothing changed).
- */
-function mmi_ds_complete_template_setup(string $supplier_id): array {
-    global $wpdb;
-    $table = $wpdb->prefix . 'mmi_data_sources';
-
-    $row = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$table} WHERE supplier_id = %s", $supplier_id), ARRAY_A);
-    $tpl = $row ? mmi_ds_template_for_source($row) : null;
-    if (!$tpl) {
-        return [];
-    }
-
-    $configuration = json_decode((string) ($row['configuration'] ?? ''), true) ?: [];
-    $auth          = json_decode((string) ($row['auth_config'] ?? ''), true) ?: [];
-    $filled        = [];
-    $update        = [];
-
-    if (empty($configuration['preconfigured_template'])) {
-        $configuration['preconfigured_template'] = $tpl['supplier_id'];
-        $update['configuration'] = wp_json_encode($configuration);
-        $filled[] = 'preconfigured_template';
-    }
-
-    // Declared taxonomy fields (2026-10-07, TEMPLATE_SETUP_VERSION 2): the
-    // template's brand/category fields become the row's own declaration,
-    // which the admin can then edit in the Configure modal. Only when the
-    // key has never been saved — an emptied list is a deliberate answer.
-    if (!array_key_exists('taxonomy_fields', $configuration) && !empty($tpl['taxonomy_fields'])) {
-        $configuration['taxonomy_fields'] = \MMI_Pipeline_Field_Mapping_Defaults::normalize_taxonomy_fields((array) $tpl['taxonomy_fields']);
-        $update['configuration'] = wp_json_encode($configuration);
-        $filled[] = 'taxonomy fields';
-    }
-
-    $auth_before = $auth;
-    if (empty($auth['type']) || $auth['type'] === 'none') {
-        $auth['type'] = $tpl['auth_type'];
-        $filled[] = 'auth type';
-    }
-    foreach ((array) ($tpl['credential_keys'] ?? []) as $param => $vault_key) {
-        if (empty($auth['credential_keys'][$param])) {
-            $auth['credential_keys'][$param] = $vault_key;
-            $filled[] = "credential key {$param}";
-        }
-    }
-    if (empty($auth['credential_tab'])) {
-        $auth['credential_tab'] = 'Credentials & API Keys';
-    }
-    foreach ((array) ($tpl['auth_params'] ?? []) as $param => $value) {
-        if (($auth[$param] ?? null) !== $value) {
-            $auth[$param] = $value;
-            $filled[] = "auth {$param}";
-        }
-    }
-    if ($auth !== $auth_before) {
-        $update['auth_config'] = wp_json_encode($auth);
-    }
-
-    if (empty($row['distribution_term_slug']) && !empty($tpl['distribution_term_slug'])) {
-        $update['distribution_term_slug'] = $tpl['distribution_term_slug'];
-        $filled[] = 'distribution term ' . $tpl['distribution_term_slug'];
-    }
-
-    if ($update) {
-        $update['updated_at'] = current_time('mysql');
-        $wpdb->update($table, $update, ['supplier_id' => $supplier_id]);
-        \MMI_Logger::info(
-            "Data source {$supplier_id}: completed template setup (" . implode(', ', $filled) . ')',
-            [],
-            'general',
-            'MMI_Data_Source_Setup'
-        );
-    }
-    return $filled;
-}
-
-/**
- * Template list for the admin JS and the Add Data Source picker — the one
- * list both read, instead of each keeping its own copy (Plugivery was missing
- * from both copies, so it could never be added from the UI).
- *
- * @return array<string, array{label:string, supplierName:string, fixedAuthKeys:string[]}>
- */
-function mmi_ds_preconfigured_templates_for_js(): array {
-    $out = [];
-    foreach (mmi_ds_get_preconfigured_templates() as $id => $tpl) {
-        $out[$id] = [
-            'label'          => $tpl['supplier_name'],
-            'supplierName'   => $tpl['supplier_name'],
-            'fixedAuthKeys'  => array_keys((array) ($tpl['auth_params'] ?? [])),
-            'taxonomyFields' => array_values((array) ($tpl['taxonomy_fields'] ?? [])),
-        ];
-    }
-    return $out;
-}
-

@@ -20,7 +20,6 @@
         url.searchParams.set('wb_source', supplierId);
         return url.toString();
     }
-    const preconfiguredNames = (window.MMIDataPipeline && window.MMIDataPipeline._preconfiguredNames) || {};
 
     /* ── DOM Selectors ──────────────────────────────────────────────── */
     const SELECTORS = {
@@ -28,7 +27,6 @@
         supplierNameCell:     '.mmi-supplier-name-cell strong',
         enabledSuppliersInfo: '.mmi-enabled-suppliers-info',
         addSourceType:        '#add-source-type',
-        addApiIntegration:    '#add-api-integration',
         addSourceConfirmBtn:  '#mmi-add-source-confirm-btn',
         addSourceModal:       '#mmi-add-source-modal',
         supplierTableEmpty:   '#mmi-supplier-table .mmi-empty-row',
@@ -296,68 +294,52 @@
         /**
          * Creates a data source from the Add Source modal, adds its row to the
          * table, the Fetch Data list, Field Mapping and (when the wizard handed
-         * off) the wizard, then opens its Configure modal. An API source is a
-         * preconfigured integration and takes the template's ID; any other
-         * source's ID is its name, slugified.
+         * off) the wizard, then opens its Configure modal. A source's ID is its
+         * name, slugified.
          */
         addDataSource: function() {
             const self = this;
             const type = $(SELECTORS.addSourceType).val() || 'upload';
-            const isApi = (type === 'api');
-
-            let sid, supplierName, template = '', fileFormat = '';
+            let supplierName, fileFormat = '';
             const extraData = {};
 
-            if (isApi) {
-                // API — must have a preconfigured integration selected
-                template     = $(SELECTORS.addApiIntegration).val();
-                if (!template) {
-                    self.showNotification('Please select an API integration', 'error');
-                    return;
-                }
-                sid          = template;
-                supplierName = preconfiguredNames[template] || template;
+            switch (type) {
+                case 'upload':
+                    supplierName           = $('#add-supplier-name').val().trim();
+                    fileFormat             = $('#add-upload-detected-format').val() || 'csv';
+                    extraData.upload_attachment_id = $('#add-upload-attachment-id').val();
+                    break;
+                case 'url':
+                    supplierName           = $('#add-url-supplier-name').val().trim();
+                    extraData.base_url     = $('#add-url-input').val().trim();
+                    break;
+                case 'dropbox':
+                    supplierName                   = $('#add-dropbox-supplier-name').val().trim();
+                    extraData.dropbox_file_path    = $('#add-dropbox-path').val().trim();
+                    extraData.dropbox_access_token = $('#add-dropbox-token').val();
+                    break;
+                case 'gdrive':
+                    supplierName           = $('#add-gdrive-supplier-name').val().trim();
+                    const rawGd            = $('#add-gdrive-input').val().trim();
+                    extraData.gdrive_file_id = self.extractGDriveFileId ? self.extractGDriveFileId(rawGd) : rawGd;
+                    break;
+            }
 
-            } else {
-                // Non-API — read from type-specific panel
-                switch (type) {
-                    case 'upload':
-                        supplierName           = $('#add-supplier-name').val().trim();
-                        fileFormat             = $('#add-upload-detected-format').val() || 'csv';
-                        extraData.upload_attachment_id = $('#add-upload-attachment-id').val();
-                        break;
-                    case 'url':
-                        supplierName           = $('#add-url-supplier-name').val().trim();
-                        extraData.base_url     = $('#add-url-input').val().trim();
-                        break;
-                    case 'dropbox':
-                        supplierName                   = $('#add-dropbox-supplier-name').val().trim();
-                        extraData.dropbox_file_path    = $('#add-dropbox-path').val().trim();
-                        extraData.dropbox_access_token = $('#add-dropbox-token').val();
-                        break;
-                    case 'gdrive':
-                        supplierName           = $('#add-gdrive-supplier-name').val().trim();
-                        const rawGd            = $('#add-gdrive-input').val().trim();
-                        extraData.gdrive_file_id = self.extractGDriveFileId ? self.extractGDriveFileId(rawGd) : rawGd;
-                        break;
-                }
+            if (!supplierName) {
+                self.showNotification('Supplier name is required', 'error');
+                return;
+            }
+            if (!fileFormat) { fileFormat = 'json'; }
 
-                if (!supplierName) {
-                    self.showNotification('Supplier name is required', 'error');
-                    return;
-                }
-                if (!fileFormat) { fileFormat = 'json'; }
-
-                // Slugify supplier name → supplier_id
-                sid = supplierName
-                    .toLowerCase()
-                    .replace(/[^a-z0-9]+/g, '-')
-                    .replace(/^-+|-+$/g, '')
-                    .substring(0, 50);
-                if (!sid) {
-                    self.showNotification('Could not generate a valid supplier ID from the name', 'error');
-                    return;
-                }
+            // Slugify supplier name → supplier_id
+            const sid = supplierName
+                .toLowerCase()
+                .replace(/[^a-z0-9]+/g, '-')
+                .replace(/^-+|-+$/g, '')
+                .substring(0, 50);
+            if (!sid) {
+                self.showNotification('Could not generate a valid supplier ID from the name', 'error');
+                return;
             }
 
             const $btn = $(SELECTORS.addSourceConfirmBtn);
@@ -371,7 +353,6 @@
                     supplier_id:   sid,
                     supplier_name: supplierName,
                     source_type:   type,
-                    template:      template,
                     file_format:   fileFormat,
                     nonce:         nonce,
                 }, extraData),

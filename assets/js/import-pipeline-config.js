@@ -19,7 +19,6 @@
     // import-pipeline.js exposes this after it assigns window.MMIDataPipeline,
     // but the IIFE-local capture at module load time is needed because this
     // file runs synchronously and the reference would otherwise be undefined.
-    var preconfiguredNames = (window.MMIDataPipeline && window.MMIDataPipeline._preconfiguredNames) || {};
 
     /** HTML-escapes a value for element text. */
     function escHtml(str) { return window.MMIEscapeHtml(str); }
@@ -37,8 +36,8 @@
     Object.assign(window.MMIDataPipeline, {
         /**
          * Loads one data source and fills the Configure modal's tabs from it. A
-         * preconfigured integration shows only its Authentication and Taxonomies
-         * tabs. Autosave stays off until the auth fields finish loading.
+         * distributor's feed (MMI Distributors) shows only its Taxonomies tab.
+         * Autosave stays off until the auth fields finish loading.
          *
          * @param {string} supplierId
          */
@@ -70,25 +69,16 @@
                     const auth   = s.auth_config || {};
                     const file   = s.file_config || {};
 
-                    // Detect preconfigured API integration — credentials-only mode.
-                    // Fall back to supplierId match so rows created before the
-                    // preconfigured_template key was introduced are also locked.
-                    const tpl = config.preconfigured_template ||
-                        (preconfiguredNames.hasOwnProperty(supplierId) ? supplierId : '');
-                    self._configTemplate = tpl;
-                    const managedByXchange = !!s.managed_by_xchange_plugin;
+                    // A distributor's feed: MMI Distributors holds its connection.
+                    const feed = s.feed || null;
 
-                    // Reset modal tabs: preconfigured → auth tab only; custom → all tabs from Connection
+                    // Reset modal tabs: a feed → Taxonomies only; any other source → all tabs from Connection
                     $('.mmi-config-tab').removeClass('active');
                     $('.mmi-config-tab-content').removeClass('active');
-                    if (tpl) {
-                        // Preconfigured API: hide all tabs except Authentication
-                        // and Taxonomies (the declared brand/category fields
-                        // apply to a template source as much as a custom one).
+                    if (feed) {
                         $('.mmi-config-tab').hide();
-                        $('.mmi-config-tab[data-tab="auth"]').show().addClass('active');
-                        $('.mmi-config-tab[data-tab="taxonomies"]').show();
-                        $('.mmi-config-tab-content[data-tab="auth"]').addClass('active');
+                        $('.mmi-config-tab[data-tab="taxonomies"]').show().addClass('active');
+                        $('.mmi-config-tab-content[data-tab="taxonomies"]').addClass('active');
                     } else {
                         // Custom source: show all tabs, start at Connection
                         $('.mmi-config-tab').show();
@@ -103,13 +93,8 @@
                     if (window.MMIPkQualityModal && typeof window.MMIPkQualityModal.onConfigModalOpen === 'function') {
                         window.MMIPkQualityModal.onConfigModalOpen(supplierId);
                     }
-                    if (tpl) {
-                        // Preconfigured API: only credentials matter
-                        $('#mmi-test-result').html(
-                            '<span class="mmi-test-setup-guide">' +
-                            '<span class="mmi-setup-step">Enter your API credentials below, then click <strong>Test Connection</strong>.</span>' +
-                            '</span>'
-                        );
+                    if (feed) {
+                        $('#mmi-test-result').empty();
                     } else {
                         $('#mmi-test-result').html(
                             '<span class="mmi-test-setup-guide">' +
@@ -136,22 +121,12 @@
                     $('.mmi-source-type-lock-note').show();
 
                     $('#cfg-base-url').val(config.base_url || '');
-                    // A timed_token row can hold its API URL only in auth_config.api_url; show it as the Base URL.
-                    if (!$('#cfg-base-url').val() && auth.api_url) {
-                        $('#cfg-base-url').val(auth.api_url);
-                    }
                     $('#cfg-documentation-url').val(s.documentation_url || '');
                     $('#cfg-notes').val(s.notes || '');
 
-                    // ── Taxonomies tab: declared taxonomy fields. The row
-                    // normally carries configuration.taxonomy_fields (seeded
-                    // from its template; see mmi_ds_complete_template_setup);
-                    // fall back to the template list for a row the migration
-                    // has not reached yet, and to nothing for a custom source.
-                    const tplDefs = (window.mmiImportSettings && window.mmiImportSettings.preconfiguredTemplates) || {};
-                    self._taxonomyTemplateFields = (tpl && tplDefs[tpl] && Array.isArray(tplDefs[tpl].taxonomyFields))
-                        ? tplDefs[tpl].taxonomyFields
-                        : [];
+                    // ── Taxonomies tab: declared taxonomy fields. A feed starts with
+                    // its own (MMI_Pipeline_Supplier_Feeds::add()) and can be reset to them.
+                    self._taxonomyTemplateFields = feed ? feed.taxonomy_fields : [];
                     const declaredTaxonomyFields = Array.isArray(config.taxonomy_fields)
                         ? config.taxonomy_fields
                         : self._taxonomyTemplateFields;
@@ -183,23 +158,18 @@
                         $('#cfg-gdrive-file-id').val(config.gdrive_file_id || '');
                     }
 
-                    // ── Preconfigured API lock banner (credentials-only notice)
-                    $('#mmi-preconfigured-lock-banner').remove();
-                    if (tpl) {
-                        const intName = $('<span>').text(s.supplier_name || tpl).html();
-                        let bannerText = '<strong>' + intName + '</strong> is a preconfigured API integration. ' +
-                            'Connection settings, endpoints, and parsing rules are managed automatically &mdash; ' +
-                            'only your API credentials need to be entered below.';
-                        if (managedByXchange) {
-                            bannerText += ' <strong>Credentials are managed by the MMI Xchange plugin</strong> &mdash; ' +
-                                'edit them there; the fields below are read-only.';
-                        }
+                    // ── Where a feed's connection is set up
+                    $('#mmi-feed-source-banner').remove();
+                    if (feed) {
+                        const name = escHtml(s.supplier_name);
+                        const text = feed.available
+                            ? `<span><strong>${name}</strong> is connected in MMI Distributors: its API keys are in <a href="${escAttr(feed.settings_url)}">${name}'s settings</a> there. Set here which of its fields hold the brand and category.</span>`
+                            : `<span>${escHtml(feed.message)}</span>`;
                         $('.mmi-config-tabs').before(
-                            '<div id="mmi-preconfigured-lock-banner" class="mmi-preconfigured-banner">' +
-                            '<span class="dashicons dashicons-lock"></span> ' + bannerText +
-                            '</div>'
+                            `<div id="mmi-feed-source-banner"><span class="dashicons dashicons-lock"></span> ${text}</div>`
                         );
                     }
+                    self._feedAvailable = !feed || feed.available;
 
                     // Open the modal now — all visible fields are populated, no flash
                     self.openModal('#mmi-config-modal');
@@ -215,12 +185,12 @@
                     // resolved_values doesn't already contain a real (non-placeholder) value, so that
                     // a corrupted auth_config field can't overwrite a good wp_mmi-resolved value.
                     var authValues = Object.assign({}, auth.resolved_values || {});
-                    ['token_url', 'api_url', 'scope', 'auth_url', 'redirect_uri', 'header_name', 'param_name', 'algorithm'].forEach(function(k) {
+                    ['token_url', 'scope', 'auth_url', 'redirect_uri', 'header_name', 'param_name', 'algorithm'].forEach(function(k) {
                         if (auth[k] && (!authValues[k] || /^[\u2022]+$/.test(authValues[k]))) {
                             authValues[k] = auth[k];
                         }
                     });
-                    self.loadAuthFields(auth.type || 'none', authValues, managedByXchange);
+                    self.loadAuthFields(auth.type || 'none', authValues);
 
                     // ── Endpoints tab
                     $('#mmi-endpoints-list').empty();
@@ -293,7 +263,7 @@
          * @param {Object}  existingValues Field key → saved value (may be a bullet mask).
          * @param {boolean} readOnly
          */
-        loadAuthFields: function(authType, existingValues, readOnly) {
+        loadAuthFields: function(authType, existingValues) {
             const self = this;
             existingValues = existingValues || {};
 
@@ -326,21 +296,6 @@
                                 }
                             });
                         }
-
-                        if (readOnly) {
-                            $('#mmi-auth-fields-container').find('input, select, textarea').prop('disabled', true);
-                        }
-
-                        // Settings the integration fixes (e.g. Plugivery's token
-                        // parameter name) are not the admin's to enter: hide them
-                        // and drop [required] so Test Connection is not blocked
-                        // on a field the server ignores (the template wins on save).
-                        const tplInfo = (window.mmiImportSettings && window.mmiImportSettings.preconfiguredTemplates || {})[self._configTemplate] || {};
-                        (tplInfo.fixedAuthKeys || []).forEach(function(key) {
-                            $(`#mmi-auth-fields-container [data-key="${key}"]`)
-                                .prop('required', false)
-                                .closest('.mmi-auth-field').addClass('mmi-is-hidden');
-                        });
                     }
                 },
                 /** Turns autosave back on, saves edits typed while loading, and re-checks the Test Connection button. */
@@ -446,9 +401,8 @@
                     type:        $('#cfg-auth-type').val(),
                     credentials: credentials,
                     custom_headers: authCustomHeaders,
-                    // OAuth2/timed-token specific
+                    // OAuth2 specific
                     token_url:    credentials.token_url || '',
-                    api_url:      credentials.api_url || '',
                     scope:        credentials.scope || '',
                     auth_url:     credentials.auth_url || '',
                     redirect_uri: credentials.redirect_uri || '',
@@ -785,7 +739,7 @@
          * @param {string} sourceType  api | url | upload | dropbox | gdrive
          */
         applySourceTypePanels: function(sourceType) {
-            const isHttp = (sourceType === 'api' || sourceType === 'url');
+            const isHttp = (sourceType === 'url');
 
             // Source-specific panels: show only the matching one
             $('.mmi-source-panel').addClass('mmi-is-hidden');
@@ -799,6 +753,8 @@
             // HTTP-only tabs (Authentication, Endpoints)
             if (isHttp) {
                 $('.mmi-tab-http-only').show();
+            } else if (sourceType === 'api') {
+                // A distributor's feed: openConfigModal() already left it only its Taxonomies tab.
             } else {
                 $('.mmi-tab-http-only').hide();
                 // If the currently active tab is an HTTP-only tab, jump to Connection
@@ -829,9 +785,9 @@
          * Rules:
          *  • upload: needs a chosen file; dropbox: file path and access token;
          *    gdrive: a file ID.
-         *  • HTTP types (api, url): need a Base URL on the Connection tab OR at
-         *    least one endpoint URL on the Endpoints tab (skipped for
-         *    preconfigured integrations, whose URLs live on the server).
+         *  • api (a distributor's feed): MMI Distributors is active and offers it.
+         *  • url: needs a Base URL on the Connection tab OR at least one endpoint
+         *    URL on the Endpoints tab.
          *  • Additionally, every [required] auth input must have a non-empty value
          *    (masked placeholder ••••••••  counts as filled).
          */
@@ -839,9 +795,13 @@
             const $btn = $('#mmi-test-connection-btn');
             if (!$btn.length) return;
 
-            const sourceType = $('#cfg-source-type').val() || 'api';
+            const sourceType = $('#cfg-source-type').val();
 
             // Non-HTTP source types have per-type enabling rules
+            if (sourceType === 'api') {
+                $btn.prop('disabled', !this._feedAvailable).attr('title', '');
+                return;
+            }
             if (sourceType === 'upload') {
                 var hasAttachment = !!$('#cfg-upload-attachment-id').val();
                 $btn.prop('disabled', !hasAttachment)
@@ -864,20 +824,15 @@
             }
 
             // Must have Base URL or at least one endpoint URL.
-            // Exception: preconfigured integrations manage their URLs server-side, so skip this check.
-            const isPreconfigured = $('#mmi-preconfigured-lock-banner').length > 0;
-            if (!isPreconfigured) {
-                const hasBaseUrl = !!$('#cfg-base-url').val().trim();
-                let hasEndpointUrl = false;
-                $('#mmi-endpoints-list .ep-url').each(function() {
-                    if ($(this).val().trim()) { hasEndpointUrl = true; return false; }
-                });
-
-                if (!hasBaseUrl && !hasEndpointUrl) {
-                    $btn.prop('disabled', true)
-                        .attr('title', 'Enter a Base URL on the Connection tab, or add an Endpoint URL.');
-                    return;
-                }
+            const hasBaseUrl = !!$('#cfg-base-url').val().trim();
+            let hasEndpointUrl = false;
+            $('#mmi-endpoints-list .ep-url').each(function() {
+                if ($(this).val().trim()) { hasEndpointUrl = true; return false; }
+            });
+            if (!hasBaseUrl && !hasEndpointUrl) {
+                $btn.prop('disabled', true)
+                    .attr('title', 'Enter a Base URL on the Connection tab, or add an Endpoint URL.');
+                return;
             }
 
             // All required auth fields must be filled (any bullet-mask counts as filled)

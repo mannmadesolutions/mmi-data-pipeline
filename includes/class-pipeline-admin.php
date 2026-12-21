@@ -560,15 +560,9 @@ class MMI_Pipeline_Admin {
      * which WooCommerce taxonomy (brand, category, ...). Read from the row's
      * own `configuration.taxonomy_fields` when it has ever been saved —
      * including an explicitly emptied list, which means "this source has no
-     * taxonomy field" and must not fall through — otherwise from the
-     * preconfigured template the row was created from
-     * (mmi_ds_get_preconfigured_templates()), and nothing for a custom or
-     * uploaded source that has declared none yet.
-     *
-     * Template rows normally carry the key already: mmi_ds_complete_template_setup()
-     * seeds it on Add Data Source and MMI_Pipeline_Migration backfills existing
-     * rows. The template fallback here covers the window before that
-     * migration runs (admin_init) on a request that reads suppliers first.
+     * taxonomy field" and must not fall through; otherwise the fields its feed
+     * names (MMI_Pipeline_Supplier_Feeds), and nothing for a source that has
+     * declared none yet.
      *
      * @param string $sid Supplier id.
      * @param array  $cfg Decoded configuration column.
@@ -578,13 +572,7 @@ class MMI_Pipeline_Admin {
         if ( array_key_exists( 'taxonomy_fields', $cfg ) && is_array( $cfg['taxonomy_fields'] ) ) {
             return MMI_Pipeline_Field_Mapping_Defaults::normalize_taxonomy_fields( $cfg['taxonomy_fields'] );
         }
-        if ( function_exists( '\\MannMade\\DataPipeline\\Controllers\\AJAX\\mmi_ds_template_for_source' ) ) {
-            $tpl = \MannMade\DataPipeline\Controllers\AJAX\mmi_ds_template_for_source( [ 'supplier_id' => $sid, 'configuration' => $cfg ] );
-            if ( $tpl ) {
-                return MMI_Pipeline_Field_Mapping_Defaults::normalize_taxonomy_fields( (array) ( $tpl['taxonomy_fields'] ?? [] ) );
-            }
-        }
-        return [];
+        return MMI_Pipeline_Field_Mapping_Defaults::normalize_taxonomy_fields( MMI_Pipeline_Supplier_Feeds::get( $sid )['taxonomy_fields'] ?? [] );
     }
 
     /**
@@ -702,9 +690,6 @@ class MMI_Pipeline_Admin {
             // Category & brand mapping's address (the Workbench); the scripts add wb_source for one source.
             // TaxonomyMappingController.php defines it: it loads with the other controllers, before any page renders.
             'taxmapUrl'           => mmi_taxmap_url(),
-            // The one integration list (DataSourceController.php), so the
-            // JS keeps no copy of its own.
-            'preconfiguredTemplates' => function_exists( '\\MannMade\\DataPipeline\\Controllers\\AJAX\\mmi_ds_preconfigured_templates_for_js' ) ? \MannMade\DataPipeline\Controllers\AJAX\mmi_ds_preconfigured_templates_for_js() : [],
             // The same canonical per-supplier file-option map known_supplier_json_files()
             // provides server-side, localized so import-pipeline-sources.js's
             // client-side "add a source without reloading" row-injection path

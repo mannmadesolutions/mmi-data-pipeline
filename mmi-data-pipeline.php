@@ -3,7 +3,7 @@
  * Plugin Name: MMI Data Pipeline
  * Plugin URI:  https://mannmade.us
  * Description: Import and export any WordPress or WooCommerce data (products, orders, customers, coupons, users, comments, posts, pages, custom post types and taxonomies) with guided field mapping, taxonomy mapping, supplier data sources, scheduling and run reports. CSV, JSON and XML.
- * Version:     3.13.2
+ * Version:     3.14.0
  * License:     GPL-2.0-or-later
  * License URI: https://www.gnu.org/licenses/gpl-2.0.html
  * Author:      MannMade Solutions
@@ -18,7 +18,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 /* ── Constants ────────────────────────────────────────────────────────────── */
 
-define( 'MMI_PIPELINE_VERSION', '3.13.2' );
+define( 'MMI_PIPELINE_VERSION', '3.14.0' );
 define( 'MMI_PIPELINE_PATH',    plugin_dir_path( __FILE__ ) );
 define( 'MMI_PIPELINE_URL',     plugin_dir_url( __FILE__ ) );
 define( 'MMI_PIPELINE_SLUG',    'mmi-data-pipeline' );
@@ -287,17 +287,9 @@ add_action( 'plugins_loaded', function () {
     // to fetch.
     require_once MMI_PIPELINE_PATH . 'includes/acquisition/class-data-source-manager.php';
 
-    // Per-supplier fetch runner (Xchange/XchangeVendors/SkuPort/Plugivery/JDS).
-    // Companion classes stay together; HTTPClient/MMI_Updater_Trait come
-    // from the shared library.
-    require_once MMI_PIPELINE_PATH . 'includes/suppliers/class-pipeline-xchange-updater.php';
-    require_once MMI_PIPELINE_PATH . 'includes/suppliers/class-pipeline-xchange-vendors.php';
-    require_once MMI_PIPELINE_PATH . 'includes/suppliers/class-pipeline-skuport-updater.php';
-    require_once MMI_PIPELINE_PATH . 'includes/suppliers/class-pipeline-plugivery-updater.php';
-    MMI_Pipeline_Plugivery_Updater::register_hooks();
-    require_once MMI_PIPELINE_PATH . 'includes/suppliers/class-pipeline-jds-updater.php';
-    MMI_Pipeline_JDS_Updater::register_hooks();
-    require_once MMI_PIPELINE_PATH . 'includes/suppliers/class-pipeline-supplier-fetch-runner.php';
+    // Feeds MMI Distributors fetches (XChange, SkuPort, Plugivery, JDS), as data sources.
+    require_once MMI_PIPELINE_PATH . 'includes/acquisition/class-pipeline-supplier-feeds.php';
+
     require_once MMI_PIPELINE_PATH . 'includes/suppliers/class-pipeline-upload-source-fetcher.php';
 
     // Catalog updater (stock diff/reconcile against supplier feeds, canonical/

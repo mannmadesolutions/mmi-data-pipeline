@@ -945,7 +945,7 @@ class MMI_Pipeline_Field_Mapping_Defaults {
     /**
      * Normalize a data source's declared taxonomy fields — the
      * `configuration.taxonomy_fields` list a source row carries (seeded from
-     * its template by mmi_ds_complete_template_setup(), edited in the
+     * its feed by MMI_Pipeline_Supplier_Feeds::add(), edited in the
      * Configure modal's Taxonomies tab) — into a clean, deduplicated
      * `[ ['source_field' => ..., 'wc_taxonomy' => ...], ... ]` with exactly
      * one source field per taxonomy. Shared by MMI_Pipeline_Admin::

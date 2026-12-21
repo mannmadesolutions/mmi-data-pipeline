@@ -69,18 +69,12 @@ class MMI_Pipeline_Cron {
     /* ── Boot ─────────────────────────────────────────────────────────────── */
 
     /**
-     * Sources whose fetch runs as a chain of short Action Scheduler steps,
-     * one feed request per step. All of them in one WP-Cron callback don't
-     * fit: the cron runner (scripts/wp-cron.php under `timeout 45`) kills the
-     * run partway through once vendors + products + promotions with their
-     * 12 s XChange gaps pass 45 s, and the run is never recorded.
-     *
-     * JDS is stepped too, but its steps depend on how many SKUs the store
-     * follows, so fetch_steps() asks its updater.
+     * A feed that comes in steps (MMI_Pipeline_Supplier_Feeds::is_stepped()) is
+     * fetched as a chain of short Action Scheduler actions, one request each.
+     * All of them in one WP-Cron callback don't fit: the cron runner
+     * (scripts/wp-cron.php under `timeout 45`) kills the run partway through,
+     * and the run is never recorded.
      */
-    const STEPPED_SOURCES = [
-        'xchange' => [ 'vendors', 'products', 'promotions' ],
-    ];
     const STEP_HOOK  = 'mmi_pipeline_source_fetch_step';
     const STEP_GROUP = 'mmi-pipeline-source-fetch';
     /** Seconds between steps — XChange allows one request per 12 s. */
@@ -333,9 +327,7 @@ class MMI_Pipeline_Cron {
 
     /**
      * Every wp_mmi_data_sources supplier_id eligible for its own fetch
-     * schedule — validated, non-upload rows, plus any legacy supplier (see
-     * MMI_Pipeline_Supplier_Fetch_Runner::SUPPORTED_SUPPLIERS) enabled via the
-     * mmi_vip_enabled_suppliers setting but absent from this table.
+     * schedule: validated, non-upload rows.
      * Upload sources are excluded: they're static files with no live
      * endpoint to refresh on a schedule.
      *
@@ -352,17 +344,6 @@ class MMI_Pipeline_Cron {
         $ids = [];
         if ( $wpdb->get_var( "SHOW TABLES LIKE '{$ds_table}'" ) === $ds_table ) {
             $ids = $wpdb->get_col( "SELECT supplier_id FROM {$ds_table} WHERE config_status = 'validated' AND source_type != 'upload'" );
-        }
-
-        $legacy_class = 'MMI_Pipeline_Supplier_Fetch_Runner';
-        if ( class_exists( $legacy_class ) ) {
-            $legacy_enabled = (array) MMI_Settings::get( 'mmi_vip_enabled_suppliers', [] );
-            foreach ( $legacy_class::SUPPORTED_SUPPLIERS as $sid ) {
-                // audit-ok: loop over the fixed legacy supplier list; haystacks are data-source IDs (a handful)
-                if ( ! in_array( $sid, $ids, true ) && in_array( $sid, $legacy_enabled, true ) ) {
-                    $ids[] = $sid;
-                }
-            }
         }
 
         return $ids;
@@ -541,20 +522,6 @@ class MMI_Pipeline_Cron {
                 "SELECT supplier_id, supplier_name, source_type FROM {$ds_table} WHERE config_status = 'validated' AND source_type != 'upload' ORDER BY display_order ASC, supplier_name ASC",
                 ARRAY_A
             );
-        }
-
-        $known_ids    = array_column( $rows, 'supplier_id' );
-        $legacy_class = 'MMI_Pipeline_Supplier_Fetch_Runner';
-        if ( class_exists( $legacy_class ) ) {
-            $legacy_enabled = (array) MMI_Settings::get( 'mmi_vip_enabled_suppliers', [] );
-            foreach ( $legacy_class::SUPPORTED_SUPPLIERS as $sid ) {
-                // audit-ok: loop over the fixed legacy supplier list; haystacks are data-source IDs (a handful)
-                if ( in_array( $sid, $known_ids, true ) || ! in_array( $sid, $legacy_enabled, true ) ) {
-                    continue;
-                }
-                // No wp_mmi_data_sources row to read a display name/type from.
-                $rows[] = [ 'supplier_id' => $sid, 'supplier_name' => ucfirst( $sid ), 'source_type' => 'api' ];
-            }
         }
 
         $out = [];
@@ -1065,23 +1032,6 @@ class MMI_Pipeline_Cron {
             self::apply_source_schedule( $sid, $legacy_freq );
         }
 
-        // Legacy suppliers (e.g. Plugivery) enabled via the per-tier setting
-        // but absent from wp_mmi_data_sources get the same seeding, so they
-        // keep the cadence they already had.
-        $legacy_class = 'MMI_Pipeline_Supplier_Fetch_Runner';
-        if ( class_exists( $legacy_class ) ) {
-            $legacy_enabled = (array) MMI_Settings::get( 'mmi_vip_enabled_suppliers', [] );
-            foreach ( $legacy_class::SUPPORTED_SUPPLIERS as $sid ) {
-                // audit-ok: loop over the fixed legacy supplier list; haystacks are data-source IDs (a handful)
-                if ( in_array( $sid, $known_ids, true ) || ! in_array( $sid, $legacy_enabled, true ) ) {
-                    continue;
-                }
-                if ( MMI_DB::get_setting( 'mmi_schedule_source_fetch_' . $sid, null ) !== null ) {
-                    continue;
-                }
-                self::apply_source_schedule( $sid, $legacy_freq );
-            }
-        }
     }
 
     /**
@@ -1090,11 +1040,8 @@ class MMI_Pipeline_Cron {
      * in init(), one per schedulable source, mirroring the per-profile
      * pattern above).
      *
-     * One hook per source lets every source run on its own cadence,
-     * dynamically added sources included, not only the 3 hardcoded legacy
-     * suppliers (xchange/skuport/plugivery). Legacy suppliers go through
-     * MMI_Pipeline_Supplier_Fetch_Runner::runOne(); everything else goes
-     * through Data_Source_Manager::fetch_from_supplier(), the same method
+     * One hook per source lets every source run on its own cadence. The fetch
+     * itself is Data_Source_Manager::fetch_from_supplier(), the same method
      * the manual "Fetch Selected"/"Fetch Now" actions use.
      *
      * Locked per source, not globally — independent schedules must be able
@@ -1132,18 +1079,11 @@ class MMI_Pipeline_Cron {
         MMI_DB::set_job_state( $lock_key, current_time( 'mysql' ), 1800 );
 
         try {
-            $start_time     = microtime( true );
-            $plugivery_full = MMI_DB::get_setting( 'mmi_fetch_plugivery_full_auto', false );
+            $start_time   = microtime( true );
+            $upload_class = 'MMI_Pipeline_Upload_Source_Fetcher';
+            $dsm_class    = 'MannMade\\Integrations\\Acquisition\\Data_Source_Manager';
 
-            $legacy_class  = 'MMI_Pipeline_Supplier_Fetch_Runner';
-            $upload_class  = 'MMI_Pipeline_Upload_Source_Fetcher';
-            $dsm_class     = 'MannMade\\Integrations\\Acquisition\\Data_Source_Manager';
-            $is_legacy     = class_exists( $legacy_class ) && in_array( $supplier_id, $legacy_class::SUPPORTED_SUPPLIERS, true );
-            $is_upload     = ! $is_legacy && class_exists( $upload_class ) && $upload_class::is_upload_source( $supplier_id );
-
-            if ( $is_legacy ) {
-                ( new $legacy_class() )->runOne( $supplier_id, $plugivery_full );
-            } elseif ( $is_upload ) {
+            if ( class_exists( $upload_class ) && $upload_class::is_upload_source( $supplier_id ) ) {
                 // Upload sources need no network fetch — the file is already
                 // on disk via its WP attachment — so they don't wait on
                 // Data_Source_Manager (see that class's docblock for why).
@@ -1151,7 +1091,7 @@ class MMI_Pipeline_Cron {
             } elseif ( class_exists( $dsm_class ) ) {
                 $dsm_class::instance()->fetch_from_supplier( $supplier_id );
             } else {
-                throw new \RuntimeException( 'No fetch mechanism available for this source (SupplierFetchRunner/Data_Source_Manager not loaded).' );
+                throw new \RuntimeException( 'No fetch mechanism available for this source (Data_Source_Manager not loaded).' );
             }
 
             self::complete_source_fetch( $supplier_id, $start_time, 'cron' );
@@ -1176,12 +1116,7 @@ class MMI_Pipeline_Cron {
 
     /** Whether this source fetches as a chain of Action Scheduler steps (needs Action Scheduler). */
     public static function is_stepped_source( string $supplier_id ): bool {
-        return ( $supplier_id === 'jds' || isset( self::STEPPED_SOURCES[ $supplier_id ] ) ) && function_exists( 'as_schedule_single_action' );
-    }
-
-    /** @return string[] The steps of a stepped source's fetch, in order. */
-    private static function fetch_steps( string $supplier_id ): array {
-        return $supplier_id === 'jds' ? MMI_Pipeline_JDS_Updater::steps() : self::STEPPED_SOURCES[ $supplier_id ];
+        return MMI_Pipeline_Supplier_Feeds::is_stepped( $supplier_id ) && function_exists( 'as_schedule_single_action' );
     }
 
     /**
@@ -1219,7 +1154,7 @@ class MMI_Pipeline_Cron {
             return [ 'started' => false, 'reason' => 'running', 'run' => self::fetch_run_state( $supplier_id ) ];
         }
 
-        $steps = self::fetch_steps( $supplier_id );
+        $steps = MMI_Pipeline_Supplier_Feeds::steps( $supplier_id );
         $run   = [
             'run_id'     => wp_generate_password( 12, false ),
             'trigger'    => $trigger === 'manual' ? 'manual' : 'cron',
@@ -1281,13 +1216,7 @@ class MMI_Pipeline_Cron {
             if ( $step === null ) {
                 throw new \RuntimeException( "Unknown fetch step {$index}." );
             }
-            // The updaters echo progress for their CLI origins.
-            ob_start();
-            try {
-                self::run_fetch_part( $supplier_id, $step );
-            } finally {
-                ob_end_clean();
-            }
+            MMI_Pipeline_Supplier_Feeds::run_step( $supplier_id, $step );
 
             if ( isset( $steps[ $index + 1 ] ) ) {
                 $run['step_index'] = $index + 1;
@@ -1338,26 +1267,6 @@ class MMI_Pipeline_Cron {
     }
 
     /**
-     * Run one step of a stepped fetch: the XChange vendors pass, one XChange
-     * updater part, or one range of JDS SKUs. Throws for a source with no stepped fetch.
-     */
-    private static function run_fetch_part( string $supplier_id, string $step ): void {
-        if ( $supplier_id === 'xchange' ) {
-            if ( $step === 'vendors' ) {
-                ( new MMI_Pipeline_Xchange_Vendors() )->run();
-                return;
-            }
-            ( new MMI_Pipeline_Xchange_Updater() )->run_part( $step );
-            return;
-        }
-        if ( $supplier_id === 'jds' ) {
-            ( new MMI_Pipeline_JDS_Updater() )->run_step( $step );
-            return;
-        }
-        throw new \RuntimeException( "No stepped fetch for \"{$supplier_id}\"." );
-    }
-
-    /**
      * Everything after a successful fetch: the source's row, activity log,
      * and — for the schedule only — the duplicate-run window, digest entry,
      * catalog update and linked imports.
@@ -1390,7 +1299,6 @@ class MMI_Pipeline_Cron {
             'supplier_id'      => $supplier_id,
             'duration_seconds' => $duration,
             'result'           => $result,
-            'plugivery_full'   => (bool) MMI_DB::get_setting( 'mmi_fetch_plugivery_full_auto', false ),
             'trigger'          => $trigger,
         ] );
 

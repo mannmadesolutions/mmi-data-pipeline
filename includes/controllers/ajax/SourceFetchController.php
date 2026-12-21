@@ -23,7 +23,6 @@ if ( ! defined( 'ABSPATH' ) ) {
 use MMI_Logger;
 use MMI_API_Throttler;
 use MMI_Pipeline_Config_Validator;
-use MMI_Pipeline_Supplier_Fetch_Runner;
 
 /** Action Scheduler hook for on-demand single-source fetches. */
 const FETCH_NOW_HOOK = 'mmi_pipeline_fetch_source_now';
@@ -82,7 +81,7 @@ function build_source_status( string $supplier_id, string $filename ): array {
         ARRAY_A
     ) ?: [];
 
-    $source_type = $row['source_type'] ?? 'api';
+    $source_type = $row['source_type'] ?? '';
     $stale_after = class_exists( MMI_Pipeline_Config_Validator::class )
         ? MMI_Pipeline_Config_Validator::STALE_FEED_HOURS
         : 48;
@@ -292,25 +291,7 @@ add_action( FETCH_NOW_HOOK, function ( $supplier_id ) {
     $ds_table = $wpdb->prefix . 'mmi_data_sources';
 
     try {
-        $runner_class = MMI_Pipeline_Supplier_Fetch_Runner::class;
-
-        if ( class_exists( $runner_class )
-            && in_array( $supplier_id, $runner_class::SUPPORTED_SUPPLIERS, true ) ) {
-            // Dedicated updater (Xchange/SkuPort/Plugivery). Its own HTTP layer
-            // routes through MMI_API_Throttler, so per-call pacing is enforced
-            // inside this worker where sleeping is the right thing to do.
-            //
-            // These updaters echo progress for their CLI origins. The buffer is
-            // discarded in a finally block, not after the call — a throwing
-            // updater would otherwise leave its output buffered and flush it
-            // into whatever response the Action Scheduler runner is writing.
-            ob_start();
-            try {
-                ( new $runner_class() )->runOne( $supplier_id );
-            } finally {
-                ob_end_clean();
-            }
-        } elseif ( class_exists( 'MMI_Pipeline_Upload_Source_Fetcher' ) && \MMI_Pipeline_Upload_Source_Fetcher::is_upload_source( $supplier_id ) ) {
+        if ( class_exists( 'MMI_Pipeline_Upload_Source_Fetcher' ) && \MMI_Pipeline_Upload_Source_Fetcher::is_upload_source( $supplier_id ) ) {
             // Upload sources need no network fetch — the file is already on
             // disk via its WP attachment — so they don't wait on
             // Data_Source_Manager (see that class's docblock for why).
