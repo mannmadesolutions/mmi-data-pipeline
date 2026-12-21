@@ -208,5 +208,6 @@ test("results table: a No brand chip opens the brand panel in its row", async ({
   await p.locator(".mmi-wb-issue-save").click();
   await expect(page.locator("#mmi-wb-rows .mmi-wb-row-notice")).toContainText("Created and set brand Freqport.");
   expect(api.callsTo("products/1002/fix")).toHaveLength(1);
-  expect(backend.callsTo("mmi_workbench_row")).toHaveLength(1);
+  // The row is read again right after the notice shows, so its request may not have gone out yet.
+  await expect.poll(() => backend.callsTo("mmi_workbench_row").length).toBe(1);
 });
