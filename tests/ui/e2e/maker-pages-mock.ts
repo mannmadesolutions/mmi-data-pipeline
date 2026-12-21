@@ -347,10 +347,18 @@ export class MakerPagesMock {
       if (!bs[2] && method === "POST" && body.remove) { b.sites = b.sites.filter((x) => x.host !== body.remove); return { data: { brand: b, find: null, marked: 0, left: 0 } }; }
       if (!bs[2] && method === "POST") {
         if (body.website !== undefined) b.website = String(body.website);
+        if (body.main !== undefined) { // as BrandSites::save(): listed as the maker's; the website it replaces leaves the list when nothing links there
+          const was = b.website.replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, "");
+          b.website = String(body.main);
+          b.url = `https://www.${String(body.main)}/`;
+          b.sites = b.sites.filter((x) => x.host !== was || x.saved || x.n > 0);
+          (body.roles ??= {}) as Record<string, string>;
+          (body.roles as Record<string, string>)[String(body.main)] = "official";
+        }
         if (body.gone !== undefined) b.gone = !!body.gone;
         for (const [host, role] of Object.entries((body.roles ?? {}) as Record<string, string>)) {
           const s = b.sites.find((x) => x.host === host);
-          if (s) s.role = role === "unknown" ? "" : role; else b.sites.push({ host, n: 0, read: 0, unread: 0, failed: 0, unverified: 0, better: 0, bundles: 0, open: 0, role, why: "", saved: true, map: "", shared: 0 });
+          if (s) Object.assign(s, { role: role === "unknown" ? "" : role, saved: role !== "unknown", why: "" }); else b.sites.push({ host, n: 0, read: 0, unread: 0, failed: 0, unverified: 0, better: 0, bundles: 0, open: 0, role, why: "", saved: true, map: "", shared: 0 });
         }
         return { data: { brand: b, find: null } };
       }

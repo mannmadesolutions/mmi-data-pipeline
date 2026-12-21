@@ -10,12 +10,14 @@
  *   maker site's map and Fill that site's Fill (SiteMaps.tsx's SitePanel, focused on each), with a pill per site when it
  *   has several. Both say which other brands a shared site serves (a Fill writes their products too), and offer to
  *   switch a map off once next to none of the brand's products link to that site and no other brand uses it.
- * - An open site is its map, with the brands it is the maker's site of; a click opens that brand on the site's map.
+ * - An open site is its map, with the brands it is the maker's site of (SiteOwners.tsx, where whose site it is can be put
+ *   right); a click opens that brand on the site's map.
  * - The address keeps the place: wb_brand (and wb_site on its Map tab), or wb_site alone when listed by site.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { BrandDrawer, type BrandStep, type BrandTab } from "./BrandSites";
 import { openSite } from "./extension";
+import { SiteOwners } from "./SiteOwners";
 import {
   BRAND_VIEWS, brandsIn, brandViewCount, isMaker, makerHosts, sortBrands, toDo, toDoText,
   type Brand, type BrandSort, type BrandView,
@@ -125,7 +127,6 @@ export function Makers({ cfg }: { cfg: TitleRulesConfig }) {
   };
   // Fill: the gaps its sites' pages would fill, as last measured (the site list's numbers).
   const brandFill: BrandStep | null = brand && { count: gaps ? plural(gaps, "gap") : "", dot: false, body: step("fill") };
-  const owners = site && brands ? brands.filter((b) => b.sites.some((s) => s.host === site.host && isMaker(s))) : [];
 
   return (
     <Section id="mmi-wb-makers" icon="store" title="Makers"
@@ -260,11 +261,7 @@ export function Makers({ cfg }: { cfg: TitleRulesConfig }) {
             ))}
           {mode === "site" && (site
             ? (<>
-              <p className="description mmi-wb-mk-owners" id="mmi-wb-mk-owners">
-                {owners.length
-                  ? <>The maker's site of {owners.map((b, i) => <span key={b.id}>{i ? ", " : ""}<button type="button" className="button-link" data-owner={b.id} title={`Open ${b.name} on this site's map`} onClick={() => openBrand(b.id, "map", site.host)}>{b.name}</button></span>)}.</>
-                  : "No brand has this saved as its maker's site."}
-              </p>
+              {brands && <SiteOwners key={`whose:${site.host}`} cfg={cfg} host={site.host} brands={brands} onBrand={replaceBrand} onOpen={(id, t) => openBrand(id, t, site.host)} />}
               <SitePanel key={site.host} cfg={cfg} site={site} proposals={proposals.filter((p) => p.host === site.host)} tab={sTab} onTab={setSTab} onChanged={mapsChanged} />
             </>)
             : (

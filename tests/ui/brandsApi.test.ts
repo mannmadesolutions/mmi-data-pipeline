@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { batchesOf, batchKey, bestMatches, brandsIn, brandViewCount, drawerRow, hostOf, makerHosts, shortUrl, sortBrands, sureIds, ticks, toDo, toDoText, type Brand, type BrandSite } from "../../src/workbench/brandsApi";
+import { batchesOf, batchKey, bestMatches, brandsIn, brandViewCount, drawerRow, hostOf, isListed, likelyWebsite, makerHosts, shortUrl, sortBrands, sureIds, ticks, toDo, toDoText, unlistedBrands, type Brand, type BrandSite } from "../../src/workbench/brandsApi";
 import type { PageRow } from "../../src/workbench/pagesApi";
 
 const site = (host: string, role: BrandSite["role"]): BrandSite => ({ host, n: 1, read: 1, unread: 0, failed: 0, unverified: 0, better: 0, bundles: 0, open: 0, role, why: "", saved: true, map: "", shared: 0 });
@@ -29,6 +29,23 @@ describe("brands & sites: the brand list", () => {
   it("finds a brand by name or by one of its sites", () => {
     expect(brandsIn(list, "all", "zed").map((b) => b.id)).toEqual([1]);
     expect(brandsIn(list, "all", "fine.ex").map((b) => b.id)).toEqual([4]);
+  });
+  it("a website none of its products' pages are on, with most on a site named like it, is one to check", () => {
+    const pages = (o: Partial<BrandSite>): BrandSite => ({ ...site("acmeinc.example", "official"), n: 10, saved: false, why: "name", ...o });
+    const wrong = (o: Partial<BrandSite> = {}) => brand({ website: "acmeware.example", sites: [pages(o), { ...site("acmeware.example", "official"), n: 0, saved: false, why: "website" }] });
+    expect(likelyWebsite(wrong())?.host).toBe("acmeinc.example");
+    expect(brandViewCount([wrong(), ...list], "website")).toBe(1);
+    expect(likelyWebsite(wrong({ saved: true, why: "" }))).toBeNull(); // a person listed it: both are its sites
+    expect(likelyWebsite(wrong({ why: "domain" }))).toBeNull(); // store.acme.example beside acme.example
+    expect(likelyWebsite(wrong({ role: "reseller", why: "reseller" }))).toBeNull();
+    expect(likelyWebsite(brand({ website: "acme.example", sites: [pages({}), site("acme.example", "official")] }))).toBeNull(); // the website is in use
+  });
+  it("a site's brands: those that list it, and those with products there that don't", () => {
+    const b = brand({ website: "acmeware.example", sites: [{ ...site("acmeinc.example", "official"), n: 10, saved: false, why: "name" }] });
+    expect(isListed(b, "acmeinc.example")).toBe(false); // a suggested role is nobody's word
+    expect(isListed(b, "acmeware.example")).toBe(true);
+    expect(unlistedBrands([b, ...list], "acmeinc.example").map((x) => [x.brand.id, x.n])).toEqual([[1, 10]]);
+    expect(unlistedBrands(list, "shop.example")).toEqual([]); // a reseller's is never offered
   });
   it("reads products from the maker's own sites and partners only", () => {
     expect(makerHosts(list[3]!)).toEqual(["fine.example"]);

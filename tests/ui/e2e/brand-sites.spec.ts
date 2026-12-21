@@ -8,7 +8,12 @@ import { MockBackend } from "./mock-backend";
 import { openSection } from "./shell";
 import { TitleRulesMock } from "./title-rules-mock";
 
-async function open(page: Page, key = "makers") {
+/** A brand whose website is wrong: its products' pages are on another site, named like it, that nobody has listed. */
+const WRONG = { id: 23, name: "Acmeware", website: "acmeware.example", url: "https://www.acmeware.example", logo: "", products: 10, open: 0, failed_open: 0, no_url: 0, no_page: 0, gone: false, bundles: 0, bundles_none: 0,
+  sites: [{ host: "acmeinc.example", n: 10, read: 10, unread: 0, failed: 0, unverified: 0, better: 0, bundles: 0, open: 0, role: "official", why: "name", saved: false, map: "needs", shared: 1 },
+    { host: "acmeware.example", n: 0, read: 0, unread: 0, failed: 0, unverified: 0, better: 0, bundles: 0, open: 0, role: "official", why: "website", saved: false, map: "", shared: 0 }] };
+
+async function open(page: Page, key = "makers", wrong = false) {
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(e.message));
   page.on("console", (m) => { if (m.type() === "error" && !/status of 40[034]/.test(m.text())) errors.push(m.text()); });
@@ -16,6 +21,10 @@ async function open(page: Page, key = "makers") {
   await page.route("**/mmi-data-pipeline/build/workbench.js*", (r) => r.fulfill({ path: "build/workbench.js", contentType: "text/javascript" }));
   await new MockBackend().attach(page);
   const api = new TitleRulesMock();
+  if (wrong) {
+    api.makerPages.brands.push(structuredClone(WRONG));
+    api.makerPages.sites.push({ ...structuredClone(api.makerPages.sites[0]!), host: "acmeinc.example" });
+  }
   await api.attach(page);
   await page.goto("/");
   await openSection(page, key);
@@ -96,6 +105,66 @@ test("a brand's sites: what each is, a site added, the Brand website", async ({ 
   await d.locator("#mmi-wb-bs-website").press("Enter");
   await expect(d.locator("#mmi-wb-bs-notice")).toHaveText("Brand website saved.");
   expect(api.callsTo("brand-sites/20").at(-1)!.body).toEqual({ website: "https://www.acme.example" });
+});
+
+test("a wrong brand website: listed to check, said on the brand, and put right in one click", async ({ page }) => {
+  const { sec, api, errors } = await open(page, "makers", true);
+  await sec.locator("#mmi-wb-bs-view").selectOption("website");
+  await expect(sec.locator("#mmi-wb-bs-rows tr[data-brand]")).toHaveCount(1);
+  await openBrand(page, 23);
+  const d = drawer(page);
+  await expect(d.locator("#mmi-wb-bs-website-check")).toContainText("None of its products' pages are on its brand website, acmeware.example. 10 are on acmeinc.example, which isn't listed as its site.");
+  await tab(page, "sites");
+  await expect(d.locator('[data-host="acmeware.example"] .mmi-badge')).toHaveText("Brand website");
+  await expect(d.locator('[data-host="acmeinc.example"]')).toContainText("Suggested: named like the brand");
+  await expect(d.locator("#mmi-wb-bs-website")).toHaveValue("https://www.acmeware.example");
+  await d.locator('#mmi-wb-bs-website-check [data-fix="main"]').click();
+  await expect(d.locator("#mmi-wb-bs-notice")).toHaveText("acmeinc.example is the brand website now.");
+  expect(api.callsTo("brand-sites/23").at(-1)!.body).toMatchObject({ main: "acmeinc.example" });
+  await expect(d.locator("#mmi-wb-bs-website-check")).toHaveCount(0);
+  await expect(d.locator("#mmi-wb-bs-sites tr[data-host]")).toHaveCount(1);
+  await expect(d.locator('[data-host="acmeinc.example"] .mmi-badge')).toHaveText("Brand website");
+  await expect(d.locator("#mmi-wb-bs-website")).toHaveValue("https://www.acmeinc.example/"); // the field follows
+  expect(errors).toEqual([]);
+});
+
+test("Keep both lists the site without touching the website; an unused maker site can be taken off", async ({ page }) => {
+  const { sec, api } = await open(page, "makers", true);
+  await sec.locator("#mmi-wb-bs-view").selectOption("website");
+  await openBrand(page, 23);
+  const d = drawer(page);
+  await d.locator('#mmi-wb-bs-website-check [data-fix="add"]').click();
+  await expect(d.locator("#mmi-wb-bs-website-check")).toHaveCount(0);
+  expect(api.callsTo("brand-sites/23").at(-1)!.body).toEqual({ roles: { "acmeinc.example": "official" } });
+  await tab(page, "sites");
+  await expect(d.locator('[data-host="acmeinc.example"] [data-site-action="main"]')).toBeVisible();
+  await expect(d.locator('[data-host="acmeinc.example"] [data-site-action="remove"]')).toHaveCount(0); // its products link there
+  const rm = d.locator('[data-host="acmeware.example"] [data-site-action="remove"]');
+  await rm.click();
+  await expect(rm).toHaveText("Click again to remove");
+  await rm.click();
+  await expect(d.locator('[data-host="acmeware.example"]')).toHaveCount(0);
+});
+
+test("by site: a site no brand lists says whose products are there, and is made that brand's website", async ({ page }) => {
+  const { sec, api, errors } = await open(page, "makers", true);
+  await sec.locator("#mmi-wb-mk-by-site").click();
+  await sec.locator('#mmi-wb-sm-rows [data-host="acmeinc.example"] button').click();
+  const w = sec.locator("#mmi-wb-mk-whose");
+  await expect(w.locator("#mmi-wb-mk-owners")).toHaveText("No brand has this saved as its maker's site.");
+  await expect(w.locator('[data-unlisted="23"]')).toContainText("10 of Acmeware's products have their pages here, but its brand website is saved as acmeware.example.");
+  await w.locator('[data-unlisted="23"] [data-fix="main"]').click();
+  await expect(w.locator("#mmi-wb-mk-whose-said")).toHaveText("acmeinc.example is Acmeware's brand website now.");
+  await expect(w.locator("#mmi-wb-mk-owners")).toHaveText("The maker's site of Acmeware.");
+  await expect(w.locator("[data-unlisted]")).toHaveCount(0);
+  // Any other brand, by name: listed there too.
+  await w.locator("#mmi-wb-mk-other").click();
+  await w.locator("#mmi-wb-mk-brand").fill("example sound");
+  await w.locator('[data-fix="add"]').click();
+  expect(api.callsTo("brand-sites/21").at(-1)!.body).toEqual({ roles: { "acmeinc.example": "official" } });
+  await expect(w.locator("#mmi-wb-mk-owners")).toHaveText("The maker's site of Example Sound, Acmeware.");
+  await expect(w.locator('[data-listed="21"]')).toContainText("One of Example Sound's sites; it has no brand website saved.");
+  expect(errors).toEqual([]);
 });
 
 test("Find their pages reads the maker's list, ticks the sure matches, and saves them together", async ({ page }) => {

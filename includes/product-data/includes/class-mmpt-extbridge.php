@@ -82,6 +82,8 @@ if ( ! defined( 'ABSPATH' ) ) {
 class ExtBridge {
 
 	const PROTOCOL     = 15;
+	const OWNERS_MAX   = 3;                       // brands a site may belong to that are offered at once (whose_site()); any other is searched for
+	const SITE_OPS     = [ 'brands', 'main', 'site', 'offsite' ]; // mapping()'s operations on a brand's website and sites, on our product pages and makers' pages
 	/** Protocol 12 asking (LayoutMaps: a layout's map, committed as a whole). */
 	private static bool $v12 = false;                      // the panel description and routes the extension speaks (EXT_PROTOCOL in sw.js)
 	/** Protocol 13 asking (one_list(): a product's parts listed once, for this product or its layout). */
@@ -407,6 +409,20 @@ class ExtBridge {
 		if ( is_wp_error( $url ) ) {
 			return [ 'title' => self::store_name(), 'subtitle' => '', 'notices' => [ [ 'kind' => 'error', 'text' => $url->get_error_message() ] ], 'sections' => [], 'actions' => [] ];
 		}
+		$out = self::site_panel( $raw, $url, $product, $client );
+		if ( self::fresh( $client ) && empty( $out['back'] ) ) { // a view opened from a row is about that row
+			$whose = self::whose_site( $url, (int) ( $out['product'] ?? 0 ) );
+			if ( $whose['fold'] ) {
+				$out['sections'][] = $whose;
+			} else {
+				array_unshift( $out['sections'], $whose ); // nothing can be linked here until a person says whose site it is
+			}
+		}
+		return $out;
+	}
+
+	/** The panel on any page but our own ($url: page_url( $raw )): a maker's site, or a page a person takes facts from by hand. */
+	private static function site_panel( string $raw, string $url, int $product, array $client ): array {
 		$host   = VendorMaps::host( $url );
 		$same   = LiveMapper::same_page( $url );
 		$ids    = array_values( array_unique( array_merge( [], ...array_values( $same ) ) ) );
@@ -456,7 +472,7 @@ class ExtBridge {
 		} elseif ( ! $ids && ! $propos && ( (int) $client['protocol'] < 11 || ! ( $brands || $map ) ) ) { // protocol 11: the site's steps say what to do here
 			$notices[] = [ 'kind' => 'info', 'text' => 'No product uses this page as its vendor URL yet.' ];
 		}
-		if ( $map && ! $brands && $v3 ) { // our products' pages live here, but no brand names the site: Link can't be offered (2026-12-13, plugandmix.com)
+		if ( $map && ! $brands && $v3 && ! self::fresh( $client ) ) { // whose_site() asks it in place; our products' pages live here, but no brand names the site: Link can't be offered (2026-12-13, plugandmix.com)
 			$notices[] = [ 'kind' => 'warn', 'text' => 'No brand has ' . $host . ' as its maker site, so this page can’t be linked to a product. Add the site under its brand’s Sites tab in the Product Workbench’s Makers; then Link this page to a product shows here.' ];
 		}
 		if ( $stored && in_array( (string) $stored['status'], self::REFUSED, true ) ) {
@@ -1427,6 +1443,7 @@ class ExtBridge {
 			$away   = $on !== '' && ! isset( $sites[ $on ] ); // its page is on a site the brand doesn't list, so a page there would be refused
 			$said   = $away ? ( BrandSites::roles()[ $term ][ $on ] ?? '' ) : '';
 			$field  = [ 'product' => $id, 'term' => $term, 'name' => $names[0], 'gone' => $gone ];
+			$manage = self::fresh( $client ) && ( $sites || $away || BrandSites::website_host( $term ) !== '' ); // this copy's panel.js draws it; a brand with no site keeps the field that can also say it has none
 			$rows[] = [
 				'label'  => 'Maker site',
 				'value'  => $sites ? implode( ', ', array_keys( $sites ) ) : ( $gone ? 'This brand has no maker site' : 'None yet' ),
@@ -1437,7 +1454,12 @@ class ExtBridge {
 				'status' => $away
 					? [ 'kind' => 'review', 'word' => 'Worth checking', 'help' => 'Its page is on ' . $on . ', which ' . ( $said !== '' ? 'is saved as not ' . $names[0] . '’s own site.' : 'isn’t listed as ' . $names[0] . '’s site.' ) ]
 					: ( $sites || $gone ? null : $missing( 'Without it there is nowhere to look for this product’s page.' ) ),
-			] + ( $away && $said === '' ? [ 'site' => $field + [ 'add' => $on ] ] : ( $sites || $away ? [] : [ 'site' => $field ] ) );
+			] + match ( true ) {
+				$manage                => [ 'website' => self::website_field( $term, $names[0], $away && $said === '' ? $on : '', '', $id ) ],
+				$away && $said === ''  => [ 'site' => $field + [ 'add' => $on ] ],
+				$sites || $away        => [],
+				default                => [ 'site' => $field ],
+			};
 		}
 		if ( $sites || $page !== '' ) {
 			$rows[] = self::store_page_row( $id, $title, $page, $marked, $sites );
@@ -1608,7 +1630,60 @@ class ExtBridge {
 		];
 	}
 
-	/** A brand search, or a choice made on a product's page here (mapping()): the brand, or its maker site. */
+	/**
+	 * A brand's website and its other sites, for panel.js's websiteField(): what is saved, and the site in question
+	 * ($here, '' for none) with the address to save it at. `main`: it may be offered as the brand website; `first`: it is
+	 * the likely fix, since no product's page is on the website saved now.
+	 */
+	private static function website_field( int $term, string $name, string $here, string $address, int $product = 0 ): array {
+		$s = BrandSites::website_state( $term );
+		$main = $here !== '' && BrandSites::may_own( $term, $here );
+		return [ 'term' => $term, 'name' => $name, 'product' => $product, 'here' => $here, 'address' => $address !== '' ? $address : $here, 'main' => $main, 'first' => $main && ! ( $s['linked'][ BrandSites::host( $s['website'] ) ] ?? 0 ), 'site' => $s['website'], 'sites' => $s['sites'] ];
+	}
+
+	/**
+	 * Whose site this is (owner 2026-12-21: a brand saved with the wrong website could be put right only on the brand's
+	 * own screen, while its products' pages were all on this site). Each brand that lists the site, or that it may belong
+	 * to, with its website and what a person can change, then a search for any other brand. Closed unless a brand that
+	 * doesn't list it has products here and no other brand lists it, or has none of its products' pages on the website saved now.
+	 */
+	private static function whose_site( string $url, int $product ): array {
+		$host   = VendorMaps::host( $url );
+		$listed = self::brand_terms( $host );
+		$mine   = $product ? array_map( 'intval', (array) wp_get_post_terms( $product, 'product_brand', [ 'fields' => 'ids' ] ) ) : [];
+		$likely = array_diff( $listed ? $mine : BrandSites::likely_owners( $host, array_map( 'intval', array_column( VendorMaps::site_products( $host ), 'id' ) ) ), $listed );
+		$likely = array_slice( array_values( array_filter( $likely, static fn( $t ) => BrandSites::may_own( $t, $host ) ) ), 0, self::OWNERS_MAX );
+		$at     = wp_parse_url( $url, PHP_URL_SCHEME ) . '://' . strtolower( (string) wp_parse_url( $url, PHP_URL_HOST ) ) . '/';
+		$rows   = [];
+		$sum    = [];
+		$ask    = false;
+		$lists  = array_flip( $listed );
+		foreach ( array_merge( $likely, $listed ) as $t ) {
+			$name  = html_entity_decode( (string) get_term_field( 'name', $t, 'product_brand' ), ENT_QUOTES | ENT_HTML5, 'UTF-8' );
+			$state = BrandSites::website_state( $t );
+			$main  = BrandSites::host( $state['website'] );
+			$n     = (int) ( $state['linked'][ $host ] ?? 0 );
+			$ours  = in_array( $host, array_column( $state['sites'], 'host' ), true );
+			$now   = $main === '' ? 'no brand website is saved' : 'its brand website is saved as ' . $main;
+			if ( $ours && $main === $host ) {
+				$say = [ 'This is its brand website.', [ 'kind' => 'ok', 'word' => 'Its website' ] ];
+			} elseif ( $ours ) {
+				$say = [ 'Listed as one of its sites; ' . $now . '.', [ 'kind' => 'ok', 'word' => 'Listed' ] ];
+			} elseif ( isset( $lists[ $t ] ) ) {
+				$say = [ 'Saved as not its own site; ' . $now . '.', [ 'kind' => '', 'word' => 'Not its own' ] ];
+			} else {
+				$say = [ ( $n ? sprintf( '%s here; ', $n === 1 ? '1 of its products has its page' : $n . ' of its products have their pages' ) : 'The site is named like it; ' ) . $now . '.', [ 'kind' => 'review', 'word' => 'Not listed' ] ];
+			}
+			$field  = self::website_field( $t, $name, $main === $host && $ours ? '' : $host, $at ) + [ 'listed' => $ours ];
+			$ask    = $ask || ( ! $ours && ( $field['first'] || ( $n && ! $listed ) ) );
+			$rows[] = [ 'label' => $name, 'value' => $say[0], 'state' => '', 'status' => $say[1], 'website' => $field ];
+			$sum[]  = $name . ( $ours && $main === $host ? '' : ' (' . lcfirst( $say[1]['word'] ) . ')' );
+		}
+		$rows[] = [ 'label' => $rows ? 'Another brand' : 'Is this a maker’s site?', 'value' => $rows ? '' : 'Find the brand, then save this site as its website.', 'state' => '', 'website' => [ 'find' => true, 'open' => ! $sum, 'here' => $host, 'address' => $at ] ];
+		return [ 'id' => 'whose', 'title' => 'Brand website', 'summary' => $sum ? implode( ', ', $sum ) : 'No brand lists this site', 'rows' => $rows, 'text' => '', 'fold' => ! $ask ];
+	}
+
+	/** A brand search, or a choice made on a product's page here or a maker's page ($id 0) (mapping()): the brand, or its sites. */
 	private static function store_brand( \WP_REST_Request $r, string $op, int $id, callable $out ): \WP_REST_Response {
 		$term = absint( $r->get_param( 'term' ) );
 		$dry  = (bool) $r->get_param( 'dry' );
@@ -1634,7 +1709,7 @@ class ExtBridge {
 			}
 			return $out( 'Its brand is ' . $name . ' now.' );
 		}
-		if ( ! in_array( $term, array_map( 'intval', (array) wp_get_post_terms( $id, 'product_brand', [ 'fields' => 'ids' ] ) ), true ) ) {
+		if ( $id && ! in_array( $term, array_map( 'intval', (array) wp_get_post_terms( $id, 'product_brand', [ 'fields' => 'ids' ] ) ), true ) ) {
 			return new \WP_REST_Response( [ 'message' => 'That isn’t this product’s brand.' ], 400 );
 		}
 		$save = new \WP_REST_Request( 'POST', '/' . Rest::NS . '/brands/sites' );
@@ -1652,6 +1727,29 @@ class ExtBridge {
 		$host = BrandSites::host( $site );
 		if ( ! BrandSites::public_host( $host ) || $host === BrandSites::host( home_url() ) ) {
 			return new \WP_REST_Response( [ 'message' => 'That is not a maker’s site: type it like https://babyaudio.com.' ], 400 );
+		}
+		$was = BrandSites::website_host( $term );
+		if ( $op === 'offsite' ) {
+			if ( $dry ) {
+				return $out( 'Checked, nothing changed: ' . $host . ' would be off ' . $name . '’s sites.', [ 'dry' => true ] );
+			}
+			$save->set_param( 'remove', $host );
+			$res = BrandSites::post( $save ); // refused while products link there
+			$now = BrandSites::website_host( $term );
+			return $res->get_status() < 300 ? $out( $host . ' is off ' . $name . '’s sites.' . ( $was === $host ? ( $now !== '' ? ' Its brand website is ' . $now . ' now.' : ' It has no brand website now.' ) : '' ) ) : $res;
+		}
+		if ( $op === 'main' ) {
+			if ( $dry ) {
+				return $out( 'Checked, nothing changed: ' . $host . ' would be ' . $name . '’s brand website.', [ 'dry' => true ] );
+			}
+			$typed = trim( (string) $r->get_param( 'target' ) );
+			$save->set_param( str_contains( $typed, '://' ) ? 'website' : 'main', $typed ); // a bare site is saved at the address its products link to
+			$res = BrandSites::post( $save );
+			if ( $res->get_status() >= 300 ) {
+				return $res;
+			}
+			$kept = $was !== '' && $was !== $host && in_array( $was, array_column( BrandSites::website_state( $term )['sites'], 'host' ), true );
+			return $out( $host . ' is ' . $name . '’s brand website now' . ( $was !== '' && $was !== $host ? ', in place of ' . $was : '' ) . '.' . ( $kept ? ' ' . $was . ' stays listed as one of its sites.' : '' ) );
 		}
 		if ( $dry ) {
 			return $out( 'Checked, nothing changed: ' . $host . ' would be ' . $name . '’s site.', [ 'dry' => true ] );
@@ -4374,7 +4472,7 @@ class ExtBridge {
 		$terms = self::brand_terms( VendorMaps::host( $url ) );
 		$any   = ! $terms && self::is_backup( $url ); // a backup source: any product, to work on there
 		if ( ! $terms && ! $any ) {
-			return new \WP_REST_Response( [ 'message' => 'This site isn’t a maker site of any brand. Add it under the brand’s Sites tab in the Product Workbench’s Makers first.' ], 400 );
+			return new \WP_REST_Response( [ 'message' => 'No brand lists this site as its own. Set it under Brand website in this panel first, or on the brand’s Sites tab in the Product Workbench’s Makers.' ], 400 );
 		}
 		$q = trim( sanitize_text_field( (string) $r->get_param( 'q' ) ) );
 		if ( mb_strlen( $q ) < 2 ) {
@@ -4563,7 +4661,7 @@ class ExtBridge {
 		$host = VendorMaps::host( $url );
 		$map  = VendorMaps::get( $host );
 		if ( ! $map && ! self::brands_for( $host ) ) {
-			return new \WP_REST_Response( [ 'message' => 'This site isn’t one of a brand’s maker sites. Add it under its brand’s Sites tab in the Product Workbench’s Makers first.' ], 404 );
+			return new \WP_REST_Response( [ 'message' => 'No brand lists this site as its own. Set it under Brand website in this panel first, or on the brand’s Sites tab in the Product Workbench’s Makers.' ], 404 );
 		}
 		if ( sanitize_key( (string) $r->get_param( 'op' ) ) !== 'start' ) {
 			return new \WP_REST_Response( [ 'message' => 'Unknown site action.' ], 400 );
@@ -5074,7 +5172,8 @@ class ExtBridge {
 	 * site's products under MATCH_LIST, worst first, with what the rating saw (the rest are queued for rating). right: a
 	 * person says it is its page, and it leaves the list until the address changes. unsure: takes that back. none: "the
 	 * maker doesn't publish it" (UrlQueue::mark_none(); owner 2026-10-31: not a cleared URL). restore: puts the address
-	 * `was` back.
+	 * `was` back. SITE_OPS, about brand `term`: brands finds one (`q`); main makes `target` its Brand website; site lists it as
+	 * one of its sites; offsite takes it off them.
 	 */
 	public static function mapping( \WP_REST_Request $r ): \WP_REST_Response {
 		$old = self::too_old( $r );
@@ -5099,10 +5198,13 @@ class ExtBridge {
 		$id   = absint( $r->get_param( 'product' ) );
 		$addr = (string) get_post_meta( $id, 'vendor_product_url', true );
 		$out  = static fn( string $said, array $more = [] ) => rest_ensure_response( [ 'message' => $said ] + $more + ( $r->get_param( 'panel' ) ? [ 'panel' => self::panel( $url, $id, self::client( $r ) ) ] : [] ) );
+		if ( ! $own && in_array( $op, self::SITE_OPS, true ) ) { // about the brand whose site this is, whatever product is open
+			return self::store_brand( $r, $op, 0, $out );
+		}
 		if ( get_post_type( $id ) !== 'product' ) {
 			return new \WP_REST_Response( [ 'message' => 'That isn’t a product.' ], 404 );
 		}
-		if ( $own && in_array( $op, [ 'brands', 'brand', 'site', 'nosite' ], true ) ) {
+		if ( $own && in_array( $op, [ 'brand', 'nosite', ...self::SITE_OPS ], true ) ) {
 			return self::store_brand( $r, $op, $id, $out );
 		}
 		if ( $op === 'set' ) {
@@ -5175,7 +5277,7 @@ class ExtBridge {
 		}
 		$terms = self::brand_terms( VendorMaps::host( $target ) );
 		if ( ! $terms || ! array_intersect( $terms, array_map( 'intval', (array) wp_get_post_terms( $id, 'product_brand', [ 'fields' => 'ids' ] ) ) ) ) {
-			return $refuse( 'That address isn’t on a maker site of this product’s brand. Add the site under the brand’s Sites tab in the Product Workbench’s Makers first.' );
+			return $refuse( 'That address isn’t on a site listed as this product’s brand’s. If it is the maker’s, open it and set it under Brand website in this panel first.' );
 		}
 		if ( UrlFinder::same_url( $was, $target ) ) {
 			return $refuse( 'That is already its page.' );

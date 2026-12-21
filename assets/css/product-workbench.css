@@ -1675,6 +1675,25 @@ tr.mmi-wb-mp-gone.is-leaving {
 .mmi-wb-mk-owners {
     margin: 0 0 10px;
 }
+.mmi-wb-mk-whose {
+    margin-bottom: 10px;
+}
+.mmi-wb-mk-whose .notice {
+    margin: 0 0 10px;
+}
+.mmi-wb-mk-owner-line {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 16px;
+    margin: 0 0 10px;
+}
+.mmi-wb-mk-fixes {
+    display: inline-flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    vertical-align: middle;
+}
 /* Makers → Pages as batches (2026-11-14, layout A): one header per why, one line per product. */
 .mmi-wb-bt-list {
     display: flex;

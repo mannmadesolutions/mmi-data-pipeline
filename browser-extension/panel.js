@@ -286,6 +286,18 @@
 		noSite: 'This brand has no maker site',
 		noSiteGo: 'Click again to confirm',
 		addSite: 'Add %h as %b’s site',
+		makeSite: 'Make %h its brand website',
+		alsoSite: 'Add %h as another of its sites',
+		siteUse: 'Make it its brand website',
+		siteAlso: 'Add as another site',
+		siteMain: 'brand website',
+		siteEdit: 'Change its brand website…',
+		siteList: '%b’s sites',
+		siteType: 'Its brand website’s address',
+		siteOff: 'Remove',
+		siteOffGo: 'Click again to remove',
+		siteOther: 'Set it for another brand…',
+		siteFind: 'Which brand’s site is this?',
 		linkedUndo: 'Undo',
 		linkedOpen: 'Open it to commit ↗',
 		putBack: 'Put it back',
@@ -498,6 +510,7 @@
 		.ma .lw { min-width: 0; overflow-wrap: anywhere; }
 		.ma .lw a { color: var(--mmi-accent); text-decoration: none; white-space: nowrap; }
 		.ma .edf .lp button.b, .ma .pa button.b { margin-top: 0; }
+		.ma .wa { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 4px; }
 		.ma .pl2 { margin: 8px 0 3px; color: #50575e; font-size: 12px; }
 		.ma .pa { display: flex; gap: 6px; margin-bottom: 6px; }
 		.ma .pa input { flex: 1; min-width: 0; min-height: 30px; padding: 4px 8px; border: 1px solid #8c8f94; border-radius: 4px; font: inherit; font-size: 12px; }
@@ -2121,6 +2134,9 @@
 		if ( r.site ) {
 			txt.append( siteField( r.site ) );
 		}
+		if ( r.website ) {
+			txt.append( r.website.find ? siteOwner( r.website ) : websiteField( r.website ) );
+		}
 		if ( r.match ) {
 			txt.append( matchActions( r.match, true ) );
 		}
@@ -2230,6 +2246,21 @@
 			box.append( open );
 		}
 		const pick = async ( x, use ) => answered( await working( use, MESSAGES.saving, () => ask( { type: 'mapping', url: location.href, op: 'brand', product: b.product, term: x.term, panel: 1 } ) ) );
+		brandSearch( input, list, b.product, ( x ) => [ plainButton( MESSAGES.use, ( use ) => pick( x, use ) ) ] );
+		box.append( form );
+		return box;
+	}
+
+	/** A plain button in a row's form. */
+	function plainButton( text, run, cls ) {
+		const b = el( 'button', cls || 'b', text );
+		b.type = 'button';
+		b.addEventListener( 'click', () => run( b ) );
+		return b;
+	}
+
+	/** Lists the brands named like what is typed into `input`, each with the buttons `acts` gives it. */
+	function brandSearch( input, list, product, acts ) {
 		let timer = 0;
 		let seq = 0;
 		input.addEventListener( 'input', () => {
@@ -2242,21 +2273,106 @@
 					return;
 				}
 				list.replaceChildren( spinning( MESSAGES.searching ) );
-				const res = await ask( { type: 'mapping', url: location.href, op: 'brands', product: b.product, q } );
+				const res = await ask( { type: 'mapping', url: location.href, op: 'brands', product, q } );
 				if ( mine !== seq ) {
 					return; // a newer search is on its way
 				}
 				const rows = ( res && res.ok && res.data.rows ) || [];
 				list.replaceChildren( ...( rows.length ? rows.map( ( x ) => {
 					const row = el( 'div', 'lp' );
-					const use = el( 'button', 'b', MESSAGES.use );
-					use.type = 'button';
-					use.addEventListener( 'click', () => pick( x, use ) );
-					row.append( el( 'div', 'lw', x.name + ( x.site ? ' · ' + x.site : '' ) ), use );
+					row.append( el( 'div', 'lw', x.name + ( x.site ? ' · ' + x.site : '' ) ), ...acts( x ) );
 					return row;
 				} ) : [ el( 'div', 'pl2', MESSAGES.brandNone ) ] ) );
 			}, 400 );
 		} );
+	}
+
+	/** Saves a choice about a brand's sites (mapping()'s SITE_OPS); the answer redraws the panel. */
+	const tellSite = async ( op, b, x, target ) => answered( await working( b, MESSAGES.saving, () => ask( { type: 'mapping', url: location.href, op, product: x.product || state.product, term: x.term, target, panel: 1 } ) ) );
+
+	/**
+	 * Owner 2026-12-21: a brand's website put right where it is seen to be wrong, on the maker's page and on our product's
+	 * page. The site in question (`here`) as its brand website or one more of its sites, then, opened, every site it lists.
+	 */
+	function websiteField( x ) {
+		const box = el( 'div', 'ma' );
+		if ( x.here ) {
+			const acts = el( 'div', 'wa' );
+			if ( x.main ) {
+				acts.append( plainButton( MESSAGES.makeSite.replace( '%h', x.here ), ( b ) => tellSite( 'main', b, x, x.address ), x.first ? 'b pr' : 'b' ) );
+			}
+			if ( ! x.listed && x.site ) {
+				acts.append( plainButton( MESSAGES.alsoSite.replace( '%h', x.here ), ( b ) => tellSite( 'site', b, x, x.here ) ) );
+			}
+			box.append( acts );
+		}
+		const form = el( 'div', 'edf' );
+		form.hidden = true;
+		const field = el( 'input' );
+		field.type = 'url';
+		field.placeholder = 'https://';
+		field.value = x.site || '';
+		field.setAttribute( 'aria-label', MESSAGES.siteType );
+		const save = () => field.value.trim() && field.value.trim() !== x.site && tellSite( 'main', go, x, field.value.trim() );
+		const go = plainButton( MESSAGES.save, save );
+		field.addEventListener( 'keydown', ( e ) => {
+			if ( e.key === 'Enter' ) {
+				e.preventDefault();
+				save();
+			}
+		} );
+		const paste = el( 'div', 'pa' );
+		paste.append( field, go );
+		form.append( el( 'h4', '', MESSAGES.siteList.replace( '%b', x.name ) ) );
+		( x.sites || [] ).forEach( ( s ) => {
+			const row = el( 'div', 'lp' );
+			row.append( el( 'div', 'lw', [ s.host, s.main ? MESSAGES.siteMain : '', s.n + ( s.n === 1 ? ' product' : ' products' ) ].filter( Boolean ).join( ' · ' ) ) );
+			if ( ! s.main && s.host !== x.here ) {
+				row.append( plainButton( MESSAGES.siteUse, ( b ) => tellSite( 'main', b, x, s.host ) ) );
+			}
+			if ( ! s.n ) { // the store keeps a site its products link to
+				let armed = false;
+				row.append( plainButton( MESSAGES.siteOff, ( b ) => {
+					if ( ! armed ) {
+						armed = true;
+						b.textContent = MESSAGES.siteOffGo;
+						return;
+					}
+					tellSite( 'offsite', b, x, s.host );
+				} ) );
+			}
+			form.append( row );
+		} );
+		form.append( el( 'div', 'pl2', MESSAGES.siteType ), paste );
+		box.append( plainButton( MESSAGES.siteEdit, () => {
+			form.hidden = ! form.hidden;
+		}, 'lk' ), form );
+		return box;
+	}
+
+	/** On a maker's page: the brand this site belongs to, found by name. */
+	function siteOwner( x ) {
+		const box = el( 'div', 'ma' );
+		const form = el( 'div', 'edf' );
+		form.hidden = ! x.open;
+		const input = el( 'input' );
+		input.type = 'search';
+		input.placeholder = MESSAGES.brandFind;
+		input.setAttribute( 'aria-label', MESSAGES.siteFind );
+		const list = el( 'div' );
+		const paste = el( 'div', 'pa' );
+		paste.append( input );
+		form.append( el( 'h4', '', MESSAGES.siteFind ), paste, list );
+		brandSearch( input, list, state.product, ( b ) => [
+			plainButton( MESSAGES.siteUse, ( use ) => tellSite( 'main', use, b, x.address ) ),
+			...( b.site ? [ plainButton( MESSAGES.siteAlso, ( use ) => tellSite( 'site', use, b, x.here ) ) ] : [] ),
+		] );
+		if ( ! x.open ) {
+			box.append( plainButton( MESSAGES.siteOther, () => {
+				form.hidden = ! form.hidden;
+				input.focus();
+			}, 'lk' ) );
+		}
 		box.append( form );
 		return box;
 	}

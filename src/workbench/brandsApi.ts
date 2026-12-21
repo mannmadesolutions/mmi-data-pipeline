@@ -38,13 +38,44 @@ export const roleLabel = (r: SiteRole | ""): string => ROLES.find((x) => x.value
 export const isMaker = (s: BrandSite): boolean => MAKER.includes(s.role as SiteRole);
 export const makerHosts = (b: Brand): string[] => b.sites.filter(isMaker).map((s) => s.host);
 
+/** Is this the site saved as the brand's website? */
+export const isWebsite = (b: Brand, host: string): boolean => !!host && hostOf(b.website) === host;
+/** Has a person said the site is the brand's own (its website, or saved as the maker's or a partner's)? A suggested role isn't. */
+export const isListed = (b: Brand, host: string): boolean => b.sites.some((s) => s.host === host && s.saved && isMaker(s)) || (isWebsite(b, host) && !offHosts(b).includes(host));
+/** None of the brand's products' pages are on the website saved for it (or none is saved). */
+export const websiteUnused = (b: Brand): boolean => !b.sites.some((s) => s.n > 0 && isWebsite(b, s.host));
+/** Brands with products' pages on a site they don't list, most first. A site known as a shop, a store or another brand's isn't offered. */
+export const unlistedBrands = (list: Brand[], host: string): { brand: Brand; n: number }[] => list.flatMap((b) => {
+  const s = b.sites.find((x) => x.host === host);
+  return s && s.n > 0 && !isListed(b, host) && !BAD.includes(s.role as SiteRole) ? [{ brand: b, n: s.n }] : [];
+}).sort((a, b) => b.n - a.n);
+/**
+ * The site that should probably be the brand's website: none of its products' pages are on the one saved, most are on
+ * this one, it is named like the brand, and nobody has listed it. Null when nothing looks wrong. A site on the website's
+ * own domain, or one it links to, is no sign of a wrong website.
+ */
+export function likelyWebsite(b: Brand): BrandSite | null {
+  if (b.gone || !b.website || !websiteUnused(b)) return null;
+  const top = [...b.sites].sort((x, y) => y.n - x.n)[0];
+  return top && top.n > 0 && !top.saved && isMaker(top) && top.why === "name" ? top : null;
+}
+/** Why a site's role is suggested (BrandSites::guess()), in words. */
+export const WHY_TEXT: Record<string, string> = {
+  domain: "Suggested: on the brand website's domain",
+  linked: "Suggested: the brand website links to it",
+  name: "Suggested: named like the brand",
+  reseller: "Suggested: a shop that sells many brands",
+  store: "Suggested: a file or checkout host",
+};
+
 /** What a brand's products wait for: a proposed page to decide, a page that's gone, no page at all. */
 export const toDo = (b: Brand): number => b.open + b.failed_open + b.no_url;
 
-export type BrandView = "work" | "nomaker" | "gone" | "all";
+export type BrandView = "work" | "nomaker" | "website" | "gone" | "all";
 export const BRAND_VIEWS: { value: BrandView; label: string; hint: string }[] = [
   { value: "work", label: "Needs work", hint: "Brands with products waiting for a maker page" },
   { value: "nomaker", label: "No maker site", hint: "Brands with no site saved as the maker's" },
+  { value: "website", label: "Website to check", hint: "Brands with no product's page on their brand website, and most on another site named like them" },
   { value: "gone", label: "Set aside", hint: "Brands whose maker has no site any more" },
   { value: "all", label: "Every brand", hint: "" },
 ];
@@ -56,6 +87,7 @@ export function brandsIn(list: Brand[], view: BrandView, q: string): Brand[] {
     switch (view) {
       case "work": return !b.gone && toDo(b) > 0;
       case "nomaker": return !b.gone && !b.sites.some(isMaker);
+      case "website": return likelyWebsite(b) !== null;
       case "gone": return b.gone;
       default: return true;
     }

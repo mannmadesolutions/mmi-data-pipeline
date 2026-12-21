@@ -29,6 +29,15 @@ shell's `bridge.js`.
 
 `scripts/check-no-site-rules.sh` checks this folder whole: no store's name, host or rules belong here.
 
+## Whose site it is
+
+On any page of a site that isn't the store's, the section Brand website (`ExtBridge::whose_site()`) names the brands that
+list the site and, when none does, the brands whose products' pages are there or that the site is named like. A person makes
+the site a brand's website, lists it as one more of its sites, or finds any other brand by name. It starts open only when a
+brand's products are here and no brand lists the site, or the brand's saved website has none of its products' pages. On one
+of our product pages the Maker site row has the same controls (`websiteField()` in `panel.js`). Both save through
+`BrandSites::save()`, as the Workbench's Makers does. A site known as a shop is never offered as a brand's website.
+
 ## Backup sources
 
 On a page of no brand's maker site (a retailer's), the panel asks which product it is for, then offers its pictures (the

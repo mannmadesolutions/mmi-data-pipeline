@@ -11,13 +11,13 @@
  *   product at a time above the batches (Makers step 5): its pages and evidence, decided with A / R / E / N, J and K to
  *   move; a decision moves on to the next product not decided yet.
  * - Map and Fill: what Makers hands in (the maker site's map, and its Fill: SiteMaps.tsx's SitePanel in each focus).
- * - Sites: each switched to what it is (the maker's own, a partner, a reseller, a store, another brand's), a site
- *   added, the Brand website.
+ * - Sites: each switched to what it is (the maker's own, a partner, a reseller, a store, another brand's), one of them made
+ *   the Brand website, one no product links to taken off, a site added, the Brand website typed.
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
-  batchesOf, batchKey, bestMatches, drawerRow, hostOf, isMaker, makerHosts, offHosts, PRODUCT_GROUPS, ROLES, rolesBody, roleLabel, shortUrl, SURE, sureIds, ticks, toDo,
-  toDoText, type Batch, type Brand, type Match, type ProductGroup, type ProductsReply, type SitePages, type SiteRole,
+  batchesOf, batchKey, bestMatches, drawerRow, hostOf, isMaker, isWebsite, likelyWebsite, makerHosts, offHosts, PRODUCT_GROUPS, ROLES, rolesBody, roleLabel, shortUrl, SURE, sureIds, ticks, toDo,
+  toDoText, WHY_TEXT, type Batch, type Brand, type Match, type ProductGroup, type ProductsReply, type SitePages, type SiteRole,
 } from "./brandsApi";
 import { bulkUseText } from "./pagesApi";
 import { msg, usePageRows, type Notice } from "./pageRows";
@@ -46,7 +46,9 @@ export function BrandDrawer({ cfg, brand, onBrand, tab, onTab, map, fill, siteSt
   useEffect(watchExtension, []); // the description's ↗ asks the Chrome extension for the site overview
   const [addHost, setAddHost] = useState("");
   const [addRole, setAddRole] = useState<SiteRole>("official");
-  const [website, setWebsite] = useState(brand.website);
+  const saved = brand.url || brand.website; // the whole address, where the store gives it
+  const [website, setWebsite] = useState(saved);
+  useEffect(() => setWebsite(saved), [saved]); // it may be changed by another control here
   const [group, setGroup] = useState<ProductGroup>("work");
   const [page, setPage] = useState(1);
   const [reply, setReply] = useState<ProductsReply | null>(null);
@@ -179,6 +181,7 @@ export function BrandDrawer({ cfg, brand, onBrand, tab, onTab, map, fill, siteSt
   const pages = reply ? Math.max(1, Math.ceil(reply.total / (reply.per_page || 50))) : 1;
   const makers = makerHosts(brand);
   const waits = toDoText(brand);
+  const better = likelyWebsite(brand);
   const batches = useMemo(() => batchesOf(rows, placed), [rows, placed]);
   return (
     <div className="mmi-wb-split-item" id="mmi-wb-bs-drawer" ref={ref} data-brand={brand.id}>
@@ -195,7 +198,7 @@ export function BrandDrawer({ cfg, brand, onBrand, tab, onTab, map, fill, siteSt
                   onClick={(e) => { if (canOverview()) { e.preventDefault(); openOverview(h); } }}>↗</a>
               </span>
             ))}</> : "no maker site saved"}
-            {brand.url && <> · <a href={brand.url} target="_blank" rel="noreferrer">its brand page ↗</a></>}
+            {brand.url && <> · <a href={brand.url} target="_blank" rel="noreferrer">its brand website ↗</a></>}
           </p>
         </div>
         <div className="mmi-wb-split-actions">
@@ -212,6 +215,18 @@ export function BrandDrawer({ cfg, brand, onBrand, tab, onTab, map, fill, siteSt
       <div className="mmi-wb-split-lines">
         {!hasMaker && !brand.gone && <p className="mmi-wb-split-why is-blocked" id="mmi-wb-bs-why">No maker site is saved, so its products' pages can't be found. Add the maker's site under Sites, or set the brand aside when the maker has none.</p>}
         {hasMaker && waits && <p className="mmi-wb-split-why is-info" id="mmi-wb-bs-waits">{waits}: decide them under Pages, or let Find their pages match them to the maker's own list.</p>}
+        {better && (
+          <div className="notice notice-warning inline" id="mmi-wb-bs-website-check" data-better={better.host}>
+            <p>None of its products' pages are on its brand website, {hostOf(brand.website)}. {better.n === 1 ? "1 is" : `${better.n} are`} on {better.host}, which isn't listed as its site.{" "}
+              <span className="mmi-wb-mk-fixes">
+                <button type="button" className="button button-small button-primary" data-fix="main" disabled={saving !== null}
+                  onClick={() => void save("main", { main: better.host }, `${better.host} is the brand website now.`)}>Make {better.host} the brand website</button>
+                <button type="button" className="button button-small" data-fix="add" disabled={saving !== null}
+                  onClick={() => void save("add", rolesBody(better.host, "official"), `${better.host} added: ${roleLabel("official")}.`)}>Keep {hostOf(brand.website)} and list both</button>
+              </span>
+            </p>
+          </div>
+        )}
         {(brand.moves ?? []).map((mv) => (
           <div key={`${mv.from} ${mv.to}`} className="notice notice-warning inline mmi-wb-bs-move" data-move={mv.from}>
             <p>{mv.n} products' pages on {mv.from} now redirect to {mv.to}.{" "}
@@ -237,8 +252,8 @@ export function BrandDrawer({ cfg, brand, onBrand, tab, onTab, map, fill, siteSt
         { key: "products", label: "Pages", count: toDo(brand) ? `${toDo(brand)} to do` : plural(brand.products, "product"), dot: toDo(brand) > 0 },
         { key: "map", label: "Map", count: map.count, dot: map.dot },
         { key: "fill", label: "Fill", count: fill.count, dot: fill.dot },
-        // No dot for a site whose role isn't set: roles aren't a task (owner 2026-10-23). Only a missing maker site or moved pages.
-        { key: "sites", label: "Sites", count: String(brand.sites.length), dot: !hasMaker || (brand.moves ?? []).length > 0 },
+        // No dot for a site whose role isn't set: roles aren't a task (owner 2026-10-23). Only a missing maker site, a website no product's page is on, or moved pages.
+        { key: "sites", label: "Sites", count: String(brand.sites.length), dot: !hasMaker || !!better || (brand.moves ?? []).length > 0 },
       ] satisfies SplitTab<BrandTab>[]} />
 
       <div className="mmi-wb-split-panel" id="mmi-wb-bs-tabpanel" role="tabpanel" aria-labelledby={`mmi-wb-bs-tab-${tab}`}>
@@ -254,7 +269,7 @@ export function BrandDrawer({ cfg, brand, onBrand, tab, onTab, map, fill, siteSt
             {!brand.sites.length && <tr><td colSpan={3} className="mmi-wb-empty-cell">No site yet: add the maker's site below.</td></tr>}
             {brand.sites.map((s) => (
               <tr key={s.host} data-host={s.host}>
-                <td><a href={`https://${s.host}`} target="_blank" rel="noreferrer">{s.host}</a>{s.why && <p className="description">{s.why}</p>}</td>
+                <td><a href={`https://${s.host}`} target="_blank" rel="noreferrer">{s.host}</a>{isWebsite(brand, s.host) && <> <span className="mmi-badge success inline">Brand website</span></>}{WHY_TEXT[s.why] && <p className="description">{WHY_TEXT[s.why]}</p>}</td>
                 <td>
                   {plural(s.n, "product")} link{s.n === 1 ? "s" : ""} there{s.open ? <span className="description"> · {s.open} proposed</span> : null}
                   <div className="description">{s.read} read{s.failed ? <span className="mmi-wb-mp-warn"> · {s.failed} couldn't be read</span> : null}{s.unread ? <> · {s.unread} not yet</> : null}</div>
@@ -273,7 +288,12 @@ export function BrandDrawer({ cfg, brand, onBrand, tab, onTab, map, fill, siteSt
                       Use the maker's pages ({s.better})
                     </button>
                   )}
-                  {!isMaker(s) && (s.n === 0 || s.bundles > 0) && (
+                  {isMaker(s) && !isWebsite(brand, s.host) && (
+                    <button type="button" className="button button-small" disabled={saving !== null} data-site-action="main"
+                      title="Where the finder looks first for its pages, and the site the brand's own page and SEO go by"
+                      onClick={() => void save("main", { main: s.host }, `${s.host} is the brand website now.`)}>Make it the brand website</button>
+                  )}
+                  {(s.n === 0 || (!isMaker(s) && s.bundles > 0)) && (
                     <button type="button" className={`button button-small mmi-wb-mp-danger${armed === `rm:${s.host}` ? " is-armed" : ""}`} disabled={saving !== null} data-site-action="remove"
                       title={s.bundles ? "Its bundles are marked as having no maker page first" : "Take it off this brand's list"}
                       onClick={() => void brandAction(`rm:${s.host}`, "", { remove: s.host, bundles_none: s.bundles > 0 },
@@ -305,7 +325,7 @@ export function BrandDrawer({ cfg, brand, onBrand, tab, onTab, map, fill, siteSt
           <form onSubmit={(e) => { e.preventDefault(); void save("website", { website }, website.trim() ? "Brand website saved." : "Brand website cleared."); }}>
             <label htmlFor="mmi-wb-bs-website">Brand website</label>
             <input id="mmi-wb-bs-website" type="text" placeholder="https://" value={website} onChange={(e) => setWebsite(e.target.value)} />
-            <button type="submit" className="button button-small" disabled={saving !== null || website === brand.website}>Save</button>
+            <button type="submit" className="button button-small" disabled={saving !== null || website === saved}>Save</button>
           </form>
         </div>
         </>)}

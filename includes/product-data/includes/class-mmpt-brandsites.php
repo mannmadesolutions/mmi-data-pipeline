@@ -55,6 +55,7 @@ class BrandSites {
 	const CARD_PAGES = 25; // stored pages of a site looked through for products' cards (drawer's page list) // a store's list is read in steps this long, each a request well inside nginx's 60 s
 	const ROLES      = [ 'official', 'partner', 'reseller', 'store', 'notbrand' ];
 	const BAD        = [ 'reseller', 'store', 'notbrand' ]; // pages there are searched for again
+	const NAMED_ALIKE = 0.6; // of the shorter name, the share a brand's and a site's names must start with alike (named_alike())
 	const LINKS      = 'mmpt_brand_site_links'; // Brand website host → the other sites its home page links to
 	const LINKS_DAYS = 7;
 	const GONE       = '_mmpt_no_maker_site'; // term meta: { at, by } when a person said the brand has no maker site
@@ -387,6 +388,104 @@ class BrandSites {
 			}
 		}
 		return false;
+	}
+
+	/** The sites the brand's products' pages are on, host → how many products. @return array<string,int> */
+	private static function linked_hosts( int $term_id ): array {
+		$out = [];
+		foreach ( self::scan( [ $term_id ] ) as $x ) {
+			$h = str_starts_with( (string) $x['url'], 'http' ) ? self::host( (string) $x['url'] ) : '';
+			if ( $h !== '' ) {
+				$out[ $h ] = ( $out[ $h ] ?? 0 ) + 1;
+			}
+		}
+		return $out;
+	}
+
+	/**
+	 * A site's address as the brand's products link to it ("https://www.example.com/"): some sites answer only with
+	 * www, or only without. https:// and the host when none links there.
+	 */
+	private static function address_of( int $term_id, string $host ): string {
+		$seen = [];
+		foreach ( self::scan( [ $term_id ] ) as $x ) {
+			if ( str_starts_with( (string) $x['url'], 'http' ) && self::host( (string) $x['url'] ) === $host ) {
+				$at          = strtolower( (string) wp_parse_url( (string) $x['url'], PHP_URL_HOST ) );
+				$seen[ $at ] = ( $seen[ $at ] ?? 0 ) + 1;
+			}
+		}
+		arsort( $seen );
+		return 'https://' . ( array_key_first( $seen ) ?? $host ) . '/';
+	}
+
+	/**
+	 * What a person manages about a brand's website, for the Chrome extension: the Brand website, and every site a
+	 * person listed as the maker's with how many products link there. A website saved as not the maker's own is left out.
+	 * @return array{website:string,sites:array<int,array{host:string,main:bool,n:int}>,linked:array<string,int>}
+	 */
+	public static function website_state( int $term_id ): array {
+		$mine   = self::roles()[ $term_id ] ?? [];
+		$main   = self::website_host( $term_id );
+		$linked = self::linked_hosts( $term_id );
+		$hosts  = array_keys( array_intersect( $mine, [ 'official', 'partner' ] ) );
+		if ( $main !== '' && ! in_array( $mine[ $main ] ?? '', self::BAD, true ) ) {
+			$hosts = array_values( array_unique( array_merge( [ $main ], $hosts ) ) );
+		}
+		return [
+			'website' => $main !== '' ? \MMI_Brand_Website::get( $term_id ) : '',
+			'sites'   => array_map( static fn( $h ) => [ 'host' => $h, 'main' => $h === $main, 'n' => $linked[ $h ] ?? 0 ], $hosts ),
+			'linked'  => $linked,
+		];
+	}
+
+	/**
+	 * Brands a site may belong to that don't list it: those with products linked there ($products, the most first),
+	 * else those the site is named for. A person decides; nothing is saved.
+	 * @param int[] $products products whose page is on the site @return int[] term ids
+	 */
+	public static function likely_owners( string $host, array $products ): array {
+		$by = [];
+		if ( $products ) {
+			$got = wp_get_object_terms( $products, 'product_brand', [ 'fields' => 'all_with_object_id' ] );
+			foreach ( is_array( $got ) ? $got : [] as $t ) {
+				$by[ (int) $t->term_id ] = ( $by[ (int) $t->term_id ] ?? 0 ) + 1;
+			}
+			arsort( $by );
+			return array_keys( $by );
+		}
+		foreach ( get_terms( [ 'taxonomy' => 'product_brand', 'hide_empty' => false ] ) as $t ) {
+			[ $role, $why ] = self::guess( $t->name, self::website_host( (int) $t->term_id ), $host );
+			if ( $role === 'official' && ( $why !== 'name' || self::named_alike( $t->name, $host ) ) && ! in_array( self::roles()[ $t->term_id ][ $host ] ?? '', self::BAD, true ) ) {
+				$by[ (int) $t->term_id ] = (int) $t->count;
+			}
+		}
+		arsort( $by );
+		return array_keys( $by );
+	}
+
+	/**
+	 * May the site be offered as the brand's website? Not one saved as a reseller, a store or another brand's, nor one that
+	 * looks like a shop or a file host: a distributor holds many brands' pages without being any one's site.
+	 */
+	public static function may_own( int $term_id, string $host ): bool {
+		$name = (string) get_term_field( 'name', $term_id, 'product_brand' );
+		$main = self::website_host( $term_id );
+		if ( $host !== $main && in_array( self::domain( $host ), self::RESELLERS, true ) ) { // before the name: guess() reads a brand's name into a shop's
+			return false;
+		}
+		return ! in_array( self::roles()[ $term_id ][ $host ] ?? '', self::BAD, true ) && ! in_array( self::guess( $name, $main, $host )[0], self::BAD, true );
+	}
+
+	/**
+	 * Is a site no product links to named closely enough for the brand to be offered there? guess() takes five letters in
+	 * common, enough beside the brand's own products; here "audio…" would offer every brand starting so on any shop.
+	 */
+	private static function named_alike( string $brand, string $host ): bool {
+		$key  = static fn( string $s ) => (string) preg_replace( '/[^a-z0-9]/', '', strtolower( $s ) );
+		$b    = $key( html_entity_decode( $brand, ENT_QUOTES | ENT_HTML5, 'UTF-8' ) );
+		$h    = $key( explode( '.', self::domain( $host ) )[0] );
+		$same = strspn( $b ^ $h, "\0" ); // the letters both start with
+		return $same > 0 && $same >= self::NAMED_ALIKE * min( strlen( $b ), strlen( $h ) );
 	}
 
 	/** Has a person said $host is the brand's own (saved official or partner, or its Brand website)? */
@@ -817,13 +916,16 @@ class BrandSites {
 
 	/**
 	 * Save a brand's Brand website and site roles ('unknown' clears a role). The Brand website's site
-	 * becomes official unless it has a role already. $gone sets the brand aside as having no maker site
+	 * becomes official, unless it is saved as official or a partner already. The website it replaces stays listed as one of the
+	 * brand's sites while products link there (their pages would otherwise count as off its sites); with none it
+	 * leaves the list, unless a person had saved it. $gone sets the brand aside as having no maker site
 	 * (true) or brings it back (false); a maker site saved here brings it back too. @return array the brand's landscape row
 	 */
 	public static function save( int $term_id, ?string $website, array $roles, ?bool $gone = null ): array {
 		self::maybe_install();
 		global $wpdb;
 		$before = self::roles()[ $term_id ] ?? [];
+		$was    = self::website_host( $term_id );
 		if ( $website !== null && class_exists( 'MMI_Brand_Website' ) ) {
 			$url = esc_url_raw( trim( $website ) );
 			if ( $url === '' ) {
@@ -831,8 +933,11 @@ class BrandSites {
 			} else {
 				\MMI_Brand_Website::set( $term_id, $url ); // shared field: cleaned the same way, change announced
 				$h = self::host( $url );
-				if ( $h !== '' && ! isset( $roles[ $h ] ) && ! isset( $before[ $h ] ) ) {
+				if ( $h !== '' && ! isset( $roles[ $h ] ) && ! in_array( $before[ $h ] ?? '', [ 'official', 'partner' ], true ) ) {
 					$roles[ $h ] = 'official';
+				}
+				if ( $was !== '' && $was !== $h && ! isset( $roles[ $was ] ) && ! isset( $before[ $was ] ) && ( self::linked_hosts( $term_id )[ $was ] ?? 0 ) > 0 ) {
+					$roles[ $was ] = 'official';
 				}
 			}
 		}
@@ -867,7 +972,7 @@ class BrandSites {
 		}
 		self::$gone = null; // brand_row() below rebuilds the brand, its products' lists with it
 		if ( class_exists( 'MMI_Audit_Log' ) ) {
-			\MMI_Audit_Log::record( 'mmi-admin', 'brand_sites.save', [ 'object_type' => 'term', 'object_id' => $term_id, 'details' => [ 'website' => $website, 'roles' => $roles, 'before' => $before, 'gone' => self::is_gone( $term_id ), 'gone_before' => $was_gone ] ] );
+			\MMI_Audit_Log::record( 'mmi-admin', 'brand_sites.save', [ 'object_type' => 'term', 'object_id' => $term_id, 'details' => [ 'website' => $website, 'website_before' => $was, 'roles' => $roles, 'before' => $before, 'gone' => self::is_gone( $term_id ), 'gone_before' => $was_gone ] ] );
 		}
 		return self::brand_row( $term_id ); // roles and the website only change this brand's row
 	}
@@ -1325,17 +1430,24 @@ class BrandSites {
 		return rest_ensure_response( [ 'done' => count( $had ), 'brand' => self::brand_row( $id ) ] );
 	}
 
-	/** POST /brand-sites/{id} {website?, roles: {host: role}, gone?, find?: bool}, or {remove: host, bundles_none?} to drop a site. */
+	/**
+	 * POST /brand-sites/{id} {website?, roles: {host: role}, gone?, find?: bool}, or {remove: host, bundles_none?} to drop a
+	 * site. {main: host} makes one of its sites the Brand website, at the address its products link to.
+	 */
 	public static function post( \WP_REST_Request $r ): \WP_REST_Response {
 		$id = (int) $r['id'];
 		if ( ! term_exists( $id, 'product_brand' ) ) {
 			return new \WP_REST_Response( [ 'message' => 'No such brand.' ], 404 );
 		}
 		$website = $r->has_param( 'website' ) ? trim( (string) $r->get_param( 'website' ) ) : null;
+		$main    = self::host( (string) $r->get_param( 'main' ) );
+		if ( $main !== '' ) {
+			$website = self::public_host( $main ) ? self::address_of( $id, $main ) : $main;
+		}
 		if ( $website !== null && $website !== '' ) {
 			$website = preg_match( '#^https?://#i', $website ) ? $website : 'https://' . $website; // "babyaudio.com" is fine
 			$host    = (string) wp_parse_url( esc_url_raw( $website, [ 'http', 'https' ] ), PHP_URL_HOST );
-			if ( preg_match( '/\s/', $website ) || ! preg_match( '/^[a-z0-9.-]+\.[a-z]{2,}$/i', $host ) ) {
+			if ( preg_match( '/\s/', $website ) || ! self::public_host( strtolower( $host ) ) ) {
 				return new \WP_REST_Response( [ 'message' => 'That is not a web address: type the site, such as https://babyaudio.com.' ], 400 );
 			}
 		}
@@ -1411,7 +1523,14 @@ class BrandSites {
 		if ( (int) $site['n'] > 0 ) {
 			return new \WP_REST_Response( [ 'message' => sprintf( '%1$d products link to %2$s: give them other pages first.', (int) $site['n'], $host ), 'n' => (int) $site['n'] ], 409 );
 		}
-		$brand = self::save( $id, self::website_host( $id ) === $host ? '' : null, [ $host => '' ] );
+		$website = null;
+		if ( self::website_host( $id ) === $host ) { // the Brand website goes: another site saved as its own takes its place, or the brand would read as having none
+			$others  = array_diff( array_keys( self::roles()[ $id ] ?? [], 'official', true ), [ $host ] );
+			$linked  = self::linked_hosts( $id );
+			usort( $others, static fn( $a, $b ) => ( $linked[ $b ] ?? 0 ) <=> ( $linked[ $a ] ?? 0 ) );
+			$website = $others ? self::address_of( $id, $others[0] ) : '';
+		}
+		$brand = self::save( $id, $website, [ $host => '' ] );
 		return rest_ensure_response( [ 'brand' => $brand, 'find' => self::find_state( $id ), 'marked' => $marked, 'left' => 0 ] );
 	}
 
