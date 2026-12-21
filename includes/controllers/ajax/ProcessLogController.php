@@ -63,7 +63,7 @@ class MMI_Process_Log_Controller {
                 $completed = $entry['completed_at'] ?? null;
 
                 $ts_label = $started
-                    ? wp_date( 'Y-m-d H:i:s', strtotime( $started ) )
+                    ? mysql2date( 'Y-m-d H:i:s', $started )
                     : '—';
 
                 // Duration
@@ -145,7 +145,7 @@ class MMI_Process_Log_Controller {
                 $msg  = $entry['message'] ?? '';
 
                 $ts_label = $ts
-                    ? wp_date( 'Y-m-d H:i:s', strtotime( $ts ) )
+                    ? mysql2date( 'Y-m-d H:i:s', $ts )
                     : '—';
 
                 $line = "[$ts_label] {$type}";

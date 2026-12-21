@@ -93,6 +93,7 @@ class MMI_Pipeline_Cron {
      */
     public static function init(): void {
         add_action( self::STEP_HOOK, [ __CLASS__, 'run_source_fetch_step' ], 10, 3 );
+        add_action( 'action_scheduler_failed_action', [ __CLASS__, 'fail_killed_fetch_step' ] );
 
         // Per-source fetch handlers — register a handler for every schedulable
         // source's OWN cron hook (mirrors the per-profile loop below) so each
@@ -256,7 +257,7 @@ class MMI_Pipeline_Cron {
         $soonest = $candidates[0];
 
         return [
-            'label'   => human_time_diff( $soonest['next'], current_time( 'timestamp' ) ) . ' from now',
+            'label'   => human_time_diff( $soonest['next'] ) . ' from now',
             'process' => $soonest['process'],
             'tab'     => $soonest['tab'],
         ];
@@ -918,12 +919,12 @@ class MMI_Pipeline_Cron {
                 }
             }
             return $soonest
-                ? 'After next ' . $soonest['name'] . ' fetch (' . human_time_diff( $soonest['next'], current_time( 'timestamp' ) ) . ')'
+                ? 'After next ' . $soonest['name'] . ' fetch (' . human_time_diff( $soonest['next'] ) . ')'
                 : 'Linked — awaiting next fetch';
         }
 
         $next = self::self_heal_schedule( 'profile_' . $profile_id, $freq, 'mmi_pipeline_profile_' . $profile_id );
-        return $next ? human_time_diff( $next, current_time( 'timestamp' ) ) . ' from now' : '—';
+        return $next ? human_time_diff( $next ) . ' from now' : '—';
     }
 
     /**
@@ -1302,6 +1303,29 @@ class MMI_Pipeline_Cron {
             self::fail_source_fetch( $supplier_id, $e );
         }
 
+        MMI_DB::delete_job_state( self::fetch_run_key( $supplier_id ) );
+        MMI_DB::delete_job_state( self::fetch_lock_key( $supplier_id ) );
+    }
+
+    /**
+     * A step the server killed can't record its own failure. Action Scheduler
+     * marks it failed a few minutes later; that ends the run here, so the
+     * fetch shows as failed instead of silently never finishing.
+     *
+     * @param int $action_id The action Action Scheduler gave up on (any plugin's).
+     */
+    public static function fail_killed_fetch_step( $action_id ): void {
+        $action = ActionScheduler::store()->fetch_action( $action_id );
+        if ( $action->get_hook() !== self::STEP_HOOK ) {
+            return;
+        }
+        [ $supplier_id, $index, $run_id ] = array_pad( array_values( $action->get_args() ), 3, '' );
+        $supplier_id = (string) $supplier_id;
+        $run         = self::fetch_run_state( $supplier_id );
+        if ( ! $run || $run['run_id'] !== (string) $run_id || (int) $run['step_index'] !== (int) $index ) {
+            return;
+        }
+        self::fail_source_fetch( $supplier_id, new \RuntimeException( sprintf( 'The server stopped the fetch during "%s", before it finished.', $run['steps'][ (int) $index ] ?? $index ) ) );
         MMI_DB::delete_job_state( self::fetch_run_key( $supplier_id ) );
         MMI_DB::delete_job_state( self::fetch_lock_key( $supplier_id ) );
     }
@@ -2268,6 +2292,8 @@ class MMI_Pipeline_Cron {
             ] );
         } else {
             MMI_DB::delete_setting( 'mmi_pipeline_process_error_profile_' . $profile_id );
+            // A clean run: if the same records fail again later, that is news.
+            MMI_DB::delete_setting( MMI_Pipeline_Run_Insights::DISMISSED_PREFIX . $profile_id );
         }
         // The run finished, so a failed or stalled earlier run is over.
         MMI_Notifications::resolve( 'mmi-data-pipeline', 'import-' . $profile_id );

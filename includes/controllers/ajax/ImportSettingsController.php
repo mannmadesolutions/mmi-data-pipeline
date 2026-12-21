@@ -1363,7 +1363,7 @@ add_action('wp_ajax_mmi_autosave_schedule', function () {
 
     $next_ts    = wp_next_scheduled( $cron_hook );
     $next_label = $next_ts
-        ? human_time_diff( $next_ts, current_time( 'timestamp' ) ) . ' from now'
+        ? human_time_diff( $next_ts ) . ' from now'
         : ( $frequency !== 'disabled' ? 'Pending next cron run' : 'Not scheduled' );
 
     wp_send_json_success([

@@ -1461,6 +1461,20 @@ button.history-status-badge:hover { text-decoration: underline; filter: brightne
 button.history-status-badge:focus-visible { outline: 2px solid var(--mmi-primary, #2271b1); outline-offset: 2px; }
 
 /* ── Data Pipeline page notices (main.php) ─────────────────────────────── */
+.mmi-process-notice-chip {
+    border: 0;
+    cursor: pointer;
+    font-family: inherit;
+}
+
+.mmi-process-notice-chip[aria-expanded="true"] {
+    box-shadow: inset 0 0 0 1px currentColor;
+}
+
+.mmi-process-notices {
+    margin: 0 0 16px;
+}
+
 .mmi-process-notice-reasons {
     margin: 0 0 6px 18px;
     list-style: disc;

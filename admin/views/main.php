@@ -62,8 +62,9 @@ $_mmi_render_tabs = function () use ( $_mmi_tab_labels, $_mmi_current_tab, $_mmi
     <?php
 };
 
-// The Product Workbench has its own side menu, so its header is one row: title, tabs, alert chips, next run. The
-// process notices wait behind a chip there, opened in place under the header (2026-11-12, Workbench layout scope).
+// The Product Workbench has its own side menu, so its header is one row: title, tabs, alert chips, next run
+// (2026-11-12, Workbench layout scope). On every tab the process notices wait behind a chip in the header, opened
+// in place under it (2026-12-21).
 $_mmi_compact = 'workbench' === $_mmi_current_tab;
 
 // Soonest upcoming run across Data Fetch + every Import/Export profile schedule —
@@ -111,7 +112,7 @@ $_mmi_next_schedule_url = $_mmi_next_schedule
         \MannMade\DataPipeline\Workbench\Rule_Efficacy::refresh_later_if_stale();
         $_mmi_rule_alerts = \MannMade\DataPipeline\Workbench\Rule_Efficacy::alerts();
         $_mmi_notice_chip = null;
-        if ( $_mmi_compact && $_mmi_pipeline_errors ) {
+        if ( $_mmi_pipeline_errors ) {
             $_mmi_chip_errs   = array_values( $_mmi_pipeline_errors );
             $_mmi_chip_failed = array_filter( $_mmi_chip_errs, static fn( $e ) => empty( $e['partial'] ) );
             if ( count( $_mmi_chip_errs ) > 1 ) {
@@ -168,21 +169,22 @@ $_mmi_next_schedule_url = $_mmi_next_schedule
     // why, and which products are involved); a fetch failure opens that
     // source's preview (file age + Fetch Now). A run where most records
     // imported is a warning, not an error. Dismiss clears the stored notice;
-    // the next run sets it again if the problem is still there.
-    if ( $_mmi_compact && $_mmi_pipeline_errors ) {
+    // it comes back when a fetch fails again, or an import fails on
+    // different records.
+    if ( $_mmi_pipeline_errors ) {
         echo '<div class="mmi-process-notices" id="mmi-process-notices" hidden>';
     }
     foreach ( $_mmi_pipeline_errors as $_mmi_err_key => $_mmi_err ) :
         $_mmi_err_kind    = $_mmi_err['kind'] ?? 'global';
         $_mmi_err_partial = ! empty( $_mmi_err['partial'] );
         $_mmi_err_counts  = $_mmi_err['counts'] ?? null;
-        $_mmi_err_time    = ! empty( $_mmi_err['time'] ) ? wp_date( 'M j \a\t g:i a', strtotime( $_mmi_err['time'] ) ) : '';
+        $_mmi_err_time    = ! empty( $_mmi_err['time'] ) ? mysql2date( 'M j \a\t g:i a', $_mmi_err['time'] ) : '';
         $_mmi_insights_url = ! empty( $_mmi_err['history_id'] )
             ? admin_url( 'admin.php?' . http_build_query( [ 'page' => 'mmi-data-pipeline', 'pipeline_tab' => 'import', 'run_insights' => (int) $_mmi_err['history_id'] ] ) )
             : '';
     ?>
-        <?php // In the compact header's box the notices are .inline, or WordPress's common.js moves them out of it, above the page. ?>
-        <div class="notice <?php echo $_mmi_err_partial ? 'notice-warning' : 'notice-error'; ?><?php echo $_mmi_compact ? ' inline' : ''; ?> mmi-process-notice" data-error-key="<?php echo esc_attr( $_mmi_err_key ); ?>">
+        <?php // The notices are .inline, or WordPress's common.js moves them out of their box, above the page. ?>
+        <div class="notice <?php echo $_mmi_err_partial ? 'notice-warning' : 'notice-error'; ?> inline mmi-process-notice" data-error-key="<?php echo esc_attr( $_mmi_err_key ); ?>">
             <p>
                 <strong><?php echo esc_html( $_mmi_err['process'] ?? 'Pipeline Process' ); ?></strong>
                 <?php if ( $_mmi_err_partial && $_mmi_err_counts ) : ?>
@@ -190,8 +192,16 @@ $_mmi_next_schedule_url = $_mmi_next_schedule
                     Every other record was processed: <?php echo esc_html( number_format( $_mmi_err_counts['imported'] ) ); ?> created,
                     <?php echo esc_html( number_format( $_mmi_err_counts['updated'] ) ); ?> updated,
                     <?php echo esc_html( number_format( $_mmi_err_counts['skipped'] ) ); ?> unchanged or skipped.
+                <?php elseif ( ! empty( $_mmi_err['unreachable'] ) ) : ?>
+                    <span title="<?php echo esc_attr( $_mmi_err['message'] ?? '' ); ?>">didn't finish: <?php echo esc_html( $_mmi_err['supplier_name'] ); ?> took too long to answer or couldn't be reached.</span>
                 <?php else : ?>
                     failed &mdash; <?php echo esc_html( $_mmi_err['message'] ?? 'Unknown error' ); ?>
+                <?php endif; ?>
+                <?php if ( ! empty( $_mmi_err['data_from'] ) ) : ?>
+                    Its last complete data, from <?php echo esc_html( mysql2date( 'M j \a\t g:i a', $_mmi_err['data_from'] ) ); ?>, is still in use.
+                <?php endif; ?>
+                <?php if ( ! empty( $_mmi_err['next_try'] ) && $_mmi_err['next_try'] > time() ) : ?>
+                    Next try in <?php echo esc_html( human_time_diff( $_mmi_err['next_try'] ) ); ?>.
                 <?php endif; ?>
                 <?php if ( $_mmi_err_time ) : ?>
                     <em>(<?php echo esc_html( $_mmi_err_time ); ?>)</em>
@@ -219,7 +229,7 @@ $_mmi_next_schedule_url = $_mmi_next_schedule
             </p>
         </div>
     <?php endforeach; ?>
-    <?php if ( $_mmi_compact && $_mmi_pipeline_errors ) { echo '</div>'; } ?>
+    <?php if ( $_mmi_pipeline_errors ) { echo '</div>'; } ?>
 
     <?php if ( ! $_mmi_compact ) { $_mmi_render_tabs(); } ?>
 

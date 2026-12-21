@@ -144,6 +144,11 @@ $status_badge_map = [
             if ( ( $mmi_src['source_type'] ?? 'api' ) === 'upload' ) {
                 continue;
             }
+            // Its failed fetch is already in the header's notices, with the age
+            // of its data; the table row keeps its own stale badge.
+            if ( isset( $_mmi_pipeline_errors[ MMI_Pipeline_Run_Insights::FETCH_ERROR_PREFIX . $mmi_src['supplier_id'] ] ) ) {
+                continue;
+            }
             $mmi_age_h = ( current_time( 'timestamp' ) - strtotime( $mmi_src['last_fetch_at'] ) ) / HOUR_IN_SECONDS;
             if ( $mmi_age_h > $mmi_stale_after_hours || ( $mmi_src['last_fetch_status'] ?? '' ) === 'stale' ) {
                 $mmi_stale_sources[] = [
@@ -154,7 +159,7 @@ $status_badge_map = [
         }
         ?>
         <?php if ( ! empty( $mmi_stale_sources ) ) : ?>
-            <div class="notice notice-warning mmi-stale-sources-notice">
+            <div class="notice notice-warning inline mmi-stale-sources-notice">
                 <p>
                     <strong>⚠ Stale source data.</strong>
                     <?php
@@ -190,7 +195,7 @@ $status_badge_map = [
         }
         ?>
         <?php if ( ! empty( $mmi_fetch_warnings ) ) : ?>
-            <div class="notice notice-warning mmi-fetch-warnings-notice">
+            <div class="notice notice-warning inline mmi-fetch-warnings-notice">
                 <p><strong>⚠ Data Fetch warnings in the last 24 hours.</strong>
                     <?php esc_html_e( 'These are the warnings behind "Completed with Warnings" in the daily digest.', 'mmi-data-pipeline' ); ?></p>
                 <ul class="ul-disc">

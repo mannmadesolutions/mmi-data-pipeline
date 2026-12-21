@@ -219,7 +219,7 @@ foreach ( $schedulable_sources as $src ) {
         $soonest_fetch = $src['next'];
     }
 }
-$fetch_badge_text = $soonest_fetch ? human_time_diff( $soonest_fetch, current_time( 'timestamp' ) ) : '';
+$fetch_badge_text = $soonest_fetch ? human_time_diff( $soonest_fetch ) : '';
 
 $p_mode_labels = [
     'create-and-update' => 'Create &amp; Update',
@@ -536,7 +536,7 @@ $p_mode_labels = [
                         </tr>
                         <?php endif; ?>
                         <?php foreach ( $schedulable_sources as $src ) :
-                            $src_next_label = $src['next'] ? human_time_diff( $src['next'], current_time( 'timestamp' ) ) . ' from now' : 'Not scheduled';
+                            $src_next_label = $src['next'] ? human_time_diff( $src['next'] ) . ' from now' : 'Not scheduled';
                         ?>
                         <tr class="mmi-tsched-row<?php echo ( 'disabled' === $src['frequency'] ) ? ' mmi-sched-is-disabled' : ''; ?>">
                             <td>
@@ -980,7 +980,7 @@ $p_mode_labels = [
                         }
 
                         // ── Date formatting ──────────────────────────────────
-                        $display_date = wp_date( 'M j, Y g:i a', strtotime( $entry['started_at'] ) );
+                        $display_date = mysql2date( 'M j, Y g:i a', $entry['started_at'] );
 
                         // Any run with failures or a run-level problem opens
                         // Run Insights (import-run-insights.js) from its badge.

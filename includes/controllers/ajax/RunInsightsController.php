@@ -32,6 +32,9 @@ class MMI_Pipeline_Run_Insights {
         'mmi_pipeline_process_error_catalog_import',
     ];
 
+    /** + profile ID: the failures_signature() of the run whose notice was dismissed. */
+    const DISMISSED_PREFIX = 'mmi_pipeline_dismissed_failures_';
+
     /** Key the batch-level catch in MMI_Pipeline_Cron records when a whole batch stops. */
     const BATCH_FAILURE_KEY = '(entire batch)';
 
@@ -70,6 +73,12 @@ class MMI_Pipeline_Run_Insights {
             wp_send_json_error( [ 'message' => 'Unknown notice.' ] );
         }
 
+        // Dismissing a partial import means "I know about these records": the
+        // notice stays away until a run fails on different ones.
+        $notice = self::get_page_notices()[ $key ] ?? null;
+        if ( ! empty( $notice['partial'] ) && ! empty( $notice['signature'] ) ) {
+            MMI_DB::set_setting( self::DISMISSED_PREFIX . substr( $key, strlen( self::PROFILE_ERROR_PREFIX ) ), $notice['signature'] );
+        }
         MMI_DB::delete_setting( $key );
         mmi_data_pipeline_audit( 'pipeline.notice.dismiss', [
             'object_type' => 'process_error',
@@ -110,6 +119,7 @@ class MMI_Pipeline_Run_Insights {
      * @return array<string,array>
      */
     public static function get_page_notices(): array {
+        global $wpdb;
         $notices = [];
 
         foreach ( array_keys( (array) MMI_DB::get_profiles() ) as $profile_id ) {
@@ -123,19 +133,26 @@ class MMI_Pipeline_Run_Insights {
             $notes      = $run ? json_decode( (string) ( $run['notes'] ?? '' ), true ) : null;
             $notes      = is_array( $notes ) ? $notes : [];
             $status     = (string) ( $run['status'] ?? '' );
+            $failures   = array_values( array_filter( (array) ( $notes['failures'] ?? [] ), 'is_array' ) );
+            $signature  = $failures ? self::failures_signature( $failures, (int) $run['errors'] ) : '';
+            // Partial = the run finished and only some records failed.
+            $partial    = in_array( $status, [ 'Partial', 'Partial Success' ], true );
+            if ( $partial && $signature !== '' && $signature === MMI_DB::get_setting( self::DISMISSED_PREFIX . $profile_id, '' ) ) {
+                continue;
+            }
 
             $notices[ $key ] = $err + [
                 'kind'       => 'profile',
                 'history_id' => $history_id,
-                // Partial = the run finished and only some records failed.
-                'partial'    => in_array( $status, [ 'Partial', 'Partial Success' ], true ),
+                'partial'    => $partial,
+                'signature'  => $signature,
                 'counts'     => $run ? [
                     'imported' => (int) $run['imported'],
                     'updated'  => (int) $run['updated'],
                     'skipped'  => (int) $run['skipped'],
                     'errors'   => (int) $run['errors'],
                 ] : null,
-                'reasons'    => array_slice( self::reason_counts( array_values( array_filter( (array) ( $notes['failures'] ?? [] ), 'is_array' ) ) ), 0, 3 ),
+                'reasons'    => array_slice( self::reason_counts( $failures ), 0, 3 ),
             ];
         }
 
@@ -149,6 +166,10 @@ class MMI_Pipeline_Run_Insights {
                 'kind'          => 'fetch',
                 'supplier_id'   => (string) $supplier_id,
                 'supplier_name' => (string) ( $source['supplier_name'] ?? $supplier_id ),
+                'unreachable'   => MMI_Pipeline_Cron::is_upstream_unavailable_error( (string) ( $err['message'] ?? '' ) ),
+                // audit-ok: only sources whose last fetch failed get here, a handful at most
+                'data_from'     => (string) $wpdb->get_var( $wpdb->prepare( "SELECT last_fetch_at FROM {$wpdb->prefix}mmi_data_sources WHERE supplier_id = %s", $supplier_id ) ),
+                'next_try'      => (int) wp_next_scheduled( 'mmi_pipeline_source_fetch_' . $supplier_id ),
             ];
             $notices[ $key ]['process'] = 'Data Fetch: ' . $notices[ $key ]['supplier_name'];
         }
@@ -263,6 +284,13 @@ class MMI_Pipeline_Run_Insights {
             ];
         }
         return $rows;
+    }
+
+    /** Same records failing for the same reasons = same signature, whichever run it was. */
+    private static function failures_signature( array $failures, int $total ): string {
+        $lines = array_map( static fn( $f ) => ( $f['supplier'] ?? '' ) . '|' . ( $f['key'] ?? '' ) . '|' . ( $f['reason'] ?? '' ), $failures );
+        sort( $lines );
+        return md5( $total . "\n" . implode( "\n", $lines ) );
     }
 
     /** [ {reason, count} ], most frequent first. */

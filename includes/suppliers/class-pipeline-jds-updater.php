@@ -50,10 +50,12 @@ class MMI_Pipeline_JDS_Updater {
     const MAX_FOLLOWED = 10000;
 
     // JDS publishes no limits, only that it may cut off "wasteful and excessive" calls.
-    const SKUS_PER_REQUEST  = 100;
-    const REQUESTS_PER_STEP = 5;
+    // It takes up to 20 s over 100 SKUs it hasn't looked up lately (2026-12-21), and a cron
+    // runner may kill a step at 45 s, so a step is one small request that fits twice.
+    const SKUS_PER_REQUEST  = 50;
+    const REQUESTS_PER_STEP = 1;
     const MIN_GAP_MS        = 1000;
-    const TIMEOUT           = 15;
+    const TIMEOUT           = 20;
     const ATTEMPTS          = 2;
 
     /** What JDS writes in every field of a SKU it doesn't sell. */
@@ -331,7 +333,7 @@ class MMI_Pipeline_JDS_Updater {
     {
         $error = '';
         for ($attempt = 1; $attempt <= self::ATTEMPTS; $attempt++) {
-            \MMI_API_Throttler::throttle(self::THROTTLE_KEY, ['min_gap_ms' => self::MIN_GAP_MS]);
+            \MMI_API_Throttler::throttle(self::THROTTLE_KEY, ['min_gap_ms' => static::MIN_GAP_MS]);
             $response = $this->post($skus);
             if (is_wp_error($response)) {
                 $error = $response->get_error_message();

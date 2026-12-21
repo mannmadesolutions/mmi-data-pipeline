@@ -139,7 +139,7 @@ $export_history = MMI_DB::get_export_history( 100 );
                     $is_active   = ( $pid === $current_profile );
                     $p_freq      = MMI_DB::get_setting( 'mmi_schedule_export_profile_' . $pid, 'disabled' );
                     $p_next      = wp_next_scheduled( 'mmi_pipeline_export_profile_' . $pid );
-                    $p_sched_label = $p_next ? human_time_diff( $p_next, current_time( 'timestamp' ) ) : null;
+                    $p_sched_label = $p_next ? human_time_diff( $p_next ) : null;
                 ?>
                 <tr class="mmi-profile-grid-card mmi-uniform-row--selectable<?php echo $is_active ? ' is-active' : ''; ?>"
                     data-profile-id="<?php echo esc_attr( $pid ); ?>"
@@ -359,7 +359,7 @@ $export_history = MMI_DB::get_export_history( 100 );
                                     $status === 'Failed'  => 'error',
                                     default               => 'unknown',
                                 };
-                                $display_date = ! empty( $entry['started_at'] ) ? wp_date( 'M j, Y g:i a', strtotime( $entry['started_at'] ) ) : '—';
+                                $display_date = ! empty( $entry['started_at'] ) ? mysql2date( 'M j, Y g:i a', $entry['started_at'] ) : '—';
                             ?>
                                 <tr data-profile="<?php echo esc_attr( $entry_profile_id ); ?>">
                                     <td>
