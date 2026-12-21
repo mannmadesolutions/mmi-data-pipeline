@@ -1633,10 +1633,10 @@ class ExtBridge {
 	/**
 	 * A brand's website and its other sites, for panel.js's websiteField(): what is saved, and the site in question
 	 * ($here, '' for none) with the address to save it at. `main`: it may be offered as the brand website; `first`: it is
-	 * the likely fix, since no product's page is on the website saved now.
+	 * the likely fix, since no product's page is on the website saved now. $state: BrandSites::website_state(), when already read.
 	 */
-	private static function website_field( int $term, string $name, string $here, string $address, int $product = 0 ): array {
-		$s = BrandSites::website_state( $term );
+	private static function website_field( int $term, string $name, string $here, string $address, int $product = 0, ?array $state = null ): array {
+		$s = $state ?? BrandSites::website_state( $term );
 		$main = $here !== '' && BrandSites::may_own( $term, $here );
 		return [ 'term' => $term, 'name' => $name, 'product' => $product, 'here' => $here, 'address' => $address !== '' ? $address : $here, 'main' => $main, 'first' => $main && ! ( $s['linked'][ BrandSites::host( $s['website'] ) ] ?? 0 ), 'site' => $s['website'], 'sites' => $s['sites'] ];
 	}
@@ -1674,7 +1674,7 @@ class ExtBridge {
 			} else {
 				$say = [ ( $n ? sprintf( '%s here; ', $n === 1 ? '1 of its products has its page' : $n . ' of its products have their pages' ) : 'The site is named like it; ' ) . $now . '.', [ 'kind' => 'review', 'word' => 'Not listed' ] ];
 			}
-			$field  = self::website_field( $t, $name, $main === $host && $ours ? '' : $host, $at ) + [ 'listed' => $ours ];
+			$field  = self::website_field( $t, $name, $main === $host && $ours ? '' : $host, $at, 0, $state ) + [ 'listed' => $ours ];
 			$ask    = $ask || ( ! $ours && ( $field['first'] || ( $n && ! $listed ) ) );
 			$rows[] = [ 'label' => $name, 'value' => $say[0], 'state' => '', 'status' => $say[1], 'website' => $field ];
 			$sum[]  = $name . ( $ours && $main === $host ? '' : ' (' . lcfirst( $say[1]['word'] ) . ')' );

@@ -484,8 +484,12 @@ class BrandSites {
 		$key  = static fn( string $s ) => (string) preg_replace( '/[^a-z0-9]/', '', strtolower( $s ) );
 		$b    = $key( html_entity_decode( $brand, ENT_QUOTES | ENT_HTML5, 'UTF-8' ) );
 		$h    = $key( explode( '.', self::domain( $host ) )[0] );
-		$same = strspn( $b ^ $h, "\0" ); // the letters both start with
-		return $same > 0 && $same >= self::NAMED_ALIKE * min( strlen( $b ), strlen( $h ) );
+		$max  = min( strlen( $b ), strlen( $h ) );
+		$same = 0; // the letters both start with
+		while ( $same < $max && $b[ $same ] === $h[ $same ] ) {
+			++$same;
+		}
+		return $same > 0 && $same >= self::NAMED_ALIKE * $max;
 	}
 
 	/** Has a person said $host is the brand's own (saved official or partner, or its Brand website)? */
