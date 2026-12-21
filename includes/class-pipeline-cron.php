@@ -1311,12 +1311,19 @@ class MMI_Pipeline_Cron {
      * A step the server killed can't record its own failure. Action Scheduler
      * marks it failed a few minutes later; that ends the run here, so the
      * fetch shows as failed instead of silently never finishing.
+     * The hook passes only the id, so the hook name needs the one primary-key
+     * lookup; it fires only when an action fails, which is rare.
      *
      * @param int $action_id The action Action Scheduler gave up on (any plugin's).
      */
     public static function fail_killed_fetch_step( $action_id ): void {
-        $action = ActionScheduler::store()->fetch_action( $action_id );
-        if ( $action->get_hook() !== self::STEP_HOOK ) {
+        // Any plugin's id, possibly already pruned: never throw into the shared hook.
+        try {
+            $action = ActionScheduler::store()->fetch_action( $action_id );
+        } catch ( \Throwable $e ) {
+            return;
+        }
+        if ( ! $action || $action->get_hook() !== self::STEP_HOOK ) {
             return;
         }
         [ $supplier_id, $index, $run_id ] = array_pad( array_values( $action->get_args() ), 3, '' );

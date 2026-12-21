@@ -76,7 +76,7 @@ class MMI_Pipeline_Run_Insights {
         // Dismissing a partial import means "I know about these records": the
         // notice stays away until a run fails on different ones.
         $notice = self::get_page_notices()[ $key ] ?? null;
-        if ( ! empty( $notice['partial'] ) && ! empty( $notice['signature'] ) ) {
+        if ( ( $notice['kind'] ?? '' ) === 'profile' && ! empty( $notice['partial'] ) && ! empty( $notice['signature'] ) ) {
             MMI_DB::set_setting( self::DISMISSED_PREFIX . substr( $key, strlen( self::PROFILE_ERROR_PREFIX ) ), $notice['signature'] );
         }
         MMI_DB::delete_setting( $key );
