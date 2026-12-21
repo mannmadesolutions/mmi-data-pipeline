@@ -102,11 +102,6 @@ add_action('wp_ajax_mmi_run_supplier_fetch', function () {
                     // NOTE: consecutive_failures column does not exist in this schema.
                 }
             }
-
-            // Stock follows the new feeds, as after a scheduled fetch.
-            if (in_array('queued', $results, true) && 'disabled' !== MMI_DB::get_setting('mmi_schedule_catalog_update', 'sixhourly') && !wp_next_scheduled('mmi_scheduled_catalog_update')) {
-                wp_schedule_single_event(time() + 300, 'mmi_scheduled_catalog_update');
-            }
         }
 
         wp_send_json_success([
