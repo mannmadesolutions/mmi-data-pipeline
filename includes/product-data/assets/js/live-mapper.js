@@ -1001,14 +1001,17 @@ details.pages a { color: var(--mmi-accent); text-decoration: underline; overflow
 	}
 
 	const MEDIA = 'img, picture, video, iframe, canvas, svg'; // what a textless layer can show
+	const PLAYERS = 'iframe, video, audio'; // what a Videos or Audio pick is: a player in a positioned wrapper (a responsive embed) is the pick, not a background
 	/**
 	 * A layer laid over or under the page's content that holds no text: the element, or a textless element it sits in, is
-	 * positioned. Picking Pictures, one with a picture or media in it is a picture to pick; picking any other part it is
+	 * positioned. Picking Pictures, one with a picture or media in it is a picture to pick, and picking Videos or Audio one with
+	 * a player in it (2026-12-22: soundiron's YouTube frame, in its embed's positioned wrapper, passed the click); picking any other part it is
 	 * only a background (owner 2026-12-22, ayaicinc.com: every Features click landed on Wix's empty `bgMedia_…` layer,
 	 * whose positioned wrapper is `bgLayers_…`, and the pick read nothing on any page).
 	 */
 	const emptyLayer = ( x ) => {
-		if ( x.textContent.trim() || ( state.part === 'pictures' && ( x.matches( MEDIA ) || x.querySelector( MEDIA ) ) ) ) {
+		const shows = ( state.part === 'pictures' && MEDIA ) || ( [ 'videos', 'audio' ].includes( state.part ) && PLAYERS ); // what a pick of this part is
+		if ( x.textContent.trim() || ( shows && ( x.matches( shows ) || x.querySelector( shows ) ) ) ) {
 			return false;
 		}
 		for ( let a = x; a && a !== document.body; a = a.parentElement ) {
