@@ -3,4 +3,9 @@ audit pass ship 2 files; warned long-file×1
 site-rules pass ship 2 files
 page pass 17 features, 15 screenshots; 3 warnings
 release-audit pass 0 dead, 0 high, 0 new
-review fail 1 open, 1 fixed, 0 not real
+review pass 0 open, 1 fixed, 1 not real
+shared-lib pass 9 scenarios
+ui-check pass 193
+ui-e2e pass 350
+customer-site fail exit 1 on 7102adb as installed
+ajax-timing pass 27 timed, 3 slow, 0 failed
