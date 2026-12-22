@@ -1592,6 +1592,15 @@ class VendorPage {
 	/** A title-like line: short, no sentence end (a heading, or a paragraph styled as one). */
 	const TITLE_LINE_MAX = 80;
 
+	/** A heading that opens a section a description leaves out (description_html()). */
+	const REQ_SECTION   = '/^(system |minimum )?requirements|^tech(nical)? specs|^compatibility|^downloads?$|^installers?$/i';
+	/** A paragraph that is only the label of such a section ("SYSTEM REQUIREMENTS", "Compatibility:"). */
+	const REQ_LABEL     = '/^(?:(?:system |minimum )?requirements|compatibility|downloads?|installers?)$/iu';
+	/** "Specifications", "Tech specs": left out only when what follows reads as requirements (req_section()); a sample library's format and bit depth stay. */
+	const SPEC_LABEL    = '/^(?:tech(?:nical)? )?spec(?:ification)?s$/iu';
+	const SPEC_LOOK     = 12;  // blocks after "Specifications" looked at to tell requirements from a hardware product's specs
+	const LABEL_MAX     = 40;  // characters: a paragraph this short can be a section's label
+	const SPEC_LINE_MAX = 120; // characters: under a requirements label, a line this short is one of its values; a longer one is copy again
 	const DESC_DROP = '/^(download|get|try|start)\b.*\b(installer|demo|trial|now|here|latest version)\b|^\d+[- ]day free trial|^(buy|add to cart|shop) now\b|^(sign|log) ?in\b|^subscribe\b/i';
 
 	/**
@@ -1601,13 +1610,16 @@ class VendorPage {
 	 * reader (VendorFetcher::extract_copy) keeps too little, 472 of the Undertone MPEQ-1 page's ~1,900 characters.
 	 */
 	public static function description_html( array $x ): string {
-		$name = mb_strtolower( self::text( (string) ( $x['name'] ?? '' ) ) );
-		$out  = [];
-		$skip = false;
-		foreach ( self::opening( (array) ( $x['blocks'] ?? [] ), (string) ( $x['product'] ?? '' ), (string) ( $x['name'] ?? '' ) ) as $i => $b ) {
+		$name   = mb_strtolower( self::text( (string) ( $x['name'] ?? '' ) ) );
+		$blocks = array_values( self::opening( (array) ( $x['blocks'] ?? [] ), (string) ( $x['product'] ?? '' ), (string) ( $x['name'] ?? '' ) ) );
+		$out    = [];
+		$skip   = false; // under a requirements heading
+		$under  = false; // under a paragraph that only labels a requirements section: its short lines, until copy again
+		foreach ( $blocks as $i => $b ) {
 			$text = (string) ( $b['text'] ?? '' );
 			if ( $b['type'] === 'heading' ) {
-				$skip = (bool) preg_match( '/^(system |minimum )?requirements|^tech(nical)? specs|^compatibility|^downloads?$|^installers?$/i', $text );
+				$skip  = self::req_section( $blocks, $i, false );
+				$under = false;
 				if ( $skip || ( $i === 0 && $name !== '' && ( mb_strtolower( $text ) === $name || str_contains( $name, mb_strtolower( $text ) ) ) ) ) {
 					continue;
 				}
@@ -1615,7 +1627,15 @@ class VendorPage {
 				continue;
 			}
 			if ( $skip ) {
-				continue; // under a requirements heading
+				continue;
+			}
+			if ( $under && self::spec_line( $text ) ) {
+				continue;
+			}
+			$under = false;
+			if ( mb_strlen( $text ) <= self::LABEL_MAX && self::req_section( $blocks, $i, true ) ) {
+				$under = true; // owner 2026-12-22 (ayaicinc.com, a Wix page): "SPECIFICATIONS" styled as a paragraph heads the requirements, which have their own part
+				continue;
 			}
 			if ( mb_strlen( $text ) < 120 && preg_match( self::DESC_DROP, $text ) ) {
 				continue;
@@ -1626,6 +1646,34 @@ class VendorPage {
 			$out[] = $b;
 		}
 		return self::render( $out );
+	}
+
+	/**
+	 * Whether block $i opens a section a description leaves out: system requirements, compatibility or downloads, or
+	 * "Specifications" when what follows it reads as requirements (a hardware product's dimensions and weight have no
+	 * part of their own, so they stay). $label: a paragraph only labels it, and the section is its short lines after it.
+	 */
+	private static function req_section( array $blocks, int $i, bool $label ): bool {
+		$text = trim( (string) ( $blocks[ $i ]['text'] ?? '' ), " \t:" );
+		if ( preg_match( $label ? self::REQ_LABEL : self::REQ_SECTION, $text ) ) {
+			return true;
+		}
+		if ( ! preg_match( self::SPEC_LABEL, $text ) ) {
+			return false;
+		}
+		$run = [];
+		foreach ( array_slice( $blocks, $i + 1, self::SPEC_LOOK ) as $b ) {
+			if ( $b['type'] === 'heading' || ( $label && ! self::spec_line( (string) ( $b['text'] ?? '' ) ) ) ) {
+				break;
+			}
+			$run[] = (string) ( $b['text'] ?? '' );
+		}
+		return self::looks_like_requirements( implode( ' ', $run ) );
+	}
+
+	/** A line under a requirements label that is one of its values ("PLUGIN FORMATS", "AAX, AU, VST3", "4 GB RAM"), not copy. */
+	private static function spec_line( string $text ): bool {
+		return mb_strlen( $text ) < self::SPEC_LINE_MAX || self::looks_like_requirements( $text );
 	}
 
 	/**
