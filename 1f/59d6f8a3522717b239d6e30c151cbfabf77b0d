@@ -8,4 +8,4 @@ shared-lib pass 9 scenarios
 ui-check pass 193
 ui-e2e pass 350
 customer-site pass 27 ok on 1f59d6f as installed
-ajax-timing pass 27 timed, 3 slow, 0 failed
+ajax-timing pass 27 timed, 2 slow, 0 failed
