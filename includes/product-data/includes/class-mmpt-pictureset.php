@@ -104,7 +104,9 @@ final class PictureSet {
 			$read = PictureMatch::merge( $atts, $urls, false, $id, $host )['page'];
 		}
 		if ( ! $read ) { // the general reader's: by address alone, so opening a panel downloads nothing
-			$have = [];
+			$rules = PictureChoices::for_product( $id, $host );
+			$urls  = array_values( array_filter( $urls, static fn( $u ) => ! PictureChoices::vetoed_address( $rules, $u ) ) ); // as the runner leaves them out (owner 2026-12-22: vetoed ones were offered here, then dropped at the commit without a word)
+			$have  = [];
 			foreach ( $atts as $att ) {
 				foreach ( self::keys( (string) get_post_meta( $att, \MMI_Media_Helper::SOURCE_URL_META_KEY, true ) ) as $k ) {
 					$have[ $k ] ??= $att;

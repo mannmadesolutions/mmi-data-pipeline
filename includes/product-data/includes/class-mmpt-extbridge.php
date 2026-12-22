@@ -4501,6 +4501,16 @@ class ExtBridge {
 		return rest_ensure_response( [ 'message' => 'That picture won’t be added to this product.', 'panel' => self::panel( $url, $id, self::client( $r ) ) ] );
 	}
 
+	/** Vetoes lifted another way (a set made by hand that names their pictures): the panel's Allow-again line stops counting them. @param int[] $rules */
+	public static function forget_vetoes( int $id, array $rules ): void {
+		$rec = get_post_meta( $id, self::VETOES_META, true );
+		if ( ! $rules || ! is_array( $rec ) ) {
+			return;
+		}
+		$left = array_values( array_diff( array_map( 'intval', (array) ( $rec['rules'] ?? [] ) ), $rules ) );
+		$left ? update_post_meta( $id, self::VETOES_META, [ 'rules' => $left ] + $rec ) : delete_post_meta( $id, self::VETOES_META );
+	}
+
 	/** POST /ext/products {url, q}: products of the brands this site is a maker site of, to link this page to. */
 	public static function products( \WP_REST_Request $r ): \WP_REST_Response {
 		$old = self::too_old( $r );

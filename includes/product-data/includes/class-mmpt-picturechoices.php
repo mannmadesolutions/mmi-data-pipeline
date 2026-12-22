@@ -133,6 +133,55 @@ class PictureChoices {
 		return null;
 	}
 
+	/**
+	 * The first veto in $rules that names the page picture at $url, read without downloading anything (for a panel being
+	 * drawn): the same address, the same file under another size (PictureSet::keys(): a site's "…/v1/fill/w_980/…" copy
+	 * of "….png"), or the same fingerprint when the picture's is cached already. Null: none, as far as that shows.
+	 */
+	public static function vetoed_address( array $rules, string $url ): ?array {
+		$keys = PictureSet::keys( $url );
+		$fp   = null;
+		foreach ( $rules as $r ) {
+			if ( $r['kind'] !== 'veto' || $r['url'] === '' ) {
+				continue;
+			}
+			if ( $r['url'] === $url || ( $keys && array_intersect( $keys, PictureSet::keys( $r['url'] ) ) ) ) {
+				return $r;
+			}
+			$fp ??= PictureMatch::cached_url( $url ) ?? [];
+			if ( $r['fp'] && $fp && ( $r['fkey'] === ( $fp['key'] ?? '' ) || PictureMatch::relation( $r['fp'], $fp )[0] === 'same' ) ) {
+				return $r;
+			}
+		}
+		return null;
+	}
+
+	/**
+	 * A person set product $id's whole picture set by hand: its own vetoes on any picture in that set go, so the set
+	 * they asked for is the set the runner writes (owner 2026-12-22: a commit of five pictures kept writing one, because
+	 * four had been vetoed minutes before and the veto won without a word). Its site's vetoes stay: they speak for every
+	 * product, and the panel doesn't offer those pictures. $set: page addresses and "att:ID" for pictures it keeps.
+	 * Nothing is downloaded. @return int[] the rules lifted
+	 */
+	public static function lift( int $product, array $set ): array {
+		$own = array_values( array_filter( self::for_product( $product ), static fn( $r ) => $r['kind'] === 'veto' && $r['scope'] === 'product' ) );
+		if ( ! $own ) {
+			return [];
+		}
+		$gone = [];
+		foreach ( array_map( 'strval', $set ) as $t ) {
+			$att = PictureSet::att( $t );
+			$hit = $att
+				? ( array_values( array_filter( $own, static fn( $r ) => $r['att'] === $att ) )[0] ?? self::match( $own, [ 'att' => $att, 'fp' => PictureMatch::of_attachment( $att ) ], 'veto' ) )
+				: self::vetoed_address( $own, $t );
+			if ( $hit && ! isset( $gone[ $hit['id'] ] ) && self::remove( (int) $hit['id'] ) ) {
+				$gone[ $hit['id'] ] = true;
+				$own = array_values( array_filter( $own, static fn( $r ) => $r['id'] !== $hit['id'] ) );
+			}
+		}
+		return array_keys( $gone );
+	}
+
 	/** A picture as the screens send it: its attachment or its address, with its fingerprint. */
 	private static function picture( int $att, string $url ): ?array {
 		if ( $att > 0 && get_post_type( $att ) === 'attachment' ) {

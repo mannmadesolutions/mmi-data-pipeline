@@ -516,6 +516,9 @@ class Pictures {
 		if ( ! $urls ) {
 			return [ 'urls' => [], 'queued' => false ];
 		}
+		if ( $how !== '' ) { // the set a person asked for is the set written: their own vetoes on its pictures go
+			ExtBridge::forget_vetoes( $id, PictureChoices::lift( $id, $urls ) );
+		}
 		update_post_meta( $id, self::PICKED_META, [ 'urls' => $urls, 'page' => esc_url_raw( $page ), 'at' => current_time( 'mysql', true ), 'by' => get_current_user_id(), 'exact' => $how !== '' ] );
 		PictureSet::decide( $id, $how );
 		$queued = self::enqueue( [ $id ], 'manual', true ) > 0;

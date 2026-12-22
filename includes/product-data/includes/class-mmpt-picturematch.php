@@ -249,6 +249,12 @@ class PictureMatch {
 		return $fp ?: null;
 	}
 
+	/** A vendor picture's fingerprint if it was taken already, or null: nothing is downloaded (for a panel being drawn). */
+	public static function cached_url( string $url ): ?array {
+		$fp = get_transient( 'mmpt_fpu' . self::FP_VERSION . '_' . md5( $url ) );
+		return is_array( $fp ) && $fp ? $fp : null;
+	}
+
 	/**
 	 * Fingerprint the page's pictures not cached yet, fetched together (as a
 	 * browser showing the page would), so the editor's preview doesn't wait
