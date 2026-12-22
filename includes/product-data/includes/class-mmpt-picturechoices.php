@@ -126,7 +126,7 @@ class PictureChoices {
 				return $r;
 			}
 			$fp = $pic['fp'] ?? null;
-			if ( $r['fp'] && $fp && ( $r['fkey'] === ( $fp['key'] ?? '' ) || PictureMatch::relation( $r['fp'], $fp )[0] === 'same' ) ) {
+			if ( self::same_picture( $r, $fp ) ) {
 				return $r;
 			}
 		}
@@ -135,25 +135,33 @@ class PictureChoices {
 
 	/**
 	 * The first veto in $rules that names the page picture at $url, read without downloading anything (for a panel being
-	 * drawn): the same address, the same file under another size (PictureSet::keys(): a site's "…/v1/fill/w_980/…" copy
-	 * of "….png"), or the same fingerprint when the picture's is cached already. Null: none, as far as that shows.
+	 * drawn): the same address, the same file under another size (address_keys()), or the same fingerprint when the
+	 * picture's is cached already. Null: none, as far as that shows.
 	 */
 	public static function vetoed_address( array $rules, string $url ): ?array {
-		$keys = PictureSet::keys( $url );
+		$keys = self::address_keys( $url );
 		$fp   = null;
 		foreach ( $rules as $r ) {
 			if ( $r['kind'] !== 'veto' || $r['url'] === '' ) {
 				continue;
 			}
-			if ( $r['url'] === $url || ( $keys && array_intersect( $keys, PictureSet::keys( $r['url'] ) ) ) ) {
+			if ( $r['url'] === $url || ( $keys && array_intersect( $keys, self::address_keys( $r['url'] ) ) ) ) {
 				return $r;
 			}
 			$fp ??= PictureMatch::cached_url( $url ) ?? [];
-			if ( $r['fp'] && $fp && ( $r['fkey'] === ( $fp['key'] ?? '' ) || PictureMatch::relation( $r['fp'], $fp )[0] === 'same' ) ) {
+			if ( self::same_picture( $r, $fp ) ) {
 				return $r;
 			}
 		}
 		return null;
+	}
+
+	/**
+	 * What finds a picture's file whatever size a site serves: its address's keys and its full-size address's
+	 * (Enrichment::full_size(), no request: Wix's "…~mv2.png/v1/fill/w_110,…/BUTCH%20VIG.jpg" is "…~mv2.png"). @return string[]
+	 */
+	private static function address_keys( string $url ): array {
+		return array_values( array_unique( array_merge( PictureSet::keys( $url ), PictureSet::keys( Enrichment::full_size( $url, false ) ) ) ) );
 	}
 
 	/**
@@ -180,6 +188,11 @@ class PictureChoices {
 			}
 		}
 		return array_keys( $gone );
+	}
+
+	/** Whether a choice's fingerprint and $fp are one picture (its fingerprint key, or PictureMatch's "same"). */
+	private static function same_picture( array $r, ?array $fp ): bool {
+		return $r['fp'] && $fp && ( $r['fkey'] === ( $fp['key'] ?? '' ) || PictureMatch::relation( $r['fp'], $fp )[0] === 'same' );
 	}
 
 	/** A picture as the screens send it: its attachment or its address, with its fingerprint. */

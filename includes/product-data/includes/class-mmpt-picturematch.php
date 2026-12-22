@@ -235,7 +235,7 @@ class PictureMatch {
 
 	/** A vendor picture's fingerprint: downloaded once, cached by URL. */
 	public static function of_url( string $url ): ?array {
-		$ck = 'mmpt_fpu' . self::FP_VERSION . '_' . md5( $url );
+		$ck = self::url_key( $url );
 		$fp = get_transient( $ck );
 		if ( is_array( $fp ) ) {
 			return $fp ?: null;
@@ -249,9 +249,14 @@ class PictureMatch {
 		return $fp ?: null;
 	}
 
+	/** Where a vendor picture's fingerprint is cached. */
+	private static function url_key( string $url ): string {
+		return 'mmpt_fpu' . self::FP_VERSION . '_' . md5( $url );
+	}
+
 	/** A vendor picture's fingerprint if it was taken already, or null: nothing is downloaded (for a panel being drawn). */
 	public static function cached_url( string $url ): ?array {
-		$fp = get_transient( 'mmpt_fpu' . self::FP_VERSION . '_' . md5( $url ) );
+		$fp = get_transient( self::url_key( $url ) );
 		return is_array( $fp ) && $fp ? $fp : null;
 	}
 
@@ -263,7 +268,7 @@ class PictureMatch {
 	public static function prefetch( array $urls ): void {
 		$todo = [];
 		foreach ( array_unique( array_filter( array_map( 'strval', $urls ) ) ) as $u ) {
-			if ( ! is_array( get_transient( 'mmpt_fpu' . self::FP_VERSION . '_' . md5( $u ) ) ) && wp_http_validate_url( $u ) ) {
+			if ( ! is_array( get_transient( self::url_key( $u ) ) ) && wp_http_validate_url( $u ) ) {
 				$todo[ $u ] = wp_tempnam( 'mmpt-fp' );
 			}
 		}
@@ -283,7 +288,7 @@ class PictureMatch {
 		foreach ( $todo as $u => $tmp ) {
 			$ok = isset( $res[ $u ] ) && $res[ $u ] instanceof \WpOrg\Requests\Response && $res[ $u ]->status_code === 200;
 			$fp = $ok ? ( self::of_file( $tmp ) ?? [] ) : [];
-			set_transient( 'mmpt_fpu' . self::FP_VERSION . '_' . md5( $u ), $fp, $ok ? self::FP_TTL : HOUR_IN_SECONDS );
+			set_transient( self::url_key( $u ), $fp, $ok ? self::FP_TTL : HOUR_IN_SECONDS );
 			wp_delete_file( $tmp );
 		}
 	}
