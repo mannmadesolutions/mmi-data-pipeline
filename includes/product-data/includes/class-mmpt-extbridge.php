@@ -100,6 +100,7 @@ class ExtBridge {
 		'product' => [ [ 'change', 'Will change', false ], [ 'look', 'Needs a look', false ], [ 'done', 'Up to date', true ] ],
 		'layout'  => [ [ 'fills', 'Fills products', false ], [ 'look', 'Needs a pick', false ], [ 'done', 'Nothing to fill', true ], [ 'only', 'This product only', true ] ],
 	];
+	const SHARED_OPEN_MAX = 4;                    // a page this few products use opens on the first of them (sharing_of()); more is a listing, which asks which
 	const MIN_PROTOCOL = 1;                       // the oldest extension still answered
 	/** The routes the extension's key signs in on (MMI_Browser_Extension, this module's part). */
 	const TOKEN_ROUTES = [ 'hello', 'page', 'snapshot', 'map', 'write', 'undo', 'pictures', 'block', 'veto', 'products', 'link', 'next', 'send', 'layout', 'site', 'example', 'disclaimer', 'mapping', 'sitepart', 'held', 'scrape', 'library', 'layoutmap', 'reqpage', 'group' ];
@@ -451,6 +452,9 @@ class ExtBridge {
 				return $view;
 			}
 		}
+		if ( ! $focus && ! $groups && count( $ids ) >= 2 && count( $ids ) <= self::SHARED_OPEN_MAX && self::fresh( $client ) && $drill === '' && empty( $client['site'] ) ) {
+			$focus = (int) self::sharing_of( $ids, 0 )['items'][0]['product']; // owner 2026-12-22: the page's first product, the others a press away at the top
+		}
 		if ( ! $ids && $v2 && ChoiceBundles::base_of( $url ) !== $url ) { // another page of a choice bundle's list of choices
 			$listed = self::choice_list_panel( $url, $host, $product );
 			if ( $listed ) {
@@ -558,7 +562,8 @@ class ExtBridge {
 				$sections[] = end( $mine );
 			}
 		}
-		$linked = self::linked_section( array_values( array_diff( array_filter( array_merge( $ids, $propos ), static fn( $id ) => (int) $id !== $focus ), $in ) ), $ids, $focus, $v2, $focus ? [] : $shares, $sold, $switch, ! $focus && (int) $client['protocol'] >= 3 && $brands && trim( (string) wp_parse_url( $url, PHP_URL_PATH ), '/' ) !== '' ); // the field on a page that may be a product's, not the maker's home
+		$sharing = $focus && count( $ids ) >= 2 && self::fresh( $client ); // owner 2026-12-22: the page's products are switched between at the top (sharing_of())
+		$linked  = self::linked_section( array_values( array_diff( array_filter( array_merge( $ids, $propos ), static fn( $id ) => (int) $id !== $focus ), $in, $sharing ? $ids : [] ) ), $ids, $focus, $v2, $focus ? [] : $shares, $sold, $switch, ! $focus && (int) $client['protocol'] >= 3 && $brands && trim( (string) wp_parse_url( $url, PHP_URL_PATH ), '/' ) !== '' ); // the field on a page that may be a product's, not the maker's home
 		if ( $linked && $home ) {
 			$mine[] = $linked;
 		} elseif ( $linked ) {
@@ -644,7 +649,47 @@ class ExtBridge {
 		if ( $one ) {
 			$out = self::one_list( $out, $host, $url, $map && $here && (int) $here['pages'] >= 2 ? $here : null, $here, $stored );
 		}
+		if ( $sharing ) {
+			$out['sharing'] = self::sharing_of( $ids, $focus );
+		}
 		return $poll ? $out + [ 'poll' => $poll ] : $out;
+	}
+
+	/**
+	 * Owner 2026-12-22 (ayaicinc.com/m3-breakouts is the page of both MD/E and MLP): on a page several of our products
+	 * use, the panel shows one of them, so it says at its top which they are and switches between them (panel.js
+	 * sharingOf(), a `focus` each). Each is named by what tells it apart from the others: the words every title starts
+	 * and ends with are left out ("AyaicWare MD/E (Download)" → "MD/E"), unless that leaves one with no name.
+	 * @param int[] $ids the products whose vendor URL this page is
+	 * @return array{text:string,items:array<int,array{product:int,label:string,title:string,current:bool}>}
+	 */
+	private static function sharing_of( array $ids, int $focus ): array {
+		$titles = [];
+		foreach ( array_slice( array_unique( array_filter( array_merge( [ $focus ], $ids ) ) ), 0, self::MAX_PRODUCTS ) as $id ) { // the one shown always among them
+			$titles[ (int) $id ] = html_entity_decode( get_the_title( (int) $id ), ENT_QUOTES, 'UTF-8' );
+		}
+		asort( $titles, SORT_NATURAL | SORT_FLAG_CASE );
+		$words = array_map( static fn( $t ) => preg_split( '/\s+/u', trim( $t ) ) ?: [], $titles );
+		$lists = array_values( $words );
+		$lead  = 0;
+		while ( isset( $lists[0][ $lead ] ) && count( array_unique( array_map( static fn( $w ) => mb_strtolower( (string) ( $w[ $lead ] ?? "\0" ) ), $lists ) ) ) === 1 ) {
+			++$lead;
+		}
+		$tail = 0;
+		while ( isset( $lists[0][ count( $lists[0] ) - 1 - $tail ] ) && count( array_unique( array_map( static fn( $w ) => mb_strtolower( (string) ( $w[ count( $w ) - 1 - $tail ] ?? "\0" ) ), $lists ) ) ) === 1 ) {
+			++$tail;
+		}
+		$short = array_map( static fn( $w ) => implode( ' ', array_slice( $w, $lead, max( 0, count( $w ) - $lead - $tail ) ) ), $words );
+		if ( in_array( '', $short, true ) ) {
+			$short = $titles; // "Rhodes V8" beside "Rhodes V8 Pro": a name of its own for each, or the whole titles
+		}
+		$twice = array_filter( array_count_values( $short ), static fn( $n ) => $n > 1 );
+		$items = [];
+		foreach ( $titles as $id => $title ) {
+			$items[] = [ 'product' => $id, 'label' => $short[ $id ] . ( isset( $twice[ $short[ $id ] ] ) ? ' · #' . $id : '' ), 'title' => sprintf( '%s · #%d', $title, $id ), 'current' => $id === $focus ];
+		}
+		$text = sprintf( '%d of your products use this page', count( $ids ) );
+		return [ 'text' => count( $items ) < count( $ids ) ? sprintf( '%s · %d listed', $text, count( $items ) ) : $text, 'items' => $items ];
 	}
 
 	/* ── One product sold several ways (owner 2026-12-16) ───────────────── */

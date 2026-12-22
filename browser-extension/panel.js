@@ -157,6 +157,7 @@
 		pickReader: 'Reader',
 		pickMine: 'My pick',
 		pickSwitch: 'What reads this part',
+		sharingSwitch: 'Show the panel for',
 		pickMineHelp: 'Opens the picker: click the part on the page.',
 		tierFix: 'Not right',
 		tierOk: 'OK',
@@ -392,6 +393,12 @@
 		.sw button { flex: 1; min-height: 30px; padding: 0 8px; border: 0; background: #fff; color: var(--mmi-accent); font: inherit; font-weight: 600; cursor: pointer; }
 		.sw button + button { border-left: 1px solid var(--mmi-accent); }
 		.sw button[aria-pressed="true"] { background: var(--mmi-accent); color: #fff; }
+		.shp { margin: 0 0 10px; padding: 8px 10px; border: 1px solid var(--mmi-accent-line); border-radius: 6px; background: var(--mmi-accent-soft); }
+		.shp .v { margin: 0 0 6px; color: #1d2327; font-weight: 600; }
+		.shp .sw { margin: 0; }
+		.shp .sw button { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+		.shp select { width: 100%; min-height: 30px; padding: 0 6px; border: 1px solid var(--mmi-accent); border-radius: 6px; background: #fff; color: #1d2327; font: inherit; }
+		.shp select:focus-visible { outline: 2px solid var(--mmi-accent); outline-offset: 1px; }
 		.more.st { padding: 0 0 8px; }
 		/* Protocol 14: the parts as a form, one order whatever their outcome; a row opens for its controls. */
 		.meter { margin: 0 0 8px; color: #50575e; font-size: 12px; }
@@ -702,6 +709,7 @@
 	const RETRY = { firstMs: 10000, maxMs: 60000 }; // lostTouch(): a failed poll's next try
 	const state = { product: 0, poll: 0, timer: 0, retryMs: 0, drill: '', site: !! ( window.__mmiExtStart && window.__mmiExtStart.site ), pick: ( window.__mmiExtStart && window.__mmiExtStart.pick ) || null, carry: ( window.__mmiExtStart && window.__mmiExtStart.carry ) || null, allowed: true, href: location.href, productFor: 0, scope: 'product', field: '', steps: false, panel: null, more: false, key: false, shown: '', reviews: {}, out: {}, outFor: 0, stale: false, findQ: '', reqWords: {} };
 
+	const SHARING_BUTTONS = 4; // a page's products side by side up to this many (sharingOf()); more are a list to choose from
 	/**
 	 * Owner 2026-12-17 ("default should be closed. Otherwise it's just too much information at once"): every section and
 	 * group starts closed, its heading saying how much is in it, unless the server sends `fold: false` (it is the view
@@ -2908,7 +2916,8 @@
 		hlinks.replaceChildren( ...( panel.links || [] ).map( ( l ) => [ l.label || '', ownLink( l.href || '' ) ] ).filter( ( [ , href ] ) => href ).map( ( [ label, href ] ) => link( 'a', '', label + ' ↗', href ) ) );
 		state.panel = panel;
 		state.product = panel.product || state.product;
-		if ( state.productFor !== state.product ) { // another product: its own scope, groups and reviews
+		const switched = state.productFor !== state.product;
+		if ( switched ) { // another product: its own scope, groups and reviews
 			state.productFor = state.product;
 			folds = {};
 			state.scope = 'product';
@@ -2937,6 +2946,9 @@
 		if ( panel.back && ( state.drill || panel.back.drill ) ) {
 			body.append( backBar( panel.back ) );
 		}
+		if ( panel.sharing ) {
+			body.append( sharingOf( panel.sharing ) );
+		}
 		( panel.notices || [] ).forEach( ( n ) => body.append( notice( n.kind, n.text ) ) );
 		if ( state.took && panel.backup && state.took.product === panel.product ) {
 			body.append( tookBox( state.took ) );
@@ -2949,8 +2961,50 @@
 		}
 		( panel.sections || [] ).forEach( ( s ) => body.append( sectionOf( s ) ) );
 		drawFoot( panel );
-		body.scrollTop = extra ? 0 : scroll;
+		body.scrollTop = extra || switched ? 0 : scroll;
 		polling( panel.poll || 0 );
+	}
+
+	/**
+	 * Owner 2026-12-22: a page several of our products use (ExtBridge::sharing_of()). The panel shows one of them; this
+	 * says which they are and switches to another. A few are buttons side by side, more a list to choose from.
+	 */
+	function sharingOf( sh ) {
+		const box = el( 'div', 'shp' );
+		box.append( el( 'div', 'v', sh.text || '' ) );
+		const items = sh.items || [];
+		const go = ( it, from ) => {
+			if ( ! it.current ) {
+				act( { kind: 'focus', product: it.product }, from );
+			}
+		};
+		if ( items.length <= SHARING_BUTTONS ) {
+			const sw = el( 'div', 'sw' );
+			sw.setAttribute( 'role', 'group' );
+			sw.setAttribute( 'aria-label', MESSAGES.sharingSwitch );
+			items.forEach( ( it ) => {
+				const b = el( 'button', '', it.label || '' );
+				b.type = 'button';
+				b.title = it.title || '';
+				b.setAttribute( 'aria-pressed', String( !! it.current ) );
+				b.addEventListener( 'click', () => go( it, b ) );
+				sw.append( b );
+			} );
+			box.append( sw );
+			return box;
+		}
+		const sel = el( 'select' );
+		sel.setAttribute( 'aria-label', MESSAGES.sharingSwitch );
+		items.forEach( ( it ) => {
+			const o = el( 'option', '', it.label || '' );
+			o.value = String( it.product );
+			o.title = it.title || '';
+			o.selected = !! it.current;
+			sel.append( o );
+		} );
+		sel.addEventListener( 'change', () => go( items.find( ( it ) => String( it.product ) === sel.value ) || { current: true }, sel ) );
+		box.append( sel );
+		return box;
 	}
 
 	/** Owner 2026-12-14: a row's view on the site's home (a layout, this page, the products not linked), and the way back. */
