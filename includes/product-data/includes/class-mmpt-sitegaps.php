@@ -49,8 +49,8 @@ class SiteGaps {
 	const SKEL_MAX   = 400;  // structure tokens kept per page
 	const SAMPLES    = 3;    // sample pages per layout
 
-	/** Coverage attribute → the map part that reads it ('' = none: features and version, VendorMaps::NOT_MAPPED). Order = column order. */
-	const FIELDS = [ 'images' => 'pictures', 'description' => 'description', 'features' => '', 'os' => 'requirements', 'version' => '', 'manual' => 'manual', 'videos' => 'videos', 'audio' => '', 'size' => '' ];
+	/** Coverage attribute → the map part that reads it ('' = none: version, VendorMaps::NOT_MAPPED). Order = column order. */
+	const FIELDS = [ 'images' => 'pictures', 'description' => 'description', 'features' => 'features', 'os' => 'requirements', 'version' => '', 'manual' => 'manual', 'videos' => 'videos', 'audio' => '', 'size' => '' ];
 	/** Each field as a sentence names it (decide_none()). */
 	const LABELS = [ 'images' => 'pictures', 'description' => 'description', 'features' => 'features', 'os' => 'system requirements', 'version' => 'version', 'manual' => 'manual', 'videos' => 'videos', 'audio' => 'audio demos', 'size' => 'weight and size' ];
 	/** Parts only a mapped part writes (VendorMaps::fill_product()), with their registry concepts. */
@@ -992,7 +992,7 @@ class SiteGaps {
 	 * would take away what the generic reader finds). The writers' rules: Enrichment for descriptions (thin only,
 	 * when vendor descriptions are approved), the picture runner's own plan, PageRequirements::plan() (fills empty
 	 * ones, anything else is for review), VendorMaps::plan_fill() for manuals and videos (a mapped part,
-	 * empty fields only), the generic reader for features (the description's lists, empty fields only). Version,
+	 * empty fields only), and for features (a mapped part, else the page's lists; empty fields only). Version,
 	 * audio, weight and size have no writer yet.
 	 */
 	private static function cell( string $f, int $id, array $s, array $r, string $pic, bool $desc ): array {
@@ -1021,7 +1021,7 @@ class SiteGaps {
 				}
 				return $desc ? $cell( 'A', $src ) : $cell( 'R', $src, $page . ' (vendor descriptions are proposals: writing them is switched off)' );
 			case 'features':
-				// The description's lists of 3+ points (VendorMaps::NOT_MAPPED): the generic reader writes them into empty fields.
+				// The map's Features pick, else the page's lists of 3+ points: VendorMaps::plan_fill() writes them into empty fields.
 				if ( ! empty( $with[0] ) ) {
 					if ( class_exists( 'MMI_Pipeline_Field_Locks' ) && class_exists( 'MMI_Product_Content_Registry' ) && \MMI_Pipeline_Field_Locks::is_locked( $id, \MMI_Product_Content_Registry::canonical_key( 'features' ) ) ) {
 						return $cell( 'L' );
@@ -1029,7 +1029,7 @@ class SiteGaps {
 					if ( $state === 'ok' || $state === 'warn' ) {
 						return $cell( $state === 'ok' ? 'H' : 'K' );
 					}
-					return $cell( 'A', 'g' );
+					return $cell( 'A', $src ?: 'g' );
 				}
 				if ( $state === 'ok' ) {
 					return $cell( 'H' );

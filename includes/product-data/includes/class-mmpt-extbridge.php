@@ -113,8 +113,8 @@ class ExtBridge {
 	const VIDEOS_META  = '_mmpt_ext_videos';      // videos the extension added to a product last { added[], at }, for Undo
 	const AUDIO_META   = '_mmpt_ext_audio';       // audio demos the extension added to a product last { added[] keys, at }, for Undo
 	const MAX_AUDIO    = 20;
-	/** Protocol 6: a before/after row opens picking for its part (owner 2026-11-02: the rows, not buttons). Features: the generic reader only (VendorMaps::NOT_MAPPED). */
-	const ROW_PICK     = [ 'Description' => [ 'map', 'description' ], 'Pictures' => [ 'pictures', 'pictures' ], 'System requirements' => [ 'map', 'requirements' ], 'Manuals' => [ 'map', 'manual' ], 'Videos' => [ 'pictures', 'videos' ], 'Audio demos' => [ 'pictures', 'audio' ], 'Disclaimer' => [ 'map', 'disclaimer' ] ];
+	/** Protocol 6: a before/after row opens picking for its part (owner 2026-11-02: the rows, not buttons). */
+	const ROW_PICK     = [ 'Description' => [ 'map', 'description' ], 'Pictures' => [ 'pictures', 'pictures' ], 'System requirements' => [ 'map', 'requirements' ], 'Features' => [ 'map', 'features' ], 'Manuals' => [ 'map', 'manual' ], 'Videos' => [ 'pictures', 'videos' ], 'Audio demos' => [ 'pictures', 'audio' ], 'Disclaimer' => [ 'map', 'disclaimer' ] ];
 	/** Protocol 7: each row is a part with its criteria (the pick that reads it), committed to this product or the layout's products. */
 	const ROW_PART     = [ 'Description' => 'description', 'Pictures' => 'pictures', 'System requirements' => 'requirements', 'Features' => 'features', 'Manuals' => 'manual', 'Videos' => 'videos', 'Audio demos' => 'audio', 'Disclaimer' => 'disclaimer' ];
 	const DISCLAIMER_META = '_mmpt_ext_disclaimer'; // the disclaimer before a person typed one here { was, now, at }, for Undo
@@ -1999,7 +1999,7 @@ class ExtBridge {
 					$row['away']  = [ 'label' => 'Open it to pick the part ↗', 'url' => (string) $went['link'] ];
 				}
 			}
-			if ( $k === 'features' ) { // no pick of their own: each item is outlined, as they can come from more than one list
+			if ( $k === 'features' && $row['sel'] === '' ) { // the lists on the page, no pick: each item is outlined, as they can come from more than one list
 				$row['items'] = array_values( (array) ( ( $plan['fields']['features']['proposed']['items'] ?? [] ) ?: ( $plan['fields']['features']['current']['items'] ?? [] ) ) );
 			}
 			$row['has']      = self::evidence( $k, (array) ( $plan['fields'][ $k ] ?? [] ) );
@@ -2008,10 +2008,7 @@ class ExtBridge {
 			}
 			$row['commit']   = [ 'key' => $k, 'checked' => isset( $writes[ $k ] ) ];
 			$parts[ $k ]     = [ 'label' => $row['label'], 'layout' => $lay && $c['source'] === 'layout' && isset( PartFill::PLAN_FIELD[ $k ] ), 'site' => ! empty( $site['fields'][ $k ]['sel'] ) && isset( PartFill::PLAN_FIELD[ $k ] ) ];
-			if ( $pickable ) {
-				unset( $row['action'], $row['hint'] ); // on a site with no map a row keeps the picker: there are no criteria to choose
-			}
-			if ( $pickable && $k !== 'features' ) { // features have no pick of their own (VendorMaps::NOT_MAPPED)
+			if ( $pickable ) { // on a site with no map a row keeps the picker: there are no criteria to choose
 				$row['action'] = [ 'kind' => 'map', 'part' => $k, 'product' => $id, 'title' => $title ];
 				$row['hint']   = ! empty( $c['proposal'] ) ? 'Inspect the proposal' : ( $c['source'] === 'generic' ? 'Pick criteria' : 'Change criteria' );
 			}
@@ -2222,7 +2219,7 @@ class ExtBridge {
 		}
 		$v    = match ( (string) ( $f['action'] ?? '' ) ) {
 			'fill'        => $nowt . ' → ' . $page . ' from this page',
-			'no_list'     => $nowt . ( $page ? ' · ' . $page . ' in this page’s description lists' : ' · this page’s description has no feature list' ),
+			'no_list'     => $nowt . ( $page ? ' · ' . $page . ' in this page’s lists' : ' · no feature list found on this page: pick it on the page' ),
 			'not_mapped'  => $nowt . ( $now ? '' : ' · not mapped on this site: pick it on the page' ),
 			'mapped_none' => $nowt . ' · the site map’s part finds none on this page',
 			'no_page'     => $nowt,
@@ -2720,7 +2717,7 @@ class ExtBridge {
 				'tier'   => $p['tier'],
 				'group'  => $n['adds'] ? 'fills' : ( $p['tier'] === 'auto' ? 'done' : 'look' ),
 			];
-			if ( $p['pickable'] && $p['source'] !== 'none' ) {
+			if ( $p['source'] !== 'none' ) {
 				$row['pick']   = self::pick_switch( (string) $p['source'], false, $name );
 				$row['action'] = [ 'kind' => 'map', 'part' => $part, 'scope' => 'layout' ]; // owner 2026-12-18: a layout's pick is that layout's; the mapper doesn't offer the whole site here
 				$row['hint']   = $p['source'] === 'generic' ? 'Pick it on this page' : 'Change the pick';
@@ -3388,7 +3385,7 @@ class ExtBridge {
 		foreach ( (array) $l['parts'] as $part => $p ) {
 			$fix = in_array( $p['tier'], [ 'hand', 'blocked' ], true );
 			$row = [ 'label' => (string) $p['label'], 'value' => self::part_counts( (array) $p['counts'], (int) $l['products'] ), 'status' => [ 'kind' => (string) $p['kind'], 'word' => (string) $p['word'] ], 'fix' => $fix ];
-			if ( $fix && ! empty( $p['pickable'] ) && $l['url'] !== '' ) {
+			if ( $fix && $l['url'] !== '' ) {
 				$row += [ 'action' => [ 'kind' => 'gopick', 'url' => (string) $l['url'], 'part' => (string) $part, 'scope' => '' ], 'hint' => 'Pick it on one of its pages' ];
 			}
 			if ( $p['source'] === 'none' ) { // as on one of its own pages (layout_rows())

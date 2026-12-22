@@ -36,7 +36,7 @@ class PartFill {
 	/** Why a product keeps its own pictures (Pictures::plan()) → the plan's action. Others: the page's are too few or too small. */
 	const KEPT_WHY = [ 'vendor_done' => 'taken_once', 'person_picked' => 'person_picked', 'page_other_version' => 'other_version' ];
 	/** A map part → its field in the editor's preview (ProductPreview::plan()). */
-	const PLAN_FIELD = [ 'description' => 'description', 'pictures' => 'pictures', 'requirements' => 'requirements', 'manual' => 'manual', 'videos' => 'videos', 'disclaimer' => 'disclaimer' ];
+	const PLAN_FIELD = [ 'description' => 'description', 'pictures' => 'pictures', 'requirements' => 'requirements', 'features' => 'features', 'manual' => 'manual', 'videos' => 'videos', 'disclaimer' => 'disclaimer' ];
 
 	/** Registers the REST routes. */
 	public static function register_hooks(): void {

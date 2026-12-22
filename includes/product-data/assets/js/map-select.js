@@ -78,7 +78,8 @@
 
 	/** A list showing 3 of these signs reads as system requirements: Features skips it (tabs often style both alike). */
 	const REQ_SIGNS = [ /\bmac ?os\b|\bos ?x\b|\bmac\b/i, /\bwindows\b/i, /\b\d+ ?GB\b/i, /\b(AAX|VST ?3?|AU)\b/, /\b(intel|amd|apple silicon|m1|processor|cpu)\b/i, /\b(32|64)[- ]?bit\b/i ];
-	const READ_LIMIT = 20; // matched elements the reader looks at
+	const READ_LIMIT = 40; // matched elements the reader looks at (VendorMaps::FEATURES_MAX)
+	const BULLET = /^\s*([✓✔☑✅•·▪▸►‣→✦★*–—-])\s*/u; // VendorMaps::BULLET
 	const looksLikeRequirements = ( t ) => REQ_SIGNS.filter( ( re ) => re.test( t ) ).length >= 3;
 
 	/** Elements a card's words never come from, and the ones that start a new line of them (VendorMaps::CARD_SKIP / CARD_BLOCKS). */
@@ -169,7 +170,20 @@
 		const texts = group.cards
 			? group.cards.map( cardText )
 			: group.flatMap( ( el ) => ( el.nodeName === 'LI' ? [ el ] : Array.from( [ 'UL', 'OL' ].includes( el.nodeName ) ? el.children : el.querySelectorAll( 'li' ) ).filter( ( li ) => li.nodeName === 'LI' ) ) ).map( ( li ) => li.textContent.replace( /\s+/g, ' ' ).trim() );
-		return [ ...new Set( texts.filter( ( t ) => t.length >= 3 && t.length <= 400 ) ) ];
+		return markedItems( [ ...new Set( texts.filter( ( t ) => t.length >= 3 && t.length <= 400 ) ) ] );
+	}
+
+	/** Lines with a typed bullet ("✓ Undo/Redo"): when 3 or more, over half, start with one, only those, without it (VendorMaps::marked_items()). */
+	function markedItems( items ) {
+		const by = new Map();
+		items.forEach( ( t ) => {
+			const m = BULLET.exec( t );
+			if ( m ) {
+				by.set( m[ 1 ], [ ...( by.get( m[ 1 ] ) || [] ), t.replace( BULLET, '' ).trim() ] );
+			}
+		} );
+		const top = [ ...by.values() ].sort( ( a, b ) => b.length - a.length )[ 0 ] || [];
+		return top.length >= NEEDS.items && top.length * 2 > items.length ? top.filter( ( t ) => t.length >= 3 ) : items;
 	}
 
 	/**

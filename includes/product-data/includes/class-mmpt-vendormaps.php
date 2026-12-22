@@ -92,6 +92,9 @@ class VendorMaps {
 	 */
 	const RELATIONS     = [ 'contents' => true ];
 	const CONTENTS_MAX  = 150; // names one page's contents list gives
+	const FEATURES_MAX  = 40;  // items (and matched elements) a Features pick reads: a pick of each line on a page with no list (map-select.js READ_LIMIT)
+	/** A bullet typed into each line's text ("✓ Undo/Redo"): marked_items() keeps the lines that have it. map-select.js BULLET mirrors it. */
+	const BULLET        = '/^\s*([✓✔☑✅•·▪▸►‣→✦★*–—-])\s*/u';
 	const CONTENTS_NAME = 120; // a name's characters: longer is a description, cut at its first separator
 	/**
 	 * Parts a vendor often keeps off the product page (owner 2026-10-21): on one page for the whole site (`page`, src =
@@ -115,11 +118,12 @@ class VendorMaps {
 	 */
 	const FILLS       = [ 'features' => 'features', 'manual' => 'manuals', 'videos' => 'videos', 'audio' => 'audio', 'version' => 'version', 'disclaimer' => 'disclaimer' ];
 	/**
-	 * Parts the mapper doesn't offer (owner 2026-11-01): Features are the description's bullet lists (VendorPage::fields(),
-	 * read from the map's Description), and a product's version is the version of the page it is mapped to. A map's
-	 * picks for them stay stored but are not read, shown, checked or held against Confirm.
+	 * Parts the mapper doesn't offer (owner 2026-11-01): a product's version is the version of the page it is mapped to.
+	 * A map's pick for it stays stored but is not read, shown, checked or held against Confirm. Features left this list
+	 * on 2026-12-22 (owner: "the features … rows need to allow the user to select content"; ayaicinc.com's checklists sit
+	 * outside its description and in no list): with no pick the generic reader still reads the lists on the page.
 	 */
-	const NOT_MAPPED  = [ 'features' => true, 'version' => true ];
+	const NOT_MAPPED  = [ 'version' => true ];
 	/** WooCommerce size fields the generic reader fills on physical products (Field Locks names). */
 	const SIZE_FIELDS = [ 'weight' => '_weight', 'length' => '_length', 'width' => '_width', 'height' => '_height' ];
 	const REQ_TEXT    = '/system\s*requirement|requirements|compatib|specification/i';
@@ -563,12 +567,12 @@ class VendorMaps {
 	}
 
 	/**
-	 * What a confirmed map's manual, video and audio parts hold on one page
+	 * What a confirmed map's features, manual, video, audio and disclaimer parts hold on one page
 	 * (only the fields it maps and that aren't broken).
 	 * @return array{features?:string[], version?:string, manual?:array<int,array{label:string,url:string}>, videos?:string[]}
 	 */
 	public static function extras( string $url, string $html, bool $fetch = false ): array {
-		$fields = self::$bypass ? [] : array_intersect_key( self::map_for( $url, $html )['fields'] ?? [], array_flip( [ 'manual', 'videos', 'audio', 'disclaimer' ] ) ); // features and version: the generic reader (NOT_MAPPED)
+		$fields = self::$bypass ? [] : array_intersect_key( self::map_for( $url, $html )['fields'] ?? [], array_flip( [ 'features', 'manual', 'videos', 'audio', 'disclaimer' ] ) ); // version: the generic reader (NOT_MAPPED)
 		if ( ! $fields || $html === '' ) {
 			return [];
 		}
@@ -603,7 +607,7 @@ class VendorMaps {
 	private static function read_part( string $field, \DOMXPath $x, \DOMDocument $doc, string $xp, string $url ) {
 		$nodes = @$x->query( $xp ); // phpcs:ignore WordPress.PHP.NoSilencedErrors -- a malformed query reads as "not found"
 		$list  = [];
-		$cap   = isset( self::RELATIONS[ $field ] ) ? self::CONTENTS_MAX : 20; // a contents list's items may each be matched
+		$cap   = isset( self::RELATIONS[ $field ] ) ? self::CONTENTS_MAX : ( $field === 'features' ? self::FEATURES_MAX : 20 ); // a contents list's items may each be matched, and a Features pick's lines
 		foreach ( $nodes ?: [] as $i => $el ) {
 			if ( $i >= $cap || ! $el instanceof \DOMElement ) {
 				break;
@@ -692,7 +696,7 @@ class VendorMaps {
 						$best = $most;
 					}
 				}
-				return array_slice( array_keys( $best ), 0, 40 );
+				return array_slice( self::marked_items( array_keys( $best ) ), 0, self::FEATURES_MAX );
 			case 'version':
 				foreach ( array_slice( $list, 0, 5 ) as $el ) {
 					$t = $clean( $el->textContent );
@@ -921,6 +925,25 @@ class VendorMaps {
 			}
 		}
 		return count( $best ) >= 3 ? $best : [];
+	}
+
+	/**
+	 * Features whose lines carry a typed bullet (owner 2026-12-22, ayaicinc.com: "✓ Unlimited Monolith channels", with the
+	 * section's heading, tagline and column titles alike in markup): when 3 or more lines, over half, start with one
+	 * bullet, only those lines are features, without it. Others are left as they are.
+	 * @param string[] $items
+	 * @return string[]
+	 */
+	public static function marked_items( array $items ): array {
+		$by = [];
+		foreach ( $items as $t ) {
+			if ( preg_match( self::BULLET, $t, $m ) ) {
+				$by[ $m[1] ][] = trim( (string) preg_replace( self::BULLET, '', $t, 1 ) );
+			}
+		}
+		uasort( $by, static fn( $a, $b ) => count( $b ) <=> count( $a ) );
+		$top = $by ? reset( $by ) : [];
+		return count( $top ) >= 3 && count( $top ) * 2 > count( $items ) ? array_values( array_filter( $top, static fn( $t ) => mb_strlen( $t ) >= 3 ) ) : $items;
 	}
 
 	/** A card's words as one feature: its first block is the title, the rest follows a colon ("New Restoration Plugins: Updated …"). map-select.js cardText() mirrors it. */

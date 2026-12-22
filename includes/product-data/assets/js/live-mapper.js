@@ -69,7 +69,7 @@
 		return;
 	}
 
-	const PARTS = [ 'pictures', 'description', 'requirements', 'manual', 'videos', 'audio', 'disclaimer', 'contents' ]; // VendorMaps::FIELDS without NOT_MAPPED (features, version: the generic reader); contents names other products (RELATIONS)
+	const PARTS = [ 'pictures', 'description', 'features', 'requirements', 'manual', 'videos', 'audio', 'disclaimer', 'contents' ]; // VendorMaps::FIELDS without NOT_MAPPED (version: the generic reader); contents names other products (RELATIONS)
 	const COLORS = { pictures: '#2f7de1', description: '#2e7d32', features: '#00897b', requirements: '#8d6e63', version: '#5c6bc0', manual: '#c2185b', videos: '#e65100', audio: '#6a1b9a', disclaimer: '#ad5a00', contents: '#455a64', extra: '#d63638', hover: '#1d2327' };
 	const LIMITS = { effectMs: 900, tabChars: 60, picks: 60, boxes: 80, editMs: 350, previewChars: 160, snapMs: 250, thumbs: 4, strip: 12, minPicture: 300, flashMs: 1800, lineChars: 200, measure: 60 };
 	const THRESHOLDS = { bannerAspect: 1.6, bannerShare: 0.6, menuShare: 0.6, menuItemChars: 40, shellShare: 0.15, shellMinChars: 400 }; // shell: a copy with under 15% of a page's text (of 400+)

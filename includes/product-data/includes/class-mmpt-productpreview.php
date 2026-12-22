@@ -14,7 +14,7 @@
  *                product's (Kept / Sharper copy / New / Duplicate, picture by picture), own ones re-saved. The
  *                preview never asks Claude: a doubtful page picture it hasn't answered is not added (2026-10-21).
  * - requirements PageRequirements::plan(): fill | same | locked | replace (clearly outdated) | review, per platform.
- * - features                  VendorMaps::plan_fill(): the description's bullet lists (3+ points), only when empty.
+ * - features                  VendorMaps::plan_fill(): the map's Features pick, else the page's bullet lists (3+ points), only when empty.
  * - manuals, videos           VendorMaps::plan_fill(): only a mapped part fills them, and only when empty.
  * - version      no product field yet (PRODUCT_DATA_PROGRAM.md §11): shown, never written.
  *
@@ -922,7 +922,7 @@ final class ProductPreview {
 			return [ 'current' => [ 'items' => $now ], 'proposed' => [ 'items' => array_slice( array_map( 'trim', $v ), 0, self::MAX_ITEMS ) ], 'action' => $fills[ $part ]['action'] ];
 		}
 		$g = array_map( static fn( $i ) => is_array( $i ) ? trim( (string) ( $i['label'] ?? '' ) . ' ' . (string) ( $i['url'] ?? $i['value'] ?? '' ) ) : (string) $i, $generic );
-		return [ 'current' => [ 'items' => $now ], 'proposed' => [ 'items' => array_slice( array_values( array_filter( $g ) ), 0, self::MAX_ITEMS ) ], 'action' => $part === 'features' ? 'no_list' : ( $mapped ? 'mapped_none' : 'not_mapped' ) ]; // features: the description's lists (VendorMaps::NOT_MAPPED)
+		return [ 'current' => [ 'items' => $now ], 'proposed' => [ 'items' => array_slice( array_values( array_filter( $g ) ), 0, self::MAX_ITEMS ) ], 'action' => $mapped ? 'mapped_none' : ( $part === 'features' ? 'no_list' : 'not_mapped' ) ]; // features with no pick: the lists on the page
 	}
 
 	/* ── The product now ────────────────────────────────────────────────── */

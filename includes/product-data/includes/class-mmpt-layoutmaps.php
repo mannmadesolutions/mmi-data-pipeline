@@ -248,7 +248,7 @@ class LayoutMaps {
 		$source = $none ? 'none' : ( ! empty( $own['sel'] ) ? 'layout' : ( ! empty( $own['generic'] ) ? 'generic' : ( ! empty( $sitef['sel'] ) ? 'site' : 'generic' ) ) );
 		$sel    = $source === 'layout' ? (string) $own['sel'] : ( $source === 'site' ? (string) $sitef['sel'] : '' );
 		$hand   = $source === 'generic' && ( $n['unread'] || ( $n['gap'] && ! $n['has'] && ! $n['adds'] ) ); // pages show it and nothing reads it, or none of them has it
-		$view   = [ 'label' => VendorMaps::FIELDS[ $part ][0] ?? $part, 'source' => $source, 'sel' => $sel, 'found' => (int) ( ( $source === 'layout' ? $own : $sitef )['found'] ?? 0 ), 'of' => (int) ( ( $source === 'layout' ? $own : $sitef )['of'] ?? 0 ), 'counts' => $n, 'pickable' => $part !== 'features' ];
+		$view   = [ 'label' => VendorMaps::FIELDS[ $part ][0] ?? $part, 'source' => $source, 'sel' => $sel, 'found' => (int) ( ( $source === 'layout' ? $own : $sitef )['found'] ?? 0 ), 'of' => (int) ( ( $source === 'layout' ? $own : $sitef )['of'] ?? 0 ), 'counts' => $n ];
 		return self::tiered( $view, $hand ? 'hand' : 'auto' );
 	}
 
