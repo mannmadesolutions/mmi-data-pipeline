@@ -1651,7 +1651,8 @@ class VendorPage {
 	/**
 	 * Whether block $i opens a section a description leaves out: system requirements, compatibility or downloads, or
 	 * "Specifications" when what follows it reads as requirements (a hardware product's dimensions and weight have no
-	 * part of their own, so they stay). $label: a paragraph only labels it, and the section is its short lines after it.
+	 * part of their own, so they stay): its spec lines up to the first prose are judged. $label: a paragraph only labels
+	 * it (REQ_LABEL), not a heading (REQ_SECTION).
 	 */
 	private static function req_section( array $blocks, int $i, bool $label ): bool {
 		$text = trim( (string) ( $blocks[ $i ]['text'] ?? '' ), " \t:" );
@@ -1663,8 +1664,8 @@ class VendorPage {
 		}
 		$run = [];
 		foreach ( array_slice( $blocks, $i + 1, self::SPEC_LOOK ) as $b ) {
-			if ( $b['type'] === 'heading' || ( $label && ! self::spec_line( (string) ( $b['text'] ?? '' ) ) ) ) {
-				break;
+			if ( $b['type'] === 'heading' || ! self::spec_line( (string) ( $b['text'] ?? '' ) ) ) {
+				break; // prose after the label is copy, whatever words it uses: only the spec lines before it are judged
 			}
 			$run[] = (string) ( $b['text'] ?? '' );
 		}
