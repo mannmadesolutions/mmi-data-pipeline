@@ -92,6 +92,7 @@ class VendorMaps {
 	 */
 	const RELATIONS     = [ 'contents' => true ];
 	const CONTENTS_MAX  = 150; // names one page's contents list gives
+	const MIN_MARKED    = 3;   // lines with one bullet that make it the features' mark (map-select.js NEEDS.items)
 	const FEATURES_MAX  = 40;  // items (and matched elements) a Features pick reads: a pick of each line on a page with no list (map-select.js READ_LIMIT)
 	/** A bullet typed into each line's text ("✓ Undo/Redo"): marked_items() keeps the lines that have it. map-select.js BULLET mirrors it. */
 	const BULLET        = '/^\s*([✓✔☑✅•·▪▸►‣→✦★*–—-])\s*/u';
@@ -943,7 +944,7 @@ class VendorMaps {
 		}
 		uasort( $by, static fn( $a, $b ) => count( $b ) <=> count( $a ) );
 		$top = $by ? reset( $by ) : [];
-		return count( $top ) >= 3 && count( $top ) * 2 > count( $items ) ? array_values( array_filter( $top, static fn( $t ) => mb_strlen( $t ) >= 3 ) ) : $items;
+		return count( $top ) >= self::MIN_MARKED && count( $top ) * 2 > count( $items ) ? array_values( array_filter( $top, static fn( $t ) => mb_strlen( $t ) >= 3 ) ) : $items;
 	}
 
 	/** A card's words as one feature: its first block is the title, the rest follows a colon ("New Restoration Plugins: Updated …"). map-select.js cardText() mirrors it. */
