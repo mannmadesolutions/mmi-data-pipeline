@@ -874,7 +874,8 @@
 				return { n: m ? 1 : 0, v: m ? m[ 1 ] : '', ok: !! m };
 			}
 			case 'videos': {
-				const isVideo = ( e ) => ( [ 'IFRAME', 'A', 'SOURCE', 'VIDEO' ].includes( e.nodeName ) && VIDEO_SRC.test( `${ e.getAttribute( 'src' ) || '' } ${ e.getAttribute( 'href' ) || '' }` ) )
+				// data-src: a player whose script sets src only when it plays (soundiron 2026-12-22), as the server reads it (VendorMaps: iframe src, data-src…)
+				const isVideo = ( e ) => ( [ 'IFRAME', 'A', 'SOURCE', 'VIDEO' ].includes( e.nodeName ) && VIDEO_SRC.test( `${ e.getAttribute( 'src' ) || '' } ${ e.getAttribute( 'data-src' ) || '' } ${ e.getAttribute( 'href' ) || '' }` ) )
 					|| Array.from( e.attributes ).some( ( a ) => VIDEO_ATTR.test( a.name ) && a.value !== '' );
 				const n = top.flatMap( ( el ) => [ el, ...el.querySelectorAll( 'iframe, a[href], video, source, [data-video-id], [data-videoid], [data-youtube], [videoid]' ) ] ).filter( isVideo ).length;
 				return { n, ok: n > 0 };
