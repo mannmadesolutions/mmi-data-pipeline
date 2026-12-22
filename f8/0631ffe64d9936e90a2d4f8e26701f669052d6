@@ -1,3 +1,8 @@
 lint pass ship 1 files
 audit pass ship 1 files
 site-rules pass ship 1 files
+shared-lib pass 9 scenarios
+ui-check pass 193
+ui-e2e pass 350
+customer-site pass 27 ok on f80631f as installed
+ajax-timing pass 27 timed, 3 slow, 0 failed
