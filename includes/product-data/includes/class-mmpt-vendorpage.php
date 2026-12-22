@@ -417,7 +417,7 @@ class VendorPage {
 		$cls  = static fn( string $c ): string => "contains(concat(' ',normalize-space(@class),' '),' {$c} ')";
 		$hide = '//*[' . implode( ' or ', array_map( $cls, [ 'screen-reader-text', 'sr-only', 'visually-hidden', 'screen-reader-only', 'woocommerce-Price-amount' ] ) ) . ']';
 		foreach ( $xp->query( '//script|//style|//noscript|//template|//iframe|//svg|//nav|//header|//footer|//form|//button|//select|//aside|//*[@role="navigation"]|//*[@aria-hidden="true"]|' . $hide . '|' . $tabs ) as $n ) {
-			if ( $embeds && $n->nodeName === 'iframe' && preg_match( self::EMBED_SRC, (string) $n->getAttribute( 'src' ) ) ) {
+			if ( $embeds && $n->nodeName === 'iframe' && preg_match( self::EMBED_SRC, $n->getAttribute( 'src' ) . ' ' . $n->getAttribute( 'data-src' ) ) ) { // data-src: a player whose script sets src (soundiron 2026-12-22)
 				$n->nodeValue = ''; // a map's Videos or Audio demos may name it; its fallback words aren't the page's
 				continue;
 			}
