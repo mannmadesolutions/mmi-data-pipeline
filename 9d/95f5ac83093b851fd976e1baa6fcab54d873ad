@@ -3,4 +3,5 @@ audit pass ship 4 files; warned complex-function×1, long-function×1
 site-rules pass ship 4 files
 page pass 17 features, 15 screenshots; 3 warnings
 release-audit pass 0 dead, 0 high, 0 new
-review fail 2 open, 1 fixed, 1 not real
+review pass 0 open, 1 fixed, 3 not real
+shared-lib pass 9 scenarios
