@@ -1228,6 +1228,9 @@
 	 * pictures are checked against them. Browsing (or just pressed on the bar), the picker goes back to picking.
 	 */
 	function rescanPictures() {
+		if ( ! state.through && ! opening() ) {
+			return; // picking, the page gets no clicks, so no pop-up opened: nothing to walk
+		}
 		const fresh = Array.from( document.images ).filter( ( img ) => ! atOpen.has( img ) && offered( img ) && shown( img ) && inPopup( img ) );
 		if ( ! fresh.length ) {
 			return;

@@ -1834,11 +1834,18 @@ class VendorPage {
 		return $out;
 	}
 
-	/** "Federico Ricci (Film Composer)", "ATYPIC": who said a quote, in words that each start with a capital, not a feature. */
+	/**
+	 * Who said a quote, not a feature: a name in capitalised words with the person's role after it ("Federico Ricci (Film
+	 * Composer)", "Jane Doe, Producer"), or one word with no digit ("ATYPIC", "InventiveGear"). A short feature in capitals
+	 * ("USB-C Powered", "Ultra Low Latency") names no role, so it stays a feature.
+	 */
 	private static function name_like( string $t ): bool {
-		$t     = trim( (string) preg_replace( '/\s*\([^)]*\)/u', '', $t ) );
-		$words = preg_split( '/\s+/u', $t, -1, PREG_SPLIT_NO_EMPTY );
-		return $words && count( $words ) <= self::NAME_WORDS && ! preg_match( '/[.!?]$/u', $t ) && ! array_filter( $words, static fn( $w ) => ! preg_match( '/^[\p{Lu}\d]/u', $w ) );
+		$t = trim( $t );
+		if ( preg_match( '/^([^(),]+?)\s*(?:\([^)]+\)|,\s*\p{L}[^,]*)$/u', $t, $m ) ) {
+			$words = preg_split( '/\s+/u', trim( $m[1] ), -1, PREG_SPLIT_NO_EMPTY );
+			return count( $words ) <= self::NAME_WORDS && ! array_filter( $words, static fn( $w ) => ! preg_match( '/^\p{Lu}/u', $w ) );
+		}
+		return (bool) preg_match( '/^\p{Lu}[\p{L}\'’.-]*$/u', $t ) && ! preg_match( '/\d/', $t );
 	}
 
 	/**
