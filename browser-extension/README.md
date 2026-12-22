@@ -49,7 +49,8 @@ what the product lacks, are shown before and after, and can be undone. The page 
 Under a product's pictures the panel links to the maker's pages that sit under the product's own (its features, what is new
 in it) and to the shops it knows (`PictureSources::SHOPS`, filter `mmpt_picture_shops`). Each opens in a new tab with the
 product in hand, and the panel there offers Pick pictures on this page until Done. Opened any other way, a page of a maker's
-site that sits under a product's page offers the same for that product. Such a page is never stored or linked to a product.
+site that sits under a product's page offers the same for that product. A page beside it named for one of its sections
+(`/cos-v2-videos` beside `/cos-v2`, `PictureSources::SIBLING`) counts as under it, and its video pages lead the Videos row's links. Such a page is never stored or linked to a product.
 
 ## Sections start closed
 

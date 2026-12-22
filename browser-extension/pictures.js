@@ -37,6 +37,11 @@
  * selector), so every page built like this one reads its gallery; the panel then says what that writes to the
  * layout's products, with Write.
  *
+ * Pop-ups (owner 2026-12-22, ayaicinc.com: a Wix page's Images tab opens its gallery in a lightbox the page doesn't hold until
+ * pressed): the page's buttons that open a pop-up of pictures or videos ("Images") are offered on the bar, and pressing one
+ * there, or on the page while browsing, opens it; a gallery the pop-up draws is then taken as the gallery in hand, ready
+ * for Pick all, and checked against the product's pictures like the rest.
+ *
  * Audio demos (owner 2026-11-02: "include SoundCloud links/data"): the page's SoundCloud players and track or set links
  * are listed to tick, like YouTube videos; the server names them by SoundCloud's oEmbed and adds the ones the product
  * doesn't have. Opened from the panel's Videos or Audio demos row, the picker opens on that list.
@@ -55,6 +60,7 @@
 	const OTHER_PRODUCTS = /upsell|cross-?sell|related|recommend|also-?(?:like|bought|viewed)|you-?may|product[-_]?card|similar-?products/i; // VendorPage::OTHER_PRODUCTS
 	const PEOPLE = /testimonial|endorse|reviewer|review[-_]?(?:image|photo|avatar|author)|quote[-_]?(?:image|photo|author|avatar)|author[-_]?(?:image|photo|avatar|bio)|team[-_]?member|artist[-_]?(?:image|photo|quote)|customer[-_]?(?:review|story|photo)|user[-_]?(?:review|avatar)/i; // VendorPage::PEOPLE
 	const RESCAN_MS = 400; // a page's new players are looked for this long after it changes
+	const POPUP = { opener: '[aria-haspopup="dialog"], [aria-haspopup="true"]', words: /image|gallery|galerie|screenshot|picture|photo|video/i, max: 4, label: 40, gallery: 2, ms: 5000 }; // a button that opens a pop-up of pictures or videos; ms: how long after its press what the page draws counts as its
 	const KEYS = { browse: 'b' }; // live-mapper.js KEYS.browse
 	const LIMITS = { picks: 40, boxes: 60, small: 300, thumbs: 120, side: 60, natural: 200, levels: 10, check: 60 };
 	const YT_ID = /(?:youtube(?:-nocookie)?\.com\/(?:watch\?(?:.*&)?v=|embed\/|shorts\/|v\/)|youtu\.be\/)([A-Za-z0-9_-]{11})(?![A-Za-z0-9_-])/;
@@ -84,6 +90,10 @@
 		throughNote: 'Browsing: your clicks reach the page. Go to another page of this site and the picker opens there with your picks; Back to picking (or B) picks here again.',
 		carried: '%n picture(s) you picked on %p came with you: pick more here, then send them all at once.',
 		opened: 'The page opened %n video(s): ticked below.',
+		openers: 'This page shows more in a pop-up:',
+		openerHelp: 'Opens it on the page; the pictures it shows are then offered as a gallery here.',
+		opening: 'Opening %s…',
+		popGallery: 'The pop-up shows %n pictures: pick them all below, or click the ones you want.',
 		titleVideos: 'Pick videos and audio demos for %t',
 		audioN: 'SoundCloud audio demos on this page (%n)%c',
 		noAudio: 'No SoundCloud players or links found on this page.',
@@ -750,6 +760,18 @@
 		if ( state.summary ) {
 			scroll.append( el( 'div', 'muted', state.summary ) );
 		}
+		const openers = popupOpeners();
+		if ( openers.length ) {
+			const row = el( 'div', 'gal' );
+			row.append( el( 'span', '', MESSAGES.openers ), ...openers.map( ( o ) => {
+				const b = el( 'button', 'b', o.text );
+				b.type = 'button';
+				b.title = MESSAGES.openerHelp;
+				b.addEventListener( 'click', () => openPopup( o ) );
+				return b;
+			} ) );
+			scroll.append( row );
+		}
 		const gal = state.galleries[ state.gi ];
 		if ( gal ) {
 			const row = el( 'div', 'gal' );
@@ -1168,15 +1190,83 @@
 	const LISTEN = [ [ 'pointerdown', onPointer ], [ 'mousedown', onPointer ], [ 'pointerup', onPointer ], [ 'mouseup', onPointer ], [ 'click', onPointer ], [ 'mousemove', onMove ], [ 'keydown', onKey ] ];
 
 	let rescan = 0; // the pending rescan's timer
+	const atOpen = new WeakSet( Array.from( document.images ) ); // pictures the page held when the picker opened, and those offered since
+	let openedAt = 0; // when a pop-up opener was pressed on the bar
+	const opening = () => Date.now() - openedAt < POPUP.ms;
+
+	/** A fixed box over the page (a lightbox, a dialog) holds this picture. */
+	function inPopup( img ) {
+		for ( let e = img.parentElement; e && e !== document.body; e = e.parentElement ) {
+			if ( e.getAttribute( 'role' ) === 'dialog' || e.getAttribute( 'aria-modal' ) === 'true' || window.getComputedStyle( e ).position === 'fixed' ) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/** The page's buttons that open a pop-up of pictures or videos, as a person sees them: their words and the element. */
+	function popupOpeners() {
+		return Array.from( document.querySelectorAll( POPUP.opener ) )
+			.filter( ( b ) => ! b.closest( CHROME_AREAS ) && ! host.contains( b ) && POPUP.words.test( `${ b.textContent } ${ b.getAttribute( 'aria-label' ) || '' }` ) && b.getClientRects().length )
+			.slice( 0, POPUP.max )
+			.map( ( b ) => ( { b, text: ( b.textContent || b.getAttribute( 'aria-label' ) || '' ).trim().slice( 0, POPUP.label ) } ) );
+	}
+
+	/** Presses a pop-up opener for the person: its click reaches the page, and what it draws is offered (rescanPage()). */
+	function openPopup( o ) {
+		openedAt = Date.now();
+		state.note = MESSAGES.opening.replace( '%s', o.text );
+		const was = state.through;
+		state.through = true; // onPointer lets this one click through to the page
+		o.b.click();
+		state.through = was;
+		render();
+	}
+
+	/**
+	 * Pictures a pop-up drew since the picker opened: their gallery is the one in hand, ready for Pick all, and the product's
+	 * pictures are checked against them. Browsing (or just pressed on the bar), the picker goes back to picking.
+	 */
+	function rescanPictures() {
+		const fresh = Array.from( document.images ).filter( ( img ) => ! atOpen.has( img ) && offered( img ) && shown( img ) && inPopup( img ) );
+		if ( ! fresh.length ) {
+			return;
+		}
+		fresh.forEach( ( img ) => {
+			atOpen.add( img );
+			galleryMemo.delete( img ); // worked out before the pop-up finished drawing
+		} );
+		const gals = galleriesOf( fresh[ 0 ] );
+		const gi = gals.findIndex( ( g ) => g.items.length >= POPUP.gallery );
+		if ( gi < 0 ) {
+			return;
+		}
+		state.galleries = gals;
+		state.gi = gi;
+		if ( state.through ) {
+			state.through = false;
+			carry( false );
+		}
+		state.note = MESSAGES.popGallery.replace( '%n', gals[ gi ].items.length );
+		render();
+		check(); // which of them the product has
+	}
+
+	/** What the page drew since the picker opened: a pop-up's pictures, and its players. */
+	function rescanPage() {
+		rescan = 0;
+		rescanPictures();
+		rescanVideos();
+	}
+
 	/** Players the page drew since the picker opened (a pop-up's): listed, and ticked when the person was clicking the page. */
 	function rescanVideos() {
-		rescan = 0;
 		const added = videosOnPage().filter( ( id ) => ! state.videos.includes( id ) );
 		if ( ! added.length ) {
 			return;
 		}
 		state.videos.push( ...added );
-		if ( state.through ) {
+		if ( state.through || opening() ) {
 			added.forEach( ( id ) => state.chosen.add( id ) );
 			state.through = false;
 			carry( false );
@@ -1186,7 +1276,7 @@
 		render();
 	}
 	const watch = new MutationObserver( () => {
-		rescan = rescan || window.setTimeout( rescanVideos, RESCAN_MS );
+		rescan = rescan || window.setTimeout( rescanPage, RESCAN_MS );
 	} );
 
 	/** Stops watching and listening and takes the picker away; back opens the panel again. */

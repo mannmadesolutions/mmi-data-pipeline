@@ -67,6 +67,14 @@ final class PictureSources {
 	const FIRST     = '/feature|galler|screenshot|image|media|overview|tour|whats-?new|new-/i';
 	/** Pages under a product's that may hold its system requirements (ReqPages reads them once a person names it so). */
 	const REQ       = '/(?:^|[\/_-])(?:(?:system[-_]?)?requirements?|compatib[a-z]*|specs?|tech[-_]?specs?|specifications?)(?:[\/_.-]|$)/i';
+	/**
+	 * A page beside a product's that is one of its sections, named by the product page's own last folder and the section
+	 * ("/cos-v2-videos" beside "/cos-v2", owner 2026-12-22: ayaicinc.com, a Wix site, keeps each product's videos there): it
+	 * counts as under the product's page.
+	 */
+	const SIBLING   = '/^(.+?)-((?:system-?)?requirements|tech-?specs|specs|specifications|features|overview|videos?|tutorials?|images|gallery|screenshots|media|whats-?new)$/i';
+	/** Pages under a product's that show its videos: offered first for Videos, never for Pictures (their pictures are videos' posters). */
+	const VIDEO_PAGE = '/videos?|tutorials?|watch/i';
 	/** Where a person last picked a product's pictures, when it isn't its own page: { url, at, by }. */
 	const PAGE_META = '_mmpt_picture_page';
 	/** Pages under a product's that have no pictures of it. */
@@ -92,7 +100,7 @@ final class PictureSources {
 			'videos'       => 'Opens this page of the maker’s site in a new tab, ready to pick this product’s videos there.',
 			'requirements' => 'Opens this page of the maker’s site in a new tab. If it holds this product’s system requirements, its panel offers to read them from there.',
 		][ $for ];
-		foreach ( self::pages( (string) get_post_meta( $id, 'vendor_product_url', true ), $for === 'requirements' ? 'requirements' : 'pictures' ) as $p ) {
+		foreach ( self::pages( (string) get_post_meta( $id, 'vendor_product_url', true ), in_array( $for, [ 'requirements', 'videos' ], true ) ? $for : 'pictures' ) as $p ) {
 			if ( ! $kept || self::path( $p['url'] ) !== self::path( $kept['url'] ) ) {
 				$out[] = [ 'label' => $p['label'], 'help' => $page, 'action' => $go( $p['url'] ) ];
 			}
@@ -154,16 +162,18 @@ final class PictureSources {
 
 	/**
 	 * The maker's pages under $page that its stored copy links to, kept to those that may hold $for: pictures (the likeliest
-	 * first, never a page that has none) or requirements. @return array<int,array{label:string,url:string}>
+	 * first, never a page that has none), videos (its video pages first, then those of pictures) or requirements.
+	 * @return array<int,array{label:string,url:string}>
 	 */
 	private static function pages( string $page, string $for ): array {
 		$all = self::links_under( $page );
 		if ( $for === 'requirements' ) {
 			return array_slice( array_values( array_filter( $all, static fn( $rest ) => (bool) preg_match( self::REQ, $rest ), ARRAY_FILTER_USE_KEY ) ), 0, self::PAGES_MAX );
 		}
-		$out   = array_filter( $all, static fn( $rest ) => ! preg_match( self::NEVER, $rest ), ARRAY_FILTER_USE_KEY );
+		$films = array_filter( $all, static fn( $rest ) => (bool) preg_match( self::VIDEO_PAGE, $rest ), ARRAY_FILTER_USE_KEY );
+		$out   = array_filter( $all, static fn( $rest ) => ! preg_match( self::NEVER, $rest ) && ! isset( $films[ $rest ] ), ARRAY_FILTER_USE_KEY );
 		$first = array_filter( $out, static fn( $rest ) => (bool) preg_match( self::FIRST, $rest ), ARRAY_FILTER_USE_KEY );
-		return array_slice( array_values( $first + $out ), 0, self::PAGES_MAX );
+		return array_slice( array_values( ( $for === 'videos' ? $films : [] ) + $first + $out ), 0, self::PAGES_MAX );
 	}
 
 	/** Every page of the maker's site under $page that its stored copy links to, by the rest of its path. @return array<string,array{label:string,url:string}> */
@@ -172,19 +182,21 @@ final class PictureSources {
 		if ( ! $row || $row['status'] !== 'ok' || self::path( $page ) === '' ) { // a home page: every page of the site is under it
 			return [];
 		}
-		$key  = 'mmpt_pic_pages3_' . md5( $page . '|' . $row['content_hash'] );
+		$key  = 'mmpt_pic_pages4_' . md5( $page . '|' . $row['content_hash'] );
 		$kept = get_transient( $key );
 		if ( is_array( $kept ) ) {
 			return $kept;
 		}
 		$host = VendorMaps::host( $page );
 		$base = self::path( $page ) . '/';
+		$dir  = dirname( self::path( $page ) );
+		$slug = basename( self::path( $page ) );
 		$out  = [];
 		preg_match_all( '~<a\s[^>]*?href=(["\'])([^"\'#?]+)[^"\']*\1[^>]*>(.*?)</a>~is', PageStore::read( (string) $row['html_file'] ), $m, PREG_SET_ORDER );
 		foreach ( $m as [ , , $href, $words ] ) {
 			$url   = \WP_Http::make_absolute_url( html_entity_decode( $href, ENT_QUOTES | ENT_HTML5, 'UTF-8' ), $page );
 			$path  = self::path( $url );
-			$rest  = str_starts_with( $path . '/', $base ) ? trim( substr( $path, strlen( $base ) ), '/' ) : '';
+			$rest  = str_starts_with( $path . '/', $base ) ? trim( substr( $path, strlen( $base ) ), '/' ) : self::section_of( $path, $dir, $slug );
 			$label = trim( (string) preg_replace( '/\s+/u', ' ', html_entity_decode( wp_strip_all_tags( $words ), ENT_QUOTES | ENT_HTML5, 'UTF-8' ) ) );
 			if ( $rest === '' || isset( $out[ $rest ] ) || str_contains( $label, '[[' ) || VendorMaps::host( $url ) !== $host || preg_match( '/\.(?!html?$|php$|aspx?$)[a-z0-9]{2,5}$/i', $rest ) ) {
 				continue;
@@ -206,9 +218,16 @@ final class PictureSources {
 	public static function under( string $url ): array {
 		$parts = explode( '/', rtrim( (string) wp_parse_url( $url, PHP_URL_PATH ), '/' ) ); // as written: an address's letters keep their case
 		$root  = preg_replace( '#^(https?://[^/]+).*$#i', '$1', $url );
+		$pages = [];
+		$m     = [];
+		if ( preg_match( self::SIBLING, (string) end( $parts ), $m ) ) { // "/cos-v2-videos": the page beside it first
+			$pages[] = $root . implode( '/', array_slice( $parts, 0, -1 ) ) . '/' . $m[1];
+		}
 		while ( count( $parts ) > 2 ) { // '' and the first folder: the site's home is nobody's parent
 			array_pop( $parts );
-			$page = $root . implode( '/', $parts );
+			$pages[] = $root . implode( '/', $parts );
+		}
+		foreach ( $pages as $page ) {
 			$same = LiveMapper::same_page( $page );
 			if ( ! $same ) {
 				continue;
@@ -234,6 +253,12 @@ final class PictureSources {
 			}
 		}
 		return [ 'page' => '', 'rows' => [] ];
+	}
+
+	/** The section ("videos") page $path is of the product page $slug in folder $dir, when it sits beside it (SIBLING); else ''. */
+	private static function section_of( string $path, string $dir, string $slug ): string {
+		$m = [];
+		return dirname( $path ) === $dir && preg_match( self::SIBLING, basename( $path ), $m ) && strtolower( $m[1] ) === $slug ? strtolower( $m[2] ) : '';
 	}
 
 	/** An address's path without its last slash ('' for the home page). */

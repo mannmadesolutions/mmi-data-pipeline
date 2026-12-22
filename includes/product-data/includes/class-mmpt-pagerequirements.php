@@ -37,6 +37,8 @@ class PageRequirements {
 		'clap'       => '/\bCLAP\b/',
 		'standalone' => '/\bstand-?alone\b/i',
 	];
+	const OS_APART      = '/\s+[·|;•]\s+/u'; // what sets one OS's part of a line apart from the next's
+	const ROW_LABEL_MAX = 30;                 // characters of a row's label in capitals ("OPERATING SYSTEMS")
 	const NOT_SUPPORTED = '/no longer|not (be )?supported|discontinued|deprecated|dropped|removed|unsupported/i';
 	/** A line naming one OS (parse() gives such a line to that OS). */
 	const OS_RE = [
@@ -162,13 +164,19 @@ class PageRequirements {
 		}
 		// Unlabelled lines naming exactly one OS belong to that OS ("Mac OS X 10.15 or higher", "Windows 10 &
 		// Above" next to "MacOS | 64bit …" — Undertone, 2026-10-08); the rest stays shared.
+		// One line naming both, its parts set apart ("macOS 10.10 through 26.0 · Windows 7 through 11", ayaicinc.com 2026-12-22):
+		// each part goes the same way.
 		$keep = [];
 		foreach ( $blocks['all'] as $l ) {
-			$hit = array_keys( array_filter( self::OS_RE, static fn( $re ) => (bool) preg_match( $re, $l ) ) );
-			if ( count( $hit ) === 1 ) {
-				$blocks[ $hit[0] ][] = $l;
-			} else {
-				$keep[] = $l;
+			$os    = static fn( string $t ): array => array_keys( array_filter( self::OS_RE, static fn( $re ) => (bool) preg_match( $re, $t ) ) );
+			$parts = count( $os( $l ) ) > 1 ? preg_split( self::OS_APART, $l, -1, PREG_SPLIT_NO_EMPTY ) : [ $l ];
+			foreach ( count( $parts ) > 1 ? $parts : [ $l ] as $part ) {
+				$hit = $os( $part );
+				if ( count( $hit ) === 1 ) {
+					$blocks[ $hit[0] ][] = $part;
+				} else {
+					$keep[] = $part;
+				}
 			}
 		}
 		$blocks['all'] = $keep;
@@ -209,6 +217,10 @@ class PageRequirements {
 			if ( preg_match( '/^' . $re . '\s*[:|]?$/i', $line ) ) {
 				return [ [ $key, '' ] ];
 			}
+		}
+		// A row's label in capitals that names no OS ("DISPLAY / MEMORY" after "MAC" and "PC" rows, ayaicinc.com): what follows is every OS's again.
+		if ( mb_strlen( $line ) <= self::ROW_LABEL_MAX && ! preg_match( '/\d/', $line ) && preg_match( '/\p{L}/u', $line ) && mb_strtoupper( $line ) === $line && self::score( [ $line ] ) === 0 && ! self::formats( $line ) ) {
+			return [ [ 'all', $line ] ]; // kept: "RAM" over "4 GB or higher" is read as one
 		}
 		// Inline labels: "Mac: macOS 14 … Win: Windows 10 …".
 		// "MacOS | 64bit / M1 Native: VST3, AU, AAX" — a pipe after the OS name is a label too.
@@ -363,6 +375,15 @@ class PageRequirements {
 
 	/** "Windows 10", "Windows 10 or later" when open-ended, else the list "Windows 10 or 11"; '' when it names none. */
 	public static function windows_version( string $text ): string {
+		$order = [ 'xp', 'vista', '7', '8', '8.1', '10', '11' ];
+		// A span ("Windows 7 through 11"): up to the newest is open-ended, else every version in it.
+		if ( preg_match( '/\b(?:windows|win)\s*(\d+(?:\.\d)?)\s*(?:through|thru|to|–|-)\s*(\d+(?:\.\d)?)\b/iu', $text, $span ) ) {
+			$from = array_search( $span[1], $order, true );
+			$to   = array_search( $span[2], $order, true );
+			if ( $from !== false && $to !== false && $to > $from ) {
+				return $to === count( $order ) - 1 ? 'Windows ' . $span[1] . ' or later' : 'Windows ' . implode( ' or ', array_slice( $order, $from, $to - $from + 1 ) );
+			}
+		}
 		$found = [];
 		if ( preg_match_all( '/\b(?:windows|win)\s*((?:\d+(?:\.\d)?|xp|vista)(?:\s*(?:\/|,|or|and|&)\s*(?:\d+(?:\.\d)?))*)/i', $text, $m ) ) {
 			foreach ( $m[1] as $group ) {
@@ -377,7 +398,6 @@ class PageRequirements {
 		if ( ! $found ) {
 			return '';
 		}
-		$order = [ 'xp', 'vista', '7', '8', '8.1', '10', '11' ];
 		$text  = (string) preg_replace( '/\([^)]*\)/', '', $text );
 		$vers  = array_values( array_intersect( $order, array_keys( $found ) ) );
 		$names = array_map( static fn( $v ) => in_array( $v, [ 'xp', 'vista' ], true ) ? strtoupper( $v ) : $v, $vers );

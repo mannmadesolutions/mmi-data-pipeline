@@ -1324,8 +1324,8 @@ class VendorPage {
 		$len     = 0;
 		$section = false; // inside a part about the vendor's store or delivery, or a heading the owner marked
 		foreach ( $blocks as $i => $b ) {
-			if ( $b['type'] === 'heading' && preg_match( self::STOP_HEADINGS, $b['text'] ) ) {
-				break;
+			if ( ( $b['type'] === 'heading' || ( $len >= self::PROSE_MIN && self::pseudo_heading( $b ) ) ) && preg_match( self::STOP_HEADINGS, $b['text'] ) ) {
+				break; // a page that styles "REVIEWS" as a line in capitals (a Wix page, ayaicinc.com 2026-12-22) moves on to reviews just the same, once there is copy
 			}
 			if ( $b['type'] === 'heading' || self::pseudo_heading( $b ) ) {
 				$section = self::other_product_card( (string) ( $b['card'] ?? '' ), $page ) || (bool) preg_match( self::VENDOR_SECTIONS, $b['text'] ) || self::site_skipped( $b['text'], $skip );
@@ -1601,6 +1601,8 @@ class VendorPage {
 	const SPEC_LOOK     = 12;  // blocks after "Specifications" looked at to tell requirements from a hardware product's specs
 	const LABEL_MAX     = 40;  // characters: a paragraph this short can be a section's label
 	const SPEC_LINE_MAX = 120; // characters: under a requirements label, a line this short is one of its values; a longer one is copy again
+	/** A line in capitals that names a part of the description ("FEATURES", "KEY HIGHLIGHTS"): description_html() shows it as a heading. */
+	const SECTION_LABEL = '/\b(?:features?|highlights?|overview|description|details|what(?:\'|’)?s (?:new|included|inside)|in the box|includes?)\b/iu';
 	const DESC_DROP = '/^(download|get|try|start)\b.*\b(installer|demo|trial|now|here|latest version)\b|^\d+[- ]day free trial|^(buy|add to cart|shop) now\b|^(sign|log) ?in\b|^subscribe\b/i';
 
 	/**
@@ -1611,7 +1613,7 @@ class VendorPage {
 	 */
 	public static function description_html( array $x ): string {
 		$name   = mb_strtolower( self::text( (string) ( $x['name'] ?? '' ) ) );
-		$blocks = array_values( self::opening( (array) ( $x['blocks'] ?? [] ), (string) ( $x['product'] ?? '' ), (string) ( $x['name'] ?? '' ) ) );
+		$blocks = self::bullet_runs( array_values( self::opening( (array) ( $x['blocks'] ?? [] ), (string) ( $x['product'] ?? '' ), (string) ( $x['name'] ?? '' ) ) ) ); // "✓ …" lines read as one list
 		$out    = [];
 		$skip   = false; // under a requirements heading
 		$under  = false; // under a paragraph that only labels a requirements section: its short lines, until copy again
@@ -1641,6 +1643,11 @@ class VendorPage {
 				continue;
 			}
 			if ( $b['type'] === 'list' && self::looks_like_requirements( $text ) ) {
+				continue;
+			}
+			$next = $blocks[ $i + 1 ] ?? null;
+			if ( self::pseudo_heading( $b ) && preg_match( self::SECTION_LABEL, $text ) && $next && ( $next['type'] === 'list' || ( $next['type'] === 'paragraph' && mb_strlen( (string) $next['text'] ) >= self::PROSE_MIN ) ) ) {
+				$out[] = [ 'type' => 'heading', 'text' => $text ]; // "KEY FEATURES" over its copy: the page's heading, styled as a line (an artist's name in capitals stays a line)
 				continue;
 			}
 			$out[] = $b;
@@ -1784,20 +1791,25 @@ class VendorPage {
 	const WEIGHT_LABEL    = '/^(?:net |item |product |shipping |unit )?weight\b/i';
 	const SIZE_LABEL      = '/^(?:product |item |shipping |unit |overall )?(?:dimensions?|size|measurements?)\b/i';
 	const WEIGHT_RE       = '/(\d+(?:[.,]\d+)?)\s*(kg|kilograms?|g|grams?|lbs?|pounds?|oz|ounces?)\b/i';
+	const CHECK_MARK      = '/^[✓✔☑✅]$/u'; // a typed bullet that makes a list even of one or two lines (bullet_runs())
+	const DASH            = '/^[–—-]$/u';   // a typed bullet that also marks who said a quote ("– Federico Ricci"): a run of names stays lines
+	const NAME_WORDS      = 5;
 	const SIZE_RE         = '/(\d+(?:[.,]\d+)?)\s*(?:mm|cm|in|")?\s*[x×*]\s*(\d+(?:[.,]\d+)?)\s*(?:mm|cm|in|")?\s*(?:[x×*]\s*(\d+(?:[.,]\d+)?))?\s*(mm|cm|m|in(?:ch(?:es)?)?|")/iu';
 
 	/**
 	 * $blocks with each run of VendorMaps::MIN_MARKED or more paragraphs that start with the same typed bullet ("✓ Click-n-drag
 	 * ergonomics.") as one list, its bullets dropped (owner 2026-12-22, ayaicinc.com: Wix writes each feature as its own
-	 * paragraph, so only a pick read them, and a pick on one Wix page names ids no other page has). Requirements stay out.
+	 * paragraph, so only a pick read them, and a pick on one Wix page names ids no other page has). A check mark makes a list
+	 * of any length (CHECK_MARK): it never starts prose, and a description shows it as a bullet. Requirements stay out.
 	 */
 	private static function bullet_runs( array $blocks ): array {
 		$out = [];
 		$run = [];
 		$sym = '';
 		$end = static function () use ( &$out, &$run, &$sym ): void {
-			$items = array_map( static fn( $b ) => trim( (string) preg_replace( VendorMaps::BULLET, '', (string) $b['text'], 1 ) ), $run );
-			$out   = count( $run ) >= VendorMaps::MIN_MARKED && ! self::looks_like_requirements( implode( ' ', $items ) )
+			$items = array_map( static fn( $b ) => trim( (string) preg_replace( [ VendorMaps::BULLET, '/^[|:]\s*/u' ], '', (string) $b['text'], 1 ) ), $run ); // "✅ | Instant Download"
+			$names = preg_match( self::DASH, $sym ) ? count( array_filter( $items, [ self::class, 'name_like' ] ) ) : 0;
+			$out   = ( count( $run ) >= VendorMaps::MIN_MARKED || preg_match( self::CHECK_MARK, $sym ) ) && $names * 2 < count( $items ) && ! self::looks_like_requirements( implode( ' ', $items ) )
 				? [ ...$out, [ 'type' => 'list', 'items' => $items, 'text' => implode( ' ', $items ) ] ]
 				: [ ...$out, ...$run ];
 			$run = [];
@@ -1820,6 +1832,13 @@ class VendorPage {
 		}
 		$end();
 		return $out;
+	}
+
+	/** "Federico Ricci (Film Composer)", "ATYPIC": who said a quote, in words that each start with a capital, not a feature. */
+	private static function name_like( string $t ): bool {
+		$t     = trim( (string) preg_replace( '/\s*\([^)]*\)/u', '', $t ) );
+		$words = preg_split( '/\s+/u', $t, -1, PREG_SPLIT_NO_EMPTY );
+		return $words && count( $words ) <= self::NAME_WORDS && ! preg_match( '/[.!?]$/u', $t ) && ! array_filter( $words, static fn( $w ) => ! preg_match( '/^[\p{Lu}\d]/u', $w ) );
 	}
 
 	/**
