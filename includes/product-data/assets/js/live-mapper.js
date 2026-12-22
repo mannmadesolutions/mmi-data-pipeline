@@ -1000,8 +1000,27 @@ details.pages a { color: var(--mmi-accent); text-decoration: underline; overflow
 		} ) || null;
 	}
 
-	/** A layer laid over the page that shows nothing itself: positioned, no text, no picture or media in it. */
-	const emptyLayer = ( x ) => [ 'absolute', 'fixed' ].includes( window.getComputedStyle( x ).position ) && ! x.textContent.trim() && ! x.querySelector( 'img, picture, video, iframe, canvas, svg' );
+	const MEDIA = 'img, picture, video, iframe, canvas, svg'; // what a textless layer can show
+	/**
+	 * A layer laid over or under the page's content that holds no text: the element, or a textless element it sits in, is
+	 * positioned. Picking Pictures, one with a picture or media in it is a picture to pick; picking any other part it is
+	 * only a background (owner 2026-12-22, ayaicinc.com: every Features click landed on Wix's empty `bgMedia_…` layer,
+	 * whose positioned wrapper is `bgLayers_…`, and the pick read nothing on any page).
+	 */
+	const emptyLayer = ( x ) => {
+		if ( x.textContent.trim() || ( state.part === 'pictures' && ( x.matches( MEDIA ) || x.querySelector( MEDIA ) ) ) ) {
+			return false;
+		}
+		for ( let a = x; a && a !== document.body; a = a.parentElement ) {
+			if ( a.textContent.trim() ) {
+				return false; // reached what holds the content: not a layer of its own
+			}
+			if ( [ 'absolute', 'fixed' ].includes( window.getComputedStyle( a ).position ) ) {
+				return true;
+			}
+		}
+		return false;
+	};
 
 	/**
 	 * The page element under the pointer. Layers that show nothing pass the pointer to what lies under them: a pop-up's

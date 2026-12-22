@@ -1787,6 +1787,42 @@ class VendorPage {
 	const SIZE_RE         = '/(\d+(?:[.,]\d+)?)\s*(?:mm|cm|in|")?\s*[x×*]\s*(\d+(?:[.,]\d+)?)\s*(?:mm|cm|in|")?\s*(?:[x×*]\s*(\d+(?:[.,]\d+)?))?\s*(mm|cm|m|in(?:ch(?:es)?)?|")/iu';
 
 	/**
+	 * $blocks with each run of VendorMaps::MIN_MARKED or more paragraphs that start with the same typed bullet ("✓ Click-n-drag
+	 * ergonomics.") as one list, its bullets dropped (owner 2026-12-22, ayaicinc.com: Wix writes each feature as its own
+	 * paragraph, so only a pick read them, and a pick on one Wix page names ids no other page has). Requirements stay out.
+	 */
+	private static function bullet_runs( array $blocks ): array {
+		$out = [];
+		$run = [];
+		$sym = '';
+		$end = static function () use ( &$out, &$run, &$sym ): void {
+			$items = array_map( static fn( $b ) => trim( (string) preg_replace( VendorMaps::BULLET, '', (string) $b['text'], 1 ) ), $run );
+			$out   = count( $run ) >= VendorMaps::MIN_MARKED && ! self::looks_like_requirements( implode( ' ', $items ) )
+				? [ ...$out, [ 'type' => 'list', 'items' => $items, 'text' => implode( ' ', $items ) ] ]
+				: [ ...$out, ...$run ];
+			$run = [];
+			$sym = '';
+		};
+		foreach ( $blocks as $b ) {
+			$m = [];
+			if ( ( $b['type'] ?? '' ) === 'paragraph' && preg_match( VendorMaps::BULLET, (string) ( $b['text'] ?? '' ), $m ) && ( $sym === '' || $m[1] === $sym ) ) {
+				$run[] = $b;
+				$sym   = $m[1];
+				continue;
+			}
+			$end();
+			if ( ( $b['type'] ?? '' ) === 'paragraph' && preg_match( VendorMaps::BULLET, (string) ( $b['text'] ?? '' ), $m ) ) { // another bullet starts its own run
+				$run[] = $b;
+				$sym   = $m[1];
+				continue;
+			}
+			$out[] = $b;
+		}
+		$end();
+		return $out;
+	}
+
+	/**
 	 * What the page gives a product besides its description and pictures, as values: the feature list,
 	 * videos, audio demos, manuals, the software version, and weight and size. Coverage counts them (the
 	 * Content column); writing them to products waits for the owner's per-field sign-off (PRODUCT_DATA_PROGRAM
@@ -1798,9 +1834,9 @@ class VendorPage {
 	public static function fields( string $html, string $page_url, array $x ): array {
 		$out = [ 'features' => [], 'videos' => [], 'audio' => [], 'manuals' => [], 'version' => '', 'size' => [ 'weight' => null, 'dims' => null, 'source' => '' ] ];
 
-		// Features: the description's lists of three or more points.
+		// Features: the description's lists of three or more points, typed bullets' lines among them.
 		$seen = [];
-		foreach ( (array) ( $x['blocks'] ?? [] ) as $b ) {
+		foreach ( self::bullet_runs( (array) ( $x['blocks'] ?? [] ) ) as $b ) {
 			$items = (array) ( $b['items'] ?? [] );
 			if ( ( $b['type'] ?? '' ) !== 'list' || count( $items ) < 3 ) {
 				continue;
