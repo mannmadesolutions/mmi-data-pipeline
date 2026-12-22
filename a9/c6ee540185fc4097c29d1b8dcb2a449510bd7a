@@ -1,3 +1,11 @@
 lint pass ship 1 files
 audit pass ship 1 files
 site-rules pass ship 1 files
+page pass 17 features, 15 screenshots; 3 warnings
+release-audit pass 0 dead, 0 high, 0 new
+review pass 0 open, 1 fixed, 1 not real
+shared-lib pass 9 scenarios
+ui-check pass 193
+ui-e2e pass 350
+customer-site fail exit 1 on a9c6ee5 as installed
+ajax-timing pass 27 timed, 2 slow, 0 failed
