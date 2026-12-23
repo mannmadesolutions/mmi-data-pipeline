@@ -151,7 +151,7 @@ final class Waiting {
 		}
 		// Maker pages' waiting groups, read live: the stored count is the menu badge's and lags a map or a page read.
 		$scope = PageList::scope( 0, '', '' );
-		$pages = PageList::waiting( $only === null ? $scope : array_keys( array_intersect_key( array_flip( $scope ), array_flip( $only ) ) ) );
+		$pages = PageList::waiting( $only === null ? $scope : array_values( array_intersect( $scope, $only ) ) );
 		$pages = array_keys( $pages['open'] + $pages['broken'] + $pages['none'] + $pages['wrong'] );
 		if ( $only === null ) {
 			WorkbenchCounts::store( $pages );
