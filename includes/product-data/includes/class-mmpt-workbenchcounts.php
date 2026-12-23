@@ -12,7 +12,9 @@
  *
  * Every count but the last is one aggregate query. Maker pages' count is PageList's four waiting groups, which take
  * about 2 s to work out, so it is kept in an option: every unscoped page-list request (the Maker pages section
- * itself) stores it as a side effect, and the menu is served the stored count at once. A stored count is rebuilt in
+ * itself) and every Needs a decision list stores it as a side effect, and the menu is served the stored count at once.
+ * Nothing else reads the stored count: Needs a decision works the groups out live (PageList::waiting()), since the
+ * mapper and the page reader change them without marking the count stale. A stored count is rebuilt in
  * the background (Action Scheduler) when it is older than MAX_AGE or something marked it dirty: a maker URL, a kept
  * page or a "no page" mark changed, or any Product Data REST write. The badge is a guide; the section reads live.
  *
@@ -75,7 +77,7 @@ final class WorkbenchCounts {
 
 		$c     = get_option( self::OPTION );
 		$c     = is_array( $c ) ? $c : [];
-		$stale = ! isset( $c['ids'] ) || ! empty( $c['dirty'] ) || time() - (int) ( $c['at'] ?? 0 ) > self::MAX_AGE;
+		$stale = ! isset( $c['n'] ) || ! empty( $c['dirty'] ) || time() - (int) ( $c['at'] ?? 0 ) > self::MAX_AGE;
 		$out['pages'] = [
 			'n'          => isset( $c['n'] ) ? (int) $c['n'] : null,
 			'at'         => (int) ( $c['at'] ?? 0 ),
@@ -85,21 +87,14 @@ final class WorkbenchCounts {
 	}
 
 	/**
-	 * PageList worked out the four waiting groups for every product: keep their total for the menu, and their ids
-	 * for Needs a decision (Waiting).
+	 * PageList or Needs a decision worked out the four waiting groups for every product: keep their total for the
+	 * menu. (Needs a decision reads the groups live, PageList::waiting(): a stored list lagged a map or a page read.)
 	 *
 	 * @param int[] $ids
 	 */
 	public static function store( array $ids ): void {
 		self::$dirty = false; // counted after this request's own changes
-		$ids = array_values( array_unique( array_map( 'intval', $ids ) ) );
-		update_option( self::OPTION, [ 'n' => count( $ids ), 'ids' => $ids, 'at' => time(), 'dirty' => false ], false );
-	}
-
-	/** The products whose maker page waited at the last count (Waiting's "page" key). @return int[] */
-	public static function page_ids(): array {
-		$c = get_option( self::OPTION );
-		return is_array( $c ) && isset( $c['ids'] ) ? array_map( 'intval', (array) $c['ids'] ) : [];
+		update_option( self::OPTION, [ 'n' => count( array_unique( array_map( 'intval', $ids ) ) ), 'at' => time(), 'dirty' => false ], false );
 	}
 
 	/** The background rebuild: an unscoped, counts-only page-list request, which stores the count itself. */

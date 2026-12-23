@@ -10,7 +10,7 @@
  *   title          an open title proposal (proposed, stale, error)
  *   description    a description proposal (Enrichment, content)
  *   pictures       a picture proposal (Enrichment, image)
- *   page           its maker page waits (Maker pages' four waiting groups; WorkbenchCounts keeps their ids)
+ *   page           its maker page waits (Maker pages' four waiting groups, PageList::waiting(), read live)
  *   no_brand, no_category, no_sku   a gap the title rules need, read live (title rows only, as Title proposals)
  *   no_picture     no featured picture (a gallery without one shows the shop's placeholder too), read live
  *   flag:{name}    a flag on a written title the store says still holds (filter mmi_pipeline_waiting_flags):
@@ -149,8 +149,14 @@ final class Waiting {
 		foreach ( $wpdb->get_results( 'SELECT product_id, kind FROM ' . Enrichment::table() . " WHERE status = 'proposed'" . $in( 'product_id' ), ARRAY_A ) as $r ) { // phpcs:ignore WordPress.DB.PreparedSQL -- Enrichment's own table name, a fixed status, and $in() builds an IN list of intvals
 			$add( $r['product_id'], $r['kind'] === 'image' ? 'pictures' : 'description' );
 		}
-		$pages = WorkbenchCounts::page_ids();
-		foreach ( $only === null ? $pages : array_intersect( $pages, $only ) as $id ) {
+		// Maker pages' waiting groups, read live: the stored count is the menu badge's and lags a map or a page read.
+		$scope = PageList::scope( 0, '', '' );
+		$pages = PageList::waiting( $only === null ? $scope : array_keys( array_intersect_key( array_flip( $scope ), array_flip( $only ) ) ) );
+		$pages = array_keys( $pages['open'] + $pages['broken'] + $pages['none'] + $pages['wrong'] );
+		if ( $only === null ) {
+			WorkbenchCounts::store( $pages );
+		}
+		foreach ( $pages as $id ) {
 			$add( $id, 'page' );
 		}
 		Pictures::maybe_install();

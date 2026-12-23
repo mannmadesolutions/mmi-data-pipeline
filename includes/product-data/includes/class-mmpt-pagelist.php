@@ -76,7 +76,6 @@ class PageList {
 
 	/** GET /page-list (see the class doc). */
 	public static function pages( \WP_REST_Request $r ): \WP_REST_Response {
-		global $wpdb;
 		$brand = absint( $r->get_param( 'brand' ) );
 		$site  = VendorMaps::host( sanitize_text_field( (string) $r->get_param( 'site' ) ) );
 		$group = in_array( (string) $r->get_param( 'group' ), self::GROUPS, true ) ? (string) $r->get_param( 'group' ) : '';
@@ -85,56 +84,13 @@ class PageList {
 		$only  = array_values( array_filter( array_map( 'absint', (array) $r->get_param( 'ids' ) ) ) );
 		$q     = trim( sanitize_text_field( (string) $r->get_param( 'q' ) ) );
 		$ids   = self::scope( $brand, $site, $q );
-		$open  = $ids ? self::col( 'SELECT product_id, 1 FROM ' . UrlFinder::table() . " WHERE status = 'candidate' AND product_id IN (%s)", $ids ) : [];
-		$urls  = self::meta( $ids, 'vendor_product_url' );
-		// A maker URL that plainly isn't the product's page (a login, support or home page), unless a person kept it
-		// (owner 2026-10-27, after a registration form was read as a product page): waiting, as "Not a product page".
-		$kept  = self::meta( $ids, UrlFinder::PAGE_OK_META );
-		$wrong = [];
-		foreach ( $urls as $id => $u ) {
-			$w = str_starts_with( $u, 'http' ) && ! isset( $open[ $id ] ) && ( $kept[ $id ] ?? '' ) !== $u ? UrlFinder::not_product_why( $u ) : '';
-			if ( $w !== '' ) {
-				$wrong[ $id ] = $w;
-			}
-		}
-		// An info or home address whose page rates UrlReview::SURE or more is the product's page by its own evidence
-		// (owner 2026-10-27: a maker keeps a product's page on its blog, approved and rated 90, and it still waited).
-		// A page not rated yet stays listed; a login, basket or account page always does.
-		$rated = array_keys( array_filter( $wrong, static fn( $w ) => $w !== 'account' ) );
-		if ( $rated ) {
-			$n = UrlReview::rates( $rated, 1.0 )['n'];
-			foreach ( $rated as $id ) {
-				if ( ( $n[ $id ] ?? 0 ) >= UrlReview::SURE ) {
-					unset( $wrong[ $id ] );
-				}
-			}
-		}
-		$hash = [];
-		foreach ( $urls as $id => $u ) {
-			if ( str_starts_with( $u, 'http' ) && ! isset( $open[ $id ] ) && ! isset( $wrong[ $id ] ) ) {
-				$hash[ md5( $u ) ][] = $id;
-			}
-		}
-		$broken = [];
-		foreach ( array_chunk( array_keys( $hash ), 1000 ) as $chunk ) {
-			foreach ( $wpdb->get_results( 'SELECT url_hash FROM ' . PageStore::table() . " WHERE status IN ('" . implode( "','", SiteGaps::BROKEN ) . "') AND url_hash IN ('" . implode( "','", $chunk ) . "')", ARRAY_A ) as $pg ) { // phpcs:ignore WordPress.DB.PreparedSQL -- constants and md5 hex only
-				foreach ( $hash[ $pg['url_hash'] ] as $id ) {
-					$broken[ $id ] = true;
-				}
-			}
-		}
-		$no_page = UrlFinder::no_page_ids();
-		$none    = [];
-		foreach ( $ids as $id ) {
-			if ( ! str_starts_with( (string) ( $urls[ $id ] ?? '' ), 'http' ) && ! isset( $open[ $id ] ) && ! isset( $no_page[ $id ] ) ) {
-				$none[ $id ] = true;
-			}
-		}
+		$wait  = self::waiting( $ids );
+		$wrong = $wait['wrong'];
 		$decided = $ids ? self::col( 'SELECT product_id, status FROM ' . UrlFinder::table() . " WHERE status IN ('approved','rejected') AND product_id IN (%s)", $ids ) : [];
 		$sets    = [
-			'open'     => array_keys( $open ),
-			'broken'   => array_keys( $broken ),
-			'none'     => array_keys( $none ),
+			'open'     => array_keys( $wait['open'] ),
+			'broken'   => array_keys( $wait['broken'] ),
+			'none'     => array_keys( $wait['none'] ),
 			'wrong'    => array_keys( $wrong ),
 			'approved' => array_keys( array_filter( $decided, static fn( $s ) => $s === 'approved' ) ),
 			'rejected' => array_keys( array_filter( $decided, static fn( $s ) => $s === 'rejected' ) ),
@@ -209,6 +165,64 @@ class PageList {
 				'results'     => array_map( static fn( $k ) => [ 'key' => $k, 'label' => PageReview::RESULTS[ $k ][0], 'n' => $results[ $k ] ?? 0 ], array_keys( PageReview::RESULTS ) ),
 			]
 		);
+	}
+
+	/**
+	 * Of these products, the ones whose maker page waits, in the four waiting groups, read live: the one answer Maker
+	 * pages and Needs a decision (Waiting) share. Each group is id => true, except wrong: id => why
+	 * (UrlFinder::NOT_PRODUCT_WHY's key).
+	 *
+	 * @param int[] $ids
+	 * @return array{open:array<int,mixed>,broken:array<int,true>,none:array<int,true>,wrong:array<int,string>}
+	 */
+	public static function waiting( array $ids ): array {
+		global $wpdb;
+		$open  = $ids ? self::col( 'SELECT product_id, 1 FROM ' . UrlFinder::table() . " WHERE status = 'candidate' AND product_id IN (%s)", $ids ) : [];
+		$urls  = self::meta( $ids, 'vendor_product_url' );
+		// A maker URL that plainly isn't the product's page (a login, support or home page), unless a person kept it
+		// (owner 2026-10-27, after a registration form was read as a product page): waiting, as "Not a product page".
+		$kept  = self::meta( $ids, UrlFinder::PAGE_OK_META );
+		$wrong = [];
+		foreach ( $urls as $id => $u ) {
+			$w = str_starts_with( $u, 'http' ) && ! isset( $open[ $id ] ) && ( $kept[ $id ] ?? '' ) !== $u ? UrlFinder::not_product_why( $u ) : '';
+			if ( $w !== '' ) {
+				$wrong[ $id ] = $w;
+			}
+		}
+		// An info or home address whose page rates UrlReview::SURE or more is the product's page by its own evidence
+		// (owner 2026-10-27: a maker keeps a product's page on its blog, approved and rated 90, and it still waited).
+		// A page not rated yet stays listed; a login, basket or account page always does.
+		$rated = array_keys( array_filter( $wrong, static fn( $w ) => $w !== 'account' ) );
+		if ( $rated ) {
+			$n = UrlReview::rates( $rated, 1.0 )['n'];
+			foreach ( $rated as $id ) {
+				if ( ( $n[ $id ] ?? 0 ) >= UrlReview::SURE ) {
+					unset( $wrong[ $id ] );
+				}
+			}
+		}
+		$hash = [];
+		foreach ( $urls as $id => $u ) {
+			if ( str_starts_with( $u, 'http' ) && ! isset( $open[ $id ] ) && ! isset( $wrong[ $id ] ) ) {
+				$hash[ md5( $u ) ][] = $id;
+			}
+		}
+		$broken = [];
+		foreach ( array_chunk( array_keys( $hash ), 1000 ) as $chunk ) {
+			foreach ( $wpdb->get_results( 'SELECT url_hash FROM ' . PageStore::table() . " WHERE status IN ('" . implode( "','", SiteGaps::BROKEN ) . "') AND url_hash IN ('" . implode( "','", $chunk ) . "')", ARRAY_A ) as $pg ) { // phpcs:ignore WordPress.DB.PreparedSQL -- constants and md5 hex only
+				foreach ( $hash[ $pg['url_hash'] ] as $id ) {
+					$broken[ $id ] = true;
+				}
+			}
+		}
+		$no_page = UrlFinder::no_page_ids();
+		$none    = [];
+		foreach ( $ids as $id ) {
+			if ( ! str_starts_with( (string) ( $urls[ $id ] ?? '' ), 'http' ) && ! isset( $open[ $id ] ) && ! isset( $no_page[ $id ] ) ) {
+				$none[ $id ] = true;
+			}
+		}
+		return [ 'open' => $open, 'broken' => $broken, 'none' => $none, 'wrong' => $wrong ];
 	}
 
 	/* ── Scope ─────────────────────────────────────────────────────────── */
