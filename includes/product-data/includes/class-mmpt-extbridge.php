@@ -316,7 +316,7 @@ class ExtBridge {
 		$actions = [];
 		self::say_stale( $client, $notices, $actions );
 		$sections = BackupSource::sections( $id );
-		$out      = [ 'title' => self::store_name() . ' · ' . $host, 'href' => Module::workbench_url(), 'subtitle' => self::short_url( $url ) . ' · backup source', 'backup' => true, 'product' => $id ];
+		$out      = [ 'title' => self::store_name() . ' · ' . $host, 'href' => Module::workbench_url(), 'subtitle' => self::short_url( $url ) . ' · backup source', 'backup' => true, 'linkable' => ! BrandSites::is_shop( $host ), 'product' => $id ]; // linkable: it may be a maker's site no brand lists yet
 		if ( $id ) {
 			$pics        = self::picture_state( $id );
 			$out['back'] = [ 'label' => 'Another product', 'drill' => 'backup' ];
@@ -5219,7 +5219,8 @@ class ExtBridge {
 
 	/**
 	 * POST /ext/mapping {url, op, product, was, target, html, panel, dry}: whether products are linked to the right vendor
-	 * page. set: `target` becomes its page, from a likely page, a pasted address or the page in hand (`html`); nothing is
+	 * page. set: `target` becomes its page, from a likely page, a pasted address or the page in hand (`html`); on a site its
+	 * brand doesn't list, the refusal carries `addsite`, and the same call with one of its brands as `term` lists it too; nothing is
 	 * written to the product (owner 2026-11-04: a commit goes through the review). undo: puts the last set back. list: the
 	 * site's products under MATCH_LIST, worst first, with what the rating saw (the rest are queued for rating). right: a
 	 * person says it is its page, and it leaves the list until the address changes. unsure: takes that back. none: "the
@@ -5327,9 +5328,21 @@ class ExtBridge {
 		if ( $target === '' ) {
 			return $refuse( 'That is not a web address (it must start with https://).' );
 		}
-		$terms = self::brand_terms( VendorMaps::host( $target ) );
-		if ( ! $terms || ! array_intersect( $terms, array_map( 'intval', (array) wp_get_post_terms( $id, 'product_brand', [ 'fields' => 'ids' ] ) ) ) ) {
-			return $refuse( 'That address isn’t on a site listed as this product’s brand’s. If it is the maker’s, open it and set it under Brand website in this panel first.' );
+		$host  = VendorMaps::host( $target );
+		$mine  = array_map( 'intval', (array) wp_get_post_terms( $id, 'product_brand', [ 'fields' => 'ids' ] ) );
+		$join  = null; // the brand a person adds the site to with this link: only once the page has passed the checks below
+		if ( ! array_intersect( self::brand_terms( $host ), $mine ) ) {
+			$offers = self::site_offers( $mine, $host );
+			$join   = array_column( $offers, null, 'term' )[ absint( $r->get_param( 'term' ) ) ] ?? null;
+			if ( ! $join ) {
+				$names = implode( ' or ', array_column( $offers, 'name' ) );
+				return new \WP_REST_Response(
+					$offers
+						? [ 'message' => $host . ' isn’t listed as one of ' . $names . '’s sites yet. If it is the maker’s own, add it as another of its sites: the brand website stays as it is.', 'addsite' => [ 'product' => $id, 'target' => $target, 'here' => UrlFinder::same_url( $target, (string) $r->get_param( 'url' ) ), 'host' => $host, 'brands' => $offers ] ]
+						: [ 'message' => 'That address isn’t on one of this product’s brand’s sites, and ' . $host . ' can’t be added as one here: it is a shop, or saved as not the brand’s own. Its brand’s Sites tab in the Product Workbench’s Makers changes that.' ],
+					400
+				);
+			}
 		}
 		if ( UrlFinder::same_url( $was, $target ) ) {
 			return $refuse( 'That is already its page.' );
@@ -5353,12 +5366,15 @@ class ExtBridge {
 		$short  = self::short_url( $target );
 		$next   = static fn( string $page ) => [ 'product' => $id, 'title' => html_entity_decode( get_the_title( $id ), ENT_QUOTES | ENT_HTML5, 'UTF-8' ), 'url' => SharedPages::anchored( $id, $page ), 'here' => UrlFinder::same_url( $page, (string) $r->get_param( 'url' ) ) ];
 		if ( $r->get_param( 'dry' ) ) {
-			return $out( 'Checked, nothing changed: ' . $short . ' would become its page.', [ 'dry' => true, 'linked' => $next( $target ) ] );
+			return $out( 'Checked, nothing changed: ' . ( $join ? $host . ' would be one of ' . $join['name'] . '’s sites, and ' : '' ) . $short . ' would become its page.', [ 'dry' => true, 'linked' => $next( $target ) ] );
 		}
 		$ver = (string) get_post_meta( $id, 'vendor_product_url_verified', true );
 		$why = UrlQueue::set_one( $id, $target );
 		if ( $why !== '' ) {
 			return $refuse( $why );
+		}
+		if ( $join ) {
+			BrandSites::save( $join['term'], null, [ $host => 'official' ] );
 		}
 		$now = (string) get_post_meta( $id, 'vendor_product_url', true );
 		update_post_meta( $id, self::LINK_META, [ 'url' => $now, 'was' => $was, 'was_verified' => $ver, 'at' => current_time( 'mysql', true ) ] );
@@ -5371,7 +5387,20 @@ class ExtBridge {
 		}
 		$said = (string) $page['status'] === 'ok' ? '' : ' It couldn’t be read from here: open it and use Store this page.';
 		$here = $next( $now );
-		return $out( 'Linked to ' . $short . '. Nothing is written to the product until you commit it ' . ( $here['here'] ? 'here' : 'from that page' ) . '.' . $said, [ 'short' => $short, 'linked' => $here ] );
+		return $out( ( $join ? $host . ' is one of ' . $join['name'] . '’s sites now. ' : '' ) . 'Linked to ' . $short . '. Nothing is written to the product until you commit it ' . ( $here['here'] ? 'here' : 'from that page' ) . '.' . $said, [ 'short' => $short, 'linked' => $here ] );
+	}
+
+	/**
+	 * The brands an unlisted site may be added to as one more of their own (owner 2026-12-24: WaveMachine Labs gives each
+	 * product a site of its own, and a pasted page there was refused with the advice to change the Brand website).
+	 * @param int[] $terms the product's brands @return array<int,array{term:int,name:string}>
+	 */
+	private static function site_offers( array $terms, string $host ): array {
+		if ( ! BrandSites::public_host( $host ) || $host === BrandSites::host( home_url() ) ) {
+			return [];
+		}
+		$terms = array_slice( array_values( array_filter( $terms, static fn( $t ) => BrandSites::may_own( $t, $host ) ) ), 0, self::OWNERS_MAX );
+		return array_map( static fn( $t ) => [ 'term' => $t, 'name' => html_entity_decode( (string) get_term_field( 'name', $t, 'product_brand' ), ENT_QUOTES | ENT_HTML5, 'UTF-8' ) ], $terms );
 	}
 
 	/** The finder's proposals waiting on this site, best first, each beside what the product has now. */

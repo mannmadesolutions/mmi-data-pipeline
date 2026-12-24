@@ -291,6 +291,7 @@
 		alsoSite: 'Add %h as another of its sites',
 		siteUse: 'Make it its brand website',
 		siteAlso: 'Add as another site',
+		siteAndUse: 'Add %h to %b’s sites and use this page',
 		siteMain: 'brand website',
 		siteEdit: 'Change its brand website…',
 		siteList: '%b’s sites',
@@ -2941,7 +2942,7 @@
 			body.append( extra );
 		}
 		if ( state.hand ) {
-			body.append( handBar( !! panel.backup ) );
+			body.append( handBar( !! panel.backup, !! panel.linkable ) );
 		}
 		if ( panel.back && ( state.drill || panel.back.drill ) ) {
 			body.append( backBar( panel.back ) );
@@ -3185,7 +3186,7 @@
 	 * for a part (h.for, PictureSources::FOR), it stays in hand from page to page: pictures and videos are picked from the
 	 * bar, system requirements are taken in the panel's row, and a description is only read.
 	 */
-	function handBar( backup ) {
+	function handBar( backup, linkable ) {
 		const h = state.hand;
 		const bar = el( 'div', 'hand' );
 		const say = el( 'div' );
@@ -3209,24 +3210,27 @@
 				act( { kind: 'focus', product: h.product }, use );
 				return;
 			}
+			linkIt( use );
+		} );
+		const linkIt = async ( b ) => {
 			const html = pageCopy();
 			if ( ! html ) {
 				return;
 			}
-			const res = await working( use, MESSAGES.saving, () => ask( { type: 'mapping', url: location.href, op: 'set', product: h.product, target: location.href, html, panel: 1 } ) );
+			const res = await working( b, MESSAGES.saving, () => ask( { type: 'mapping', url: location.href, op: 'set', product: h.product, target: location.href, html, panel: 1 } ) );
 			if ( res && res.ok ) {
 				state.hand = null;
 				state.product = h.product;
 				await ask( { type: 'hand', op: 'stop' } );
 			}
 			answered( res );
-		} );
+		};
 		stop.addEventListener( 'click', async () => {
 			state.hand = null;
 			await ask( { type: 'hand', op: 'stop' } );
 			bar.remove();
 		} );
-		bar.append( say, ...( said && ! pics ? [] : [ use ] ), stop );
+		bar.append( say, ...( said && ! pics ? [] : [ use ] ), ...( backup && linkable && ! pics && ! said ? [ plainButton( MESSAGES.handUse, linkIt ) ] : [] ), stop );
 		return bar;
 	}
 
@@ -3368,6 +3372,33 @@
 		return n;
 	}
 
+	/**
+	 * A page on a site the product's brand doesn't list (mapping_set()'s `addsite`): both put right in one press. The Brand
+	 * website stays; the page in hand goes along as it is on screen.
+	 */
+	function addSiteNotice( text, x ) {
+		const n = notice( 'warn', text );
+		const line = el( 'div', 'nl' );
+		x.brands.forEach( ( b ) => line.append( plainButton( MESSAGES.siteAndUse.replace( '%h', () => x.host ).replace( '%b', () => b.name ), async ( go ) => {
+			const html = x.here ? pageCopy() : '';
+			if ( html === null ) {
+				return;
+			}
+			const res = await working( go, MESSAGES.saving, () => ask( { type: 'mapping', url: location.href, op: 'set', product: x.product, target: x.target, term: b.term, html, panel: 1 } ) );
+			if ( res && res.ok ) {
+				n.remove();
+				if ( state.hand && state.hand.product === x.product ) {
+					state.hand = null;
+					state.product = x.product;
+					await ask( { type: 'hand', op: 'stop' } );
+				}
+			}
+			answered( res );
+		}, 'b pr' ) ) );
+		n.append( line );
+		return n;
+	}
+
 	function answered( res, okText ) {
 		const d = ( res && res.data ) || {};
 		const text = d.message || okText || '';
@@ -3384,7 +3415,9 @@
 			}
 			return;
 		}
-		if ( d.panel ) {
+		if ( d.addsite ) {
+			body.prepend( addSiteNotice( text, d.addsite ) );
+		} else if ( d.panel ) {
 			draw( d.panel, notice( 'error', text || MESSAGES.failed ) );
 		} else {
 			body.prepend( notice( d.connect ? 'warn' : 'error', text || MESSAGES.failed ) );

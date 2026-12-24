@@ -279,7 +279,12 @@ class BrandSites {
 		if ( $hk === $bk || ( strlen( $bk ) >= 5 && str_starts_with( $hk, substr( $bk, 0, 5 ) ) ) || ( strlen( $hk ) >= 5 && str_starts_with( $bk, substr( $hk, 0, 5 ) ) ) ) {
 			return [ 'official', 'name' ];
 		}
-		return in_array( self::domain( $host ), self::RESELLERS, true ) ? [ 'reseller', 'reseller' ] : [ 'unknown', '' ];
+		return self::is_shop( $host ) ? [ 'reseller', 'reseller' ] : [ 'unknown', '' ];
+	}
+
+	/** Is this the site of a shop known to sell many brands? */
+	public static function is_shop( string $host ): bool {
+		return in_array( self::domain( $host ), self::RESELLERS, true );
 	}
 
 	/** The sites (registrable domains) the Brand website's home page links to, as last read (read_links()). @return string[] */
@@ -470,7 +475,7 @@ class BrandSites {
 	public static function may_own( int $term_id, string $host ): bool {
 		$name = (string) get_term_field( 'name', $term_id, 'product_brand' );
 		$main = self::website_host( $term_id );
-		if ( $host !== $main && in_array( self::domain( $host ), self::RESELLERS, true ) ) { // before the name: guess() reads a brand's name into a shop's
+		if ( $host !== $main && self::is_shop( $host ) ) { // before the name: guess() reads a brand's name into a shop's
 			return false;
 		}
 		return ! in_array( self::roles()[ $term_id ][ $host ] ?? '', self::BAD, true ) && ! in_array( self::guess( $name, $main, $host )[0], self::BAD, true );

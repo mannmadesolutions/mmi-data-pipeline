@@ -36,7 +36,9 @@ list the site and, when none does, the brands whose products' pages are there or
 the site a brand's website, lists it as one more of its sites, or finds any other brand by name. It starts open only when a
 brand's products are here and no brand lists the site, or the brand's saved website has none of its products' pages. On one
 of our product pages the Maker site row has the same controls (`websiteField()` in `panel.js`). Both save through
-`BrandSites::save()`, as the Workbench's Makers does. A site known as a shop is never offered as a brand's website.
+`BrandSites::save()`, as the Workbench's Makers does. A page pasted for a product on a site its brand doesn't list offers
+both in one press: the site is added as another of the brand's own and the page linked (`addSiteNotice()`); the Brand
+website stays. With a product in hand on such a site, Link this URL leads to the same offer; on a shop's it isn't there. A site known as a shop is never offered as a brand's website.
 
 ## Backup sources
 
