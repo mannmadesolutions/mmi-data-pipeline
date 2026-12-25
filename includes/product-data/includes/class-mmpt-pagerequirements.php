@@ -204,9 +204,9 @@ class PageRequirements {
 	protected static function segments( string $line ): array {
 		// "Mac® (64-bits)", "Windows® (64-bits)" (IK Multimedia): trademark signs and a bitness note never stop a label.
 		$line   = trim( (string) preg_replace( '/[®™]|\s*\((?:32|64)[- ]?bits?\)/iu', '', $line ) );
-		$labels = [
-			'mac'     => '(?:mac(?:os)?|mac version(?: \(mac ?os\))?|apple mac(?:os)?)',
-			'windows' => '(?:win(?:dows)?|pc(?: version)?(?: \(windows\))?|windows version)',
+		$labels = [ // "On a Mac", "On Windows" over their plug-in formats: pantheusplugin.com, 2026-12-24
+			'mac'     => '(?:(?:on (?:a )?)?mac(?:os)?|mac version(?: \(mac ?os\))?|apple mac(?:os)?)',
+			'windows' => '(?:(?:on )?win(?:dows)?|pc(?: version)?(?: \(windows\))?|windows version)',
 			'linux'   => '(?:linux(?: version)?)',
 			'all'     => '(?:all (?:computer )?systems|all platforms|general)',
 			'formats' => '(?:(?:supported |plug-?in )formats?|plug-?ins? formats?)',

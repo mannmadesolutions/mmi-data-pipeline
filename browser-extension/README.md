@@ -54,6 +54,9 @@ product in hand, and the panel there offers Pick pictures on this page until Don
 site that sits under a product's page offers the same for that product. A page beside it named for one of its sections
 (`/cos-v2-videos` beside `/cos-v2`, `PictureSources::SIBLING`) counts as under it, and its video pages lead the Videos row's links. Such a page is never stored or linked to a product.
 
+On a site made for one product, where the home page is the page of every product of ours there, the site's other pages count as
+under it (`PictureSources::is_whole_site()`). Its System requirements links open that page with the mapper picking the part.
+
 ## Sections start closed
 
 Every section and group starts closed, with what it holds in its heading, unless the server sends `fold: false` (it is the

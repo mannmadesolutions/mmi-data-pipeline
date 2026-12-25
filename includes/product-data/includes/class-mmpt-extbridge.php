@@ -82,6 +82,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 class ExtBridge {
 
 	const PROTOCOL     = 15;
+	const START_PAGES  = 5;                       // stored pages up to which a site's map starts by itself as the picker opens (starts_itself())
 	const OWNERS_MAX   = 3;                       // brands a site may belong to that are offered at once (whose_site()); any other is searched for
 	const SITE_OPS     = [ 'brands', 'main', 'site', 'offsite' ]; // mapping()'s operations on a brand's website and sites, on our product pages and makers' pages
 	/** Protocol 12 asking (LayoutMaps: a layout's map, committed as a whole). */
@@ -1855,10 +1856,11 @@ class ExtBridge {
 			)
 		);
 		$mapped = (bool) VendorMaps::get( $host );
+		$picks  = $mapped || self::starts_itself( $host );
 		if ( $row_pick && $plan['skip'] === '' ) {
 			foreach ( $sec['rows'] as &$row ) {
 				[ $kind, $part ] = self::ROW_PICK[ $row['label'] ] ?? [ '', '' ];
-				if ( $kind === 'pictures' || ( $kind === 'map' && $mapped ) ) {
+				if ( $kind === 'pictures' || ( $kind === 'map' && $picks ) ) {
 					$row['action'] = [ 'kind' => $kind, 'part' => $part, 'product' => $id, 'title' => $title ];
 					$row['hint']   = $kind === 'map' ? 'Pick it on this page' : ( $part === 'pictures' ? 'Pick pictures on this page' : 'Pick them on this page' );
 				}
@@ -4184,7 +4186,25 @@ class ExtBridge {
 		return true;
 	}
 
+	/**
+	 * May this site's map start as the picker opens? One of a brand's sites, with no map and so few stored pages of our products
+	 * that drafting it takes a moment (owner 2026-12-24, pantheusplugin.com's one page: its rows said "Pick it" and nothing did).
+	 */
+	private static function starts_itself( string $host ): bool {
+		$ok = VendorMaps::get( $host ) ? [] : array_filter( VendorMaps::pages( $host ), static fn( $p ) => ( $p['status'] ?? '' ) === 'ok' );
+		return $ok && count( $ok ) <= self::START_PAGES && self::brand_terms( $host );
+	}
+
+	/** Greets the mapper: the site's map (started here when it is small), this page's layout, Claude's proposals and what can be undone. */
 	private static function map_hello( string $url, string $html ): \WP_REST_Response {
+		$site = VendorMaps::site_of( $url );
+		if ( self::starts_itself( $site ) ) {
+			VendorMaps::draft( $site );
+			VendorMaps::queue( 'refresh', $site ); // its pages grouped into layouts, in the background
+			if ( class_exists( 'MMI_Audit_Log' ) ) {
+				\MMI_Audit_Log::record( 'mmi-admin', 'extension.site_map_start', [ 'object_type' => 'vendor_site', 'object_id' => $site, 'details' => [ 'via' => 'picker' ] ] );
+			}
+		}
 		$q = new \WP_REST_Request( 'GET', '/' . Rest::NS . '/maps/live' );
 		$q->set_param( 'url', $url );
 		$res = LiveMapper::hello( $q );

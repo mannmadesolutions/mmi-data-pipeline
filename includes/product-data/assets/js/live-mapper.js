@@ -90,6 +90,7 @@
 		title: 'Product Data mapper',
 		connecting: 'Connecting to the mapper window…',
 		noAnswer: 'The store didn’t answer. Check the extension’s connection and try again.',
+		onePage: 'No product of ours has this as its own page. System requirements you pick here are read from this page for all of the site’s products.',
 		noMap: 'This site has no vendor map: none of our products has a verified page on it.',
 		thisPage: { 0: 'None of our products uses this page.', 1: '1 of our products uses this page.', n: '%n% of our products use this page.' },
 		status: { draft: 'Draft ready', confirmed: 'Confirmed', off: 'Switched off', broken: 'Stopped matching', auto: 'Reads fine', needs: 'Needs a map', refused: 'Refuses the server' }, // VendorMaps::status_of(), as the Vendor maps pills name them
@@ -1220,8 +1221,8 @@ details.pages a { color: var(--mmi-accent); text-decoration: underline; overflow
 			state.products = r.data.products || 0;
 			state.sitePages = r.data.pages || 0; // the site's stored product pages: what "every page" comes to
 			state.away = r.data.away ? r.data.host : '';
-			state.pageMode = state.pageMode || !! state.away;
 			state.layout = r.data.layout || null;
+			state.pageMode = state.pageMode || onePage();
 			// A map step (BRIDGE.scope 'site') saves for the whole site: a pick for one layout leaves the site map without it.
 			// A layout's row (BRIDGE.scope 'layout') saves for that layout only: the site is not the question there (owner 2026-12-18).
 			state.scope = BRIDGE.scope !== 'site' && state.layout && ( BRIDGE.scope === 'layout' || state.layout.pages >= 2 ) ? 'layout' : 'site';
@@ -1381,9 +1382,17 @@ details.pages a { color: var(--mmi-accent); text-decoration: underline; overflow
 				open ? h( 'button', { type: 'button', class: 'btn quiet', disabled: state.busy || undefined, onclick: () => decide( p, 'reject' ), text: MESSAGES.reject } ) : null ) );
 	}
 
+	/** Is this no product's own page (another host's, or one of the site's that no product uses and no layout matches)? Requirements picked here are then read from here. */
+	function onePage() {
+		return !! state.away || ( !! state.map && ! state.products && ! state.layout );
+	}
+
 	/** The note about this page: how many of our products use it, and its layout. */
 	function thisPage() {
 		const n = state.products;
+		if ( state.part === 'requirements' && ! state.away && onePage() ) {
+			return MESSAGES.onePage;
+		}
 		const lay = state.layout ? ` ${ fill( MESSAGES.layoutPage, { l: state.layout.letter, n: state.layout.pages } ) }` : '';
 		return fill( MESSAGES.thisPage[ n ] || MESSAGES.thisPage.n, { n } ) + lay;
 	}
@@ -1787,7 +1796,7 @@ details.pages a { color: var(--mmi-accent); text-decoration: underline; overflow
 		state.ownSel = '';
 		state.custom = false;
 		state.showSaved = false;
-		state.pageMode = !! state.away;
+		state.pageMode = onePage();
 		state.inspecting = 0;
 		state.draftFor = '';
 		recompute();

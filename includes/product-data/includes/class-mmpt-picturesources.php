@@ -100,9 +100,13 @@ final class PictureSources {
 			'videos'       => 'Opens this page of the maker’s site in a new tab, ready to pick this product’s videos there.',
 			'requirements' => 'Opens this page of the maker’s site in a new tab. If it holds this product’s system requirements, its panel offers to read them from there.',
 		][ $for ];
-		foreach ( self::pages( (string) get_post_meta( $id, 'vendor_product_url', true ), in_array( $for, [ 'requirements', 'videos' ], true ) ? $for : 'pictures' ) as $p ) {
+		$own  = (string) get_post_meta( $id, 'vendor_product_url', true );
+		$pick = $for === 'requirements' && self::is_whole_site( $own ); // no page of its own to read them from: they are picked where they are
+		foreach ( self::pages( $own, in_array( $for, [ 'requirements', 'videos' ], true ) ? $for : 'pictures' ) as $p ) {
 			if ( ! $kept || self::path( $p['url'] ) !== self::path( $kept['url'] ) ) {
-				$out[] = [ 'label' => $p['label'], 'help' => $page, 'action' => $go( $p['url'] ) ];
+				$out[] = $pick
+					? [ 'label' => $p['label'], 'help' => 'Opens this page of the maker’s site here, ready to pick this product’s system requirements on it.', 'action' => [ 'kind' => 'gopick', 'url' => $p['url'], 'part' => 'requirements', 'scope' => 'site' ] ]
+					: [ 'label' => $p['label'], 'help' => $page, 'action' => $go( $p['url'] ) ];
 			}
 		}
 		$words = $name !== '' ? $name : trim( (string) preg_replace( '/\s*\([^()]*\)\s*$/', '', $title ) );
@@ -179,7 +183,8 @@ final class PictureSources {
 	/** Every page of the maker's site under $page that its stored copy links to, by the rest of its path. @return array<string,array{label:string,url:string}> */
 	private static function links_under( string $page ): array {
 		$row = $page !== '' ? PageStore::row( $page ) : null;
-		if ( ! $row || $row['status'] !== 'ok' || self::path( $page ) === '' ) { // a home page: every page of the site is under it
+		$whole = self::is_whole_site( $page );
+		if ( ! $row || $row['status'] !== 'ok' || ( self::path( $page ) === '' && ! $whole ) ) { // a home page: every page of the site is under it
 			return [];
 		}
 		$key  = 'mmpt_pic_pages4_' . md5( $page . '|' . $row['content_hash'] );
@@ -198,7 +203,7 @@ final class PictureSources {
 			$path  = self::path( $url );
 			$rest  = str_starts_with( $path . '/', $base ) ? trim( substr( $path, strlen( $base ) ), '/' ) : self::section_of( $path, $dir, $slug );
 			$label = trim( (string) preg_replace( '/\s+/u', ' ', html_entity_decode( wp_strip_all_tags( $words ), ENT_QUOTES | ENT_HTML5, 'UTF-8' ) ) );
-			if ( $rest === '' || isset( $out[ $rest ] ) || str_contains( $label, '[[' ) || VendorMaps::host( $url ) !== $host || preg_match( '/\.(?!html?$|php$|aspx?$)[a-z0-9]{2,5}$/i', $rest ) ) {
+			if ( $rest === '' || isset( $out[ $rest ] ) || str_contains( $label, '[[' ) || VendorMaps::host( $url ) !== $host || ( $whole && preg_match( self::NEVER, sanitize_title( $label ) ) && ! preg_match( self::REQ, $rest ) ) || preg_match( '/\.(?!html?$|php$|aspx?$)[a-z0-9]{2,5}$/i', $rest ) ) {
 				continue;
 			}
 			if ( count( $out ) >= self::LINKS_MAX ) {
@@ -227,6 +232,9 @@ final class PictureSources {
 			array_pop( $parts );
 			$pages[] = $root . implode( '/', $parts );
 		}
+		if ( self::path( $url ) !== '' && self::is_whole_site( $root . '/' ) ) {
+			$pages[] = $root . '/';
+		}
 		foreach ( $pages as $page ) {
 			$same = LiveMapper::same_page( $page );
 			if ( ! $same ) {
@@ -253,6 +261,24 @@ final class PictureSources {
 			}
 		}
 		return [ 'page' => '', 'rows' => [] ];
+	}
+
+	/**
+	 * Is $page the home page of a site made for one product (owner 2026-12-24, pantheusplugin.com: its requirements are on
+	 * /pantheus/specs, and nothing led there)? Every product of ours on the site has the home page as its own, so the
+	 * site's other pages are about it. A maker's site with product pages of their own never is.
+	 */
+	private static function is_whole_site( string $page ): bool {
+		static $known = [];
+		if ( $page === '' || self::path( $page ) !== '' || (string) wp_parse_url( $page, PHP_URL_QUERY ) !== '' ) {
+			return false;
+		}
+		$host = VendorMaps::host( $page );
+		if ( ! isset( $known[ $host ] ) ) {
+			$urls           = array_column( VendorMaps::site_products( $host ), 'url' );
+			$known[ $host ] = $urls && ! array_filter( $urls, static fn( $u ) => self::path( (string) $u ) !== '' || (string) wp_parse_url( (string) $u, PHP_URL_QUERY ) !== '' );
+		}
+		return $known[ $host ];
 	}
 
 	/** The section ("videos") page $path is of the product page $slug in folder $dir, when it sits beside it (SIBLING); else ''. */
