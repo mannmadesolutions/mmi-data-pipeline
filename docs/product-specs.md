@@ -18,7 +18,7 @@ The **Product Specs** box on the product edit screen holds a product's structure
 | Use | How |
 |---|---|
 | A list (one row per requirement, feature, video…) | Query loop → type **MMI Spec: …**, then `{mmi_spec_item}` inside the loop (`{mmi_spec_item_label}`, `{mmi_spec_item_text}` and `{mmi_spec_item_id}` for the parts, e.g. a YouTube ID for a Video element) |
-| Audio demos, with a player | The **Audio demos** element (in Bricks' Media group): one named play button per demo, SoundCloud or a file. A demo loads when a visitor presses it. It shows nothing on products without demos |
+| Audio demos, with a player | The **Audio demos** element (in Bricks' Media group): one named play button per demo, SoundCloud or a file. A demo loads when a visitor presses it. It shows nothing on products without demos. SoundCloud demos read from a maker's page are named once a day with SoundCloud's own titles, and one saved twice becomes one row (Workbench → Recent changes → "SoundCloud demo names", with Undo). No SoundCloud account is needed |
 | A single value | `{mmi_spec_disclaimer}`, `{mmi_spec_mpn}`, or any `{mmi_spec_<concept>}` (lists are joined with commas) |
 | Show/hide a section | Condition: `{mmi_spec_<concept>_count}` **is not empty** |
 

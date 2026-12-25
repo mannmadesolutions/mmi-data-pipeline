@@ -317,7 +317,7 @@ class ExtBridge {
 		$actions = [];
 		self::say_stale( $client, $notices, $actions );
 		$sections = BackupSource::sections( $id );
-		$out      = [ 'title' => self::store_name() . ' · ' . $host, 'href' => Module::workbench_url(), 'subtitle' => self::short_url( $url ) . ' · backup source', 'backup' => true, 'linkable' => ! BrandSites::is_shop( $host ), 'product' => $id ]; // linkable: it may be a maker's site no brand lists yet
+		$out      = [ 'title' => self::store_name() . ' · ' . $host, 'href' => Module::workbench_url(), 'subtitle' => self::short_url( $url ) . ' · backup source', 'backup' => true, 'linkable' => ! BrandSites::is_shop( $host ) && ! preg_match( '/(?:^|\.)soundcloud\.com$/', $host ), 'product' => $id ]; // linkable: it may be a maker's site no brand lists yet
 		if ( $id ) {
 			$pics        = self::picture_state( $id );
 			$out['back'] = [ 'label' => 'Another product', 'drill' => 'backup' ];
@@ -329,6 +329,10 @@ class ExtBridge {
 			}
 			if ( $pics['undo'] ) {
 				$sections[0]['undo'][] = [ 'text' => 'Its pictures, as you last picked them.', 'action' => [ 'id' => 'undo-pictures', 'label' => 'Undo', 'kind' => 'undo', 'product' => $id, 'what' => 'pictures' ] ];
+			}
+			$aud = get_post_meta( $id, self::AUDIO_META, true );
+			if ( is_array( $aud ) && ! empty( $aud['added'] ) ) {
+				$sections[0]['undo'][] = [ 'text' => sprintf( 'You added %d audio demo(s) to this product.', count( (array) $aud['added'] ) ), 'action' => [ 'id' => 'undo-audio', 'label' => 'Undo', 'kind' => 'undo', 'product' => $id, 'what' => 'audio' ] ];
 			}
 			$actions[] = [ 'id' => 'open', 'label' => 'Open the product', 'kind' => 'open', 'href' => (string) get_permalink( $id ) ];
 		} elseif ( $product ) {
@@ -1518,6 +1522,8 @@ class ExtBridge {
 		if ( ! $left && empty( $client['look'] ) && self::backup_product( $id ) ) { // with its page open, the Pictures row there has them
 			$n      = count( Pictures::current( $id ) );
 			$rows[] = [ 'label' => 'Pictures', 'value' => $n ? $n . ' now' : 'None now', 'state' => $n ? '' : 'missing', 'look' => PictureSources::of( $id ), 'look_lead' => PictureSources::lead( 'pictures' ) ];
+			$n      = count( (array) \MMI_Product_Content_Registry::canonical_value( $id, 'audio' ) );
+			$rows[] = [ 'label' => 'Audio demos', 'value' => $n ? $n . ' now' : 'None now', 'state' => $n ? '' : 'missing', 'look' => PictureSources::of( $id, '', 'audio' ), 'look_lead' => PictureSources::lead( 'audio' ) ];
 		}
 
 		$first = (string) array_key_first( $sites );
@@ -4425,6 +4431,9 @@ class ExtBridge {
 			$drill = sanitize_text_field( (string) $r->get_param( 'drill' ) );
 			return rest_ensure_response( [ 'dry' => (bool) $r->get_param( 'dry' ), 'message' => $n ? sprintf( $r->get_param( 'dry' ) ? 'Checked, nothing downloaded: %d larger copies would be asked for.' : 'Getting %d larger copies from the maker, in the background.', $n ) : 'Its pictures have all the detail the maker gives.', 'panel' => self::panel( $url, $drill !== '' ? 0 : $id, self::client( $r ) + [ 'drill' => $drill ] ) ] );
 		}
+		if ( (string) $r->get_param( 'op' ) === 'audio' ) { // what SoundCloud says of what the page plays or a person pasted: nothing is written
+			return rest_ensure_response( AudioFind::look( (array) $r->get_param( 'audio' ), array_keys( self::audio_had( $id ) ) ) );
+		}
 		$whole = (string) $r->get_param( 'how' ) === 'replace';
 		$pics  = self::picked_urls( (array) $r->get_param( 'pictures' ) );
 		if ( $whole && $pics ) { // kept ones alone change nothing here
@@ -5677,12 +5686,8 @@ class ExtBridge {
 		if ( ! class_exists( '\MMI_Product_Content_Registry' ) ) {
 			return [];
 		}
-		$have = [];
-		foreach ( (array) \MMI_Product_Content_Registry::canonical_value( $id, 'audio' ) as $a ) {
-			$k = self::audio_key( (string) ( is_array( $a ) ? ( $a['value'] ?? '' ) : $a ) );
-			$have[ $k !== '' ? $k : md5( wp_json_encode( $a ) ) ] = true;
-		}
-		$new = [];
+		$have = self::audio_had( $id );
+		$new  = [];
 		foreach ( array_slice( $urls, 0, self::MAX_AUDIO ) as $u ) {
 			$k = self::audio_key( (string) $u );
 			if ( $k === '' || isset( $have[ $k ] ) || isset( $new[ $k ] ) ) {
@@ -5692,10 +5697,20 @@ class ExtBridge {
 				$new[ $k ] = [ 'label' => AudioFile::label( (string) $u, (string) ( $names[ $u ] ?? '' ) ), 'value' => AudioFile::url( (string) $u ) ];
 				continue;
 			}
-			$o         = SoundCloud::oembed( (string) $u );
-			$new[ $k ] = [ 'label' => $o && $o['title'] !== '' ? $o['title'] : 'SoundCloud', 'value' => SoundCloud::url( (string) $u ) ];
+			$title     = SoundCloud::title( (string) $u );
+			$new[ $k ] = [ 'label' => $title !== '' ? $title : AudioNames::PLAIN, 'value' => SoundCloud::url( (string) $u ) ];
 		}
 		return $new;
+	}
+
+	/** The keys of the audio demos a product has. @return array<string,true> */
+	private static function audio_had( int $id ): array {
+		$have = [];
+		foreach ( class_exists( '\MMI_Product_Content_Registry' ) ? (array) \MMI_Product_Content_Registry::canonical_value( $id, 'audio' ) : [] as $a ) {
+			$k = self::audio_key( (string) ( is_array( $a ) ? ( $a['value'] ?? '' ) : $a ) );
+			$have[ $k !== '' ? $k : md5( wp_json_encode( $a ) ) ] = true;
+		}
+		return $have;
 	}
 
 	/** One audio demo's key, a SoundCloud item's or a file's; '' for neither. */

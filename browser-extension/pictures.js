@@ -62,7 +62,7 @@
 	const RESCAN_MS = 400; // a page's new players are looked for this long after it changes
 	const POPUP = { opener: '[aria-haspopup="dialog"], [aria-haspopup="true"]', words: /image|gallery|galerie|screenshot|picture|photo|video/i, max: 4, label: 40, gallery: 2, ms: 5000 }; // a button that opens a pop-up of pictures or videos; ms: how long after its press what the page draws counts as its
 	const KEYS = { browse: 'b' }; // live-mapper.js KEYS.browse
-	const LIMITS = { picks: 40, boxes: 60, small: 300, thumbs: 120, side: 60, natural: 200, levels: 10, check: 60 };
+	const LIMITS = { picks: 40, boxes: 60, small: 300, thumbs: 120, side: 60, natural: 200, levels: 10, check: 60, sounds: 40 };
 	const YT_ID = /(?:youtube(?:-nocookie)?\.com\/(?:watch\?(?:.*&)?v=|embed\/|shorts\/|v\/)|youtu\.be\/)([A-Za-z0-9_-]{11})(?![A-Za-z0-9_-])/;
 	const YT_ATTRS = '[data-video-id], [data-videoid], [data-youtube], [data-youtube-id], [data-yt-id], [data-video-url], [data-video-src]';
 	const POSTER = /\/preview_images\/|(?:hq|mq|sd|maxres)default|ytimg\.com|img\.youtube\.com|vimeocdn|vumbnail/i; // VendorPage::IMAGE_SKIP
@@ -70,7 +70,10 @@
 	const VIDEO_ADDR = /youtube(?:-nocookie)?\.com\/|youtu\.be\/|vimeo\.com\/|wistia\.|\.mp4(?:[?#]|$)/i;
 	const SC_API = /^https?:\/\/api\.soundcloud\.com\/(tracks|playlists)\/(?:soundcloud:(?:tracks|playlists):)?(\d+)/i; // SoundCloud::API_RE
 	const SC_PAGE = /^https?:\/\/(?:www\.|m\.)?soundcloud\.com\/[^/?#]+\/[^?#]+/i; // SoundCloud::PAGE_RE
-	const SC_LISTS = /\/(?:followers|following|likes|reposts|tracks|albums|popular-tracks|sets)\/?$/;
+	const ON_CLOUD = /(?:^|\.)soundcloud\.com$/.test( location.hostname ); // its own search, accounts and playlists
+	const SC_PLAYER = /^(?:https?:)?\/\/w\.soundcloud\.com\/player\/?\?/i;
+	const SC_OWN = /^\/(?:discover|search|you|pages|charts|upload|settings|messages|notifications|stream|people|tags|popular|logout|signin|getstarted|download|feed|go|pro|stations|jobs|imprint|terms-of-use|community-guidelines)(?:\/|$)|\/(?:followers|following|likes|reposts|comments|recommended|tracks|albums|popular-tracks|sets)\/?$/i; // SoundCloud's own pages, and an account's lists (SoundCloud::LISTS)
+	const SC_BLAND = /^(?:\s*|(?:SoundCloud|audio|embedded|media|music)?\s*(?:player|widget|embed|content|frame)?)$/i; // a frame's title that names nothing
 	const MEDIA_FILE = /\.(?:mp3|m4a|wav|ogg|oga|aac|flac|opus|mp4|m4v|webm)$/i; // AudioFile::EXT
 	const NAME_UP = 5; // boxes up from a player to the heading that names it
 	const NAME_MAX = 80; // AudioFile::LABEL_MAX
@@ -98,11 +101,22 @@
 		opening: 'Opening %s…',
 		popGallery: 'The pop-up shows %n pictures: pick them all below, or click the ones you want.',
 		titleVideos: 'Pick videos and audio demos for %t',
+		titleAudio: 'Pick audio demos for %t',
+		hintAudio: 'Tick the ones that are this product’s. Listen first if you’re not sure.',
 		audioN: 'Audio demos on this page (%n)%c',
-		noAudio: 'No SoundCloud player, audio file or video with sound found on this page.',
+		noAudio: 'No SoundCloud player, audio file or video with sound found on this page. Open the tab or section that plays it, or paste its SoundCloud link.',
+		soundAsking: 'Asking SoundCloud…',
+		soundUnknown: 'SoundCloud gives no name for it',
+		soundList: 'Playlist',
+		soundTrack: 'Track',
+		soundFile: '%s file',
+		soundHear: 'Listen ↗',
+		soundHas: 'The product has it',
+		paste: 'Paste a SoundCloud link, embed code or number',
+		pasteGo: 'Find it',
+		pasteNone: 'SoundCloud knows nothing by that. Copy the link from its Share button.',
 		audioAll: 'Tick all',
 		audioNone: 'Untick all',
-		audioPlayer: 'Player: %s',
 		send: 'Add to the product',
 		sendWhole: 'Replace its pictures',
 		sendWholeShared: [ 'Replace the pictures of 1 product', 'Replace the pictures of %n products' ],
@@ -228,6 +242,13 @@
 		.vid { display: flex; align-items: center; gap: 6px; padding: 4px 8px 4px 4px; border: 1px solid #dcdcde; border-radius: 4px; cursor: pointer; font-size: 12px; }
 		.vid img { width: 64px; height: 36px; object-fit: cover; border-radius: 2px; }
 		.muted { color: #646970; font-size: 12px; }
+		.snds { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(320px, 100%), 1fr)); }
+		.vid.snd { align-items: flex-start; padding: 6px 8px; }
+		.snd input { margin-top: 2px; }
+		.snd .w { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+		.snd .nm { font-weight: 600; overflow-wrap: anywhere; }
+		.paste { display: flex; gap: 8px; margin: 8px 0; max-width: 640px; }
+		.paste input { flex: 1; min-width: 0; padding: 5px 8px; border: 1px solid #8c8f94; border-radius: 4px; font: inherit; }
 		.n { padding: 6px 9px; border-left: 4px solid #dba617; background: #fcf9e8; font-size: 12.5px; }
 		.acts { display: flex; gap: 8px; }
 		button.b { min-height: 30px; padding: 0 12px; border: 1px solid var(--mmi-accent); border-radius: 4px; background: #fff; color: var(--mmi-accent); font: inherit; font-weight: 500; cursor: pointer; }
@@ -239,7 +260,7 @@
 	`;
 
 	const pickFor = window.__mmiExtPickFor || {};
-	const state = { picks: [], hover: null, videos: [], chosen: new Set(), note: '', sending: false, galleries: [], gi: 0, kinds: new Map(), tags: [], summary: '', videosOpen: false, through: false, hoverGal: null, layout: null, saving: false, audio: [], heard: new Set(), audioOpen: false, owners: new Map(), products: [], sel: new Set(), now: [], how: pickFor.how === 'add' ? 'add' : 'replace', keep: new Set() }; // now: the product's pictures; keep: those that stay when the picks replace them
+	const state = { picks: [], hover: null, videos: [], chosen: new Set(), note: '', sending: false, galleries: [], gi: 0, kinds: new Map(), tags: [], summary: '', videosOpen: false, through: false, hoverGal: null, layout: null, saving: false, audio: [], heard: new Set(), merged: new Set(), audioOpen: false, asking: 0, soundNote: '', pasted: '', owners: new Map(), products: [], sel: new Set(), now: [], how: pickFor.how === 'add' ? 'add' : 'replace', keep: new Set() }; // now: the product's pictures; keep: those that stay when the picks replace them
 
 	/**
 	 * A picture worth offering: drawn at a usable size, or large behind a thumbnail (a big file, or a shop's thumbnail
@@ -558,27 +579,163 @@
 		document.querySelectorAll( 'a[href]' ).forEach( ( a ) => /\.(?:mp3|m4a|wav|ogg|oga|aac|flac|opus)$/i.test( a.pathname || '' ) && ! a.closest( CHROME_AREAS ) && take( a, a.href ) );
 	}
 
-	/** The page's audio demos, one each: SoundCloud players (their api address), links to a track or set, and the page's own files. */
-	function audioOnPage() {
+	/** A SoundCloud address in one form, as the server keeps it (SoundCloud::url()): a player's number with its private link's code, or a track's or set's page; '' for anything else. */
+	function soundUrl( raw ) {
+		try {
+			let u = new URL( raw, location.href );
+			let secret = u.searchParams.get( 'secret_token' );
+			if ( SC_PLAYER.test( u.href ) ) {
+				u = new URL( u.searchParams.get( 'url' ) || '' );
+				secret = u.searchParams.get( 'secret_token' ) || secret;
+			}
+			const m = SC_API.exec( u.href.replace( /%3A/gi, ':' ) );
+			if ( m ) {
+				return `https://api.soundcloud.com/${ m[ 1 ].toLowerCase() }/${ m[ 2 ] }${ secret ? `?secret_token=${ encodeURIComponent( secret ) }` : '' }`;
+			}
+			const page = `${ u.origin }${ u.pathname.replace( /\/$/, '' ) }`;
+			return SC_PAGE.test( page ) && ! SC_OWN.test( u.pathname ) ? page.replace( /^http:/, 'https:' ) : '';
+		} catch ( err ) {
+			return '';
+		}
+	}
+
+	/**
+	 * The page's audio demos, one each: SoundCloud's players however the page holds them (a number or a page address; waiting to
+	 * be scrolled to; in another service's frame; in the page's code until a tab is opened), links to a track or set, on
+	 * soundcloud.com the track or set the page is, and the page's own files. deep: read the page's code too (once, on opening).
+	 */
+	function audioOnPage( deep ) {
 		const out = new Map(); // address → what it is
-		document.querySelectorAll( 'iframe[src*="soundcloud.com"], iframe[data-src*="soundcloud.com"], iframe[data-lazy-src*="soundcloud.com"]' ).forEach( ( e ) => {
-			try {
-				const u = new URL( embedSrc( e ), location.href ).searchParams.get( 'url' ) || '';
-				const m = SC_API.exec( u );
-				if ( m ) {
-					out.set( `https://api.soundcloud.com/${ m[ 1 ].toLowerCase() }/${ m[ 2 ] }`, MESSAGES.audioPlayer.replace( '%s', e.getAttribute( 'title' ) || `${ m[ 1 ].replace( /s$/, '' ) } ${ m[ 2 ] }` ) );
+		const take = ( raw, name ) => {
+			const u = soundUrl( raw );
+			u && ( out.has( u ) || out.set( u, name || '' ) );
+		};
+		const there = ON_CLOUD;
+		there && take( location.href, document.title.replace( /^(?:Stream|Listen to)\s+|\s+\|.*$/g, '' ) );
+		document.querySelectorAll( 'iframe, [data-src*="soundcloud"], [data-url*="soundcloud"]' ).forEach( ( e ) => {
+			[ 'src', ...Array.from( e.attributes, ( x ) => x.name ).filter( ( x ) => x.startsWith( 'data-' ) ) ].forEach( ( attr ) => {
+				const v = e.getAttribute( attr ) || '';
+				if ( /soundcloud/i.test( v ) ) {
+					const inner = SC_PLAYER.test( v ) ? v : new URLSearchParams( v.split( '?' )[ 1 ] || '' ).get( 'src' ); // Embedly's frame names the player in its src
+					take( inner && SC_PLAYER.test( inner ) ? inner : v, SC_BLAND.test( e.getAttribute( 'title' ) || '' ) ? '' : e.getAttribute( 'title' ) );
 				}
-			} catch ( err ) {}
+			} );
 		} );
-		document.querySelectorAll( 'a[href*="soundcloud.com/"]' ).forEach( ( a ) => {
-			const m = SC_PAGE.exec( a.href );
-			if ( m && ! SC_LISTS.test( m[ 0 ] ) && ! a.closest( CHROME_AREAS ) ) {
-				const u = m[ 0 ].split( /[?#]/ )[ 0 ];
-				out.has( u ) || out.set( u, new URL( u ).pathname.slice( 1 ) );
+		if ( deep && ! there ) {
+			const code = document.documentElement.innerHTML.replace( /\\\//g, '/' ).replace( /\\u0026|&amp;/g, '&' );
+			( code.match( /https?:\/\/w\.soundcloud\.com\/player\/?\?[^"'\s<>\\]+/gi ) || [] ).forEach( ( x ) => take( x, '' ) );
+		}
+		document.querySelectorAll( 'a[href*="soundcloud.com/"]' + ( there ? ', a[href^="/"]' : '' ) ).forEach( ( a ) => {
+			if ( ! a.closest( CHROME_AREAS ) && ( ! there || a.textContent.trim() ) ) {
+				take( a.href, there ? a.textContent.replace( /\s+/g, ' ' ).trim().slice( 0, NAME_MAX ) : '' );
 			}
 		} );
-		filesOnPage( out );
-		return [ ...out ].map( ( [ url, name ] ) => ( { url, name } ) );
+		const sounds = [ ...out ].slice( 0, LIMITS.sounds ).map( ( [ url, name ] ) => ( { url, name: name || new URL( url ).pathname.slice( 1 ), cloud: true, asked: false } ) );
+		const files = new Map();
+		filesOnPage( files );
+		return [ ...sounds, ...[ ...files ].map( ( [ url, name ] ) => ( { url, name } ) ) ];
+	}
+
+	/**
+	 * Asks the store what SoundCloud calls each demo and whether the product has it, a few at a time, and redraws as answers
+	 * come. A player's number and its page address are one demo: the first stays. pasted: text a person pasted, whose
+	 * demo joins the list ticked.
+	 */
+	async function nameSounds( pasted ) {
+		let asks = pasted ? [ pasted ] : state.audio.filter( ( a ) => a.cloud && ! a.asked ).map( ( a ) => a.url );
+		if ( ! asks.length || ! pickFor.product ) {
+			return;
+		}
+		state.asking++;
+		state.audio.forEach( ( a ) => asks.includes( a.url ) && ( a.asked = true ) );
+		render();
+		let got = 0;
+		while ( asks.length ) {
+			const res = await chrome.runtime.sendMessage( { type: 'pictures', op: 'audio', url: location.href, product: pickFor.product, audio: asks } ).catch( () => null );
+			if ( ! res || ! res.ok || ! Array.isArray( res.data.sounds ) ) {
+				state.soundNote = ( res && res.data && res.data.message ) || MESSAGES.reloaded;
+				break;
+			}
+			const alone = res.data.sounds.filter( ( x ) => x.known ).length === 1; // a number can be a playlist's and a track's: the person says which
+			res.data.sounds.forEach( ( x ) => {
+				const same = state.audio.find( ( a ) => a.key && a.key === x.key );
+				let row = state.audio.find( ( a ) => a.url === x.url );
+				if ( ! x.known && ( pasted || ON_CLOUD ) ) { // a number is looked up as a playlist and as a track, and SoundCloud's pages link more than demos: only what exists is offered
+					state.audio = state.audio.filter( ( a ) => a !== row );
+					state.heard.delete( x.url );
+					state.merged.add( x.url );
+					return;
+				}
+				got++;
+				if ( same && same !== row ) {
+					state.audio = state.audio.filter( ( a ) => a !== row );
+					state.merged.add( x.url );
+					state.heard.delete( x.url );
+					row = same;
+				} else if ( ! row ) {
+					row = { url: x.url, name: '', cloud: true, asked: true };
+					state.audio.unshift( row );
+				}
+				Object.assign( row, { key: x.key, name: x.title || row.name, by: x.by, list: x.list, known: x.known, has: x.has } );
+				pasted && ! x.has && alone && state.heard.add( row.url );
+				x.has && state.heard.delete( row.url );
+			} );
+			asks = ( res.data.left || [] ).filter( ( x ) => res.data.sounds.length && typeof x === 'string' );
+			render();
+		}
+		state.asking--;
+		if ( pasted ) {
+			state.soundNote = got ? '' : state.soundNote || MESSAGES.pasteNone;
+			state.pasted = got ? '' : pasted;
+		} else if ( pickFor.part === 'audio' && ! state.heard.size && state.audio.length === 1 && state.audio[ 0 ].known && ! state.audio[ 0 ].has ) {
+			state.heard.add( state.audio[ 0 ].url ); // the page has one, and the person came for it
+		}
+		render();
+	}
+
+	/** What a demo is, under its name: whose playlist or track, or which file, and a link to hear it first. */
+	function soundLine( a ) {
+		const line = el( 'span', 'muted' );
+		const what = a.cloud
+			? ( a.asked && a.known === undefined ? MESSAGES.soundAsking : a.known === false ? MESSAGES.soundUnknown : [ a.list ? MESSAGES.soundList : MESSAGES.soundTrack, a.by ].filter( Boolean ).join( ' · ' ) )
+			: MESSAGES.soundFile.replace( '%s', ( MEDIA_FILE.exec( new URL( a.url ).pathname ) || [ '' ] )[ 0 ].slice( 1 ).toUpperCase() );
+		line.append( document.createTextNode( `${ what } · ` ) );
+		const hear = el( 'a', 'lk', MESSAGES.soundHear );
+		hear.href = a.cloud ? `https://w.soundcloud.com/player/?url=${ encodeURIComponent( a.url ) }` : a.url;
+		hear.target = '_blank';
+		hear.rel = 'noopener noreferrer';
+		line.append( hear );
+		if ( a.has ) {
+			line.append( document.createTextNode( ' · ' ), el( 'b', '', MESSAGES.soundHas ) );
+		}
+		return line;
+	}
+
+	/** The box a SoundCloud link, embed code or player number is pasted in. */
+	function pasteBox() {
+		const form = el( 'form', 'paste' );
+		const box = el( 'input' );
+		box.type = 'text';
+		box.id = 'sound-paste';
+		box.placeholder = MESSAGES.paste;
+		box.setAttribute( 'aria-label', MESSAGES.paste );
+		box.value = state.pasted;
+		box.addEventListener( 'input', () => {
+			state.pasted = box.value;
+		} );
+		const go = el( 'button', 'b', MESSAGES.pasteGo );
+		go.type = 'submit';
+		go.disabled = state.asking > 0;
+		form.addEventListener( 'submit', ( e ) => {
+			e.preventDefault();
+			const said = box.value.trim();
+			if ( said && ! state.asking ) {
+				state.soundNote = '';
+				nameSounds( said );
+			}
+		} );
+		form.append( box, go );
+		return form;
 	}
 
 	/* ── Drawing ───────────────────────────────────────────────────────── */
@@ -783,18 +940,27 @@
 	 * where it was, with the focus on the control named by its id.
 	 */
 	function render( focus ) {
+		const typed = bar.getRootNode().activeElement;
+		focus = focus || ( typed && typed.id === 'sound-paste' ? typed.id : '' ); // answers come while a person types
 		const at = ( bar.querySelector( '.scroll' ) || {} ).scrollTop || 0;
+		const forAudio = pickFor.part === 'audio'; // opened for the demos: what is about pictures and videos shows only once the page or a pick has some
 		const top = el( 'div', 'top' );
-		top.append( el( 'b', '', shared() && pickFor.part !== 'videos' && pickFor.part !== 'audio' ? MESSAGES.titleShared.replace( '%n', state.products.length ) : ( pickFor.part === 'videos' || pickFor.part === 'audio' ? MESSAGES.titleVideos : MESSAGES.title ).replace( '%t', pickFor.title || 'this product' ) ) );
+		top.append( el( 'b', '', shared() && pickFor.part !== 'videos' && ! forAudio ? MESSAGES.titleShared.replace( '%n', state.products.length ) : ( { videos: MESSAGES.titleVideos, audio: MESSAGES.titleAudio }[ pickFor.part ] || MESSAGES.title ).replace( '%t', pickFor.title || 'this product' ) ) );
 		const scroll = el( 'div', 'scroll' );
-		scroll.append( el( 'div', 'hint', MESSAGES.hint ) );
-		if ( shared() ) {
+		scroll.append( el( 'div', 'hint', forAudio ? MESSAGES.hintAudio : MESSAGES.hint ) );
+		if ( forAudio ) {
+			scroll.append( pasteBox() );
+		}
+		if ( state.soundNote ) {
+			scroll.append( el( 'div', 'n', state.soundNote ) );
+		}
+		if ( shared() && ! forAudio ) {
 			scroll.append( el( 'div', 'hint', MESSAGES.shared.replace( '%n', state.products.length ) ) );
 		}
 		if ( state.note ) {
 			scroll.append( el( 'div', 'n', state.note ) );
 		}
-		if ( state.summary ) {
+		if ( state.summary && ! forAudio ) {
 			scroll.append( el( 'div', 'muted', state.summary ) );
 		}
 		const openers = popupOpeners();
@@ -838,7 +1004,9 @@
 			}
 			scroll.append( row );
 		}
-		scroll.append( el( 'div', 'muted', state.picks.length ? MESSAGES.picked.replace( '%n', state.picks.length ) : MESSAGES.none ) );
+		if ( state.picks.length || ! forAudio ) {
+			scroll.append( el( 'div', 'muted', state.picks.length ? MESSAGES.picked.replace( '%n', state.picks.length ) : MESSAGES.none ) );
+		}
 		if ( state.picks.length ) {
 			const picks = el( 'div', 'picks' );
 			state.picks.forEach( ( p, i ) => {
@@ -934,7 +1102,7 @@
 			} );
 			fold.append( vids );
 			scroll.append( fold );
-		} else {
+		} else if ( ! forAudio ) {
 			scroll.append( el( 'div', 'muted', MESSAGES.noVideos ) );
 		}
 		if ( state.audio.length ) {
@@ -945,13 +1113,14 @@
 			} );
 			const sum = () => MESSAGES.audioN.replace( '%n', state.audio.length ).replace( '%c', state.heard.size ? MESSAGES.videosChosen.replace( '%n', state.heard.size ) : '' );
 			fold.append( el( 'summary', '', sum() ) );
-			const list = el( 'div', 'vids' );
+			const list = el( 'div', 'vids snds' );
 			state.audio.forEach( ( a ) => {
-				const label = el( 'label', 'vid' );
+				const label = el( 'label', 'vid snd' );
 				label.title = a.url;
 				const box = el( 'input' );
 				box.type = 'checkbox';
 				box.checked = state.heard.has( a.url );
+				box.disabled = !! a.has;
 				box.addEventListener( 'change', () => {
 					if ( box.checked ) {
 						state.heard.add( a.url );
@@ -960,22 +1129,28 @@
 					}
 					fold.querySelector( 'summary' ).textContent = sum();
 				} );
-				label.append( box, document.createTextNode( a.name ) );
+				const words = el( 'span', 'w' );
+				words.append( el( 'span', 'nm', a.name ), soundLine( a ) );
+				label.append( box, words );
 				list.append( label );
 			} );
-			if ( state.audio.length > 2 ) {
-				const all = state.heard.size === state.audio.length;
+			const free = state.audio.filter( ( a ) => ! a.has );
+			if ( free.length > 2 && ! ON_CLOUD ) { // SoundCloud's own pages hold other products' demos too
+				const all = state.heard.size === free.length;
 				const b = el( 'button', 'lk', all ? MESSAGES.audioNone : MESSAGES.audioAll );
 				b.type = 'button';
 				b.addEventListener( 'click', () => {
-					state.heard = new Set( all ? [] : state.audio.map( ( a ) => a.url ) );
+					state.heard = new Set( all ? [] : free.map( ( a ) => a.url ) );
 					render();
 				} );
 				fold.append( b );
 			}
 			fold.append( list );
+			if ( ! forAudio ) {
+				fold.append( pasteBox() );
+			}
 			scroll.append( fold );
-		} else if ( pickFor.part === 'audio' ) {
+		} else if ( forAudio ) {
 			scroll.append( el( 'div', 'muted', MESSAGES.noAudio ) );
 		}
 		if ( state.picks.length && state.kinds.size && ! whole() ) {
@@ -1307,6 +1482,17 @@
 		rescan = 0;
 		rescanPictures();
 		rescanVideos();
+		rescanSounds();
+	}
+
+	/** Demos the page drew since the picker opened: a tab with a player, or soundcloud.com's results and the page it went on to. */
+	function rescanSounds() {
+		const added = audioOnPage().filter( ( a ) => ! state.audio.some( ( x ) => x.url === a.url ) && ! state.merged.has( a.url ) );
+		if ( added.length && state.audio.length < LIMITS.sounds ) {
+			state.audio.push( ...added );
+			render();
+			nameSounds();
+		}
 	}
 
 	/** Players the page drew since the picker opened (a pop-up's): listed, and ticked when the person was clicking the page. */
@@ -1464,7 +1650,7 @@
 		}
 	}
 	state.videos = videosOnPage();
-	state.audio = audioOnPage();
+	state.audio = audioOnPage( true );
 	state.videosOpen = pickFor.part === 'videos';
 	state.audioOpen = pickFor.part === 'audio';
 	LISTEN.forEach( ( [ type, fn ] ) => window.addEventListener( type, fn, true ) );
@@ -1472,4 +1658,5 @@
 	render();
 	window.requestAnimationFrame( frame );
 	check();
+	nameSounds();
 }() );

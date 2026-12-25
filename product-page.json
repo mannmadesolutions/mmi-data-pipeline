@@ -78,7 +78,7 @@
         },
         {
             "id": "chrome-extension",
-            "text": "Chrome extension: on a maker's product page, see what it gives your product, pick its parts and pictures, choose whether its pictures replace yours or join them, get larger copies of small ones, look for better pictures on the maker's other pages or at a retailer in one click, take its audio demos from SoundCloud or the maker's own files, set a brand's website right from the site itself, and review every change before it's written",
+            "text": "Chrome extension: on a maker's product page, see what it gives your product, pick its parts and pictures, choose whether its pictures replace yours or join them, get larger copies of small ones, look for better pictures on the maker's other pages or at a retailer in one click, find its audio demos on the maker's page, at a retailer or on SoundCloud itself, each with its real title and a Listen link, or paste a SoundCloud link, set a brand's website right from the site itself, and review every change before it's written",
             "anchor": "file:browser-extension/panel.js",
             "since": "3.4.11"
         },

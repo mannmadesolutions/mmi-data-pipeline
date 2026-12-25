@@ -59,9 +59,18 @@ under it (`PictureSources::is_whole_site()`). Its System requirements links open
 
 ## Audio demos
 
-The picker lists the page's SoundCloud tracks and sets, its audio files, and its video players that aren't muted (a recording
-whose sound is the demo), named as the page names them. Files are kept as links to the maker's server (`AudioFile`). A shop's
-page gives SoundCloud only.
+The picker lists the page's SoundCloud tracks and playlists, its audio files, and its video players that aren't muted (a
+recording whose sound is the demo). Files are named as the page names them and kept as links to the maker's server
+(`AudioFile`). A shop's page gives SoundCloud only.
+
+SoundCloud players are found however the page holds them (`audioOnPage()`): by number or by page address, waiting to be
+scrolled to, inside Embedly's frame, or in the page's code until a tab is opened. On soundcloud.com the picker lists the
+results or the playlist on screen. The store then asks SoundCloud (`AudioFind`, `ext/pictures` op `audio`, nothing written)
+for each one's title and whose it is, makes one row of a number and its page address, and marks what the product has. Each has
+a Listen link. A link, short link, embed code or number can be pasted instead. No SoundCloud account or key is used.
+
+The Audio demos row opens a SoundCloud search or a shop with the product in hand, and is also on a shop's page
+(`BackupSource`). Demos the page readers save without a name are named once a day (`AudioNames`).
 
 ## Sections start closed
 

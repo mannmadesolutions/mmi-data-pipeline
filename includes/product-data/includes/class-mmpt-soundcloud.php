@@ -29,15 +29,21 @@ final class SoundCloud {
 	const PAGE_RE = '~^https?://(?:www\.|m\.)?soundcloud\.com/[^/?#]+/[^?#]+~i';
 	const LISTS   = '~/(?:followers|following|likes|reposts|tracks|albums|popular-tracks|sets)/?$~';
 
-	/** A SoundCloud track or set address (api or page), or '' for anything else. */
+	/** A SoundCloud track or set address (api, with a private one's secret_token, or page), or '' for anything else. */
 	public static function url( string $url ): string {
 		$url = trim( $url );
 		if ( preg_match( '~^https?://w\.soundcloud\.com/player/?\?~i', $url ) ) {
 			parse_str( (string) wp_parse_url( $url, PHP_URL_QUERY ), $q );
 			$url = (string) ( $q['url'] ?? '' );
+			if ( is_string( $q['secret_token'] ?? null ) && strpos( $url, 'secret_token=' ) === false ) { // some players carry it beside the address
+				$url = add_query_arg( 'secret_token', rawurlencode( $q['secret_token'] ), $url );
+			}
 		}
 		if ( preg_match( self::API_RE, $url, $m ) ) {
-			return 'https://api.soundcloud.com/' . strtolower( $m[1] ) . '/' . $m[2];
+			// A private playlist or track is shared by its secret_token, as in the maker's own player: kept, so it plays as there.
+			parse_str( (string) wp_parse_url( $url, PHP_URL_QUERY ), $q );
+			$secret = (string) ( is_string( $q['secret_token'] ?? null ) ? $q['secret_token'] : '' );
+			return 'https://api.soundcloud.com/' . strtolower( $m[1] ) . '/' . $m[2] . ( preg_match( '~^s-[\w-]+$~', $secret ) ? '?secret_token=' . $secret : '' );
 		}
 		if ( preg_match( self::PAGE_RE, $url, $m ) && ! preg_match( self::LISTS, $m[0] ) ) {
 			return (string) strtok( $m[0], '?#' );
@@ -56,6 +62,20 @@ final class SoundCloud {
 		}
 		$o = self::oembed( $u );
 		return $o && $o['key'] !== '' ? $o['key'] : strtolower( preg_replace( '~^https?://(?:www\.|m\.)?~i', '', $u ) );
+	}
+
+	/** Its title without the " by Soundiron" SoundCloud puts after it (the player names the uploader); '' when not known. */
+	public static function title( string $url ): string {
+		$o = self::oembed( $url );
+		if ( ! $o ) {
+			return '';
+		}
+		$by    = ' by ' . $o['author'];
+		$title = $o['title'];
+		while ( $o['author'] !== '' && strlen( $title ) > strlen( $by ) && str_ends_with( $title, $by ) ) { // some makers type it too, so it is there twice
+			$title = trim( substr( $title, 0, -strlen( $by ) ), " \t\n-" );
+		}
+		return $title !== '' ? $title : $o['title'];
 	}
 
 	/**

@@ -35,6 +35,8 @@ final class BackupSource {
 		}
 		$n    = count( Pictures::current( $id ) );
 		$rows = [ [ 'label' => 'Pictures', 'value' => $n ? sprintf( '%d now', $n ) : 'None now', 'state' => $n ? '' : 'missing', 'action' => [ 'kind' => 'pictures', 'product' => $id, 'title' => self::title( $id ), 'how' => 'add' ], 'hint' => 'Pick them on this page' ] ];
+		$n      = count( (array) \MMI_Product_Content_Registry::canonical_value( $id, 'audio' ) );
+		$rows[] = [ 'label' => 'Audio demos', 'value' => $n ? sprintf( '%d now', $n ) : 'None now', 'state' => $n ? '' : 'missing', 'action' => [ 'kind' => 'pictures', 'part' => 'audio', 'product' => $id, 'title' => self::title( $id ), 'how' => 'add' ], 'hint' => 'Pick its SoundCloud demos on this page' ];
 		foreach ( self::PARTS as $part => $label ) {
 			$now    = self::lines( self::stored( $id, $part ) );
 			$rows[] = [ 'label' => $label, 'value' => $now ? mb_strimwidth( implode( ' · ', $now ), 0, 160, '…' ) : 'None now', 'state' => $now ? '' : 'missing', 'action' => [ 'kind' => 'backup', 'part' => $part, 'product' => $id ], 'hint' => 'Take the lines I selected' ];

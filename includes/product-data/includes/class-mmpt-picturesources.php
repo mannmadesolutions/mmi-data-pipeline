@@ -113,16 +113,17 @@ final class PictureSources {
 					: [ 'label' => $p['label'], 'help' => $page, 'action' => $go( $p['url'] ) ];
 			}
 		}
-		if ( $for === 'audio' ) {
-			return $out; // a shop's page gives none (BackupSource)
-		}
 		$words = $name !== '' ? $name : trim( (string) preg_replace( '/\s*\([^()]*\)\s*$/', '', $title ) );
 		$then  = [
 			'description'  => 'Open the product there to read about it. Nothing is taken from a shop’s text: write the product’s own.',
 			'pictures'     => 'Open the product there, then pick its pictures. Take only the maker’s own pictures.',
 			'videos'       => 'Open the product there, then pick its videos. Take only the maker’s own videos.',
 			'requirements' => 'Open the product there, then select its system requirements on the page and take them. They fill what the product lacks.',
+			'audio'        => 'Open the product there, then pick the SoundCloud demos it plays. Take only the maker’s own.',
 		][ $for ];
+		if ( $for === 'audio' && $words !== '' ) { // where most makers keep their demos, and what the shops' players play
+			$out[] = [ 'label' => 'SoundCloud', 'help' => sprintf( 'Searches SoundCloud for “%s” in a new tab, ready to pick this product’s demos there. Take only the maker’s own.', $words ), 'action' => $go( 'https://soundcloud.com/search?q=' . rawurlencode( $words ) ) ];
+		}
 		foreach ( (array) apply_filters( 'mmpt_picture_shops', self::SHOPS, $id ) as $shop => $search ) {
 			if ( is_string( $search ) && preg_match( '#^https://[^/]+/.*%s#i', $search ) && $words !== '' ) {
 				$url   = str_replace( '%s', rawurlencode( $words ), $search );

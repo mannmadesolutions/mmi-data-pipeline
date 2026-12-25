@@ -34,7 +34,7 @@ const HOOKED = [
 	Rest::class, UrlQueue::class, PageReview::class, MapProposals::class, Pictures::class, PictureChoices::class, FeedFill::class,
 	VendorMaps::class, BrandSites::class, SharedPages::class, UrlReview::class, PageList::class, WorkbenchColumns::class,
 	BrandNames::class, MapCheck::class, ReleaseRead::class, DescLinks::class, ExtBridge::class, Capture::class, Background::class, PageEvents::class,
-	Issues::class, WorkbenchCounts::class, Waiting::class, LeftSource::class, Library::class,
+	Issues::class, WorkbenchCounts::class, Waiting::class, LeftSource::class, Library::class, AudioNames::class,
 ];
 
 /** The module's tables, hooks, review API and CLI. */
@@ -80,6 +80,7 @@ add_action(
 		Descriptions::schedule_daily();
 		Enrichment::schedule_daily();
 		VendorMaps::schedule_daily();
+		AudioNames::schedule_daily();
 	},
 	30
 );
