@@ -65,7 +65,8 @@ final class AudioFind {
 		if ( preg_match( '~https?://w\.soundcloud\.com/player/?\?[^"\'\s<>]+~i', $text, $m ) ) {
 			$text = $m[0];
 		}
-		if ( preg_match( self::SHORT, $text, $m ) ) {
+		if ( preg_match( self::SHORT, $text, $m ) ) { // only its Location is read: SoundCloud::url() takes nothing but a soundcloud.com address
+			\MMI_API_Throttler::throttle( SoundCloud::THROTTLE, [ 'min_gap_ms' => SoundCloud::GAP_MS ] );
 			$res  = wp_safe_remote_head( $m[0], [ 'timeout' => 8, 'redirection' => 0 ] );
 			$to   = wp_remote_retrieve_header( $res, 'location' );
 			$text = is_string( $to ) ? $to : '';
