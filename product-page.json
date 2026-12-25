@@ -83,6 +83,12 @@
             "since": "3.4.11"
         },
         {
+            "id": "audio-demos-element",
+            "text": "Audio demos on your product pages, for stores on the Bricks theme: a list of named demos with a play button each, from SoundCloud or the maker's own files, loaded only when a shopper presses one",
+            "anchor": "file:includes/content/element-audio-demos.php",
+            "since": "3.14.7"
+        },
+        {
             "id": "shared-maker-pages",
             "text": "Maker pages that serve several products, even a maker's whole site on one page: link them all to it in one click from the Chrome extension or the Workbench, see which of your products use the page and switch between them at the top of the extension's panel, each product takes only its own part of the page, one picture pick can go to several products at once, and you can mark a product's part when it's missed. A maker that gives each product a site of its own works too: paste the page and add its site to the brand in one press",
             "anchor": "file:browser-extension/block.js",

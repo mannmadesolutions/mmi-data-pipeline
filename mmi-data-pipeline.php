@@ -157,6 +157,8 @@ add_action( 'plugins_loaded', function () {
     require_once MMI_PIPELINE_PATH . 'includes/content/class-product-content-registry.php';
     require_once MMI_PIPELINE_PATH . 'includes/content/class-product-content-bricks.php';
     MMI_Product_Content_Bricks::init();
+    require_once MMI_PIPELINE_PATH . 'includes/content/class-product-audio-demos.php';
+    MMI_Product_Audio_Demos::init();
     // The Product Specs metabox is the only editor for the registry's
     // canonical keys, so it lives outside the license gate with them.
     require_once MMI_PIPELINE_PATH . 'includes/content/class-product-content-editor.php';

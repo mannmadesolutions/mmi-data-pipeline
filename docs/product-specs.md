@@ -18,10 +18,11 @@ The **Product Specs** box on the product edit screen holds a product's structure
 | Use | How |
 |---|---|
 | A list (one row per requirement, feature, video…) | Query loop → type **MMI Spec: …**, then `{mmi_spec_item}` inside the loop (`{mmi_spec_item_label}`, `{mmi_spec_item_text}` and `{mmi_spec_item_id}` for the parts, e.g. a YouTube ID for a Video element) |
+| Audio demos, with a player | The **Audio demos** element (in Bricks' Media group): one named play button per demo, SoundCloud or a file. A demo loads when a visitor presses it. It shows nothing on products without demos |
 | A single value | `{mmi_spec_disclaimer}`, `{mmi_spec_mpn}`, or any `{mmi_spec_<concept>}` (lists are joined with commas) |
 | Show/hide a section | Condition: `{mmi_spec_<concept>_count}` **is not empty** |
 
-Concepts: `requirements_mac`, `requirements_windows`, `requirements_linux`, `platforms`, `licensing`, `features`, `key_features` (first 4 features), `top_features`, `videos`, `video_primary`, `specs`, `disclaimer`, `mpn`.
+Concepts: `requirements_mac`, `requirements_windows`, `requirements_linux`, `platforms`, `licensing`, `features`, `key_features` (first 4 features), `top_features`, `videos`, `video_primary`, `audio`, `specs`, `disclaimer`, `mpn`.
 
 ## Quality score (with MMI Data Health)
 

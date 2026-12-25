@@ -1,0 +1,108 @@
+/**
+ * Audio demos Bricks element: names with a play button each. Text and buttons take the page's font and color, so they
+ * read on a light or a dark page. Defaults sit on the element's own classes, so its Bricks controls override them.
+ */
+.brxe-mmi-audio-demos {
+	width: 100%;
+}
+
+.mmi-audio-demos__list {
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.mmi-audio-demos__row {
+	border-bottom: 1px solid var(--bricks-border-color, #e0e0e0);
+}
+
+.mmi-audio-demos__row[hidden] {
+	display: none;
+}
+
+.mmi-audio-demos__play {
+	display: flex;
+	align-items: center;
+	gap: 0.75em;
+	width: 100%;
+	padding: 0.6em 0;
+	border: 0;
+	background: none;
+	color: inherit;
+	font: inherit;
+	line-height: 1.35;
+	text-align: start;
+	cursor: pointer;
+}
+
+.mmi-audio-demos__play:hover .mmi-audio-demos__name,
+.mmi-audio-demos__more:hover {
+	text-decoration: underline;
+}
+
+.mmi-audio-demos__play:focus-visible,
+.mmi-audio-demos__more:focus-visible {
+	outline: 2px solid currentColor;
+	outline-offset: 2px;
+}
+
+.mmi-audio-demos__name {
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
+
+.mmi-audio-demos__icon {
+	display: grid;
+	flex: none;
+	place-items: center;
+	width: 2.25em;
+	height: 2.25em;
+	border: 1px solid currentColor;
+	border-radius: 50%;
+}
+
+/* The play triangle, and the stop square of the row that is open. */
+.mmi-audio-demos__icon::before {
+	content: "";
+	width: 0.8em;
+	height: 0.9em;
+	margin-inline-start: 0.15em;
+	background: currentColor;
+	clip-path: polygon(0 0, 100% 50%, 0 100%);
+}
+
+.mmi-audio-demos__play[aria-expanded="true"] .mmi-audio-demos__icon::before {
+	width: 0.75em;
+	height: 0.75em;
+	margin: 0;
+	clip-path: none;
+}
+
+.mmi-audio-demos__player {
+	padding-bottom: 0.75em;
+}
+
+.mmi-audio-demos__player audio,
+.mmi-audio-demos__player iframe {
+	display: block;
+	width: 100%;
+	border: 0;
+}
+
+.mmi-audio-demos__more {
+	margin-top: 0.75em;
+	padding: 0.25em 0;
+	border: 0;
+	background: none;
+	color: inherit;
+	font: inherit;
+	font-weight: 600;
+	cursor: pointer;
+}
+
+/* Builder only: says the names are made up. */
+.mmi-audio-demos__preview {
+	margin: 0 0 0.5em;
+	font-size: 0.85em;
+	opacity: 0.75;
+}
