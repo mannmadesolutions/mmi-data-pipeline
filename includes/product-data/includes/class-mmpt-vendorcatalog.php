@@ -460,7 +460,7 @@ class VendorCatalog {
 	}
 
 	/** A sitemap address → a product page of the site, named from its slug; null when it isn't one. */
-	private static function item_from_url( string $u, string $host ): ?array {
+	public static function item_from_url( string $u, string $host ): ?array {
 		$path = '/' . ltrim( (string) wp_parse_url( $u, PHP_URL_PATH ), '/' );
 		if ( ! preg_match( '#^https?://#i', $u ) || BrandSites::host( $u ) !== BrandSites::host( $host ) || ! UrlFinder::looks_like_product_page( $u ) || self::not_product_path( $path ) ) {
 			return null;

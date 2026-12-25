@@ -8,17 +8,18 @@
  * tab. Without one: paste the page (POST urls/{id}/set, the route Maker pages uses, which reads it at once), or look on
  * the brand's maker site in the extension's site overview. Owner 2026-12-14 (Plugin Station's editions all have
  * pluginstation.app's home page): the brand's other products with no page are listed under the field, and the ticked
- * ones get the same page (POST urls/set-many).
+ * ones get the same page (POST urls/set-many). A page just set is followed as it is read, part by part (ReadTracker).
  */
 import { forwardRef, useEffect, useState } from "react";
 import { ApiError } from "./api";
 import { openPick, openSite, watchExtension } from "./extension";
 import { rest, type TitleRulesConfig } from "./titleRulesApi";
 import { BusyButton, Dashicon } from "./ui";
+import { ReadTracker } from "./ReadTracker";
 import type { MakerPageInfo } from "./waitingApi";
 
 const MESSAGES = {
-  saved: "Maker page saved. It is read now, and the picture runner then tries its pictures.",
+  saved: "Maker page saved. What its page gives shows below as it is read.",
   panel: "With the MannMade extension connected, its panel opens there: pick this product's pictures, or switch it to Layout to map every page laid out like this one.",
   none: "Marked as having no maker page. Saving one here undoes that.",
   noSite: "No maker site is known for its brand.",
@@ -38,7 +39,9 @@ export const DrawerMakerPage = forwardRef<HTMLInputElement, {
   productId: number;
   page: MakerPageInfo;
   onSaved: (text: string) => void;
-}>(function DrawerMakerPage({ cfg, productId, page, onSaved }, inputRef) {
+  /** Its page has been read: the product has changed. */
+  onRead: () => void;
+}>(function DrawerMakerPage({ cfg, productId, page, onSaved, onRead }, inputRef) {
   const [editing, setEditing] = useState(!page.url);
   const [url, setUrl] = useState("");
   const [busy, setBusy] = useState(false);
@@ -84,6 +87,7 @@ export const DrawerMakerPage = forwardRef<HTMLInputElement, {
             <button type="button" className="button button-primary" data-maker-open={page.url} onClick={() => openPick(page.url, "")}>Open in the MannMade extension ↗</button>
             <button type="button" className="button-link" aria-expanded={editing} onClick={() => setEditing(!editing)}>Change</button>
           </div>
+          {page.reading && <ReadTracker key={`${productId}|${page.url}`} cfg={cfg} productId={productId} start={page.reading} onRead={onRead} />}
           <p className="description">{MESSAGES.panel}</p>
         </>
       )}

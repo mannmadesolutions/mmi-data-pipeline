@@ -91,11 +91,13 @@ class ExtBridge {
 	private static bool $v13 = false;
 	/** Protocol 14 asking (owner 2026-11-15): every part in one order whatever its outcome, each row a form field with Undo, Redo and "not here"; the re-read a commit waits on as a progress bar; one store link. */
 	private static bool $v14 = false;
+	/** The copy asking is the current download (fresh()): it draws what this version of the panel describes. */
+	private static bool $current = false;
 	/** Owner 2026-12-06: a section's rows by tier (LayoutMaps::TIER_WORDS), as the panel groups them; `fold`: shut until opened. */
 	const TIERS = [ [ 'id' => 'blocked', 'title' => 'Blocked' ], [ 'id' => 'hand', 'title' => 'Needs you' ], [ 'id' => 'auto', 'title' => 'Found automatically', 'fold' => true ] ];
 	/** With the layouts' chooser (owner 2026-12-17) a layout's parts are in the open, and the site's other steps are one fold under them. */
 	const ELSEWHERE = [ [ 'id' => 'site', 'title' => 'Also to do on this site', 'fold' => true ] ];
-	const UNLINKED_MAX = 50; // the brand's products with no maker page, in their own view
+	const UNLINKED_MAX = 50; // products marked as having no maker page in one press
 	/** Protocol 13: the groups a part falls in, per scope: [ key, heading, folded ]. */
 	const GROUPS = [
 		'product' => [ [ 'change', 'Will change', false ], [ 'look', 'Needs a look', false ], [ 'done', 'Up to date', true ] ],
@@ -104,7 +106,7 @@ class ExtBridge {
 	const SHARED_OPEN_MAX = 4;                    // a page this few products use opens on the first of them (sharing_of()); more is a listing, which asks which
 	const MIN_PROTOCOL = 1;                       // the oldest extension still answered
 	/** The routes the extension's key signs in on (MMI_Browser_Extension, this module's part). */
-	const TOKEN_ROUTES = [ 'hello', 'page', 'snapshot', 'map', 'write', 'undo', 'pictures', 'block', 'veto', 'products', 'link', 'next', 'send', 'layout', 'site', 'example', 'disclaimer', 'mapping', 'sitepart', 'held', 'scrape', 'library', 'layoutmap', 'reqpage', 'group' ];
+	const TOKEN_ROUTES = [ 'hello', 'page', 'snapshot', 'map', 'write', 'undo', 'pictures', 'block', 'veto', 'products', 'link', 'next', 'send', 'layout', 'site', 'example', 'disclaimer', 'mapping', 'sitepart', 'held', 'scrape', 'library', 'layoutmap', 'reqpage', 'group', 'assign' ];
 	const MAX_PRODUCTS = 20;                      // product rows in one panel
 	const HELD_WORDS   = 40;                      // words of the product's text on the Finding the page card
 	const SAME_TEXT    = 120;                     // opening characters of a description that must be on a page to count as its text
@@ -248,7 +250,7 @@ class ExtBridge {
 		register_rest_route( Rest::NS, '/ext/undo', [ 'methods' => 'POST', 'permission_callback' => $token, 'callback' => [ __CLASS__, 'undo' ] ] );
 		register_rest_route( Rest::NS, '/ext/pictures', [ 'methods' => 'POST', 'permission_callback' => $token, 'callback' => [ __CLASS__, 'pictures' ] ] );
 		register_rest_route( Rest::NS, '/ext/library', [ 'methods' => 'POST', 'permission_callback' => $token, 'callback' => [ Library::class, 'ext' ] ] ); // the reference library: pages kept as they are read
-		foreach ( [ 'veto', 'block', 'products', 'link', 'next', 'send', 'layout', 'site', 'example', 'disclaimer', 'mapping', 'sitepart', 'held', 'scrape', 'layoutmap', 'reqpage', 'group', 'backup' ] as $route ) {
+		foreach ( [ 'veto', 'block', 'products', 'link', 'next', 'send', 'layout', 'site', 'example', 'disclaimer', 'mapping', 'sitepart', 'held', 'scrape', 'layoutmap', 'reqpage', 'group', 'backup', 'assign' ] as $route ) {
 			register_rest_route( Rest::NS, '/ext/' . $route, [ 'methods' => 'POST', 'permission_callback' => $token, 'callback' => [ __CLASS__, $route ] ] );
 		}
 	}
@@ -379,6 +381,7 @@ class ExtBridge {
 		self::$v12 = (int) $client['protocol'] >= 12; // the layout's map commits its parts, the site's picks with them
 		self::$v13 = (int) $client['protocol'] >= 13; // the product's parts once, for this product or its layout
 		self::$v14 = (int) $client['protocol'] >= 14; // the parts as a form in one order, with Undo / Redo / not here; the re-read as a bar
+		self::$current = self::fresh( $client );
 	}
 
 	/** The asking copy is the current download (its build is the store's): what it draws can't be told by protocol, which the store hands out (sw.js). */
@@ -614,6 +617,9 @@ class ExtBridge {
 		}
 		if ( $v3 && ! $v4 && $map && ! $focus ) {
 			$actions[] = [ 'id' => 'next', 'label' => 'Next product with work on this site →', 'kind' => 'next', 'product' => 0 ];
+		}
+		if ( $brands && self::$current ) {
+			$actions[] = [ 'id' => 'assign', 'label' => 'Assign products to pages', 'help' => 'Lists the brand’s products beside the site’s own pages: link the ones with none, or change the page one has.', 'kind' => 'assign' ];
 		}
 		if ( (int) $client['protocol'] >= 9 && ( $brands || $map ) ) {
 			$actions[] = [ 'id' => 'links', 'label' => 'Check this site’s product links', 'help' => 'Lists the products whose vendor page may be the wrong one, worst first, to confirm or correct.', 'kind' => 'links' ];
@@ -3041,6 +3047,9 @@ class ExtBridge {
 			case 'makers':
 				$brand = (int) ( self::brand_terms( $host )[0] ?? 0 );
 				$tab   = (string) ( $s['tab'] ?? 'map' );
+				if ( $tab === 'products' && $brand && self::$current ) {
+					return [ 'kind' => 'assign', 'label' => 'Assign products to pages' ];
+				}
 				$label = [ 'fill' => 'Open its Fill in Makers', 'products' => 'Open its Pages in Makers' ][ $tab ] ?? 'Open its Map in Makers';
 				return [ 'kind' => 'open', 'href' => Module::workbench_url( [ 'sec' => 'makers', 'brand' => $brand, 'site' => $host, 'tab' => $tab ] ), 'label' => $label . ' ↗' ];
 		}
@@ -3305,11 +3314,18 @@ class ExtBridge {
 			}
 		} elseif ( $drill === 'page' && $mine ) {
 			return [ 'sections' => array_map( static fn( $x ) => array_merge( $x, [ 'fold' => count( $mine ) > 1 ] ), $mine ), 'back' => true ]; // one section is the view; several start closed
-		} elseif ( $drill === 'unlinked' && $d['pageless'] ) {
-			return [ 'sections' => [ self::home_unlinked( $host, $d['pageless'], $one ) ], 'back' => true ];
 		}
 		$here = $map ? MapTypes::layout_of( $host, $url ) : null;
 		$rows = [];
+		if ( self::brand_terms( $host ) ) { // owner 2026-12-25: which product has which page is managed here, whether or not one is missing
+			$rows[] = [
+				'label'  => 'Products and pages',
+				'value'  => $d['pageless'] ? sprintf( '%s of the brand %s no maker page yet', self::counted( $d['pageless'], 'product', 'products' ), $d['pageless'] === 1 ? 'has' : 'have' ) : 'No product of the brand is without a page. See or change which page each one has.',
+				'status' => $d['pageless'] ? [ 'kind' => 'missing', 'word' => sprintf( '%d not linked', $d['pageless'] ) ] : [ 'kind' => 'ok', 'word' => 'Linked' ],
+				'action' => [ 'kind' => 'assign' ],
+				'hint'   => $d['pageless'] ? 'Assign' : 'Manage',
+			];
+		}
 		if ( $d['held'] > 0 && ! SiteGaps::reread_on( $host ) ) {
 			$rows[] = [ 'label' => 'Pages to read again', 'value' => sprintf( 'How the site is read changed since %s were read. Read them again before you commit a layout, so its review shows what it really writes.', self::counted( $d['held'], 'page', 'pages' ) ), 'status' => [ 'kind' => 'review', 'word' => 'Waiting for you' ], 'also' => [ 'label' => sprintf( 'Read pages again (%d)', $d['held'] ), 'action' => self::reread_action( 'start', $d['held'] ) ] ];
 		}
@@ -3329,9 +3345,6 @@ class ExtBridge {
 				'action' => [ 'kind' => 'drill', 'drill' => 'page' ],
 				'hint'   => 'Open',
 			];
-		}
-		if ( $d['pageless'] ) {
-			$rows[] = [ 'label' => 'Not linked to a page', 'value' => sprintf( '%s of the brand %s no maker page yet', self::counted( $d['pageless'], 'product', 'products' ), $d['pageless'] === 1 ? 'has' : 'have' ), 'status' => [ 'kind' => 'missing', 'word' => (string) $d['pageless'] ], 'action' => [ 'kind' => 'drill', 'drill' => 'unlinked' ], 'hint' => 'Open' ];
 		}
 		$acts = [];
 		if ( ! $map ) {
@@ -3492,31 +3505,6 @@ class ExtBridge {
 			$out[] = $out ? sprintf( '%d not read yet', $products - $seen ) : 'Not known until its pages are read again';
 		}
 		return $out ? implode( ' · ', $out ) : 'Not on its pages';
-	}
-
-	/**
-	 * The brand's products with no maker page, HOME_LIST of them: each found on the site with the product in hand (a new
-	 * tab where the panel offers every page opened for it), and on a site with no layouts linked to this page too.
-	 */
-	private static function home_unlinked( string $host, int $total, bool $one ): array {
-		$list = UrlQueue::pageless( self::brand_terms( $host ), '', [], true, self::UNLINKED_MAX );
-		return [
-			'title'   => 'Not linked to a page',
-			'summary' => sprintf( '%s of the brand %s no maker page yet', self::counted( $total, 'product', 'products' ), $total === 1 ? 'has' : 'have' ) . ( $total > count( $list ) ? sprintf( ' · the first %d', count( $list ) ) : '' ),
-			'rows'    => array_map(
-				static fn( $p ) => [
-					'label'  => $p['title'],
-					'value'  => '#' . $p['id'],
-					'stock'  => self::stock_of( $p['id'], array_column( $list, 'id' ) ),
-					'action' => [ 'kind' => 'hand', 'op' => 'start', 'url' => '', 'product' => $p['id'], 'title' => $p['title'] ],
-					'hint'   => 'Find its page',
-					'also'   => array_merge( $one ? [ [ 'label' => 'Link to this page', 'action' => [ 'kind' => 'link', 'product' => $p['id'] ] ] ] : [], [ self::none_button( $p['id'] ) ] ),
-				],
-				$list
-			),
-			'actions' => self::none_sold_out( array_column( $list, 'id' ) ),
-			'text'    => 'Find its page opens the site in a new tab with the product in hand: the panel offers each page you open there for it.',
-		];
 	}
 
 	/** "1 product", "12 products". */
@@ -4868,6 +4856,89 @@ class ExtBridge {
 			return PageReview::queue( $q );
 		}
 		return new \WP_REST_Response( [ 'message' => 'Unknown send request.' ], 400 );
+	}
+
+	/**
+	 * POST /ext/assign {url, op, links, products, items, fresh, dry}: the site's products and their pages (PageAssign, the
+	 * panel's Products and pages sheet; owner 2026-12-25). list: both, or `pending` while the site's own list is read
+	 * (fresh: read again). match {products}: the page that names each best. save {items: [{id, url}]}: each page becomes
+	 * its product's, decided by a person, and is read at once. state {products}: how those reads are getting on. undo
+	 * {products}: the pages they had before. `links`: the addresses the open page links to.
+	 */
+	public static function assign( \WP_REST_Request $r ): \WP_REST_Response {
+		$old = self::too_old( $r );
+		if ( $old ) {
+			return $old;
+		}
+		$url = self::page_url( (string) $r->get_param( 'url' ) );
+		if ( is_wp_error( $url ) ) {
+			return new \WP_REST_Response( [ 'message' => $url->get_error_message() ], 400 );
+		}
+		$host  = VendorMaps::host( $url );
+		$terms = self::brand_terms( $host );
+		if ( ! $terms ) {
+			return new \WP_REST_Response( [ 'message' => 'No brand lists this site as its own. Set it under Brand website in this panel first.' ], 404 );
+		}
+		$links = array_map( 'strval', array_filter( (array) $r->get_param( 'links' ), 'is_string' ) );
+		$ids   = PageAssign::of_brands( (array) $r->get_param( 'products' ), $terms );
+		switch ( sanitize_key( (string) $r->get_param( 'op' ) ) ) {
+			case 'list':
+				if ( $r->get_param( 'fresh' ) && ! $r->get_param( 'dry' ) ) {
+					VendorCatalog::forget( $host );
+				}
+				return rest_ensure_response( PageAssign::listing( $host, $terms, $links ) );
+			case 'match':
+				return rest_ensure_response( [ 'matches' => (object) PageAssign::matches( $host, $terms, $links, $ids ) ] );
+			case 'state':
+				return rest_ensure_response( [ 'reads' => (object) PageRead::progress( $ids ), 'busy' => PageStore::server_busy() ] );
+			case 'undo':
+				$done = $r->get_param( 'dry' ) ? $ids : array_values( array_filter( $ids, [ __CLASS__, 'undo_link' ] ) );
+				return $done
+					? rest_ensure_response( [ 'done' => $done, 'message' => sprintf( '%s: the page from before is back.', self::counted( count( $done ), 'product', 'products' ) ) ] )
+					: new \WP_REST_Response( [ 'message' => 'There is nothing to put back: those pages changed since.' ], 409 );
+			case 'save':
+				return self::assign_save( $r, $host, $terms );
+		}
+		return new \WP_REST_Response( [ 'message' => 'Unknown request.' ], 400 );
+	}
+
+	/** assign()'s save. An address must be on one of the product's own brand's sites, as everywhere a page is set (mapping_set()). @param int[] $terms */
+	private static function assign_save( \WP_REST_Request $r, string $host, array $terms ): \WP_REST_Response {
+		$want = [];
+		foreach ( array_slice( (array) $r->get_param( 'items' ), 0, PageAssign::MAX_AT_ONCE ) as $it ) {
+			$want[ absint( $it['id'] ?? 0 ) ] = UrlFinder::clean_url( esc_url_raw( trim( (string) ( $it['url'] ?? '' ) ), [ 'http', 'https' ] ) );
+		}
+		$dry    = (bool) $r->get_param( 'dry' );
+		$owners = [ $host => $terms ];
+		$done   = [];
+		$errors = [];
+		foreach ( PageAssign::of_brands( array_keys( $want ), $terms ) as $id ) {
+			$to             = $want[ $id ];
+			$on             = VendorMaps::host( $to );
+			$owners[ $on ] ??= $on !== '' ? self::brand_terms( $on ) : [];
+			if ( ! array_intersect( $owners[ $on ], PageAssign::brands_of( $id ) ) ) {
+				$errors[ $id ] = $on === '' ? 'That is not a web address (it must start with https://).' : $on . ' isn’t one of its brand’s sites.';
+				continue;
+			}
+			$err = $dry ? '' : self::link_one( $id, $to );
+			if ( $err !== '' ) {
+				$errors[ $id ] = $err;
+				continue;
+			}
+			$done[] = [ 'id' => $id, 'url' => $dry ? $to : (string) get_post_meta( $id, 'vendor_product_url', true ) ];
+		}
+		$n = count( $done );
+		if ( $n && ! $dry ) {
+			$ids = array_column( $done, 'id' );
+			array_map( [ PageRead::class, 'begin' ], $ids ); // the Workbench's drawer follows them too
+			Scraper::enqueue( $ids, 'scrape', true, 'manual' );
+			Scraper::kick();
+			if ( class_exists( 'MMI_Audit_Log' ) ) {
+				\MMI_Audit_Log::record( 'mmi-admin', 'vendor_url.set', [ 'object_type' => 'product', 'details' => [ 'host' => $host, 'count' => $n, 'ids' => $ids, 'via' => 'extension assign' ] ] );
+			}
+		}
+		$said = $n ? sprintf( $dry ? 'Checked, nothing changed: %s would be linked.' : '%s linked. Reading the pages now.', self::counted( $n, 'product', 'products' ) ) : 'Nothing was linked.';
+		return new \WP_REST_Response( [ 'dry' => $dry, 'message' => $said, 'done' => $done, 'errors' => (object) $errors ], $n || ! $errors ? 200 : 400 );
 	}
 
 	/** Put back the product's page from before the panel linked it (link_record()), and read it again. */

@@ -38,6 +38,7 @@ class Scraper {
 	const CHUNK      = 200;                // pending rows taken per round
 	const MAX_RUN_S  = 6 * HOUR_IN_SECONDS; // a runner stops after this; the next kick() carries on
 	const BUSY_SLEEP = 15;
+	const RESTART_S  = 30;                 // ensure(): a start this recent may still be coming up
 	const SHARED_FRESH_S = 10 * MINUTE_IN_SECONDS; // a page several products share is fetched once in this window, not once per product
 
 	/**
@@ -463,6 +464,29 @@ class Scraper {
 			$out[ (int) $r['product_id'] ] = ( $r['started_at'] ? 'working' : 'waiting' ) . ':' . $r['mode'];
 		}
 		return $out;
+	}
+
+	/** These products' rows, waiting or finished. @param int[] $ids @return array<int,array{product_id:string,source:string,queued_at:string,started_at:?string,done_at:?string,result:string}> */
+	public static function queue_rows( array $ids ): array {
+		self::maybe_install();
+		global $wpdb;
+		$ids = array_filter( array_map( 'intval', $ids ) );
+		return $ids ? array_column( (array) $wpdb->get_results( 'SELECT product_id, source, queued_at, started_at, done_at, result FROM ' . self::table() . ' WHERE product_id IN (' . implode( ',', $ids ) . ')', ARRAY_A ), null, 'product_id' ) : []; // phpcs:ignore WordPress.DB.PreparedSQL -- the ids are cast with intval above
+	}
+
+	/** How many products are read before this waiting row (queue_rows()), in the runner's order: a person's first, then oldest. */
+	public static function ahead_of( array $row ): int {
+		global $wpdb;
+		$hand = $row['source'] === 'manual' ? 1 : 0;
+		return (int) $wpdb->get_var( $wpdb->prepare( 'SELECT COUNT(*) FROM ' . self::table() . " WHERE done_at IS NULL AND product_id <> %d AND ( ( source = 'manual' ) > %d OR ( ( source = 'manual' ) = %d AND ( queued_at, product_id ) < ( %s, %d ) ) )", $row['product_id'], $hand, $hand, $row['queued_at'], $row['product_id'] ) ); // phpcs:ignore WordPress.DB.PreparedSQL -- only the table name is joined in
+	}
+
+	/** A screen that follows the queue never waits on a runner that died: it is started again, once in RESTART_S. */
+	public static function ensure(): void {
+		$at = strtotime( (string) ( Module::state( self::STATE )['kicked_at'] ?? '' ) . ' UTC' ) ?: 0;
+		if ( time() - $at > self::RESTART_S ) {
+			self::kick();
+		}
 	}
 
 	/** Rows ordered host by host in turn, so consecutive fetches rarely wait on one host's gap. */

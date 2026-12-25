@@ -458,7 +458,8 @@ final class Waiting {
 	 * none), whether a person or the extension confirmed it, its brand's maker site to look on, and whether it is marked
 	 * as having no page. With no page: `others`, the brand's other products with no page whose titles share words with
 	 * this one's, offered for the same page (owner 2026-12-14: several products may have only one page, as Plugin
-	 * Station's editions all have pluginstation.app's home page).
+	 * Station's editions all have pluginstation.app's home page). `reading`: a page just set being read, part by part
+	 * (PageRead::of(), which the drawer then follows), or null.
 	 *
 	 * @param array{id:int,name:string}|null $brand The product's first brand.
 	 */
@@ -471,6 +472,7 @@ final class Waiting {
 			'verified' => UrlFinder::is_verified( get_post_meta( $id, 'vendor_product_url_verified', true ) ),
 			'site'     => $brand ? (string) ( UrlFinder::brand_sites( [ (int) $brand['id'] => (string) $brand['name'] ] )[ (int) $brand['id'] ]['host'] ?? '' ) : '',
 			'none'     => UrlFinder::is_no_page( $id ),
+			'reading'  => $has ? PageRead::of( $id ) : null,
 		];
 	}
 }

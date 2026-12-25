@@ -1148,25 +1148,12 @@ class BrandSites {
 		if ( $items === null ) {
 			return rest_ensure_response( [ 'pending' => true, 'hosts' => $hosts, 'host' => $host, 'reading' => VendorCatalog::progress( $host ) ] );
 		}
-		$matches = [];
-		$mine    = [];
+		$mine = [];
 		foreach ( self::scan( [ $id ] ) as $x ) {
 			$mine[ (int) $x['id'] ] = html_entity_decode( (string) $x['title'], ENT_QUOTES | ENT_HTML5, 'UTF-8' );
 		}
-		foreach ( array_slice( array_map( 'intval', (array) $r->get_param( 'ids' ) ), 0, 200 ) as $pid ) {
-			if ( isset( $mine[ $pid ] ) ) {
-				$matches[ $pid ] = $items ? self::match( $mine[ $pid ], $b['name'] ?? '', $items ) : null;
-			}
-		}
-		// Products a page lists among others (Sonic Atlas's packs): no page of their own, a card on one of the site's.
-		$unsure = array_filter( $matches, static fn( $m ) => ! $m || $m['score'] < 70 );
-		$cards  = [];
-		if ( $unsure && $host !== '' ) {
-			foreach ( self::card_matches( $host, $items, array_intersect_key( $mine, $unsure ), (string) ( $b['name'] ?? '' ) ) as $pid => $hit ) {
-				$matches[ $pid ]           = $hit['match'];
-				$cards[ $hit['item']['name'] ] = $hit['item'];
-			}
-		}
+		$ask = array_flip( array_slice( array_map( 'intval', (array) $r->get_param( 'ids' ) ), 0, 200 ) );
+		[ 'matches' => $matches, 'cards' => $cards ] = self::match_products( $host, $items, array_intersect_key( $mine, $ask ), (string) ( $b['name'] ?? '' ) );
 		return rest_ensure_response(
 			[
 				'hosts'   => $hosts,
@@ -1179,6 +1166,25 @@ class BrandSites {
 				'cards'   => array_values( $cards ), // "Page › Card" entries for the picker, sent even when the list isn't
 			]
 		);
+	}
+
+	/**
+	 * The page of $items that names each product best, or the page of the site that lists it among others: a product with
+	 * no page of its own is a card on one (Sonic Atlas's packs).
+	 * @param array<int,array{url:string,name:string}> $items @param array<int,string> $titles product => title, of one brand
+	 * @return array{matches:array<int,array|null>,cards:array<string,array>} cards: the "Page › Card" entries used, by name
+	 */
+	public static function match_products( string $host, array $items, array $titles, string $brand ): array {
+		$matches = array_map( static fn( $title ) => $items ? self::match( $title, $brand, $items ) : null, $titles );
+		$unsure  = array_filter( $matches, static fn( $m ) => ! $m || $m['score'] < 70 );
+		$cards   = [];
+		if ( $unsure && $host !== '' ) {
+			foreach ( self::card_matches( $host, $items, array_intersect_key( $titles, $unsure ), $brand ) as $pid => $hit ) {
+				$matches[ $pid ]               = $hit['match'];
+				$cards[ $hit['item']['name'] ] = $hit['item'];
+			}
+		}
+		return [ 'matches' => $matches, 'cards' => $cards ];
 	}
 
 	/**
@@ -1252,7 +1258,7 @@ class BrandSites {
 	 * its sitemap: a maker's 2020 sitemap still lists pages that are gone (2026-10-14).
 	 * @return array{0:array<int,array{url:string,name:string}>|null,1:string} items null: the store's list is still being read
 	 */
-	private static function site_pages( string $host ): array {
+	public static function site_pages( string $host ): array {
 		$items = VendorCatalog::catalog( $host, self::READ_STEP_S ); // cached 7 days; a first look reads in steps
 		if ( $items === null ) {
 			return [ null, 'reading' ];

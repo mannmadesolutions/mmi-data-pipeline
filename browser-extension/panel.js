@@ -655,7 +655,8 @@
 	const THEME = ( window.__mmiExtTheme || {} ).CSS || ''; // the extension's colours (theme.js)
 	const GALLERY = window.__mmiExtGallery || null; // a product's pictures before and after (gallery.js)
 	const GROUP = window.__mmiExtGroup || null; // the view of a page that sells one product several ways (group.js)
-	const style = el( 'style', '', THEME + CSS + ( DOCK ? DOCK.CSS : '' ) + ( GALLERY ? GALLERY.CSS : '' ) + ( GROUP ? GROUP.CSS : '' ) );
+	const ASSIGN = window.__mmiExtAssign || null; // the site's products and their pages (assign.js)
+	const style = el( 'style', '', THEME + CSS + ( DOCK ? DOCK.CSS : '' ) + ( GALLERY ? GALLERY.CSS : '' ) + ( GROUP ? GROUP.CSS : '' ) + ( ASSIGN ? ASSIGN.CSS : '' ) );
 	const box = el( 'div', 'p' );
 	box.setAttribute( 'role', 'complementary' );
 	box.setAttribute( 'aria-label', 'MannMade: Product Data' );
@@ -1104,6 +1105,18 @@
 		return state.group;
 	}
 
+	/** The site's products and their pages (assign.js). Made once: the review it draws holds what was chosen. */
+	function assign() {
+		state.assign = state.assign || ASSIGN.create( {
+			el, act, ask, reading, working, notice, redraw, hide: hideReview,
+			open: ( r ) => state.reviews.assign === r && state.shown === 'assign' && host.style.display !== 'none',
+			changed: () => {
+				state.stale = true; // the panel is read again when the sheet closes (hideReview())
+			},
+		} );
+		return state.assign;
+	}
+
 	function lookFor( r, fresh ) {
 		return wide( r ) ? lookLayout( r, fresh ) : lookProduct( r );
 	}
@@ -1270,7 +1283,7 @@
 		const c = r.c;
 		const hd = el( 'div', 'shh' );
 		const t = el( 'div', 't' );
-		t.append( el( 'h2', '', r.scope === 'group' ? group().title( r ) : r.scope === 'layoutmap' ? MESSAGES.sheetMap.replace( '%l', r.m.name ) : r.scope === 'links' ? MESSAGES.sheetLinks : r.scope === 'site' ? MESSAGES.sheetSite.replace( '%n', c.site.products ) : r.scope === 'layout' ? MESSAGES.sheetLayout.replace( '%l', c.layout.name ).replace( '%n', c.layout.products ) : MESSAGES.sheetProduct ), el( 'div', 's', r.scope === 'layoutmap' ? r.m.said : r.scope === 'links' ? MESSAGES.linksSub : MESSAGES.sheetSub ) );
+		t.append( el( 'h2', '', r.scope === 'group' ? group().title( r ) : r.scope === 'assign' ? assign().title() : r.scope === 'layoutmap' ? MESSAGES.sheetMap.replace( '%l', r.m.name ) : r.scope === 'links' ? MESSAGES.sheetLinks : r.scope === 'site' ? MESSAGES.sheetSite.replace( '%n', c.site.products ) : r.scope === 'layout' ? MESSAGES.sheetLayout.replace( '%l', c.layout.name ).replace( '%n', c.layout.products ) : MESSAGES.sheetProduct ), el( 'div', 's', r.scope === 'layoutmap' ? r.m.said : r.scope === 'assign' ? assign().sub() : r.scope === 'links' ? MESSAGES.linksSub : MESSAGES.sheetSub ) );
 		const pv = r.scope === 'product' && c.preview ? ownLink( c.preview.href || '' ) : '';
 		if ( pv ) { // protocol 14: the product as committing makes it, on the store (it was a header link beside Open)
 			t.append( link( 'a', 'pv', ( c.preview.label || '' ) + ' ↗', pv ) );
@@ -1294,6 +1307,8 @@
 		}
 		if ( r.scope === 'group' ) {
 			bd.append( ...group().review( r ) );
+		} else if ( r.scope === 'assign' ) {
+			bd.append( ...assign().body( r ) );
 		} else if ( r.scope === 'layoutmap' ) {
 			mapBody( r.m ).forEach( ( n ) => bd.append( n ) );
 		} else if ( r.scope === 'links' ) {
@@ -1570,6 +1585,9 @@
 	function reviewFoot( r ) {
 		if ( r.scope === 'group' ) {
 			return group().reviewFoot( r, hideReview );
+		}
+		if ( r.scope === 'assign' ) {
+			return assign().foot( r );
 		}
 		const ft = el( 'div', 'shf' );
 		if ( r.scope === 'links' ) {
@@ -3595,6 +3613,12 @@
 				showReview( 'links' );
 				state.reviews.links.again = () => lookLinks( state.reviews.links );
 				state.reviews.links.again();
+				break;
+			case 'assign':
+				state.reviews.assign = { scope: 'assign', key: '', c: {}, parts: [], plans: [], busy: ' ', error: '', a: null, ready: false };
+				state.reviews.assign.again = () => assign().start( state.reviews.assign );
+				showReview( 'assign' );
+				state.reviews.assign.again();
 				break;
 			case 'allow': {
 				const res = await ask( { type: 'allow', url: location.href } );

@@ -294,6 +294,7 @@ class UrlQueue {
 		if ( $err !== '' ) {
 			return new \WP_REST_Response( [ 'message' => $err ], get_post_type( $id ) === 'product' ? 400 : 404 );
 		}
+		PageRead::begin( $id );
 		if ( class_exists( 'MMI_Audit_Log' ) ) {
 			\MMI_Audit_Log::record( 'mmi-admin', 'vendor_url.set', [ 'object_type' => 'product', 'object_id' => $id, 'details' => [ 'host' => strtolower( (string) wp_parse_url( (string) get_post_meta( $id, 'vendor_product_url', true ), PHP_URL_HOST ) ) ] ] );
 		}
@@ -312,6 +313,7 @@ class UrlQueue {
 			$id  = (int) ( $it['id'] ?? 0 );
 			$err = self::set_one( $id, (string) ( $it['url'] ?? '' ) );
 			if ( $err === '' ) {
+				PageRead::begin( $id );
 				$done[] = $id;
 			} else {
 				$errors[ $id ] = $err;
@@ -364,10 +366,9 @@ class UrlQueue {
 	 *
 	 * @param int[] $terms product_brand term ids.
 	 * @param int[] $skip  Product ids to leave out.
-	 * @param int   $max   How many to hand back.
 	 * @return array<int,array{id:int,title:string,shared:int}>
 	 */
-	public static function pageless( array $terms, string $near, array $skip = [], bool $any = false, int $max = self::PAGELESS_MAX ): array {
+	public static function pageless( array $terms, string $near, array $skip = [], bool $any = false ): array {
 		$terms = array_values( array_filter( array_map( 'intval', $terms ) ) );
 		$rows  = self::pageless_rows( $terms );
 		if ( ! $rows ) {
@@ -396,7 +397,7 @@ class UrlQueue {
 			}
 		}
 		usort( $out, static fn( $a, $b ) => $b['shared'] <=> $a['shared'] ?: strnatcasecmp( $a['title'], $b['title'] ) );
-		return array_slice( $out, 0, $max );
+		return array_slice( $out, 0, self::PAGELESS_MAX );
 	}
 
 	/** How many products of these brands have no maker page (counted up to PAGELESS_SCAN), those marked as having none left out. */

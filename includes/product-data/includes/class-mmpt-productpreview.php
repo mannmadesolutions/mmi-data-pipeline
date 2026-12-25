@@ -658,6 +658,18 @@ final class ProductPreview {
 		];
 	}
 
+	/** Which parts the product has something for now: part => true. */
+	public static function parts_held( int $id ): array {
+		$held = [];
+		foreach ( self::write_keys() as $key => $part ) {
+			$v = get_post_meta( $id, $key, true );
+			if ( ! in_array( $v, [ '', '[]', '{}', [], null ], true ) ) {
+				$held[ $part ] = true;
+			}
+		}
+		return $held + array_filter( [ 'description' => trim( (string) get_post_field( 'post_content', $id ) ) !== '', 'pictures' => (bool) Pictures::current( $id ) ] );
+	}
+
 	/** The product's description is still exactly what this module wrote (an edit since is never undone). */
 	private static function content_still_ours( int $id ): bool {
 		global $wpdb;

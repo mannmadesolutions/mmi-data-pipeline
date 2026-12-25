@@ -99,6 +99,13 @@ export function ProductDrawer({ cfg, id, prev, next, onStep, onClose, onChanged 
     announceChanged(id);
     refreshCounts();
   };
+  /** Its maker page was read in the background: the product again, with whatever the person has open here left open. */
+  const followed = async () => {
+    const d = await load();
+    if (d) onChanged(d);
+    announceChanged(id);
+    refreshCounts();
+  };
   const fixed = (r: FixResult) => {
     // The supplier's other products the fix gave the same brand or category: the list redraws them too.
     if (r.others?.ids?.length) announceChanged(r.others.ids);
@@ -191,7 +198,7 @@ export function ProductDrawer({ cfg, id, prev, next, onStep, onClose, onChanged 
 
           {maker && (
             <Part name="maker-page" title="Maker page">
-              <DrawerMakerPage cfg={cfg} productId={id} page={maker} ref={makerInput} onSaved={(text) => void changed({ text, kind: "ok" })} />
+              <DrawerMakerPage cfg={cfg} productId={id} page={maker} ref={makerInput} onSaved={(text) => void changed({ text, kind: "ok" })} onRead={() => void followed()} />
             </Part>
           )}
 

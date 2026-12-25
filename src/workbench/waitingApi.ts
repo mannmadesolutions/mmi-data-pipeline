@@ -120,7 +120,37 @@ export interface DrawerProduct {
  * The product's maker page, as the drawer's Maker page part shows it ('' url: none; site: its brand's maker site to look
  * on; others: with no page, the brand's other products with none whose titles share words with this one's).
  */
-export interface MakerPageInfo { url: string; verified: boolean; site: string; none: boolean; others?: { id: number; title: string }[] }
+export interface MakerPageInfo { url: string; verified: boolean; site: string; none: boolean; others?: { id: number; title: string }[]; reading?: PageRead | null }
+
+/** One part of a maker page's read: on its way, brought by it, waiting for review, there already, not found, or held in the picture queue. */
+export interface ReadPart { key: string; label: string; state: "wait" | "added" | "review" | "has" | "none" | "held"; word: string; mapped: boolean }
+/** How far the read of a page just set has got (PageRead::of(), GET products/{id}/page-read). */
+export interface PageRead {
+  state: "waiting" | "reading" | "pictures" | "done";
+  ahead: number;
+  busy: boolean;
+  result: { kind: string; word: string } | null;
+  host: string;
+  note: string;
+  parts: ReadPart[];
+}
+
+/** The parts settled out of all, for the tracker's bar. */
+export const readSettled = (r: PageRead): number => r.parts.filter((p) => p.state !== "wait").length;
+
+/** The tracker's line: what is going on now, or what the read came to. */
+export function readSaid(r: PageRead): string {
+  const host = r.host || "the maker's site";
+  if (r.state === "waiting") {
+    const queue = r.ahead ? `Waiting to read its page on ${host}: ${r.ahead} ${r.ahead === 1 ? "page" : "pages"} ahead.` : `About to read its page on ${host}…`;
+    return r.busy ? `${queue} The server is busy, so reading waits for it.` : queue;
+  }
+  if (r.state === "reading") return `Reading its page on ${host} and taking the mapped parts…`;
+  if (r.state === "pictures") return "Its page is read. Its pictures are on their way…";
+  const added = r.parts.filter((p) => p.state === "added").map((p) => p.label);
+  if (!r.parts.length) return `${r.result?.word ?? "Not read"}.`;
+  return added.length ? `Its page is read. Added: ${added.join(", ")}.` : "Its page is read. It added nothing new.";
+}
 
 export const OPEN_TITLE = ["proposed", "stale", "error"];
 

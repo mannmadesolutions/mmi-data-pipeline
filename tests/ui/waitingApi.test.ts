@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { alertKeys, EMPTY_WAIT, nextSort, step, waitingQuery, type WaitKey } from "../../src/workbench/waitingApi";
+import { alertKeys, EMPTY_WAIT, nextSort, readSaid, readSettled, step, waitingQuery, type PageRead, type WaitKey } from "../../src/workbench/waitingApi";
 
 describe("waitingApi", () => {
   it("asks for the server's order unless a heading was clicked", () => {
@@ -33,5 +33,17 @@ describe("waitingApi", () => {
     expect(alertKeys(keys, "").map((k) => k.key)).toEqual(["no_category", "no_picture"]);
     const kept = alertKeys(keys, "key:flag:bundle_not_in_category");
     expect(kept.at(-1)).toMatchObject({ key: "flag:bundle_not_in_category", n: 0, label: "Bundle not in category", issue: "bundle_not_in_category" });
+  });
+  it("says where a maker page's read stands, and what it came to", () => {
+    const part = (label: string, state: PageRead["parts"][0]["state"]) => ({ key: label.toLowerCase(), label, state, word: "", mapped: false });
+    const r: PageRead = { state: "waiting", ahead: 1, busy: true, result: null, host: "maker.example", note: "", parts: [part("Description", "wait"), part("Pictures", "wait")] };
+    expect(readSaid(r)).toBe("Waiting to read its page on maker.example: 1 page ahead. The server is busy, so reading waits for it.");
+    expect(readSaid({ ...r, state: "reading" })).toContain("Reading its page on maker.example");
+    const parts = [part("Description", "added"), part("Pictures", "wait"), part("Features", "none")];
+    expect(readSettled({ ...r, parts })).toBe(2);
+    expect(readSaid({ ...r, state: "pictures", parts })).toContain("Its pictures are on their way");
+    expect(readSaid({ ...r, state: "done", parts: [part("Description", "added"), part("Pictures", "added")] })).toBe("Its page is read. Added: Description, Pictures.");
+    expect(readSaid({ ...r, state: "done", parts: [part("Description", "has")] })).toBe("Its page is read. It added nothing new.");
+    expect(readSaid({ ...r, state: "done", parts: [], result: { kind: "missing", word: "Page gone" } })).toBe("Page gone.");
   });
 });

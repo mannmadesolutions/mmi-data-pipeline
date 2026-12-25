@@ -4,6 +4,7 @@
  * proposals: 22 open titles, #2012 with no brand, #2007 with no SKU.
  */
 import { expect, test, type Page } from "@playwright/test";
+import type { PageRead, ReadPart } from "../../../src/workbench/waitingApi";
 import { MockBackend } from "./mock-backend";
 import { openSection } from "./shell";
 import { TitleRulesMock } from "./title-rules-mock";
@@ -212,6 +213,44 @@ test("One maker page for several products: the drawer offers the brand's other p
   expect(api.callsTo("urls/2009/set")).toHaveLength(0);
   // With its page set, the list is gone.
   await expect(part.getByRole("group", { name: "The same page for other products" })).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test("A maker page just saved is followed as it is read: a spinner per part, then what each came to", async ({ page }) => {
+  const { api, errors } = await open(page);
+  const labels: [string, string][] = [["description", "Description"], ["pictures", "Pictures"], ["requirements", "System requirements"]];
+  const step = (state: PageRead["state"], parts: [ReadPart["state"], string][]): PageRead => ({
+    state, ahead: 0, busy: false, result: state === "waiting" || state === "reading" ? null : { kind: "ok", word: "Read" }, host: "maker.example", note: "",
+    parts: labels.map(([key, label], i) => ({ key, label, state: parts[i]![0], word: parts[i]![1], mapped: key === "requirements" })),
+  });
+  api.readSteps = [
+    step("waiting", [["wait", ""], ["wait", ""], ["wait", ""]]),
+    step("reading", [["wait", ""], ["wait", ""], ["wait", ""]]),
+    step("pictures", [["added", "Added"], ["wait", "Being taken"], ["has", "Has it already"]]),
+    step("done", [["added", "Added"], ["added", "Added"], ["has", "Has it already"]]),
+  ];
+  await row(page, 2009).click();
+  const part = drawer(page).locator('[data-part="maker-page"]');
+  await part.locator("#mmi-wb-dr-maker-url").fill("https://maker.example/products/model-9");
+  await part.getByRole("button", { name: "Save" }).click();
+  const read = part.locator(".mmi-wb-dr-read");
+  await expect(read.getByRole("status")).toContainText("About to read its page on maker.example");
+  await expect(read.locator("li .mmi-loading")).toHaveCount(3);
+  await expect(read.locator('li[data-part="requirements"]')).toContainText("Mapped");
+  await expect(read.getByRole("status")).toContainText("Reading its page on maker.example");
+  // Read: the product is loaded again, and a title being edited stays as typed.
+  await drawer(page).locator('[data-part="title"]').getByRole("button", { name: "Edit" }).click();
+  await drawer(page).locator("#mmi-wb-dr-title-input").fill("My own title");
+  const loads = api.callsTo("products/2009/workbench").length;
+  await expect(read.getByRole("status")).toContainText("Its pictures are on their way");
+  await expect(read.locator("li .mmi-loading")).toHaveCount(1);
+  await expect.poll(() => api.callsTo("products/2009/workbench").length).toBeGreaterThan(loads);
+  await expect(drawer(page).locator("#mmi-wb-dr-title-input")).toHaveValue("My own title");
+  await expect(read.getByRole("status")).toHaveText("Its page is read. Added: Description, Pictures.", { timeout: 15000 });
+  await expect(read.locator(".mmi-loading")).toHaveCount(0);
+  const asked = api.callsTo("products/2009/page-read").length;
+  await page.waitForTimeout(3000); // done: nothing more is asked
+  expect(api.callsTo("products/2009/page-read")).toHaveLength(asked);
   expect(errors).toEqual([]);
 });
 

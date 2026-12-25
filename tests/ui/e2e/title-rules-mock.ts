@@ -4,6 +4,7 @@
  * are recorded for assertions.
  */
 import type { Page, Route } from "@playwright/test";
+import type { MakerPageInfo, PageRead } from "../../../src/workbench/waitingApi";
 import { MakerPagesMock } from "./maker-pages-mock";
 
 interface Rule { id: string; kind: string; from: string; to: string; brand: string; by: string; at: string; example: number; case?: string; categories?: number[]; suppliers?: string[] }
@@ -152,7 +153,9 @@ export class TitleRulesMock {
 
   /** A product's groups in Duplicates, for its drawer (Waiting::product() `duplicates`). */
   /** The drawer's Maker page per product (Waiting::maker_page()): none set, its brand's site known, unless a test says otherwise. */
-  makerPageOf: Record<number, { url: string; verified: boolean; site: string; none: boolean; others?: { id: number; title: string }[] }> = {};
+  makerPageOf: Record<number, MakerPageInfo> = {};
+  /** How the read of a page just set goes: the first with the save's answer, the next each time the drawer asks. */
+  readSteps: PageRead[] = [];
   duplicatesOf: Record<number, { groups: { key: string; source: string; others: number[] }[]; linked: number[] }> = {};
   /** Duplicate groups waiting at the last scan (the Duplicates pill's count). */
   duplicatesWaiting = 3;
@@ -310,7 +313,7 @@ export class TitleRulesMock {
     const us = path.match(/^urls\/(\d+)\/set$/);
     if (us && this.proposals.some((r) => r.id === Number(us[1]))) {
       if (!/^https?:\/\//.test(String(body.url))) return this.json(route, { message: "That address can't be read." }, 400);
-      this.makerPageOf[Number(us[1])] = { url: String(body.url), verified: true, site: "maker.example", none: false };
+      this.makerPageOf[Number(us[1])] = { url: String(body.url), verified: true, site: "maker.example", none: false, reading: this.readSteps[0] ?? null };
       return this.json(route, { rows: [], queue: null });
     }
     // Several products given the same maker page at once (urls/set-many): the drawer's ticked "same page" products,
@@ -320,6 +323,13 @@ export class TitleRulesMock {
     if (lead && this.proposals.some((r) => r.id === lead.id)) {
       items.forEach((it) => { this.makerPageOf[it.id] = { url: it.url, verified: true, site: "maker.example", none: false }; });
       return this.json(route, { done: items.map((it) => it.id), errors: {}, queue: null });
+    }
+    const pr = path.match(/^products\/(\d+)\/page-read$/);
+    if (pr) {
+      if (this.readSteps.length > 1) this.readSteps.shift();
+      const page = this.makerPageOf[Number(pr[1])];
+      if (page) page.reading = this.readSteps[0] ?? null;
+      return this.json(route, { read: this.readSteps[0] ?? null });
     }
     const pw = path.match(/^products\/(\d+)\/workbench$/);
     if (pw) {
