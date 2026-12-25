@@ -51,13 +51,14 @@ final class PictureSources {
 		'KVR Marketplace'   => 'https://www.google.com/search?q=site%3Akvraudio.com%2Fmarketplace+%s',
 	];
 	/** The parts a page elsewhere may give, as the panel's rows name them => what the links open the page for. */
-	const FOR       = [ 'Description' => 'description', 'Pictures' => 'pictures', 'Videos' => 'videos', 'System requirements' => 'requirements' ];
+	const FOR       = [ 'Description' => 'description', 'Pictures' => 'pictures', 'Videos' => 'videos', 'System requirements' => 'requirements', 'Audio demos' => 'audio' ];
 	/** The words before a part's links. */
 	const LEADS     = [
 		'description'  => 'Read about it elsewhere:',
 		'pictures'     => 'Look for pictures elsewhere:',
 		'videos'       => 'Look for videos elsewhere:',
 		'requirements' => 'Look for its system requirements elsewhere:',
+		'audio'        => 'Look for audio demos elsewhere:',
 	];
 	const PAGES_MAX = 4;   // the maker's pages offered for one product
 	const LINKS_MAX = 60;  // pages under one page kept, before either kind is chosen from them
@@ -75,6 +76,8 @@ final class PictureSources {
 	const SIBLING   = '/^(.+?)-((?:system-?)?requirements|tech-?specs|specs|specifications|features|overview|videos?|tutorials?|images|gallery|screenshots|media|whats-?new)$/i';
 	/** Pages under a product's that show its videos: offered first for Videos, never for Pictures (their pictures are videos' posters). */
 	const VIDEO_PAGE = '/videos?|tutorials?|watch/i';
+	/** Pages under a product's that may play it: "/pantheus/examples", "/audio-demos". */
+	const AUDIO_PAGE = '/audio|sound-?(?:demo|example|sample|clip)|listen|(?:demos|examples)(?:[\/_.-]|$)/i';
 	/** Where a person last picked a product's pictures, when it isn't its own page: { url, at, by }. */
 	const PAGE_META = '_mmpt_picture_page';
 	/** Pages under a product's that have no pictures of it. */
@@ -99,15 +102,19 @@ final class PictureSources {
 			'pictures'     => 'Opens this page of the maker’s site in a new tab, ready to pick this product’s pictures there.',
 			'videos'       => 'Opens this page of the maker’s site in a new tab, ready to pick this product’s videos there.',
 			'requirements' => 'Opens this page of the maker’s site in a new tab. If it holds this product’s system requirements, its panel offers to read them from there.',
+			'audio'        => 'Opens this page of the maker’s site in a new tab, ready to pick this product’s audio demos there.',
 		][ $for ];
 		$own  = (string) get_post_meta( $id, 'vendor_product_url', true );
 		$pick = $for === 'requirements' && self::is_whole_site( $own ); // no page of its own to read them from: they are picked where they are
-		foreach ( self::pages( $own, in_array( $for, [ 'requirements', 'videos' ], true ) ? $for : 'pictures' ) as $p ) {
+		foreach ( self::pages( $own, $for === 'description' ? 'pictures' : $for ) as $p ) {
 			if ( ! $kept || self::path( $p['url'] ) !== self::path( $kept['url'] ) ) {
 				$out[] = $pick
 					? [ 'label' => $p['label'], 'help' => 'Opens this page of the maker’s site here, ready to pick this product’s system requirements on it.', 'action' => [ 'kind' => 'gopick', 'url' => $p['url'], 'part' => 'requirements', 'scope' => 'site' ] ]
 					: [ 'label' => $p['label'], 'help' => $page, 'action' => $go( $p['url'] ) ];
 			}
+		}
+		if ( $for === 'audio' ) {
+			return $out; // a shop's page gives none (BackupSource)
 		}
 		$words = $name !== '' ? $name : trim( (string) preg_replace( '/\s*\([^()]*\)\s*$/', '', $title ) );
 		$then  = [
@@ -166,13 +173,16 @@ final class PictureSources {
 
 	/**
 	 * The maker's pages under $page that its stored copy links to, kept to those that may hold $for: pictures (the likeliest
-	 * first, never a page that has none), videos (its video pages first, then those of pictures) or requirements.
+	 * first, never a page that has none), videos (its video pages first, then those of pictures), requirements or audio.
 	 * @return array<int,array{label:string,url:string}>
 	 */
 	private static function pages( string $page, string $for ): array {
 		$all = self::links_under( $page );
 		if ( $for === 'requirements' ) {
 			return array_slice( array_values( array_filter( $all, static fn( $rest ) => (bool) preg_match( self::REQ, $rest ), ARRAY_FILTER_USE_KEY ) ), 0, self::PAGES_MAX );
+		}
+		if ( $for === 'audio' ) {
+			return array_slice( array_values( array_filter( $all, static fn( $rest ) => (bool) preg_match( self::AUDIO_PAGE, $rest ), ARRAY_FILTER_USE_KEY ) ), 0, self::PAGES_MAX );
 		}
 		$films = array_filter( $all, static fn( $rest ) => (bool) preg_match( self::VIDEO_PAGE, $rest ), ARRAY_FILTER_USE_KEY );
 		$out   = array_filter( $all, static fn( $rest ) => ! preg_match( self::NEVER, $rest ) && ! isset( $films[ $rest ] ), ARRAY_FILTER_USE_KEY );
@@ -187,7 +197,7 @@ final class PictureSources {
 		if ( ! $row || $row['status'] !== 'ok' || ( self::path( $page ) === '' && ! $whole ) ) { // a home page: every page of the site is under it
 			return [];
 		}
-		$key  = 'mmpt_pic_pages4_' . md5( $page . '|' . $row['content_hash'] );
+		$key  = 'mmpt_pic_pages5_' . md5( $page . '|' . $row['content_hash'] );
 		$kept = get_transient( $key );
 		if ( is_array( $kept ) ) {
 			return $kept;
@@ -203,7 +213,7 @@ final class PictureSources {
 			$path  = self::path( $url );
 			$rest  = str_starts_with( $path . '/', $base ) ? trim( substr( $path, strlen( $base ) ), '/' ) : self::section_of( $path, $dir, $slug );
 			$label = trim( (string) preg_replace( '/\s+/u', ' ', html_entity_decode( wp_strip_all_tags( $words ), ENT_QUOTES | ENT_HTML5, 'UTF-8' ) ) );
-			if ( $rest === '' || isset( $out[ $rest ] ) || str_contains( $label, '[[' ) || VendorMaps::host( $url ) !== $host || ( $whole && preg_match( self::NEVER, sanitize_title( $label ) ) && ! preg_match( self::REQ, $rest ) ) || preg_match( '/\.(?!html?$|php$|aspx?$)[a-z0-9]{2,5}$/i', $rest ) ) {
+			if ( $rest === '' || isset( $out[ $rest ] ) || str_contains( $label, '[[' ) || VendorMaps::host( $url ) !== $host || ( $whole && preg_match( self::NEVER, sanitize_title( $label ) ) && ! preg_match( self::REQ, $rest ) && ! preg_match( self::AUDIO_PAGE, $rest ) ) || preg_match( '/\.(?!html?$|php$|aspx?$)[a-z0-9]{2,5}$/i', $rest ) ) {
 				continue;
 			}
 			if ( count( $out ) >= self::LINKS_MAX ) {

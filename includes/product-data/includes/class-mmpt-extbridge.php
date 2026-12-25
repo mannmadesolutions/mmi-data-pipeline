@@ -4393,7 +4393,7 @@ class ExtBridge {
 	 * picked on the product's page go straight to the product (owner 2026-11-01). Pictures: Pictures::pick(), the
 	 * runner's normal merge (added; no duplicates; vetoes apply), or with how replace they are the product's whole set, the
 	 * ones it keeps among them as "att:ID" (PictureSet). op how {how}: only keeps how the product follows its page. Videos: YouTube videos the product
-	 * doesn't have are added. Audio: SoundCloud tracks and sets it doesn't have (add_audio()).
+	 * doesn't have are added. Audio: SoundCloud tracks and sets, and the maker's files, it doesn't have, `audio_names` their words on the page (add_audio()).
 	 */
 	public static function pictures( \WP_REST_Request $r ): \WP_REST_Response {
 		$old = self::too_old( $r );
@@ -4434,7 +4434,9 @@ class ExtBridge {
 			}
 		}
 		$vids = (array) $r->get_param( 'videos' );
-		$auds = array_values( array_filter( array_map( [ SoundCloud::class, 'url' ], array_map( 'strval', (array) $r->get_param( 'audio' ) ) ) ) );
+		$shop  = self::is_backup( $url ); // a shop's own files are its own: only what plays from SoundCloud is taken there
+		$auds  = array_values( array_filter( array_map( static fn( $u ) => SoundCloud::url( (string) $u ) ?: ( $shop ? '' : AudioFile::url( (string) $u ) ), (array) $r->get_param( 'audio' ) ) ) );
+		$names = array_map( 'strval', array_filter( (array) $r->get_param( 'audio_names' ), 'is_scalar' ) );
 		$also = self::also_for( $url, $id, (array) $r->get_param( 'also' ) );
 		if ( is_wp_error( $also ) ) {
 			return new \WP_REST_Response( [ 'message' => $also->get_error_message() ], 400 );
@@ -4446,7 +4448,7 @@ class ExtBridge {
 		if ( $r->get_param( 'dry' ) ) {
 			$have = class_exists( '\MMI_Product_Content_Registry' ) ? array_map( [ '\MMI_Product_Content_Registry', 'youtube_id' ], (array) \MMI_Product_Content_Registry::canonical_value( $id, 'videos' ) ) : [];
 			$new  = array_diff( array_filter( array_map( static fn( $u ) => class_exists( '\MMI_Product_Content_Registry' ) ? \MMI_Product_Content_Registry::youtube_id( (string) $u ) : '', $vids ) ), $have );
-			$aud = count( self::new_audio( $id, $auds ) );
+			$aud = count( self::new_audio( $id, $auds, $names ) );
 			return rest_ensure_response( [ 'dry' => true, 'message' => sprintf( 'Checked, nothing sent: %d picture(s) would ' . ( $whole && $pics ? 'replace what the product has' : 'go to the picture runner' ) . ', %d video(s) and %d audio demo(s) would be added.', count( $pics ) + array_sum( array_map( 'count', $also ) ), count( array_unique( $new ) ), $aud ), 'panel' => self::panel( $url, $id, self::client( $r ) ) ] );
 		}
 		if ( ! $away && $html !== '' && self::bad_html( $html ) === '' ) { // a backup source's page is never kept: no reader may take it for the maker's
@@ -4470,7 +4472,7 @@ class ExtBridge {
 			$said[] = $added ? sprintf( '%d video(s) added.', $added ) : 'The product has those videos already.';
 		}
 		if ( $auds ) {
-			$added  = self::add_audio( $id, $auds );
+			$added  = self::add_audio( $id, $auds, $names );
 			$said[] = $added ? sprintf( '%d audio demo(s) added.', $added ) : 'The product has those audio demos already.';
 		}
 		if ( $away && $pics && ! self::is_backup( $url ) ) { // another page of its maker's site: where its pictures are, offered first next time (owner 2026-12-18); $also products' own page is this one (also_for()), never kept as elsewhere
@@ -5667,22 +5669,27 @@ class ExtBridge {
 	}
 
 	/**
-	 * The SoundCloud tracks and sets of $urls the product doesn't have, one per item (SoundCloud::key(): a page address
-	 * and a player's count once), named by SoundCloud's oEmbed. @return array<string,array{label:string,value:string}> key → item
+	 * The audio demos of $urls the product doesn't have, one per item: SoundCloud tracks and sets (SoundCloud::key(): a page
+	 * address and a player's count once), named by SoundCloud's oEmbed, and files (AudioFile), named by the page ($names,
+	 * address → words). @return array<string,array{label:string,value:string}> key → item
 	 */
-	private static function new_audio( int $id, array $urls ): array {
+	private static function new_audio( int $id, array $urls, array $names = [] ): array {
 		if ( ! class_exists( '\MMI_Product_Content_Registry' ) ) {
 			return [];
 		}
 		$have = [];
 		foreach ( (array) \MMI_Product_Content_Registry::canonical_value( $id, 'audio' ) as $a ) {
-			$k = SoundCloud::key( (string) ( is_array( $a ) ? ( $a['value'] ?? '' ) : $a ) );
+			$k = self::audio_key( (string) ( is_array( $a ) ? ( $a['value'] ?? '' ) : $a ) );
 			$have[ $k !== '' ? $k : md5( wp_json_encode( $a ) ) ] = true;
 		}
 		$new = [];
 		foreach ( array_slice( $urls, 0, self::MAX_AUDIO ) as $u ) {
-			$k = SoundCloud::key( (string) $u );
+			$k = self::audio_key( (string) $u );
 			if ( $k === '' || isset( $have[ $k ] ) || isset( $new[ $k ] ) ) {
+				continue;
+			}
+			if ( AudioFile::url( (string) $u ) !== '' ) {
+				$new[ $k ] = [ 'label' => AudioFile::label( (string) $u, (string) ( $names[ $u ] ?? '' ) ), 'value' => AudioFile::url( (string) $u ) ];
 				continue;
 			}
 			$o         = SoundCloud::oembed( (string) $u );
@@ -5691,9 +5698,15 @@ class ExtBridge {
 		return $new;
 	}
 
-	/** Add the SoundCloud tracks and sets the product doesn't have (add-only; AUDIO_META for Undo). @return int added */
-	private static function add_audio( int $id, array $urls ): int {
-		$new = self::new_audio( $id, $urls );
+	/** One audio demo's key, a SoundCloud item's or a file's; '' for neither. */
+	private static function audio_key( string $url ): string {
+		$k = SoundCloud::key( $url );
+		return $k !== '' ? $k : AudioFile::key( $url );
+	}
+
+	/** Add the audio demos the product doesn't have (add-only; AUDIO_META for Undo). @return int added */
+	private static function add_audio( int $id, array $urls, array $names = [] ): int {
+		$new = self::new_audio( $id, $urls, $names );
 		if ( ! $new ) {
 			return 0;
 		}
@@ -5711,7 +5724,7 @@ class ExtBridge {
 		}
 		$drop = array_flip( (array) $rec['added'] );
 		$have = (array) \MMI_Product_Content_Registry::canonical_value( $id, 'audio' );
-		$keep = array_values( array_filter( $have, static fn( $a ) => ! isset( $drop[ SoundCloud::key( (string) ( is_array( $a ) ? ( $a['value'] ?? '' ) : $a ) ) ] ) ) );
+		$keep = array_values( array_filter( $have, static fn( $a ) => ! isset( $drop[ self::audio_key( (string) ( is_array( $a ) ? ( $a['value'] ?? '' ) : $a ) ) ] ) ) );
 		\MMI_Product_Content_Registry::store( $id, 'audio', $keep, 'product-extension' );
 		delete_post_meta( $id, self::AUDIO_META );
 		wc_delete_product_transients( $id );

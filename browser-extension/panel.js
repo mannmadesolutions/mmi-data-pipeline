@@ -262,6 +262,8 @@
 		handPick: 'Pick pictures on this page',
 		handVideos: 'Picking videos for %t',
 		handPickVideos: 'Pick videos on this page',
+		handAudio: 'Picking audio demos for %t',
+		handPickAudio: 'Pick audio demos on this page',
 		handReq: 'Looking for the system requirements of %t: select them on the page, then take them in its row below.',
 		handRead: 'Reading about %t. Nothing is taken from a shop’s text.',
 		handDone: 'Done',
@@ -3190,18 +3192,18 @@
 		const h = state.hand;
 		const bar = el( 'div', 'hand' );
 		const say = el( 'div' );
-		const said = { pictures: MESSAGES.handPics, videos: MESSAGES.handVideos, requirements: MESSAGES.handReq, description: MESSAGES.handRead }[ h.for ] || '';
-		const pics = h.for === 'pictures' || h.for === 'videos'; // opened to pick from, not to link
+		const said = { pictures: MESSAGES.handPics, videos: MESSAGES.handVideos, audio: MESSAGES.handAudio, requirements: MESSAGES.handReq, description: MESSAGES.handRead }[ h.for ] || '';
+		const pics = !! { pictures: 1, videos: 1, audio: 1 }[ h.for ]; // opened to pick from, not to link
 		const name = el( 'b', '', ( said || MESSAGES.handOn ).replace( '%t', h.title ) );
 		say.append( name );
 		heldCard( h, bar, name );
-		const use = el( 'button', 'b pr', pics ? ( h.for === 'videos' ? MESSAGES.handPickVideos : MESSAGES.handPick ) : backup ? MESSAGES.handBackup : MESSAGES.handUse );
+		const use = el( 'button', 'b pr', pics ? { videos: MESSAGES.handPickVideos, audio: MESSAGES.handPickAudio }[ h.for ] || MESSAGES.handPick : backup ? MESSAGES.handBackup : MESSAGES.handUse );
 		use.type = 'button';
 		const stop = el( 'button', 'b', said ? MESSAGES.handDone : MESSAGES.handOff );
 		stop.type = 'button';
 		use.addEventListener( 'click', async () => {
 			if ( pics ) { // it stays in hand: the next page may have more
-				act( { kind: 'pictures', product: h.product, title: h.title, how: 'add', part: h.for === 'videos' ? 'videos' : '' }, use );
+				act( { kind: 'pictures', product: h.product, title: h.title, how: 'add', part: h.for === 'pictures' ? '' : h.for }, use );
 				return;
 			}
 			if ( backup ) {

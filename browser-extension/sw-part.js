@@ -44,6 +44,9 @@
 	const alsoFor = ( also ) => Object.fromEntries( Object.entries( also && typeof also === 'object' ? also : {} ).slice( 0, 12 )
 		.map( ( [ id, list ] ) => [ String( Number( id ) || 0 ), ( Array.isArray( list ) ? list : [] ).slice( 0, 40 ).map( String ) ] ) );
 
+	/** What a page calls its audio files ({ address: words }), bounded as the server reads it (AudioFile::LABEL_MAX). */
+	const namesOf = ( names ) => Object.fromEntries( Object.entries( names && typeof names === 'object' ? names : {} ).slice( 0, 40 ).map( ( [ url, words ] ) => [ url, String( words ).slice( 0, 80 ) ] ) );
+
 	/** A product's set of pictures, in order (gallery.js), bounded as the server reads it (Pictures::MAX_PICKED). */
 	const setOf = ( set ) => ( Array.isArray( set ) ? set : [] ).slice( 0, 40 ).map( String );
 
@@ -78,7 +81,7 @@
 	}
 
 	/** The parts a page elsewhere is opened for, with the product in hand (PictureSources::FOR). */
-	const HAND_FOR = [ 'pictures', 'videos', 'requirements', 'description' ];
+	const HAND_FOR = [ 'pictures', 'videos', 'requirements', 'description', 'audio' ];
 
 	/**
 	 * A product "in hand": its right page is being looked for on the site, in a tab of its own, and the panel there offers
@@ -531,7 +534,7 @@
 			map: ( msg, sender ) => api( 'ext/map', { url: String( msg.url || '' ), op: String( msg.op || '' ), field: String( msg.field || '' ), sel: String( msg.sel || '' ), mode: String( msg.mode || '' ), html: String( msg.html || '' ), warn: String( msg.warn || '' ), where: String( msg.where || '' ), layout: Number.isInteger( msg.layout ) ? msg.layout : '', lines: ( msg.lines || [] ).slice( 0, 20 ).map( String ), offset: Number( msg.offset ) || 0, proposal: Number( msg.proposal ) || 0, decision: String( msg.decision || '' ) } ),
 			write: ( msg, sender ) => api( 'ext/write', { url: String( msg.url || '' ), product: Number( msg.product ) || 0, expect: ( msg.expect || [] ).map( String ), only: ( msg.only || [] ).map( String ), gallery: setOf( msg.gallery ), how: String( msg.how || '' ), html: String( msg.html || '' ) } ),
 			undo: ( msg, sender ) => api( 'ext/undo', { url: String( msg.url || '' ), product: Number( msg.product ) || 0, what: String( msg.what || '' ) } ),
-			pictures: ( msg, sender ) => api( 'ext/pictures', { op: String( msg.op || '' ), url: String( msg.url || '' ), product: Number( msg.product ) || 0, pictures: ( msg.pictures || [] ).map( String ), also: alsoFor( msg.also ), how: String( msg.how || '' ), drill: String( msg.drill || '' ), videos: ( msg.videos || [] ).map( String ), audio: ( msg.audio || [] ).map( String ), html: String( msg.html || '' ) } ),
+			pictures: ( msg, sender ) => api( 'ext/pictures', { op: String( msg.op || '' ), url: String( msg.url || '' ), product: Number( msg.product ) || 0, pictures: ( msg.pictures || [] ).map( String ), also: alsoFor( msg.also ), how: String( msg.how || '' ), drill: String( msg.drill || '' ), videos: ( msg.videos || [] ).map( String ), audio: ( msg.audio || [] ).map( String ), audio_names: namesOf( msg.audio_names ), html: String( msg.html || '' ) } ),
 			block: ( msg, sender ) => api( 'ext/block', { url: String( msg.url || '' ), product: Number( msg.product ) || 0, sel: String( msg.sel || '' ), html: String( msg.html || '' ), ...( msg.kind !== undefined ? { kind: String( msg.kind ) } : {} ) } ), // kind: what the page's products are (one product sold different ways, or '')
 			veto: ( msg, sender ) => api( 'ext/veto', { url: String( msg.url || '' ), product: Number( msg.product ) || 0, picture: String( msg.picture || '' ) } ),
 			backup: ( msg, sender ) => api( 'ext/backup', { url: String( msg.url || '' ), product: Number( msg.product ) || 0, part: String( msg.part || '' ), op: String( msg.op || '' ), html: String( msg.html || '' ) } ),

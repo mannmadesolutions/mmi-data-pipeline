@@ -1233,9 +1233,15 @@ details.pages a { color: var(--mmi-accent); text-decoration: underline; overflow
 		}
 		const back = r.ok && r.data.map ? await restoreDraft() : '';
 		if ( r.ok && r.data.map && state.focus ) {
-			startPicking(); // opened from the extension panel's row for this part
+			const browsing = state.browse && state.picking; // Browse pressed before this answer came stays on: picking again would drop the part carried to the next page
+			if ( ! browsing ) {
+				startPicking(); // opened from the extension panel's row for this part
+			}
 			showProposal( state.part );
 			showSavedPick();
+			if ( browsing ) {
+				state.note = { text: MESSAGES.browsing, type: 'info' };
+			}
 			if ( back ) {
 				state.note = { text: back, type: 'info' };
 			}

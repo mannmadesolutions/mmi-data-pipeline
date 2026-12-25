@@ -71,6 +71,9 @@
 	const SC_API = /^https?:\/\/api\.soundcloud\.com\/(tracks|playlists)\/(?:soundcloud:(?:tracks|playlists):)?(\d+)/i; // SoundCloud::API_RE
 	const SC_PAGE = /^https?:\/\/(?:www\.|m\.)?soundcloud\.com\/[^/?#]+\/[^?#]+/i; // SoundCloud::PAGE_RE
 	const SC_LISTS = /\/(?:followers|following|likes|reposts|tracks|albums|popular-tracks|sets)\/?$/;
+	const MEDIA_FILE = /\.(?:mp3|m4a|wav|ogg|oga|aac|flac|opus|mp4|m4v|webm)$/i; // AudioFile::EXT
+	const NAME_UP = 5; // boxes up from a player to the heading that names it
+	const NAME_MAX = 80; // AudioFile::LABEL_MAX
 	const LOGO_RE = /logo|icon|sprite|badge|payment|avatar|flag|favicon/i; // live-mapper.js LOGO_RE
 	const CHROME_AREAS = 'header, nav, footer, [role="banner"], [role="navigation"], [role="contentinfo"]';
 	const OVERLAY_RE = /cookie|consent|usercentrics|onetrust|didomi|cookiebot|gdpr|\bcmp\b|klaviyo|needsclick|privy|justuno|optinmonster|omnisend|wisepops|newsletter/i; // live-mapper.js OVERLAY_RE
@@ -95,8 +98,10 @@
 		opening: 'Opening %s…',
 		popGallery: 'The pop-up shows %n pictures: pick them all below, or click the ones you want.',
 		titleVideos: 'Pick videos and audio demos for %t',
-		audioN: 'SoundCloud audio demos on this page (%n)%c',
-		noAudio: 'No SoundCloud players or links found on this page.',
+		audioN: 'Audio demos on this page (%n)%c',
+		noAudio: 'No SoundCloud player, audio file or video with sound found on this page.',
+		audioAll: 'Tick all',
+		audioNone: 'Untick all',
 		audioPlayer: 'Player: %s',
 		send: 'Add to the product',
 		sendWhole: 'Replace its pictures',
@@ -522,7 +527,38 @@
 		return Array.from( ids );
 	}
 
-	/** The page's SoundCloud tracks and sets, one each: players (their api address) and links to a track or set. */
+	/** What the page calls a player: the heading of the box that holds it alone, else its file's name. */
+	function playerName( e, url ) {
+		for ( let box = e.parentElement, i = 0; box && box !== document.body && i < NAME_UP && box.querySelectorAll( 'audio, video' ).length === 1; box = box.parentElement, i++ ) {
+			const head = box.querySelector( 'h1, h2, h3, h4, h5, h6, figcaption' );
+			const words = head ? head.textContent.replace( /\s+/g, ' ' ).trim() : '';
+			if ( words && words.length <= NAME_MAX ) {
+				return words;
+			}
+		}
+		const file = decodeURIComponent( new URL( url ).pathname.split( '/' ).pop() ).replace( MEDIA_FILE, '' ).replace( /[-_\s]+/g, ' ' ).trim();
+		return ( file.charAt( 0 ).toUpperCase() + file.slice( 1 ) ).slice( 0, NAME_MAX );
+	}
+
+	/** The page's own audio: audio players and files, and videos that play with sound (a muted one is the page's film). address → name */
+	function filesOnPage( out ) {
+		const take = ( e, src ) => {
+			try {
+				const u = new URL( src, location.href );
+				u.hash = '';
+				if ( u.protocol === 'https:' && MEDIA_FILE.test( u.pathname ) && ! out.has( u.href ) ) {
+					out.set( u.href, playerName( e, u.href ) );
+				}
+			} catch ( err ) {}
+		};
+		document.querySelectorAll( 'audio, video:not([muted])' ).forEach( ( e ) => {
+			const src = e.getAttribute( 'src' ) || ( [ ...e.querySelectorAll( 'source[src]' ) ].find( ( s ) => MEDIA_FILE.test( new URL( s.src ).pathname ) ) || {} ).src || e.currentSrc;
+			src && ! e.closest( CHROME_AREAS ) && take( e, src );
+		} );
+		document.querySelectorAll( 'a[href]' ).forEach( ( a ) => /\.(?:mp3|m4a|wav|ogg|oga|aac|flac|opus)$/i.test( a.pathname || '' ) && ! a.closest( CHROME_AREAS ) && take( a, a.href ) );
+	}
+
+	/** The page's audio demos, one each: SoundCloud players (their api address), links to a track or set, and the page's own files. */
 	function audioOnPage() {
 		const out = new Map(); // address → what it is
 		document.querySelectorAll( 'iframe[src*="soundcloud.com"], iframe[data-src*="soundcloud.com"], iframe[data-lazy-src*="soundcloud.com"]' ).forEach( ( e ) => {
@@ -541,6 +577,7 @@
 				out.has( u ) || out.set( u, new URL( u ).pathname.slice( 1 ) );
 			}
 		} );
+		filesOnPage( out );
 		return [ ...out ].map( ( [ url, name ] ) => ( { url, name } ) );
 	}
 
@@ -926,6 +963,16 @@
 				label.append( box, document.createTextNode( a.name ) );
 				list.append( label );
 			} );
+			if ( state.audio.length > 2 ) {
+				const all = state.heard.size === state.audio.length;
+				const b = el( 'button', 'lk', all ? MESSAGES.audioNone : MESSAGES.audioAll );
+				b.type = 'button';
+				b.addEventListener( 'click', () => {
+					state.heard = new Set( all ? [] : state.audio.map( ( a ) => a.url ) );
+					render();
+				} );
+				fold.append( b );
+			}
 			fold.append( list );
 			scroll.append( fold );
 		} else if ( pickFor.part === 'audio' ) {
@@ -1338,6 +1385,7 @@
 			how: whole() ? 'replace' : 'add',
 			videos: Array.from( state.chosen ).map( ( id ) => `https://www.youtube.com/watch?v=${ id }` ),
 			audio: Array.from( state.heard ),
+			audio_names: Object.fromEntries( state.audio.filter( ( a ) => state.heard.has( a.url ) ).map( ( a ) => [ a.url, a.name ] ) ),
 			html,
 		} ).catch( () => ( { ok: false, data: { message: MESSAGES.reloaded } } ) );
 		state.sending = false;

@@ -138,8 +138,8 @@ class MMI_Product_Content_Registry {
             'sources' => [ [ '_mmi_manuals', 'links' ] ],
             'store'   => [ '_mmi_manuals', 'links' ],
         ],
-        // Audio demos as {label, url} links: a SoundCloud track or playlist, or an audio file
-        // the manufacturer's page plays. Only http(s) URLs are stored.
+        // Audio demos as {label, url} links: a SoundCloud track or playlist, or a file the
+        // manufacturer's page plays (audio, or an MP4 whose sound is the demo). Only http(s) URLs are stored.
         'audio'                => [
             'label'   => 'Audio demos',
             'group'   => 'media',
