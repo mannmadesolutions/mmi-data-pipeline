@@ -345,6 +345,7 @@
 					a.errors.delete( x.id );
 					if ( ! res.data.dry ) {
 						then( res.data );
+						a.known = null; // a page put back is one of the site's again
 						ui.changed();
 					}
 				}
@@ -433,7 +434,6 @@
 		function openFinder( r, x ) {
 			closeFinder( r );
 			r.a.finder = { id: x.id, q: '', view: 'all', n: FIND.first };
-			r.a.known = null;
 			refresh( r, x.id );
 			drawFinder( r );
 			r.a.nodes.get( x.id ).find.querySelector( 'input' ).focus();
@@ -915,6 +915,7 @@
 				a.match.delete( x.id );
 			} );
 			a.saved = a.saved.filter( ( id ) => ! back.has( id ) );
+			a.known = null; // the pages they had before are back
 			list( r );
 			tell( r, back.size ? 'ok' : 'error', back.size ? res.data.message || '' : wrong( res ) );
 		}
