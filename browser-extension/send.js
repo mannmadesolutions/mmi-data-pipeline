@@ -17,7 +17,7 @@
 		return; // one send at a time in this tab
 	}
 
-	const LIMITS = { maps: 40, urls: 20000, pages: 300, gapMs: 1200, fetchMs: 30000, wallBytes: 200000 };
+	const LIMITS = { maps: 40, urls: 20000, pages: 300, gapMs: 1200 };
 	const MESSAGES = {
 		list: 'Reading %host%’s sitemap: %n% files, %p% pages so far',
 		listSaved: 'Page list stored: %n% product pages.',
@@ -35,13 +35,11 @@
 		error: 'Send stopped: %m%',
 		reloaded: 'The extension was reloaded. Reload this page, then press Send this site again.',
 	};
-	const WALL_RE = /_Incapsula_Resource|Incapsula incident ID|px-captcha|captcha-delivery\.com|DataDome|challenge-platform|cf-chl-|<title>Just a moment/i;
 
 	const fill = ( tpl, vars ) => Object.entries( vars ).reduce( ( s, [ k, v ] ) => s.split( `%${ k }%` ).join( v ), tpl );
 	const fmt = ( n ) => Number( n || 0 ).toLocaleString();
 	const wait = ( ms ) => new Promise( ( done ) => window.setTimeout( done, ms ) );
-	const bare = ( h ) => String( h || '' ).toLowerCase().replace( /^www\./, '' );
-	const host = bare( location.hostname );
+	const { host, own, fetchOwn, isWall, sitemap } = window.__mmiExtSite;
 	const panel = window.__mmiExtPanel;
 	const listOnly = window.__mmiExtSendOnly === 'list'; // the site view's "Read its page list in this browser"
 	window.__mmiExtSendOnly = '';
@@ -68,68 +66,8 @@
 		return res.data;
 	}
 
-	/** One of this site's own addresses, on this tab's origin ("example.com/x" from "www.example.com"). */
-	function own( u ) {
-		try {
-			const a = new URL( u, location.origin );
-			return bare( a.hostname ) === host ? location.origin + a.pathname + a.search : '';
-		} catch ( e ) {
-			return '';
-		}
-	}
-
-	/** An address of this site, fetched with this browser's session: { status, html } (status 0: unreadable here). */
-	async function fetchOwn( u ) {
-		const ctl = new AbortController();
-		const t = window.setTimeout( () => ctl.abort(), LIMITS.fetchMs );
-		try {
-			const r = await fetch( u, { credentials: 'include', redirect: 'follow', signal: ctl.signal } );
-			if ( bare( new URL( r.url ).hostname ) !== host ) {
-				return { status: 0, html: '' }; // sent to another site: the server reads it
-			}
-			return { status: r.status, html: await r.text() };
-		} catch ( e ) {
-			return { status: 0, html: '' };
-		} finally {
-			window.clearTimeout( t );
-		}
-	}
-
-	const isWall = ( r ) => r && r.html && r.html.length <= LIMITS.wallBytes && WALL_RE.test( r.html );
-
-	/** The site's product pages from its sitemap (robots.txt's Sitemap lines, else the usual names). */
-	async function readList() {
-		const robots = await fetchOwn( `${ location.origin }/robots.txt` );
-		let queue = robots.status === 200 ? [ ...String( robots.html ).matchAll( /^\s*sitemap:\s*(\S+)/gim ) ].map( ( m ) => own( m[ 1 ] ) ).filter( Boolean ) : [];
-		const guesses = queue.length ? [] : [ '/sitemap_index.xml', '/sitemap-index.xml', '/sitemap.xml' ].map( ( x ) => location.origin + x );
-		queue = queue.length ? queue : guesses.slice();
-		const urls = new Set();
-		for ( let i = 0; i < queue.length && i < LIMITS.maps && ! stop; i++ ) {
-			say( fill( MESSAGES.list, { host, n: i + 1, p: fmt( urls.size ) } ), 'info', true );
-			const r = await fetchOwn( queue[ i ] );
-			if ( isWall( r ) ) {
-				throw new Error( 'wall' );
-			}
-			if ( r.status !== 200 || ! r.html ) {
-				continue;
-			}
-			const doc = new window.DOMParser().parseFromString( r.html, 'application/xml' );
-			const locs = Array.from( doc.getElementsByTagName( 'loc' ) ).map( ( l ) => l.textContent.trim() );
-			if ( ! locs.length ) {
-				continue;
-			}
-			if ( guesses.includes( queue[ i ] ) ) {
-				queue = queue.filter( ( u, j ) => j <= i || ! guesses.includes( u ) ); // found it: the other usual names aren't read
-			}
-			if ( doc.getElementsByTagName( 'sitemapindex' ).length ) {
-				locs.map( own ).filter( ( u ) => u && ! queue.includes( u ) ).forEach( ( u ) => queue.push( u ) );
-			} else {
-				locs.forEach( ( u ) => urls.size < LIMITS.urls && urls.add( u ) );
-			}
-			await wait( LIMITS.gapMs );
-		}
-		return [ ...urls ];
-	}
+	/** The site's product pages from its sitemap (site-read.js). */
+	const readList = () => sitemap( { maps: LIMITS.maps, urls: LIMITS.urls, gapMs: LIMITS.gapMs, stopped: () => stop, onStep: ( n, p ) => say( fill( MESSAGES.list, { host, n, p: fmt( p ) } ), 'info', true ) } );
 
 	/** The page as stored: scripts and styles left out, JSON-LD kept (parsed inert: nothing in it runs). */
 	function clean( html ) {

@@ -96,7 +96,7 @@
         },
         {
             "id": "assign-pages",
-            "text": "Assign a maker's products to its pages in one place: on any page of the maker's site, the Chrome extension lists your products beside the site's own pages, suggests the page that names each one, links the ones you tick together with Undo, and shows each page being read",
+            "text": "Assign a maker's products to its pages in one place: on any page of the maker's site, the Chrome extension lists your products beside the site's own pages, suggests the page that names each one, lets you search every page of the site with the products each already has, links the ones you tick together with Undo, and shows each page being read",
             "anchor": "file:browser-extension/assign.js",
             "since": "3.14.8"
         },

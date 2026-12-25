@@ -41,6 +41,7 @@ final class PageAssign {
 			'rows'    => array_slice( $rows, 0, self::MAX_PRODUCTS ),
 			'more'    => count( $rows ) > self::MAX_PRODUCTS,
 			'pages'   => array_map( static fn( $p ) => [ 'url' => $p['url'], 'name' => $p['name'] ], $pages ),
+			'layouts' => (object) self::layouts( $host ),
 			'source'  => $source, // the kind of list it came from; page: the open page's links only
 			'blocked' => VendorCatalog::blocked( $host ),
 		];
@@ -98,6 +99,22 @@ final class PageAssign {
 		return array_values( array_filter( $ids, static fn( $id ) => get_post_type( $id ) === 'product' && array_intersect( self::brands_of( $id ), $terms ) ) );
 	}
 
+	/** An address as the same page is compared: no scheme, www., query, anchor or closing slash (assign.js keyOf()). */
+	private static function key( string $u ): string {
+		return (string) preg_replace( '#^https?://(www\.)?#i', '', rtrim( strtolower( (string) strtok( $u, '?#' ) ), '/' ) );
+	}
+
+	/** The layout each read page was grouped in, by key(): those of two pages and more, as the site's home view names them. @return array<string,string> */
+	private static function layouts( string $host ): array {
+		$out = [];
+		foreach ( MapTypes::layout_pages( $host ) as $i => $l ) {
+			if ( count( $l['urls'] ) >= 2 ) {
+				$out += array_fill_keys( array_map( [ __CLASS__, 'key' ], $l['urls'] ), LayoutMaps::letter( $i ) );
+			}
+		}
+		return $out;
+	}
+
 	/**
 	 * The site's product pages: its own list, then the open page's links it doesn't have.
 	 * @return array{0:array<int,array{url:string,name:string}>|null,1:string} null: the list is still being read
@@ -107,16 +124,15 @@ final class PageAssign {
 		if ( $items === null ) {
 			return [ null, $source ];
 		}
-		$key  = static fn( string $u ) => preg_replace( '#^https?://(www\.)?#i', '', rtrim( strtolower( (string) strtok( $u, '?#' ) ), '/' ) );
-		$have = array_flip( array_map( static fn( $i ) => $key( (string) $i['url'] ), $items ) );
+		$have = array_flip( array_map( static fn( $i ) => self::key( (string) $i['url'] ), $items ) );
 		$add  = [];
 		foreach ( array_slice( $links, 0, self::MAX_LINKS ) as $u ) {
 			$u    = (string) strtok( esc_url_raw( (string) $u, [ 'http', 'https' ] ), '?#' );
 			$file = pathinfo( (string) wp_parse_url( $u, PHP_URL_PATH ), PATHINFO_EXTENSION );
 			$item = $u !== '' && ( $file === '' || preg_match( self::PAGE_FILE, $file ) ) ? VendorCatalog::item_from_url( $u, $host ) : null;
-			if ( $item && ! isset( $have[ $key( $u ) ] ) ) {
-				$have[ $key( $u ) ] = true;
-				$add[]              = $item;
+			if ( $item && ! isset( $have[ self::key( $u ) ] ) ) {
+				$have[ self::key( $u ) ] = true;
+				$add[]                   = $item;
 			}
 		}
 		if ( $items || ! $add ) {

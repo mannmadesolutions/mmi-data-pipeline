@@ -3,7 +3,9 @@
  * user a UI to assign and manage products from the base URL to the vendor URLs which should be scanned at that point"): the
  * brand's products beside the site's own pages. A product with no page gets the page that names it best, ticked when it is a
  * sure match; any product's page can be chosen from the site's list or pasted; Save links the ticked ones together, and the
- * sheet follows each page as it is read.
+ * sheet follows each page as it is read. Search the site's pages, on a product's row, lists every page known here, the
+ * closest names first, each with the products and the layout it has already, and any of them can be chosen; its scan adds the
+ * pages the site's sitemap lists beyond the store's list, read in this browser (site-read.js).
  *
  * The server lists, matches, saves and follows (ExtBridge::assign(), PageAssign, PageRead); panel.js draws the sheet round this
  * and hands it its helpers (`ui`). A row is changed in place, never the whole sheet: an answer coming in while a person types
@@ -13,6 +15,9 @@
 	'use strict';
 
 	const ASSIGN = { page: 50, links: 500, listMs: 3000, listTries: 100, readMs: 3000, lostTries: 5 }; // page: PageAssign::MAX_AT_ONCE
+	const FIND = { first: 8, more: 40, typeMs: 150, names: 2 }; // pages shown at once, and products named on each
+	const SCAN = { maps: 40, urls: 5000, gapMs: 1200 }; // sitemap files and pages read at most, a person's pace between files
+	const PAGE_FILE = /^(html?|php|aspx?|\d+)$/i; // PageAssign::PAGE_FILE: a file of another kind is no page
 	const MESSAGES = {
 		title: 'Products and pages on %h',
 		sub: 'Which page of the site each of your products has. Choose or paste a page, tick it, and save them together.',
@@ -36,7 +41,8 @@
 		looking: 'Looking for its page…',
 		match: 'Suggested: %m. Ticked, since the names agree.',
 		maybe: 'Suggested: %m. Check it, then tick it.',
-		noMatch: 'No page found names it.',
+		noMatch: 'No page’s name is close enough to suggest.',
+		shared: 'Also the page of %o.',
 		replaces: 'Replaces %u',
 		unsure: 'Not confirmed: its page was never checked by a person.',
 		linked: 'Linked',
@@ -44,8 +50,34 @@
 		none: 'No maker page',
 		draft: 'Not published',
 		open: 'Open',
-		seek: 'Find it on the site',
-		seekHelp: 'Opens the site in a new tab with this product in hand: the panel offers each page you open there for it.',
+		seek: 'Search the site’s pages',
+		seekClose: 'Close the search',
+		seekFor: 'Search the site’s pages for %t',
+		seekHint: 'Search %n pages by name, address or product',
+		seekOrder: 'Closest names first.',
+		seekNone: 'No page here matches “%q”.',
+		seekEmpty: 'No page here.',
+		pageViews: { all: 'All pages', free: 'No product yet', used: 'Has a product' },
+		pageMine: 'Its page now',
+		pagePicked: 'Chosen',
+		pageUsed: 'Has a product',
+		pageFree: 'No product yet',
+		pageOfs: 'Page of %o',
+		pageWants: 'Chosen for %o, not saved yet',
+		pageLayout: 'Layout %l',
+		others: '%o and %n more',
+		use: 'Use this page',
+		useFor: 'Use %p for %t',
+		showMore: 'Show %n more',
+		scan: 'Scan the whole site',
+		scanAgain: 'Scan again',
+		scanWhy: 'Not listed? The scan reads the site’s sitemap in your browser and adds the pages the list leaves out.',
+		scanning: 'Reading the sitemap: %f files, %n pages so far…',
+		scanStop: 'Stop',
+		scanAdded: [ 'The scan added %n page.', 'The scan added %n pages.' ],
+		scanSame: 'The scan found no page that isn’t listed already.',
+		scanEmpty: 'The site has no sitemap your browser could read. Open the page yourself and paste its address above.',
+		scanWall: 'The site is showing a bot check, so the scan stopped. If you get through it yourself, scan again.',
 		markNone: 'The maker has no page for it',
 		markGo: 'Click again to remove its page',
 		unmark: 'It has one after all',
@@ -92,6 +124,13 @@
 		.as-r .err { color: #a12224; }
 		.as-r .spin { margin-right: 6px; }
 		.as-p { display: flex; align-items: center; gap: 10px; margin-top: 12px; font-size: 13px; }
+		.as-s { margin-top: 8px; padding: 10px 12px; border: 1px solid #dcdcde; border-radius: 6px; background: #fff; }
+		.as-s[hidden] { display: none; }
+		.as-s .as-v { margin: 8px 0; }
+		.as-s .as-top { margin: 0; }
+		.as-n { margin: 8px 0; padding: 0; list-style: none; border-top: 1px solid #f0f0f1; }
+		.as-n li { padding: 8px 0; border-bottom: 1px solid #f0f0f1; }
+		.as-n li b { font-size: 13px; }
 		.as-g { margin: 0 0 12px; padding: 8px 10px; border-radius: 6px; background: #f6f7f7; font-size: 13px; }
 		.as-g progress { display: block; width: 100%; height: 8px; margin-top: 6px; accent-color: var(--mmi-accent); }
 	`;
@@ -99,6 +138,17 @@
 	/** An address as the same page is compared: no scheme, www., query, anchor or closing slash (PageAssign::pages()). */
 	const keyOf = ( u ) => String( u || '' ).toLowerCase().replace( /[?#].*$/, '' ).replace( /^https?:\/\/(www\.)?/, '' ).replace( /\/+$/, '' );
 	const short = ( u ) => String( u || '' ).replace( /^https?:\/\/(www\.)?/i, '' );
+	/** The words a name is compared by, accents and what stands in brackets ("(Download)") left out. */
+	const wordsOf = ( t ) => new Set( String( t || '' ).replace( /\([^)]*\)/g, ' ' ).normalize( 'NFD' ).replace( /[\u0300-\u036f]/g, '' ).toLowerCase().match( /[a-z0-9]+/g ) || [] );
+	const slugOf = ( u ) => {
+		const last = keyOf( u ).split( '/' ).pop();
+		try {
+			return decodeURIComponent( last );
+		} catch ( e ) {
+			return last;
+		}
+	};
+	const nameOf = ( u ) => slugOf( u ).replace( /\.(html?|php|aspx?)$/, '' ).replace( /[-_]+/g, ' ' ).trim().replace( /(^|\s)\S/g, ( c ) => c.toUpperCase() );
 	const isUrl = ( u ) => /^https?:\/\/[^\s/]+\.[^\s]+$/i.test( u );
 	/** Fills a message's %x placeholders; a function, so a title holding "$&" stays as it is. */
 	const say = ( text, map ) => Object.entries( map ).reduce( ( t, [ k, v ] ) => t.replace( '%' + k, () => String( v ) ), text );
@@ -143,6 +193,9 @@
 			errors: new Map(),  // product → why its address wasn't saved
 			saved: [],          // products saved last, for Undo
 			nodes: new Map(),   // product → its row on screen
+			finder: null,       // the one open search of the site's pages: { id: product, q, view, n: pages shown }
+			scan: { on: false, stop: false, pages: [], files: 0, n: 0, said: '' }, // the sitemap's pages the list doesn't have
+			known: null,        // knownPages(), until what it is made of changes
 			parts: {},
 			following: false,
 		} );
@@ -273,6 +326,10 @@
 			} else if ( x.url && ! x.ok ) {
 				line.textContent = MESSAGES.unsure;
 			}
+			const shared = can && ! a.errors.has( id ) ? a.rows.filter( ( y ) => y.id !== id && y.url && keyOf( y.url ) === keyOf( pick ) ).map( ( y ) => y.title ) : [];
+			if ( shared.length ) {
+				line.append( ' ' + say( MESSAGES.shared, { o: named( shared ) } ) );
+			}
 			n.line.replaceChildren( line );
 			n.acts.replaceChildren( ...actions( r, x ) );
 		}
@@ -304,8 +361,10 @@
 					? button( 'lk', MESSAGES.putBack, ( b ) => change( b, { op: 'restore', was: x.was }, () => Object.assign( x, { url: x.was, ok: true, none: false, was: '' } ) ) )
 					: button( 'lk', MESSAGES.unmark, ( b ) => change( b, { op: 'haspage', products: [ x.id ] }, () => Object.assign( x, { none: false } ) ) ) ];
 			}
-			const seek = button( 'lk', MESSAGES.seek, ( b ) => ui.act( { kind: 'hand', op: 'start', url: '', product: x.id, title: x.title }, b ) );
-			seek.title = MESSAGES.seekHelp;
+			const open = !! a.finder && a.finder.id === x.id;
+			const seek = button( 'lk', open ? MESSAGES.seekClose : MESSAGES.seek, () => ( open ? closeFinder( r, true ) : openFinder( r, x ) ) );
+			seek.dataset.seek = '1';
+			seek.setAttribute( 'aria-expanded', String( open ) );
 			const none = button( 'lk', MESSAGES.markNone, ( b ) => {
 				if ( x.url && b.dataset.armed !== '1' ) { // it takes a page away: asked twice
 					b.dataset.armed = '1';
@@ -320,6 +379,261 @@
 			return [ seek, none ];
 		}
 
+		/* ── Search the site's pages, for one product ────────────────── */
+
+		const named = ( titles ) => ( titles.length > FIND.names ? say( MESSAGES.others, { o: titles.slice( 0, FIND.names ).join( ', ' ), n: titles.length - FIND.names } ) : titles.join( ', ' ) );
+
+		/** Every page of this site known here, once each: the site's list, the pages products have, the scan's. With how rare each word is. */
+		function knownPages( a ) {
+			if ( a.known ) {
+				return a.known;
+			}
+			const site = keyOf( location.origin ) + '/';
+			const by = new Map();
+			const add = ( url, name ) => {
+				const key = keyOf( url );
+				if ( key.startsWith( site ) && ! by.has( key ) ) {
+					by.set( key, { key, url, name: name || short( url ), words: wordsOf( name + ' ' + slugOf( url ) ) } );
+				}
+			};
+			a.pages.forEach( ( p ) => add( p.url, p.name ) );
+			a.rows.filter( ( x ) => x.url ).forEach( ( x ) => add( x.url, nameOf( x.url ) ) );
+			a.scan.pages.forEach( ( p ) => add( p.url, p.name ) );
+			const pages = [ ...by.values() ];
+			const seen = new Map();
+			pages.forEach( ( p ) => p.words.forEach( ( w ) => seen.set( w, ( seen.get( w ) || 0 ) + 1 ) ) );
+			const weight = ( w ) => ( seen.has( w ) ? Math.log( 1 + pages.length / seen.get( w ) ) : 0 ); // a word on every page says little, one on none nothing
+			pages.forEach( ( p ) => {
+				p.size = [ ...p.words ].reduce( ( n, w ) => n + weight( w ), 0 );
+			} );
+			a.known = { pages, weight };
+			return a.known;
+		}
+
+		/** The pages as this product sees them: how close each name is, whose page it is already, and for whom it is chosen but not saved. */
+		function pagesFor( a, x ) {
+			const { pages, weight } = knownPages( a );
+			const mine = [ ...wordsOf( x.title ) ];
+			const used = new Map();
+			const wanted = new Map();
+			const put = ( map, url, title ) => map.set( keyOf( url ), [ ...( map.get( keyOf( url ) ) || [] ), title ] );
+			a.rows.forEach( ( y ) => {
+				if ( y.url ) {
+					put( used, y.url, y.title );
+				}
+				if ( y.id !== x.id && a.tick.has( y.id ) && isUrl( a.pick.get( y.id ) || '' ) ) {
+					put( wanted, a.pick.get( y.id ), y.title );
+				}
+			} );
+			const near = ( p ) => ( p.size ? mine.reduce( ( n, w ) => n + ( p.words.has( w ) ? weight( w ) : 0 ), 0 ) / Math.sqrt( p.size ) : 0 );
+			return pages.map( ( p ) => ( { p, near: near( p ), used: used.get( p.key ) || [], wanted: wanted.get( p.key ) || [] } ) )
+				.sort( ( m, n ) => n.near - m.near || m.p.key.length - n.p.key.length || m.p.name.localeCompare( n.p.name ) );
+		}
+
+		function openFinder( r, x ) {
+			closeFinder( r );
+			r.a.finder = { id: x.id, q: '', view: 'all', n: FIND.first };
+			r.a.known = null;
+			refresh( r, x.id );
+			drawFinder( r );
+			r.a.nodes.get( x.id ).find.querySelector( 'input' ).focus();
+		}
+
+		/** @param back the person closed it: the focus goes back to its link */
+		function closeFinder( r, back ) {
+			const a = r.a;
+			const n = a.finder && a.nodes.get( a.finder.id );
+			const id = a.finder && a.finder.id;
+			a.finder = null;
+			if ( ! n ) {
+				return;
+			}
+			n.find.hidden = true;
+			n.find.replaceChildren();
+			refresh( r, id );
+			if ( back ) {
+				n.acts.querySelector( '[data-seek]' ).focus();
+			}
+		}
+
+		/** The open search, drawn in its product's row; typing, a pill or the scan then only change its parts (found()). */
+		function drawFinder( r ) {
+			const a = r.a;
+			const f = a.finder;
+			const n = f && a.nodes.get( f.id );
+			if ( ! n ) {
+				return;
+			}
+			const x = a.rows.find( ( y ) => y.id === f.id );
+			const q = el( 'input', 'as-q' );
+			q.type = 'search';
+			q.value = f.q;
+			q.setAttribute( 'aria-label', say( MESSAGES.seekFor, { t: x.title } ) );
+			let typing = 0;
+			q.addEventListener( 'input', () => {
+				f.q = q.value;
+				f.n = FIND.first;
+				window.clearTimeout( typing );
+				typing = window.setTimeout( () => found( r ), FIND.typeMs );
+			} );
+			const views = el( 'div', 'as-v' );
+			views.setAttribute( 'role', 'group' );
+			const order = el( 'p', 'as-top' );
+			order.setAttribute( 'role', 'status' );
+			const pages = el( 'ul', 'as-n' );
+			const more = el( 'div' );
+			const scan = el( 'div', 'as-top' );
+			f.parts = { q, views, order, pages, more, scan };
+			n.find.replaceChildren( q, views, order, pages, more, scan );
+			n.find.hidden = false;
+			found( r );
+			drawScan( r );
+		}
+
+		/** The pages that fit what is typed and the pill pressed. */
+		function found( r ) {
+			const a = r.a;
+			const f = a.finder;
+			if ( ! f || ! f.parts ) {
+				return;
+			}
+			const x = a.rows.find( ( y ) => y.id === f.id );
+			const typed = f.q.trim();
+			const words = isUrl( typed ) ? [ keyOf( typed ) ] : typed.toLowerCase().split( /\s+/ ).filter( Boolean );
+			const every = pagesFor( a, x );
+			const fit = every.filter( ( m ) => {
+				const text = [ m.p.name, m.p.key, ...m.used ].join( ' ' ).toLowerCase();
+				return words.every( ( w ) => text.includes( w ) );
+			} );
+			const by = { all: fit, free: fit.filter( ( m ) => ! m.used.length ), used: fit.filter( ( m ) => m.used.length ) };
+			f.parts.q.placeholder = say( MESSAGES.seekHint, { n: every.length } );
+			f.parts.views.replaceChildren( ...Object.keys( by ).map( ( v ) => {
+				const b = button( '', `${ MESSAGES.pageViews[ v ] } (${ by[ v ].length })`, () => {
+					f.view = v;
+					f.n = FIND.first;
+					found( r );
+					f.parts.views.querySelector( `[data-pages="${ v }"]` ).focus();
+				} );
+				b.dataset.pages = v;
+				b.setAttribute( 'aria-pressed', String( f.view === v ) );
+				return b;
+			} ) );
+			const list = by[ f.view ];
+			f.parts.order.textContent = list.length ? MESSAGES.seekOrder : typed ? say( MESSAGES.seekNone, { q: typed } ) : MESSAGES.seekEmpty;
+			f.parts.pages.replaceChildren( ...list.slice( 0, f.n ).map( ( m ) => pageRow( r, x, m ) ) );
+			const left = Math.min( FIND.more, list.length - f.n );
+			f.parts.more.replaceChildren( ...( left > 0 ? [ button( 'b', say( MESSAGES.showMore, { n: left } ), () => {
+				const at = f.n;
+				f.n += FIND.more;
+				found( r );
+				const next = f.parts.pages.children[ at ]; // the button moved down: the focus goes to the first page it added
+				( next.querySelector( 'button' ) || next.querySelector( 'a' ) ).focus();
+			} ) ] : [] ) );
+		}
+
+		/** One page of the search: its name and address, what it is mapped to already, and its button. Any page can be used, one with products too. */
+		function pageRow( r, x, m ) {
+			const a = r.a;
+			const pick = a.pick.get( x.id );
+			const picked = pick !== undefined && keyOf( pick ) === m.p.key;
+			const mine = !! x.url && keyOf( x.url ) === m.p.key;
+			const chip = picked ? [ 'change', MESSAGES.pagePicked ] : mine ? [ 'change', MESSAGES.pageMine ] : m.used.length ? [ 'ok', MESSAGES.pageUsed ] : [ '', MESSAGES.pageFree ];
+			const row = el( 'li' );
+			row.dataset.page = m.p.key;
+			const top = el( 'div', 'lt' );
+			top.append( el( 'b', '', m.p.name ), el( 'span', 'chip ' + chip[ 0 ], chip[ 1 ] ) );
+			row.append( top, el( 'div', 'v', short( m.p.url ) ) );
+			const layout = ( a.info.layouts || {} )[ m.p.key ];
+			const facts = [
+				m.used.length ? say( MESSAGES.pageOfs, { o: named( m.used ) } ) : '',
+				m.wanted.length ? say( MESSAGES.pageWants, { o: named( m.wanted ) } ) : '',
+				layout ? say( MESSAGES.pageLayout, { l: layout } ) : '',
+			].filter( Boolean ).join( ' · ' );
+			if ( facts ) {
+				row.append( el( 'div', 'v', facts ) );
+			}
+			const links = el( 'div', 'xl' );
+			if ( ! picked && ! ( mine && pick === undefined ) ) {
+				const use = button( 'lk', MESSAGES.use, () => choose( r, x, m.p.url ) );
+				use.setAttribute( 'aria-label', say( MESSAGES.useFor, { p: m.p.name, t: x.title } ) );
+				links.append( use );
+			}
+			const go = el( 'a', '', MESSAGES.open + ' ↗' );
+			go.href = m.p.url;
+			go.target = '_blank';
+			go.rel = 'noopener';
+			links.append( go );
+			row.append( links );
+			return row;
+		}
+
+		/** A page of the search becomes the product's choice, ticked: Save links it, as one typed in its field. */
+		function choose( r, x, url ) {
+			const a = r.a;
+			a.errors.delete( x.id );
+			if ( x.url && keyOf( url ) === keyOf( x.url ) ) { // the page it has
+				a.pick.delete( x.id );
+				a.tick.delete( x.id );
+			} else {
+				a.pick.set( x.id, url );
+				a.tick.add( x.id );
+			}
+			closeFinder( r, true );
+			totals( r );
+		}
+
+		/** The scan's line under the pages: its button, how far it has got, or what it found. */
+		function drawScan( r ) {
+			const a = r.a;
+			const s = a.scan;
+			const box = a.finder && a.finder.parts && a.finder.parts.scan;
+			if ( ! box ) {
+				return;
+			}
+			if ( s.on ) {
+				box.replaceChildren( el( 'span', 'spin' ), ' ' + say( MESSAGES.scanning, { f: s.files, n: s.n } ) + ' ', button( 'lk', MESSAGES.scanStop, () => {
+					s.stop = true;
+				} ) );
+				return;
+			}
+			box.replaceChildren( ( s.said || MESSAGES.scanWhy ) + ' ', button( 'lk', s.said ? MESSAGES.scanAgain : MESSAGES.scan, () => scan( r ) ) );
+		}
+
+		/** Reads the site's sitemap in this browser: the pages a shop's own list leaves out (its landing pages), and a site that refuses the server. */
+		async function scan( r ) {
+			const a = r.a;
+			const s = a.scan;
+			Object.assign( s, { on: true, stop: false, files: 0, n: 0, said: '' } );
+			drawScan( r );
+			let urls = [];
+			try {
+				urls = await window.__mmiExtSite.sitemap( Object.assign( {
+					stopped: () => s.stop || r.a !== a || ! ui.open( r ),
+					onStep: ( files, n ) => {
+						Object.assign( s, { files, n } );
+						drawScan( r );
+					},
+				}, SCAN ) );
+			} catch ( e ) {
+				s.said = e.message === 'wall' ? MESSAGES.scanWall : MESSAGES.failed;
+			}
+			s.on = false;
+			if ( urls.length ) {
+				const before = knownPages( a ).pages.length;
+				s.pages = urls.map( ( u ) => window.__mmiExtSite.own( u ).replace( /[?#].*$/, '' ) ).filter( ( u ) => {
+					const file = slugOf( u ).split( '.' ).slice( 1 ).pop();
+					return u && new URL( u ).pathname !== '/' && ( ! file || PAGE_FILE.test( file ) );
+				} ).map( ( url ) => ( { url, name: nameOf( url ) } ) );
+				a.known = null;
+				const added = knownPages( a ).pages.length - before;
+				s.said = added > 0 ? count( MESSAGES.scanAdded, added ) : MESSAGES.scanSame;
+			} else if ( ! s.said && ! s.stop ) {
+				s.said = MESSAGES.scanEmpty;
+			}
+			found( r );
+			drawScan( r );
+		}
+
 		function rowOf( r, x ) {
 			const a = r.a;
 			const row = el( 'div', 'lr as-r' );
@@ -331,6 +645,7 @@
 				a.tick[ tick.checked ? 'add' : 'delete' ]( x.id );
 				refresh( r, x.id );
 				totals( r );
+				found( r );
 			} );
 			const main = el( 'div' );
 			const top = el( 'div', 'lt' );
@@ -356,6 +671,7 @@
 				}
 				refresh( r, x.id );
 				totals( r );
+				found( r );
 			} );
 			field.addEventListener( 'blur', () => {
 				if ( ! field.value.trim() && x.url ) { // emptied: the page it has stays (the maker having none is a button)
@@ -369,9 +685,11 @@
 			f.append( field, go );
 			const line = el( 'div' );
 			const acts = el( 'div', 'xl' );
-			main.append( top, el( 'div', 'v', facts ), f, line, acts );
+			const find = el( 'div', 'as-s' );
+			find.hidden = true;
+			main.append( top, el( 'div', 'v', facts ), f, line, acts, find );
 			row.append( tick, main );
-			a.nodes.set( x.id, { row, tick, chip, field, go, line, acts } );
+			a.nodes.set( x.id, { row, tick, chip, field, go, line, acts, find } );
 			refresh( r, x.id );
 			return row;
 		}
@@ -444,6 +762,7 @@
 				out.push( bar );
 			}
 			box.replaceChildren( ...out );
+			drawFinder( r ); // a search left open, when its product is still listed
 			if ( ! free ) {
 				suggest( r, shown );
 				shown.forEach( ( x ) => refresh( r, x.id ) ); // those just asked about say so
@@ -568,6 +887,8 @@
 			a.saved = done.map( ( d ) => d.id );
 			go.forEach( ( x ) => refresh( r, x.id ) );
 			totals( r );
+			a.known = null; // a pasted page is one of the site's now
+			found( r );
 			if ( done.length > 1 ) {
 				said = said.replace( /^\d+/, String( done.length ) ); // several requests: one count
 			}

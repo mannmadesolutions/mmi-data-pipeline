@@ -28,9 +28,9 @@
 		mapper: [ `${ DIR }page-copy.js`, `${ DIR }map-select.js`, 'theme.js', 'dock.js', `${ DIR }mapper.js`, `${ DIR }live-mapper.js` ],
 		pictures: [ `${ DIR }page-copy.js`, `${ DIR }map-select.js`, 'theme.js', `${ DIR }pictures.js` ],
 		block: [ `${ DIR }page-copy.js`, 'theme.js', `${ DIR }block.js` ],
-		send: [ `${ DIR }send.js` ],
+		send: [ `${ DIR }site-read.js`, `${ DIR }send.js` ],
 	};
-	const PANEL_FILES = [ `${ DIR }page-copy.js`, 'theme.js', 'dock.js', `${ DIR }gallery.js`, `${ DIR }group.js`, `${ DIR }assign.js`, `${ DIR }panel.js` ]; // theme.js: the extension's colours; dock.js: where the panels sit (one setting for the panel and the mapper)
+	const PANEL_FILES = [ `${ DIR }page-copy.js`, 'theme.js', 'dock.js', `${ DIR }gallery.js`, `${ DIR }group.js`, `${ DIR }site-read.js`, `${ DIR }assign.js`, `${ DIR }panel.js` ]; // theme.js: the extension's colours; dock.js: where the panels sit (one setting for the panel and the mapper)
 	const FOCUS_MS = 15 * 60 * 1000; // a product Next opened is remembered this long
 	const CARRY_MAX = 40; // picks the picture picker carries to the next page: pictures.js LIMITS.picks
 	const DRAFT = { ms: 12 * 60 * 60 * 1000, pages: 12, sel: 2000, pics: 12 }; // a mapper pick not saved yet (mapDraft): kept 12 hours, this much of it
