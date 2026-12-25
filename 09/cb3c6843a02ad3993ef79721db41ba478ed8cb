@@ -6,3 +6,6 @@ release-audit pass 0 dead, 0 high, 0 new
 review pass 0 open, 1 fixed, 7 not real
 shared-lib pass 9 scenarios
 ui-check pass 194
+ui-e2e pass 352
+customer-site pass 27 ok on 09cb3c6 as installed
+ajax-timing pass 27 timed, 3 slow, 0 failed
