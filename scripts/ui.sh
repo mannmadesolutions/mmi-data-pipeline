@@ -4,12 +4,17 @@
 # there, and copies back what belongs in the plugin (build/, package-lock.json).
 #
 #   scripts/ui.sh install | build | test | typecheck | check | e2e | e2e-same
+#   scripts/ui.sh e2e-bundle <out.tgz> | e2e-keep <served.txt>
 #
 # e2e renders the Workbench tab's markup and assets with WP-CLI (needs this
 # plugin active on the site; WB_VIEW=<file> tests a staged view) and runs the
 # browser tests against it with mocked AJAX. A pass of the whole suite is kept with
 # what it loaded; e2e-same says whether a run now would load exactly the same
 # (tests/ui/e2e/inputs.mjs), which lets `mmi-git check` keep that pass.
+#
+# e2e-bundle packs the same run for another machine (tests/ui/e2e/bundle.mjs).
+# After that machine passed the whole suite, e2e-keep keeps the pass as e2e does,
+# from the list of files its test server sent, unless anything changed meanwhile.
 set -euo pipefail
 PLUGIN="$(cd "$(dirname "$0")/.." && pwd)"
 WORK="${MMI_UI_WORKDIR:-$HOME/.cache/mmi-ui-build/$(basename "$PLUGIN")}"
@@ -43,12 +48,23 @@ fi
 
 cmd="${1:-check}"
 [ "$cmd" = install ] && exit 0
-if [ "$cmd" = e2e ] || [ "$cmd" = e2e-same ]; then
+if [[ "$cmd" =~ ^e2e(-same|-bundle|-keep)?$ ]]; then
   SITE="$(cd "$PLUGIN/../../.." && pwd)"
   (cd "$SITE" && wp eval-file "$PLUGIN/tests/ui/harness/render-harness.php" 2>/dev/null) | grep '^{' > "$WORK/harness.json"
   export HARNESS_JSON="$WORK/harness.json" SITE_ROOT="$SITE" BUILD_DIR="$PLUGIN/build" SERVED_LOG="$WORK/served.txt" PASS_JSON="$WORK/e2e-pass.json"
   inputs() { node tests/ui/e2e/inputs.mjs "$@"; }
   if [ "$cmd" = e2e-same ]; then inputs same; exit; fi
+  if [ "$cmd" = e2e-bundle ]; then
+    { inputs hash; git -C "$PLUGIN" rev-parse HEAD; } > "$WORK/bundled.txt"
+    node tests/ui/e2e/bundle.mjs "$2"
+    exit
+  fi
+  if [ "$cmd" = e2e-keep ]; then
+    cp "$2" "$SERVED_LOG"
+    { read -r BEFORE; read -r COMMIT; } < "$WORK/bundled.txt"
+    inputs save "$BEFORE" "$COMMIT"
+    exit
+  fi
   # Testing the kept pass's own inputs again: this run's result replaces it, whatever it is.
   case "$(inputs same)" in '{"same":true'*) rm -f "$PASS_JSON" ;; esac
   BEFORE="$(inputs hash)"

@@ -3,7 +3,7 @@
  * with the REST routes mocked (maker-pages-mock.ts). A brand lists its maker sites under it with their map's state;
  * an open brand's Map tab is its maker site's map; an open site names the brands it serves and opens them in place.
  */
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page } from "./fixtures.mjs";
 import { MockBackend } from "./mock-backend";
 import { openSection } from "./shell";
 import { TitleRulesMock } from "./title-rules-mock";

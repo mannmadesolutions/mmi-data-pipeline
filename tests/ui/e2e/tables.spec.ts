@@ -3,7 +3,7 @@
  * padding and height, every heading that holds data sorts, every column resizes, and no table runs past
  * its box. Checks each section the mocks fill, in WebKit and Chromium.
  */
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page } from "./fixtures.mjs";
 import { MockBackend } from "./mock-backend";
 import { openSection } from "./shell";
 import { TitleRulesMock } from "./title-rules-mock";

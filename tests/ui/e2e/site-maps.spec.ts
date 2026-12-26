@@ -3,7 +3,7 @@
  * (maker-pages-mock.ts); the workspace's fresh build. The site list stays on the left and the open site beside it
  * (owner 2026-11-14), its parts one row each with their proposals; Map parts is a pill of Needs a decision.
  */
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page } from "./fixtures.mjs";
 import { MockBackend } from "./mock-backend";
 import { openSection } from "./shell";
 import { TitleRulesMock } from "./title-rules-mock";

@@ -3,7 +3,7 @@
  * owner uses Safari), with the REST routes mocked. The bundle under test is
  * the workspace's fresh build, so the section is checked before it deploys.
  */
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page } from "./fixtures.mjs";
 import { MockBackend } from "./mock-backend";
 import { openSection } from "./shell";
 import { TitleRulesMock } from "./title-rules-mock";

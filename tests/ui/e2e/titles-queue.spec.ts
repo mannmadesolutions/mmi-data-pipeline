@@ -3,7 +3,7 @@
  * real browser, WebKit first, with the REST routes mocked. The bundle under
  * test is the workspace's fresh build.
  */
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page } from "./fixtures.mjs";
 import { MockBackend } from "./mock-backend";
 import { openSection } from "./shell";
 import { TitleRulesMock } from "./title-rules-mock";

@@ -4,7 +4,7 @@
  * overlapping groups fold into one row, the open group shows its listings side by side and ends in one ruling, and
  * rulings that change stock wait for a second click. The scans and rulings are admin-ajax actions answered here.
  */
-import { expect, test, type Page, type Route } from "@playwright/test";
+import { expect, test, type Page, type Route } from "./fixtures.mjs";
 import { MockBackend } from "./mock-backend";
 import { openSection } from "./shell";
 import { TitleRulesMock } from "./title-rules-mock";

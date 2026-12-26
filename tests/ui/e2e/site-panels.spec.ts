@@ -3,7 +3,7 @@
  * harness page gets three panels added to its config; one script registers
  * before the Workbench runs, one after it (with the ready event), one never.
  */
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page } from "./fixtures.mjs";
 import { MockBackend } from "./mock-backend";
 import { openSection } from "./shell";
 import { TitleRulesMock } from "./title-rules-mock";

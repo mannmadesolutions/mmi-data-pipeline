@@ -4,7 +4,7 @@
  * Exclude change one row; Apply all asks for a second click and runs in the background. The mapper's admin-ajax
  * actions are answered here; the page's config (sources, taxonomies, profiles) is the live site's.
  */
-import { expect, test, type Page, type Route } from "@playwright/test";
+import { expect, test, type Page, type Route } from "./fixtures.mjs";
 import { MockBackend, taxValue } from "./mock-backend";
 import { openSection } from "./shell";
 import { TitleRulesMock } from "./title-rules-mock";

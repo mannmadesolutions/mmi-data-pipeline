@@ -2,7 +2,7 @@
  * The Workbench's Maker pages section (Product pages) in a real browser, WebKit first, with the REST routes
  * mocked (maker-pages-mock.ts); the workspace's fresh build.
  */
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page } from "./fixtures.mjs";
 import { MockBackend } from "./mock-backend";
 import { openSection } from "./shell";
 import { TitleRulesMock } from "./title-rules-mock";

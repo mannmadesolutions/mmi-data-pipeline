@@ -3,7 +3,7 @@
  * components it hosts (condition builder, change picker, pager, resizer,
  * nonce refresh) and the plugin's own CSS, with admin-ajax mocked.
  */
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page } from "./fixtures.mjs";
 import { MockBackend, type MockOptions } from "./mock-backend";
 import { openSection } from "./shell";
 

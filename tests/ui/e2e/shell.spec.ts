@@ -2,7 +2,7 @@
  * The Workbench's frame (Shell.tsx): a side menu of every section, one on screen; sections mount on first open and
  * stay as they were left; the address keeps the place; badges from one counts call; a <select> on narrow screens.
  */
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page } from "./fixtures.mjs";
 import { MockBackend } from "./mock-backend";
 import { openSection } from "./shell";
 import { TitleRulesMock } from "./title-rules-mock";

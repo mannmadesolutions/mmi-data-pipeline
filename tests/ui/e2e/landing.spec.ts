@@ -1,5 +1,5 @@
 /** A link into the Workbench (wb_* parameters, e.g. from the old Product Data page's address): search, brand, site, section. */
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page } from "./fixtures.mjs";
 import { MockBackend } from "./mock-backend";
 import { TitleRulesMock } from "./title-rules-mock";
 

@@ -3,7 +3,7 @@
  * the titles writer's settings in Title proposals, the description and picture
  * sources in Description and picture proposals, and Product Data runs.
  */
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page } from "./fixtures.mjs";
 import { MockBackend } from "./mock-backend";
 import { openSection } from "./shell";
 import { TitleRulesMock } from "./title-rules-mock";

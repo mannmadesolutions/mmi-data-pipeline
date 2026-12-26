@@ -3,7 +3,7 @@
  * (maker-pages-mock.ts); the workspace's fresh build. The brand list stays on the left and the open brand beside it
  * (owner 2026-11-14, the same split view as Site maps), its products and sites in tabs.
  */
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page } from "./fixtures.mjs";
 import { MockBackend } from "./mock-backend";
 import { openSection } from "./shell";
 import { TitleRulesMock } from "./title-rules-mock";

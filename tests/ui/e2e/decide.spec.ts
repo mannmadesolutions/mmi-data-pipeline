@@ -3,7 +3,7 @@
  * waits on, errors first, with the drawer beside it deciding in place. The mock derives the list from its title
  * proposals: 22 open titles, #2012 with no brand, #2007 with no SKU.
  */
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page } from "./fixtures.mjs";
 import type { PageRead, ReadPart } from "../../../src/workbench/waitingApi";
 import { MockBackend } from "./mock-backend";
 import { openSection } from "./shell";
