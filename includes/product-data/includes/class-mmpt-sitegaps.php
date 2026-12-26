@@ -135,6 +135,19 @@ class SiteGaps {
 		return substr( md5( implode( '|', [ $map, MapCheck::text_stamp( $host ), MapCheck::skip_stamp( $host ), Coverage::OFFERS_VERSION, self::VERSION ] ) ), 0, 12 );
 	}
 
+	/**
+	 * The map changed in a way that reads every page as before (a layout's rule with no picks of its own: LayoutMaps::put_in_use()):
+	 * the readings made under stamp $was hold under the one now. Without it each layout committed sent the whole site back to
+	 * be read again, and the next one waited for that (owner 2026-12-26, uaudio.com).
+	 */
+	public static function restamp( string $host, string $was ): void {
+		$now = self::stamp( $host );
+		if ( $now !== $was ) {
+			global $wpdb;
+			$wpdb->update( self::table(), [ 'stamp' => $now ], [ 'host' => VendorMaps::host( $host ), 'stamp' => $was ] );
+		}
+	}
+
 	/* ── The re-read a person starts and stops ─────────────────────────── */
 
 	/**
@@ -267,6 +280,9 @@ class SiteGaps {
 		}
 		if ( $go && ! $pending && ! $held ) {
 			self::reread_off( $host ); // done: the next map change waits for a person again
+			if ( LayoutMaps::auto_on() ) {
+				VendorMaps::queue( 'commit', $host ); // what the person read them again for
+			}
 		}
 		// Pages the site's products no longer use.
 		$keys = $units ? "'" . implode( "','", array_keys( $units ) ) . "'" : "''";

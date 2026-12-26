@@ -753,13 +753,13 @@ function MapSteps({ host, steps }: { host: string; steps: MapStep[] }) {
 /**
  * Each layout's map (owner 2026-11-15: "if the user commits, I want to see that reflected in [Makers] clearly"): its
  * products, whether its map is committed (when, by whom, what it filled) or changed since, and where each part is read
- * from. Its maps are made and committed on one of its pages in the Chrome extension.
+ * from. Its maps are made and committed in the Chrome extension.
  */
 function LayoutMaps({ maps }: { maps: LayoutMap[] }) {
   const committed = maps.filter((m) => m.status === "committed").length;
   return (
     <div className="mmi-wb-sm-layouts" id="mmi-wb-sm-layouts">
-      <p className="mmi-wb-sm-steps-head"><strong>Its layouts' maps</strong> <span className="description">{committed} of {maps.length} committed · each vendor product page template, committed from one of its pages in the Chrome extension</span></p>
+      <p className="mmi-wb-sm-steps-head"><strong>Its layouts' maps</strong> <span className="description">{committed} of {maps.length} committed · each vendor product page template, committed in the Chrome extension from any page of the site, one or all at once</span></p>
       <ul>
         {maps.map((m) => {
           const c = m.committed;
@@ -769,7 +769,7 @@ function LayoutMaps({ maps }: { maps: LayoutMap[] }) {
               <span className="mmi-wb-sm-step-title">Layout {m.letter} · {plural(m.products, "product")}</span>{" "}
               <span className={`mmi-badge ${badge} inline`}>{word}</span>
               <span className="description">
-                {c ? `Committed ${c.at.slice(0, 16).replace("T", " ")} UTC${c.who ? ` by ${c.who}` : ""}: ${c.scrape || c.pictures ? `filled ${plural(Math.max(c.scrape, c.pictures), "product")} (pages read ${c.scrape}, pictures ${c.pictures}); Undo under Fill → Last fills.` : "its products already had what its pages give."}` : m.fills ? `A commit fills ${plural(m.fills, "product")} with what their pages add.` : "Its products have what its pages give."}
+                {c ? `Committed ${c.at.slice(0, 16).replace("T", " ")} UTC${c.auto ? " automatically" : c.who ? ` by ${c.who}` : ""}: ${c.scrape || c.pictures ? `filled ${plural(Math.max(c.scrape, c.pictures), "product")} (pages read ${c.scrape}, pictures ${c.pictures}); Undo under Fill → Last fills.` : "its products already had what its pages give."}` : m.fills ? `A commit fills ${plural(m.fills, "product")} with what their pages add.` : "Its products have what its pages give."}
               </span>
               <span className="mmi-wb-sm-layout-parts">
                 {Object.entries(m.parts).map(([k, p]) => {

@@ -9,8 +9,9 @@
  * gallery (2+ pictures) or a full description on fewer than half of its stored pages. So, in order: start the map (a
  * site with none); send a site that refuses the server; approve or reject the parts Claude proposed; pick each part
  * the reader misses, for the whole site, on a page of its largest layout (a pick saved for one layout leaves the site
- * map without it, and the site still needs one); pick what a page shows that nothing reads, on that product's page;
- * then a Fill, whose first run confirms the map.
+ * map without it, and the site still needs one); pick the pictures or description a page shows that nothing reads, on that
+ * product's page (other parts are optional: LayoutMaps::REQUIRED); commit the layouts, one by one or all at once; then a
+ * Fill, whose first run confirms the map.
  *
  * Each step: key, title, why, done (a pick made), and where it is done: `page` (url + part: the live page, the
  * mapper open on that part, saving for the site), `start` (the map is started from the extension or Makers), `send`
@@ -28,7 +29,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 class MapSteps {
 
 	const CACHE_S = 600;
-	const VERSION = 8; // in the cache key: new wording shows at once
+	const VERSION = 9; // in the cache key: new wording shows at once
 	/** The parts the status reads (coverage field => what the step picks). */
 	const WEAK = [
 		'pictures'    => [ 'its pictures', 'a gallery (2 or more pictures)', 'a single picture' ],
@@ -105,6 +106,9 @@ class MapSteps {
 			}
 			$partly  = (int) ( $cov[ $part ][1] ?? 0 );
 			$picked  = ( $picks[ $part ] ?? '' ) !== '' || $source === 'layout'; // the site's pick, or the layout's own
+			if ( ! $picked && $lay && LayoutMaps::found( $lay, $part ) ) {
+				continue; // its products have it or get it: one picture a page is little for the site's count, and enough for them (2026-12-26, uaudio.com)
+			}
 			$own     = $picked ? '' : self::layout_only( $host, $part );
 			$where   = $main ? sprintf( ' on a Layout %s page (%d of its %d pages)', self::letter( $main['i'] ), $main['pages'], $of ) : '';
 			$why     = sprintf( 'Without a pick the reader finds %s on %d of its %d stored pages', $whole, $found, $of ) . ( $partly ? sprintf( ', and only %s on %d', $some, $partly ) : '' ) . '.';
@@ -126,8 +130,8 @@ class MapSteps {
 		$steps = [];
 		foreach ( self::unread( $m ) as $field => $rows ) {
 			$part = self::PART[ $field ];
-			if ( isset( $asked[ $part ] ) ) {
-				continue; // its step for the whole site comes first
+			if ( isset( $asked[ $part ] ) || ! in_array( $part, LayoutMaps::REQUIRED, true ) ) {
+				continue; // its step for the whole site comes first; an optional part is no step (owner 2026-12-26)
 			}
 			$label   = strtolower( VendorMaps::FIELDS[ $part ][0] ?? $part );
 			$many    = count( $rows );
@@ -165,8 +169,8 @@ class MapSteps {
 				'key'    => 'layout:' . $l['i'],
 				'title'  => $done ? sprintf( 'Layout %s’s map committed', $l['letter'] ) : sprintf( 'Commit Layout %s’s map (%d of your products)', $l['letter'], $l['products'] ),
 				'why'    => $done
-					? sprintf( 'Committed %s%s: its pages read with it, and its products were filled.', mysql2date( 'M j, Y', (string) $c['at'] ), ! empty( $c['who'] ) ? ' by ' . $c['who'] : '' )
-					: ( $l['status'] === 'changed' ? 'Its picks changed since it was committed: commit it again from one of its pages, in the extension.' : 'On one of its pages, in the extension: pick what its pages have, mark what they don’t, then commit the layout’s map.' ),
+					? sprintf( 'Committed %s%s: its pages read with it, and its products were filled.', mysql2date( 'M j, Y', (string) $c['at'] ), LayoutMaps::by( $c ) )
+					: ( $l['status'] === 'changed' ? 'Its picks changed since it was committed: commit it again, in the extension, from any page of the site.' : 'In the extension, from any page of the site: alone, or with every other layout that is ready. It needs pictures and a description; the other parts are optional.' ),
 				'done'   => $done,
 				'where'  => 'page',
 				'url'    => $urls[ $l['i'] ] ?? '',

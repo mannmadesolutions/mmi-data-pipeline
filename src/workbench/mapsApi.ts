@@ -56,7 +56,7 @@ export type LayoutSource = "layout" | "site" | "generic" | "none";
 export interface LayoutPart { label: string; source: LayoutSource; sel: string; found: number; of: number; counts: { adds: number; has: number; gap: number; unread: number; none: number }; pickable: boolean }
 export interface LayoutMap {
   i: number; letter: string; pages: number; url: string; products: number; fills: number; parts: Record<string, LayoutPart>;
-  status: "committed" | "changed" | "draft"; committed: { at: string; who: string; products: number; scrape: number; pictures: number; run: string } | null;
+  status: "committed" | "changed" | "draft"; committed: { at: string; who: string; products: number; scrape: number; pictures: number; run: string; auto?: number } | null;
 }
 
 export const LAYOUT_SOURCE: Record<LayoutSource, [string, string]> = {

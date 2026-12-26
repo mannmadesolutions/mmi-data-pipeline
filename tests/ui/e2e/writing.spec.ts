@@ -108,3 +108,15 @@ test("Product Data runs lists what ran", async ({ page }) => {
   await expect(t.locator("tr", { hasText: "Titles written in total" })).toContainText("7,142");
   await expect(t.locator("tr", { hasText: "Maker page fetch" })).toContainText("read 40");
 });
+
+test("makers: layouts committed by themselves is one switch, saved as it is pressed", async ({ page }) => {
+  const { api, errors } = await open(page, "makers");
+  const box = page.locator("#mmi-wb-settings-makers");
+  await expect(box.locator("summary")).toContainText("Commit layouts automatically: On");
+  await box.locator("summary").click();
+  await page.locator("label[for=mmi-wb-layout-commits]").click();
+  await expect(box.locator("summary")).toContainText("Commit layouts automatically: Off");
+  await expect(box).toContainText("Saved.");
+  expect(api.calls.filter((c) => c.path === "layout-commits" && c.method === "POST").map((c) => c.body)).toEqual([{ auto_commit: false }]);
+  expect(errors).toEqual([]);
+});

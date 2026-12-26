@@ -32,6 +32,7 @@ import { msg, type Notice } from "./pageRows";
 import { nextSort, SitePanel, type SiteTab, type Sort } from "./SiteMaps";
 import { rest, type TitleRulesConfig } from "./titleRulesApi";
 import { Dashicon, Section, SortTh, useAddressParam, useColumnResize, useListKeys } from "./ui";
+import { LayoutCommits } from "./WritingSettings";
 
 type Mode = "brand" | "site";
 const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString("en-US")} ${n === 1 ? one : many}`;
@@ -133,6 +134,7 @@ export function Makers({ cfg }: { cfg: TitleRulesConfig }) {
       desc="Each maker's sites, its products matched to the maker's own pages, and each site's map and Fill. List by brand or by site; a site's parts are picked on its live page in the Chrome extension"
       actions={cfg.extension ? <a className="button" id="mmi-wb-sm-extension" href={cfg.extension}><Dashicon name="admin-plugins" /> Chrome extension</a> : undefined}>
       {notice && <div className="notice notice-error inline" role="status"><p>{notice.text}</p></div>}
+      <LayoutCommits cfg={cfg} />
       <div className="mmi-wb-split">
         <div className="mmi-wb-split-list" id={mode === "brand" ? "mmi-wb-bs-list" : "mmi-wb-sm-rail"}>
           <div className="mmi-wb-mk-mode" role="group" aria-label="List the makers">

@@ -258,6 +258,19 @@ class FillRun {
 		return $out;
 	}
 
+	/** The products among these a person took a Fill or the picture runner's work back from. @param int[] $ids @return int[] */
+	public static function undone( array $ids ): array {
+		$ids = array_values( array_unique( array_map( 'intval', $ids ) ) );
+		if ( ! $ids ) {
+			return [];
+		}
+		global $wpdb;
+		$in   = implode( ',', $ids );
+		$rows = get_option( self::DB_OPTION ) === self::DB_VERSION ? $wpdb->get_col( 'SELECT DISTINCT product_id FROM ' . self::table() . " WHERE state = 'undone' AND product_id IN ({$in})" ) : []; // phpcs:ignore WordPress.DB.PreparedSQL -- ints only
+		$pics = array_keys( array_filter( self::ledger( $ids ), static fn( $p ) => in_array( $p['status'], [ 'reverted', 'revert' ], true ) ) );
+		return array_values( array_unique( array_merge( array_map( 'intval', $rows ), $pics ) ) );
+	}
+
 	/* ── Requirements: a person's decision where the page differs ─────────────── */
 
 	/** The page's requirements as the site's gaps read them (the reading that made the cell), or null. */

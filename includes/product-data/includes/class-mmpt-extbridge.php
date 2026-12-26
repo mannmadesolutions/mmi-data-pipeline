@@ -94,7 +94,7 @@ class ExtBridge {
 	/** The copy asking is the current download (fresh()): it draws what this version of the panel describes. */
 	private static bool $current = false;
 	/** Owner 2026-12-06: a section's rows by tier (LayoutMaps::TIER_WORDS), as the panel groups them; `fold`: shut until opened. */
-	const TIERS = [ [ 'id' => 'blocked', 'title' => 'Blocked' ], [ 'id' => 'hand', 'title' => 'Needs you' ], [ 'id' => 'auto', 'title' => 'Found automatically', 'fold' => true ] ];
+	const TIERS = [ [ 'id' => 'blocked', 'title' => 'Blocked' ], [ 'id' => 'hand', 'title' => 'Needs you' ], [ 'id' => 'auto', 'title' => 'Found automatically', 'fold' => true ], [ 'id' => 'option', 'title' => 'Optional', 'fold' => true ] ];
 	/** With the layouts' chooser (owner 2026-12-17) a layout's parts are in the open, and the site's other steps are one fold under them. */
 	const ELSEWHERE = [ [ 'id' => 'site', 'title' => 'Also to do on this site', 'fold' => true ] ];
 	const UNLINKED_MAX = 50; // products marked as having no maker page in one press
@@ -106,7 +106,7 @@ class ExtBridge {
 	const SHARED_OPEN_MAX = 4;                    // a page this few products use opens on the first of them (sharing_of()); more is a listing, which asks which
 	const MIN_PROTOCOL = 1;                       // the oldest extension still answered
 	/** The routes the extension's key signs in on (MMI_Browser_Extension, this module's part). */
-	const TOKEN_ROUTES = [ 'hello', 'page', 'snapshot', 'map', 'write', 'undo', 'pictures', 'block', 'veto', 'products', 'link', 'next', 'send', 'layout', 'site', 'example', 'disclaimer', 'mapping', 'sitepart', 'held', 'scrape', 'library', 'layoutmap', 'reqpage', 'group', 'assign' ];
+	const TOKEN_ROUTES = [ 'hello', 'page', 'snapshot', 'map', 'write', 'undo', 'pictures', 'block', 'veto', 'products', 'link', 'next', 'send', 'layout', 'site', 'example', 'disclaimer', 'mapping', 'sitepart', 'held', 'scrape', 'library', 'layoutmap', 'reqpage', 'group', 'assign', 'settings' ];
 	const MAX_PRODUCTS = 20;                      // product rows in one panel
 	const HELD_WORDS   = 40;                      // words of the product's text on the Finding the page card
 	const SAME_TEXT    = 120;                     // opening characters of a description that must be on a page to count as its text
@@ -250,7 +250,7 @@ class ExtBridge {
 		register_rest_route( Rest::NS, '/ext/undo', [ 'methods' => 'POST', 'permission_callback' => $token, 'callback' => [ __CLASS__, 'undo' ] ] );
 		register_rest_route( Rest::NS, '/ext/pictures', [ 'methods' => 'POST', 'permission_callback' => $token, 'callback' => [ __CLASS__, 'pictures' ] ] );
 		register_rest_route( Rest::NS, '/ext/library', [ 'methods' => 'POST', 'permission_callback' => $token, 'callback' => [ Library::class, 'ext' ] ] ); // the reference library: pages kept as they are read
-		foreach ( [ 'veto', 'block', 'products', 'link', 'next', 'send', 'layout', 'site', 'example', 'disclaimer', 'mapping', 'sitepart', 'held', 'scrape', 'layoutmap', 'reqpage', 'group', 'backup', 'assign' ] as $route ) {
+		foreach ( [ 'veto', 'block', 'products', 'link', 'next', 'send', 'layout', 'site', 'example', 'disclaimer', 'mapping', 'sitepart', 'held', 'scrape', 'layoutmap', 'reqpage', 'group', 'backup', 'assign', 'settings' ] as $route ) {
 			register_rest_route( Rest::NS, '/ext/' . $route, [ 'methods' => 'POST', 'permission_callback' => $token, 'callback' => [ __CLASS__, $route ] ] );
 		}
 	}
@@ -410,8 +410,9 @@ class ExtBridge {
 	 */
 	public static function panel( string $raw, int $product = 0, array $client = [ 'protocol' => self::PROTOCOL, 'build' => '' ] ): array {
 		$own = (int) $client['protocol'] >= 10 ? self::store_product( $raw ) : 0;
+		$set = self::fresh( $client ) ? [ 'settings' => self::settings_view() ] : [];
 		if ( $own ) {
-			return self::store_panel( $own, $raw, $client );
+			return self::store_panel( $own, $raw, $client ) + $set;
 		}
 		self::asking( $client );
 		$url = self::page_url( $raw );
@@ -427,7 +428,24 @@ class ExtBridge {
 				array_unshift( $out['sections'], $whose ); // nothing can be linked here until a person says whose site it is
 			}
 		}
-		return $out;
+		return $out + $set;
+	}
+
+	/** What the panel's Settings shows (owner 2026-12-26): the store's switches, and the Workbench's screen that has them too. */
+	private static function settings_view(): array {
+		return [ 'items' => [ LayoutMaps::auto_setting() ], 'note' => 'These are the store’s settings: they apply to everyone who uses the extension with it.', 'link' => [ 'label' => 'Settings in the Product Workbench', 'href' => Module::workbench_url( [ 'sec' => 'makers' ] ) ] ];
+	}
+
+	/** POST /ext/settings {url, key, on}: one of settings_view()'s switches, with the panel as it is after it. */
+	public static function settings( \WP_REST_Request $r ): \WP_REST_Response {
+		if ( sanitize_key( (string) $r->get_param( 'key' ) ) !== 'auto_commit' ) {
+			return new \WP_REST_Response( [ 'message' => 'That setting isn’t known.' ], 400 );
+		}
+		$on = rest_sanitize_boolean( $r->get_param( 'on' ) );
+		if ( empty( $r->get_param( 'dry' ) ) ) { // dry: the browser check changes nothing
+			LayoutMaps::set_auto( $on );
+		}
+		return rest_ensure_response( [ 'message' => $on ? 'On: layouts whose pictures and description are found are committed by themselves.' : 'Off: every commit waits for you.', 'panel' => self::panel( (string) $r->get_param( 'url' ), (int) $r->get_param( 'product' ), self::client( $r ) + [ 'drill' => sanitize_text_field( (string) $r->get_param( 'drill' ) ) ] ) ] );
 	}
 
 	/** The panel on any page but our own ($url: page_url( $raw )): a maker's site, or a page a person takes facts from by hand. */
@@ -446,6 +464,7 @@ class ExtBridge {
 		$v4     = (int) $client['protocol'] >= 4;
 		$focus  = in_array( $product, $ids, true ) ? $product : ( count( $ids ) === 1 ? (int) $ids[0] : SharedPages::by_anchor( $ids, (string) wp_parse_url( $raw, PHP_URL_FRAGMENT ) ) );
 		$drill  = (string) ( $client['drill'] ?? '' );
+		LayoutMaps::auto_ask( $host, $map );
 		$groups = count( $ids ) >= 2 && self::fresh( $client ) ? PageGroups::on( array_map( 'strval', array_keys( $same ) ) ) : []; // the ways to buy one product (owner 2026-12-16); group.js came with this download
 		if ( $groups && ! in_array( $product, $ids, true ) && str_starts_with( $drill, 'group:' ) ) {
 			$focus = 0; // back on the group from one of its products, whatever the address's anchor names
@@ -533,6 +552,11 @@ class ExtBridge {
 		$home  = $site && ! $focus && ! $tmpl && $maker === '' && self::fresh( $client ); // owner 2026-12-14: home(); this download draws a row's view and Back
 		if ( self::fresh( $client ) && ( $tmpl || ( $lone !== null && ! $home ) ) ) { // a page of no layout (built like no other) has the others to choose from
 			$tmpl = self::layouts_section( $host, $map, $here, $lone ?? (int) $here['i'], $tmpl );
+			$busy = $tmpl ? self::site_busy( $host ) : '';
+			if ( $busy !== '' ) { // a commit or a re-read under way: the layouts follow it
+				$tmpl['busy'] = $busy;
+				$poll         = self::SITE_POLL_MS;
+			}
 		}
 		// Owner 2026-12-06 ("too much for a user to keep an eye on"): the site and its layouts, the products linked to this
 		// address, then this page's layout's map with what needs a person first; each section folds.
@@ -645,8 +669,11 @@ class ExtBridge {
 		}
 		self::req_page_section( $url, $host, $map, $ids, $focus, $client, $sections, $notices, $actions );
 		$first = $side ? null : self::first_hand( $tmpl ?? $next );
+		$every = self::fresh( $client ) && $map && ! $side && ( $home || $tmpl ) ? self::site_commit( $map, self::home_data( $host, $map, self::site_busy( $host ) === '' ) ) : null;
 		$open  = $back ? ( array_values( array_filter( (array) ( $sections[0]['actions'] ?? [] ), static fn( $a ) => $a['id'] === 'layoutpage' ) )[0] ?? null ) : null;
-		if ( $open ) { // another layout is chosen: opening one of its pages is the footer's button, not a step of this page's
+		if ( $every ) { // owner 2026-12-26: the whole site in one press, whichever layout is open
+			$first = $every;
+		} elseif ( $open ) { // another layout is chosen: opening one of its pages is the footer's button, not a step of this page's
 			$sections[0]['actions'] = [];
 			$first                  = $open;
 		}
@@ -1004,7 +1031,7 @@ class ExtBridge {
 		foreach ( $parts as &$p ) {
 			foreach ( [ 'product', 'layout' ] as $scope ) {
 				if ( isset( $p[ $scope ] ) ) {
-					$p[ $scope ] = self::badged( $p[ $scope ], $scope );
+					$p[ $scope ] = self::badged( $p[ $scope ], $scope, in_array( $p['key'], LayoutMaps::REQUIRED, true ) );
 				}
 			}
 		}
@@ -1148,11 +1175,17 @@ class ExtBridge {
 	/**
 	 * Owner 2026-12-08 ("Either they were successful (green/ok badge) or not (red)"): a part's chip says whether what is read
 	 * from the page is right. Green: OK, the old outcome kept for the tooltip. Red: a word saying what's wrong, and one line
-	 * saying what to do. Red parts are the ones that need you (tier blocked: the layout's commit waits on it; hand).
+	 * saying what to do. Red parts are the ones that need you (tier blocked: the layout's commit waits on it; hand). A part
+	 * that isn't $required and is simply not there is Optional (owner 2026-12-26: only pictures and a description are).
 	 */
-	private static function badged( array $row, string $scope ): array {
+	private static function badged( array $row, string $scope, bool $required ): array {
 		$s   = (array) ( $row['status'] ?? [] );
 		$red = null;
+		if ( ( $row['tier'] ?? '' ) === 'option' || ( $scope === 'product' && ! $required && ( $s['key'] ?? '' ) === 'missing' && empty( $row['pick']['missed'] ) ) ) {
+			$row['status'] = [ 'kind' => 'same', 'word' => 'Optional', 'help' => 'Nothing is read for it here. If it is on the page, pick it; otherwise there is nothing to do.' ];
+			$row['tier']   = 'auto';
+			return $row;
+		}
 		if ( $scope === 'layout' ) {
 			if ( ( $row['group'] ?? '' ) === 'only' ) {
 				$row['status'] = [ 'kind' => 'same', 'word' => 'Per product', 'help' => (string) ( $s['help'] ?? '' ) ];
@@ -2506,7 +2539,7 @@ class ExtBridge {
 			'actions' => [],
 		];
 		if ( $l['commit']['can'] ) {
-			$sec['actions'][] = [ 'id' => 'layoutcommit', 'kind' => 'layoutcommit', 'layout' => $i, 'label' => sprintf( 'Commit %s’s map to your %s', $name, self::counted( (int) $v['products'], 'product', 'products' ) ), 'confirm' => sprintf( 'Commit to %s’s %d products? Click again', $name, $v['products'] ), 'primary' => true ];
+			$sec['actions'][] = [ 'id' => 'layoutcommit', 'kind' => 'layoutcommit', 'layout' => $i, 'label' => sprintf( 'Commit %s’s map to your %s', $name, self::counted( (int) $v['products'], 'product', 'products' ) ), 'confirm' => sprintf( 'Commit to %s’s %d products? Click again', $name, $v['products'] ), 'primary' => ! $pick ]; // with the chooser, the footer's button commits the site
 		}
 		return $sec;
 	}
@@ -2587,7 +2620,7 @@ class ExtBridge {
 			$most = array_column( $all, 'products', 'i' );
 			$on   = $tmpl ? $mine : (int) array_search( max( $most ), $most, true );
 		}
-		return self::with_chooser( $on === $mine ? $tmpl : self::home_layout( $all[ $on ], $host ), $host, $d, $on, $mine );
+		return self::with_chooser( $on === $mine ? $tmpl : self::home_layout( $all[ $on ], $host, $map, $d ), $host, $d, $on, $mine );
 	}
 
 	/** $sec, a layout's own section, under the chooser it was picked from. */
@@ -2828,7 +2861,7 @@ class ExtBridge {
 		}
 		$c    = $v['committed'];
 		$said = match ( $v['status'] ) {
-			'committed' => sprintf( 'Committed %s%s.', mysql2date( 'M j, Y', (string) $c['at'] ), ! empty( $c['who'] ) ? ' by ' . $c['who'] : '' ),
+			'committed' => sprintf( 'Committed %s%s.', mysql2date( 'M j, Y', (string) $c['at'] ), LayoutMaps::by( $c ) ),
 			'changed'   => sprintf( 'Changed since its commit on %s.', mysql2date( 'M j, Y', (string) $c['at'] ) ),
 			default     => 'Not committed yet.',
 		};
@@ -2856,8 +2889,9 @@ class ExtBridge {
 	}
 
 	/**
-	 * POST /ext/layoutmap {url, layout, op, part, undo}: a part isn't on this page's layout (none, or undo), or commit the
-	 * layout's map (LayoutMaps). Answers with what happened and the panel as it is now.
+	 * POST /ext/layoutmap {url, layout, key, op, part, undo}: a part isn't on this page's layout (none, or undo), or commit the
+	 * layout's map (LayoutMaps); with `key` (layout_sig()), a layout of the site this page isn't of. Op commitsite: every
+	 * layout that is ready (commit_all()). Answers with what happened and the panel as it is now.
 	 */
 	public static function layoutmap( \WP_REST_Request $r ): \WP_REST_Response {
 		$old = self::too_old( $r );
@@ -2873,7 +2907,10 @@ class ExtBridge {
 		$panel = static fn() => self::panel( $url, (int) $r->get_param( 'product' ), self::client( $r ) + [ 'drill' => sanitize_text_field( (string) $r->get_param( 'drill' ) ) ] ); // the view it was pressed in stays
 		$op    = sanitize_key( (string) $r->get_param( 'op' ) );
 		$key   = sanitize_key( (string) $r->get_param( 'key' ) );
-		if ( $op === 'none' && $key !== '' ) { // a layout chosen in the panel, from any page of the site
+		if ( $op === 'commitsite' ) {
+			return self::commit_all( $host, ! empty( $r->get_param( 'dry' ) ), $panel );
+		}
+		if ( in_array( $op, [ 'none', 'commit' ], true ) && $key !== '' ) { // a layout chosen in the panel, from any page of the site
 			$i   = absint( $r->get_param( 'layout' ) );
 			$lay = self::layout_sig( $host, $i ) === $key ? [ 'i' => $i, 'pages' => count( (array) ( MapTypes::layout_pages( $host )[ $i ]['urls'] ?? [] ) ) ] : null;
 		}
@@ -2916,6 +2953,62 @@ class ExtBridge {
 			? sprintf( ' Filling %d of its products now (their pages read %d, pictures %d); Makers → Fill → Last fills lists it, with Undo.', $res['fills'], $res['scrape'], $res['pictures'] )
 			: ( ! $res['writes'] ? ' Nothing was written: writing from vendor pages is switched off (Product Data → Applying).' : ' Its products already have what its pages give.' );
 		return rest_ensure_response( [ 'message' => sprintf( '%s’s map is committed: its %d products’ pages read with it.', $name, $res['products'] ) . $wrote, 'panel' => $panel() ] );
+	}
+
+	/**
+	 * Owner 2026-12-26 ("commit an entire site including all layouts more easily"): the footer's button while a layout, or
+	 * the site's own map, waits to be committed and nothing has to be read again first. $d: home_data(). Null: nothing to commit.
+	 */
+	private static function site_commit( array $map, array $d ): ?array {
+		if ( $d['held'] || $d['left'] || ! in_array( VendorMaps::status_of( $map ), LayoutMaps::OPEN, true ) ) {
+			return null;
+		}
+		$open  = array_filter( $d['layouts'], static fn( $l ) => (int) $l['products'] && $l['status'] !== 'committed' );
+		$ready = array_filter( $open, static fn( $l ) => ! self::to_fix( $l ) );
+		$parts = array_filter( (array) $map['fields'], static fn( $f ) => ! empty( $f['sel'] ) );
+		$whole = count( $ready ) === count( $open ) && ( ! $parts || SiteGaps::confirm_block( $map ) === '' ); // its other pages go with it
+		$act   = [ 'id' => 'sitecommit', 'kind' => 'sitecommit', 'primary' => true ];
+		if ( $ready ) {
+			$n     = count( $ready );
+			$fills = array_sum( array_column( $ready, 'fills' ) ) + ( $whole ? $d['other'] : 0 );
+			$one   = 'Commit Layout ' . reset( $ready )['letter'];
+			return $act + [
+				'label'   => $n < count( $open ) ? sprintf( 'Commit the %s that %s ready', self::counted( $n, 'layout', 'layouts' ), $n === 1 ? 'is' : 'are' ) : ( $n === 1 ? $one : sprintf( 'Commit all %d layouts', $n ) ),
+				'confirm' => $fills ? sprintf( 'Fill %s? Click again', self::counted( $fills, 'product', 'products' ) ) : 'Nothing to fill. Commit? Click again',
+			];
+		}
+		return ! $open && $parts && $whole ? $act + [ 'label' => 'Commit the site’s other pages', 'confirm' => $d['other'] ? sprintf( 'Fill %s? Click again', self::counted( $d['other'], 'product', 'products' ) ) : 'Use the site’s map on them? Click again' ] : null;
+	}
+
+	/** Op commitsite: LayoutMaps::commit_site() in words; `more` while its check of the pages goes on (the panel asks again). */
+	private static function commit_all( string $host, bool $dry, callable $panel ): \WP_REST_Response {
+		$res = LayoutMaps::commit_site( $host, false, $dry );
+		if ( is_wp_error( $res ) ) {
+			return new \WP_REST_Response( [ 'message' => $res->get_error_message() ] + ( $dry ? [ 'dry' => true ] : [ 'panel' => $panel() ] ), 409 );
+		}
+		if ( $res['more'] ) {
+			return rest_ensure_response( [ 'more' => true, 'message' => sprintf( 'Checking what each map changes: %d of %d layouts…', $res['checked'], $res['of'] ) ] );
+		}
+		$n    = count( $res['done'] );
+		$said = [];
+		if ( $n || $res['site'] ) {
+			$what   = $n ? ( $n === 1 ? 'Layout ' . $res['done'][0] . ' is' : sprintf( 'Layouts %s are', self::listed( $res['done'] ) ) ) . ' committed' . ( $res['site'] ? ', and the site’s map is in use on its other pages' : '' ) : 'The site’s map is in use on its other pages';
+			$said[] = ( $dry ? 'Checked, nothing changed. It would say: ' : '' ) . $what . '.';
+			$said[] = ! $res['writes'] ? 'Nothing was written: writing from vendor pages is switched off (Product Data → Applying).' : ( $res['fills'] ? sprintf( 'Filling %s now; Makers → Fill → Last fills lists what is written, with Undo.', self::counted( $res['fills'], 'product', 'products' ) ) : 'Its products already have what their pages give.' );
+		}
+		foreach ( $res['left'] as $letter => $why ) {
+			$said[] = sprintf( 'Layout %s is left: %s', $letter, $why );
+		}
+		if ( $res['site_why'] !== '' ) {
+			$said[] = 'The site’s other pages wait: ' . $res['site_why'];
+		}
+		return new \WP_REST_Response( [ 'message' => $said ? implode( ' ', $said ) : 'Nothing is waiting to be committed.' ] + ( $dry ? [ 'dry' => true ] : [ 'panel' => $panel() ] ), $n || $res['site'] ? 200 : 409 );
+	}
+
+	/** "B, C and D". @param string[] $words */
+	private static function listed( array $words ): string {
+		$last = array_pop( $words );
+		return $words ? implode( ', ', $words ) . ' and ' . $last : (string) $last;
 	}
 
 	/**
@@ -3226,6 +3319,12 @@ class ExtBridge {
 		if ( isset( $queue[ 'refresh:' . $host ] ) ) {
 			return 'Grouping our products’ stored pages into layouts.' . $wait();
 		}
+		if ( $now === 'committing ' . $host ) {
+			return 'Committing the layouts whose pictures and description are found.';
+		}
+		if ( isset( $queue[ 'commit:' . $host ] ) ) {
+			return 'Its layouts are committed next, by themselves: those whose pictures and description are found.' . $wait();
+		}
 		return '';
 	}
 
@@ -3348,7 +3447,8 @@ class ExtBridge {
 		if ( str_starts_with( $drill, 'layout:' ) ) {
 			foreach ( $d['layouts'] as $l ) {
 				if ( (int) $l['i'] === (int) substr( $drill, 7 ) ) {
-					return [ 'sections' => [ [ 'fold' => false ] + self::with_chooser( self::home_layout( $l, $host ), $host, $d, (int) $l['i'], -1 ) ], 'back' => true ];
+					$poll = $busy !== '' ? self::SITE_POLL_MS : $poll;
+					return [ 'sections' => [ [ 'fold' => false ] + ( $busy !== '' ? [ 'busy' => $busy ] : [] ) + self::with_chooser( self::home_layout( $l, $host, $map, $d ), $host, $d, (int) $l['i'], -1 ) ], 'back' => true ];
 				}
 			}
 		} elseif ( $drill === 'page' && $mine ) {
@@ -3367,6 +3467,10 @@ class ExtBridge {
 		}
 		if ( $d['held'] > 0 && ! SiteGaps::reread_on( $host ) ) {
 			$rows[] = [ 'label' => 'Pages to read again', 'value' => sprintf( 'How the site is read changed since %s were read. Read them again before you commit a layout, so its review shows what it really writes.', self::counted( $d['held'], 'page', 'pages' ) ), 'status' => [ 'kind' => 'review', 'word' => 'Waiting for you' ], 'also' => [ 'label' => sprintf( 'Read pages again (%d)', $d['held'] ), 'action' => self::reread_action( 'start', $d['held'] ) ] ];
+		}
+		$last = self::last_commit( $host, $d['layouts'] );
+		if ( $last ) {
+			$rows[] = $last;
 		}
 		$alone = $one && $d['top'] && $d['linked'] >= 2 && $d['top']['n'] === $d['linked']; // one page is every product's: its This page row says so
 		if ( $d['ones'] && ! $alone ) {
@@ -3418,6 +3522,24 @@ class ExtBridge {
 		return [ 'sections' => [ $sec ], 'back' => false ];
 	}
 
+	/** The newest commit on the site: which layouts, who or what did it, what it fills, and where that is listed with Undo. Null: none yet. */
+	private static function last_commit( string $host, array $layouts ): ?array {
+		$all = array_filter( array_column( $layouts, 'committed', 'letter' ) );
+		if ( ! $all ) {
+			return null;
+		}
+		$at   = max( array_column( $all, 'at' ) );
+		$run  = (string) ( array_column( $all, 'run', 'at' )[ $at ] ?? '' );
+		$mine = array_filter( $all, static fn( $c ) => $c['at'] === $at || ( $run !== '' && $c['run'] === $run ) ); // one site commit's records can fall in two seconds
+		$n    = array_sum( array_map( static fn( $c ) => max( (int) $c['scrape'], (int) $c['pictures'] ), $mine ) );
+		return [
+			'label'  => 'Last commit',
+			'value'  => sprintf( '%s %s, %s ago%s', count( $mine ) === 1 ? 'Layout' : 'Layouts', self::listed( array_map( 'strval', array_keys( $mine ) ) ) . LayoutMaps::by( reset( $mine ) ), human_time_diff( (int) strtotime( $at . ' UTC' ) ), $n ? sprintf( '. %s sent to be filled.', self::counted( $n, 'product', 'products' ) ) : '. Nothing to fill.' ),
+			'action' => [ 'kind' => 'open', 'href' => Module::workbench_url( [ 'sec' => 'makers', 'brand' => (int) ( self::brand_terms( $host )[0] ?? 0 ), 'site' => $host, 'tab' => 'fill' ] ) ],
+			'hint'   => 'What was filled, and Undo ↗',
+		];
+	}
+
 	/**
 	 * The site in numbers for its home view, kept per site for HOME_CACHE_S under what it is built from ($keep: nothing is
 	 * under way; while something is, for HOME_BUSY_S under a key of its own, so the panel's polls don't each rebuild
@@ -3432,7 +3554,7 @@ class ExtBridge {
 	/** home_data()'s numbers that come from the gaps matrix. */
 	private static function home_kept( string $host, ?array $map, bool $keep ): array {
 		$linked = VendorMaps::site_products( $host );
-		$key    = ( $keep ? 'mmpt_ext_home3_' : 'mmpt_ext_home3b_' ) . md5( (string) wp_json_encode( [ $host, SiteGaps::stamp( $host ), $map['drafted_at'] ?? 'none', $map['gaps']['at'] ?? '', ( (array) get_option( LayoutMaps::OPTION, [] ) )[ $host ] ?? null, array_keys( $linked ) ] ) );
+		$key    = ( $keep ? 'mmpt_ext_home5_' : 'mmpt_ext_home5b_' ) . md5( (string) wp_json_encode( [ $host, SiteGaps::stamp( $host ), $map['drafted_at'] ?? 'none', $map['gaps']['at'] ?? '', ( (array) get_option( LayoutMaps::OPTION, [] ) )[ $host ] ?? null, array_keys( $linked ) ] ) );
 		$kept   = get_transient( $key );
 		if ( is_array( $kept ) ) {
 			return $kept;
@@ -3442,6 +3564,8 @@ class ExtBridge {
 		$ones  = 0;
 		$onep  = 0;
 		$loose = 0;
+		$gets  = array_flip( array_merge( (array) ( $m['fill']['scrape'] ?? [] ), (array) ( $m['fill']['pictures'] ?? [] ) ) );
+		$other = count( array_filter( (array) ( $m['rows'] ?? [] ), static fn( $r ) => ( $sizes[ (int) $r['layout'] ] ?? 0 ) < 2 && isset( $gets[ (int) $r['id'] ] ) ) );
 		foreach ( array_count_values( array_map( static fn( $r ) => (int) $r['layout'], (array) ( $m['rows'] ?? [] ) ) ) as $i => $n ) {
 			if ( ! isset( $sizes[ $i ] ) ) {
 				$loose += $n;
@@ -3458,6 +3582,7 @@ class ExtBridge {
 			'ones'     => $ones,
 			'onepages' => $onep,
 			'loose'    => $loose,
+			'other'    => $other, // products on those pages a site commit fills too
 			'linked'   => count( $linked ),
 			'top'      => $pages ? [ 'key' => (string) array_key_first( $pages ), 'n' => (int) reset( $pages ) ] : null,
 			'held'     => (int) ( $m['held'] ?? 0 ),
@@ -3480,11 +3605,11 @@ class ExtBridge {
 
 	/**
 	 * A layout's own view: each part, what reads it and what it does on the layout's products, the parts that need a
-	 * person first, each opening a page of the layout with the mapper on it; then a page of it to open, where its map is
-	 * committed.
+	 * person first, each opening a page of the layout with the mapper on it; then its commit, and a page of it to open.
 	 */
-	private static function home_layout( array $l, string $host ): array {
+	private static function home_layout( array $l, string $host, ?array $map, array $d ): array {
 		$name = 'Layout ' . $l['letter'];
+		$can  = $map && (int) $l['products'] && $l['status'] !== 'committed' && ! self::to_fix( $l ) && self::site_commit( $map, $d );
 		$none = static fn( string $part, array $more = [] ) => [ 'kind' => 'layoutnone', 'layout' => (int) $l['i'], 'key' => self::layout_sig( $host, (int) $l['i'] ), 'part' => $part ] + $more;
 		$rows = [];
 		foreach ( (array) $l['parts'] as $part => $p ) {
@@ -3511,13 +3636,16 @@ class ExtBridge {
 			$rows[] = [ 'label' => 'Ready to fill', 'value' => sprintf( '%s get what their pages give when %s’s map is committed', self::counted( (int) $l['fills'], 'product', 'products' ), $name ) ];
 		}
 		$c   = (array) ( $l['committed'] ?? [] );
-		$was = $c ? sprintf( ' · committed%s %s ago', ( $c['who'] ?? '' ) !== '' ? ' by ' . $c['who'] : '', human_time_diff( (int) strtotime( (string) ( $c['at'] ?? '' ) . ' UTC' ) ) ) : ''; // the badge says not committed
+		$was = $c ? sprintf( ' · committed%s %s ago', LayoutMaps::by( $c ), human_time_diff( (int) strtotime( (string) ( $c['at'] ?? '' ) . ' UTC' ) ) ) : ''; // the badge says not committed
 		return [
 			'title'   => $name,
 			'badge'   => self::home_status( $l, 0 ),
 			'summary' => self::layout_holds( $l ) . $was,
 			'rows'    => $rows,
-			'actions' => $l['url'] !== '' ? [ [ 'id' => 'layoutpage', 'label' => sprintf( 'Open a %s page', $name ), 'help' => 'Its parts are picked, and its map committed, on one of its pages.', 'kind' => 'go', 'url' => (string) $l['url'], 'primary' => true ] ] : [],
+			'actions' => array_merge(
+				$can ? [ [ 'id' => 'layoutcommit', 'kind' => 'layoutcommit', 'layout' => (int) $l['i'], 'key' => self::layout_sig( $host, (int) $l['i'] ), 'label' => sprintf( 'Commit only %s', $name ), 'confirm' => sprintf( 'Commit to %s’s %d products? Click again', $name, (int) $l['products'] ) ] ] : [],
+				$l['url'] !== '' ? [ [ 'id' => 'layoutpage', 'label' => sprintf( 'Open a %s page', $name ), 'help' => 'Its parts are picked on one of its pages.', 'kind' => 'go', 'url' => (string) $l['url'], 'primary' => ! $can ] ] : []
+			),
 		];
 	}
 

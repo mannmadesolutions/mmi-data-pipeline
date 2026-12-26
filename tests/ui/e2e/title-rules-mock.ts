@@ -57,6 +57,7 @@ export class TitleRulesMock {
   picturesQueued: number[] = [];
   applyState = { phase: "idle", enabled: true, queue: 3, applied_today: 0, batch_size: 25, next_at: null as number | null, now: 1000, run: null as unknown };
   /** Store::apply_settings(), and Enrichment's settings and sources (Writing settings). */
+  layoutCommits = true;
   applySettings = { enabled: false, auto: false, batch_size: 25, min_confidence: 85 };
   enrichSettings = { enabled: false, batch_size: 20 };
   /** Enrichment::writer_status(): what the description and picture writer is doing (the strip above its queue). */
@@ -431,6 +432,9 @@ export class TitleRulesMock {
         for (const k of ["enabled", "auto"] as const) if (k in body) this.applySettings[k] = !!body[k];
         for (const k of ["batch_size", "min_confidence"] as const) if (k in body) this.applySettings[k] = Number(body[k]);
         return this.json(route, this.summary());
+      case "layout-commits":
+        if (req.method() === "POST") this.layoutCommits = !!body.auto_commit;
+        return this.json(route, { setting: { key: "auto_commit", label: "Commit layouts automatically", help: "When the reader finds pictures and a description.", on: this.layoutCommits } });
       case "enrich/settings":
         if ("enabled" in body) this.enrichSettings.enabled = !!body.enabled;
         if ("batch_size" in body) this.enrichSettings.batch_size = Math.max(1, Math.min(50, Number(body.batch_size)));

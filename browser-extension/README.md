@@ -42,6 +42,19 @@ of our product pages the Maker site row has the same controls (`websiteField()` 
 both in one press: the site is added as another of the brand's own and the page linked (`addSiteNotice()`); the Brand
 website stays. With a product in hand on such a site, Link this URL leads to the same offer; on a shop's it isn't there. A site known as a shop is never offered as a brand's website.
 
+## Committing a site
+
+A layout (a group of pages built alike) needs pictures and a description; its other parts are optional
+(`LayoutMaps::REQUIRED`). From any page of a maker's site the footer's button commits every layout that is ready, and the
+site's own map for its other pages, as one Fill with one Undo (`layoutmap` op `commitsite`, `LayoutMaps::commit_site()`); a
+layout open in the chooser can be committed alone. Every page is checked first for what a map would take away: a layout
+that would lose anything is left, with why.
+
+With Commit layouts automatically on (the default), opening the panel on a maker's site, or reading its pages again, has the
+map runner do the same for the layouts whose pictures and description are found for at least half of their products. It
+leaves alone a product whose fill was undone. The switch is the store's: in the panel's Settings (⚙, `ext/settings`) and in
+the Workbench's Makers (`/layout-commits`).
+
 ## Backup sources
 
 On a page of no brand's maker site (a retailer's), the panel asks which product it is for, then offers its pictures (the

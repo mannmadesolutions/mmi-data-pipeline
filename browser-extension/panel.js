@@ -201,6 +201,8 @@
 		sheetSub: 'Nothing has been written. This only shows what Commit would do.',
 		hide: 'Hide the review',
 		close: 'Close',
+		settings: 'Settings',
+		settingsBack: 'Back',
 		cancel: 'Cancel',
 		looked: [ 'Looked at 1 minute ago.', 'Looked at %n minutes ago.' ],
 		lookAgain: 'Look again',
@@ -348,6 +350,16 @@
 		.hd h1 a:hover { color: var(--mmi-accent); text-decoration: underline; }
 		.hd .s { margin-top: 2px; color: #646970; font-size: 12px; overflow-wrap: anywhere; }
 		.ib { flex: none; width: 26px; height: 26px; border: 1px solid transparent; border-radius: 4px; background: transparent; color: #50575e; font-size: 16px; line-height: 1; cursor: pointer; }
+		.ib[aria-pressed="true"] { border-color: var(--mmi-accent-line); background: var(--mmi-accent-soft); color: var(--mmi-accent); }
+		.set { padding: 12px 0; border-top: 1px solid #f0f0f1; }
+		.set label { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-weight: 600; cursor: pointer; }
+		.set input { position: relative; flex: none; width: 36px; height: 20px; margin: 0; border-radius: 10px; background: #8c8f94; appearance: none; cursor: pointer; transition: background .15s; }
+		.set input::after { content: ""; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: #fff; transition: transform .15s; }
+		.set input:checked { background: var(--mmi-accent); }
+		.set input:checked::after { transform: translateX(16px); }
+		.set input:focus-visible { outline: 2px solid var(--mmi-accent); outline-offset: 2px; }
+		.set input:disabled { opacity: .6; cursor: default; }
+		.set p { margin: 6px 0 0; color: #50575e; font-size: 12.5px; }
 		.ib:hover, .ib:focus-visible { border-color: #c3c4c7; background: #fff; outline: none; }
 		.bd { flex: 1; overflow-y: auto; padding: 12px 14px; }
 		.n { margin: 0 0 10px; padding: 8px 10px; border-left: 4px solid var(--mmi-accent-line); background: var(--mmi-accent-soft); }
@@ -678,7 +690,12 @@
 	shut.title = MESSAGES.closePanel;
 	shut.setAttribute( 'aria-label', MESSAGES.closePanel );
 	const dockMenu = DOCK ? DOCK.menu( 'ib' ) : null;
-	head.append( titles, ...( dockMenu ? [ dockMenu.button ] : [] ), fold, shut );
+	const gear = el( 'button', 'ib', '⚙\uFE0E' );
+	gear.type = 'button';
+	gear.title = MESSAGES.settings;
+	gear.setAttribute( 'aria-label', MESSAGES.settings );
+	gear.hidden = true; // until a panel brings the store's settings (draw())
+	head.append( titles, gear, ...( dockMenu ? [ dockMenu.button ] : [] ), fold, shut );
 	const body = el( 'div', 'bd' );
 	body.setAttribute( 'aria-live', 'polite' );
 	const foot = el( 'div', 'ft' );
@@ -2961,6 +2978,51 @@
 		return box;
 	}
 
+	/** Owner 2026-12-26: the store's settings for the extension, in the panel's place until Back. Each switch saves as it is pressed. */
+	function drawSettings( set, extra ) {
+		const back = el( 'button', 'b bk', MESSAGES.backTo.replace( '%s', MESSAGES.settingsBack ) );
+		back.type = 'button';
+		back.addEventListener( 'click', () => showSettings( false ) );
+		const sec = el( 'div', 'sec' );
+		sec.append( el( 'h2', '', MESSAGES.settings ) );
+		( set.items || [] ).forEach( ( it ) => {
+			const row = el( 'div', 'set' );
+			const label = el( 'label', '', it.label || '' );
+			const input = el( 'input' );
+			input.type = 'checkbox';
+			input.setAttribute( 'role', 'switch' );
+			input.checked = !! it.on;
+			input.addEventListener( 'change', async () => {
+				input.disabled = true;
+				answered( await ask( { type: 'settings', url: location.href, key: it.key, on: input.checked, product: state.product, drill: state.drill } ) );
+			} );
+			label.append( input );
+			row.append( label, el( 'p', '', it.help || '' ) );
+			sec.append( row );
+		} );
+		if ( set.note ) {
+			sec.append( el( 'div', 'more', set.note ) );
+		}
+		const href = set.link ? ownLink( set.link.href || '' ) : '';
+		if ( href ) {
+			const lks = el( 'div', 'lks' );
+			lks.append( link( 'a', '', set.link.label + ' ↗', href ) );
+			sec.append( lks );
+		}
+		body.replaceChildren( ...( extra ? [ extra ] : [] ), back, sec );
+		foot.replaceChildren();
+	}
+
+	/** Settings opened or left; the panel under it is as it was. */
+	function showSettings( on ) {
+		state.settings = on;
+		hideReview();
+		draw( state.panel );
+		body.scrollTop = 0;
+		( on ? body.querySelector( '.set input' ) : gear )?.focus();
+	}
+	gear.addEventListener( 'click', () => showSettings( ! state.settings ) );
+
 	function draw( panel, extra ) {
 		peekOff(); // its row is about to go, and with it the pointer's leaving
 		const scroll = body.scrollTop;
@@ -2991,6 +3053,14 @@
 		if ( state.shown === 'layoutmap' && state.reviews.layoutmap && panel.commit && panel.commit.layout ) { // protocol 14: an open layout review follows the re-read
 			state.reviews.layoutmap.m = panel.commit.layout;
 			drawReview();
+		}
+		gear.hidden = ! panel.settings;
+		state.settings = !! panel.settings && !! state.settings;
+		gear.setAttribute( 'aria-pressed', String( state.settings ) );
+		if ( state.settings ) {
+			drawSettings( panel.settings, extra );
+			polling( panel.poll || 0 );
+			return;
 		}
 		state.look = state.look || !! panel.base; // the server opened it on a job: it stays open as the job goes on
 		body.replaceChildren();
@@ -3564,6 +3634,18 @@
 		}
 	}
 
+	/** The site's layouts, all at once: a large site's pages are checked over several asks, the button saying how far it got. */
+	async function commitSite( b ) {
+		let res;
+		do {
+			res = await ask( { type: 'layoutmap', url: location.href, op: 'commitsite', product: state.product, drill: state.drill } );
+			if ( res && res.ok && res.data.more ) {
+				b.replaceChildren( el( 'span', 'spin' ), document.createTextNode( res.data.message || MESSAGES.working ) );
+			}
+		} while ( res && res.ok && res.data.more && host.isConnected );
+		return res;
+	}
+
 	async function act( a, b ) {
 		switch ( a.kind ) {
 			case 'look': // Scrape its page, on our own product page: what its page gives, opened on request (owner 2026-11-17)
@@ -3773,7 +3855,16 @@
 					break;
 				}
 				forgetReviews();
-				answered( await working( b, MESSAGES.working, () => ask( { type: 'layoutmap', url: location.href, op: 'commit', layout: a.layout, product: state.product, drill: state.drill } ) ) );
+				answered( await working( b, MESSAGES.working, () => ask( { type: 'layoutmap', url: location.href, op: 'commit', layout: a.layout, key: a.key || '', product: state.product, drill: state.drill } ) ) );
+				break;
+			case 'sitecommit': // owner 2026-12-26: every layout that is ready, on a second click
+				if ( b.dataset.armed !== '1' ) {
+					b.dataset.armed = '1';
+					b.textContent = a.confirm || a.label || '';
+					break;
+				}
+				forgetReviews();
+				answered( await working( b, MESSAGES.working, () => commitSite( b ) ) );
 				break;
 			case 'startmap': // protocol 8: the site's map, then its layouts; the panel asks again until they show
 				state.site = true;

@@ -40,6 +40,12 @@ class Rest {
 		register_rest_route( self::NS, '/proposals/(?P<id>\d+)/revert', [ 'methods' => 'POST', 'permission_callback' => $admin, 'args' => $id, 'callback' => static fn( \WP_REST_Request $r ) => rest_ensure_response( Applier::revert( (int) $r['id'] ) ) ] );
 		register_rest_route( self::NS, '/rules', [ 'methods' => 'POST', 'permission_callback' => $admin, 'callback' => [ __CLASS__, 'rule' ] ] );
 		register_rest_route( self::NS, '/settings', [ 'methods' => 'POST', 'permission_callback' => $admin, 'callback' => [ __CLASS__, 'settings' ] ] );
+		$commits = static fn() => rest_ensure_response( [ 'setting' => LayoutMaps::auto_setting() ] );
+		register_rest_route( self::NS, '/layout-commits', [ 'methods' => 'GET', 'permission_callback' => $admin, 'callback' => $commits ] );
+		register_rest_route( self::NS, '/layout-commits', [ 'methods' => 'POST', 'permission_callback' => $admin, 'args' => [ 'auto_commit' => [ 'required' => true, 'type' => 'boolean' ] ], 'callback' => static function ( \WP_REST_Request $r ) use ( $commits ) {
+			LayoutMaps::set_auto( (bool) $r['auto_commit'] );
+			return $commits();
+		} ] );
 		register_rest_route( self::NS, '/generate', [ 'methods' => 'POST', 'permission_callback' => $admin, 'callback' => static fn() => rest_ensure_response( [ 'queued' => Generator::dispatch() ] ) ] );
 		$kind = [ 'id' => $id['id'], 'kind' => [ 'validate_callback' => static fn( $v ) => in_array( $v, Enrichment::KINDS, true ) ] ];
 		register_rest_route( self::NS, '/enrich', [ 'methods' => 'GET', 'permission_callback' => $admin, 'callback' => [ __CLASS__, 'enrich_list' ] ] );

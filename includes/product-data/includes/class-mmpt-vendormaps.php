@@ -2953,7 +2953,7 @@ class VendorMaps {
 
 	/* ── The runner (drafts and screenshots queued from the tab) ───────── */
 
-	/** Queue work: [ 'draft', host|'*' ], [ 'shot', host ], [ 'health', host|'*' ], [ 'refresh', host ] or [ 'gaps', host ] (the pages a refresh left unread). */
+	/** Queue work: [ 'draft', host|'*' ], [ 'shot', host ], [ 'health', host|'*' ], [ 'refresh', host ], [ 'gaps', host ] (the pages a refresh left unread) or [ 'commit', host ] (LayoutMaps::auto_run()). */
 	public static function queue( string $task, string $host ): bool {
 		$q   = self::queued();
 		$key = $task . ':' . ( $host === '*' ? '*' : self::host( $host ) );
@@ -3071,6 +3071,11 @@ class VendorMaps {
 			} elseif ( $task === 'gaps' ) {
 				Module::set_state( self::STATE, [ 'note' => "reading {$host}'s pages again", 'beat_at' => current_time( 'mysql', true ) ] );
 				self::gaps_left( $host, SiteGaps::read( $host ), $rest );
+			} elseif ( $task === 'commit' ) {
+				Module::set_state( self::STATE, [ 'note' => "committing {$host}", 'beat_at' => current_time( 'mysql', true ) ] );
+				if ( LayoutMaps::auto_run( $host ) ) {
+					Module::set_state( self::STATE, [ 'queue' => self::queued() + [ $key => [ $task, $host ] ] ] ); // a large site's check goes on
+				}
 			} elseif ( $task === 'health' ) {
 				// Check the pages the nightly read just stored, not half-read ones: wait for that read (capped).
 				$until = $budget ? 0 : time() + self::HEALTH_WAIT; // a step doesn't wait
@@ -3871,6 +3876,12 @@ class VendorMaps {
 		self::audit( 'vendor_maps.confirm', $row['host'] );
 		self::queue( 'refresh', $row['host'] ); // the list's numbers follow what the reader now does
 		return null;
+	}
+
+	/** confirm_guarded() for a caller that isn't a request (LayoutMaps::commit_site()): why it was refused, '' when confirmed. */
+	public static function confirm( array $row ): string {
+		$refused = self::confirm_guarded( $row );
+		return $refused ? (string) ( $refused->get_data()['message'] ?? 'Not confirmed.' ) : '';
 	}
 
 	public static function runner_state(): array {

@@ -6,6 +6,8 @@
  *   EnrichWriting   in Description and picture proposals: write to products,
  *                   the batch size (1 to 50, as titles'), and which sources
  *                   write without review (POST /enrich/settings, /enrich/rules);
+ *   LayoutCommits   in Makers: layouts committed by themselves (GET, POST
+ *                   /layout-commits), the same switch as the extension's Settings;
  *   ProductDataRuns what the background jobs did last (GET /summary).
  * Starting to write asks once, in place; stopping doesn't.
  */
@@ -178,6 +180,31 @@ export function EnrichWriting({ cfg, onChange }: { cfg: TitleRulesConfig; onChan
         <button type="button" className="button" id="mmi-wb-writing-enrich-save" disabled={busy} onClick={saveBatch}>Save</button>
       </div>
       <p className="description" id="mmi-wb-writing-today">{enrichToday(e)}</p>
+    </SettingsBox>
+  );
+}
+
+interface LayoutSetting { key: string; label: string; help: string; on: boolean }
+
+/** Makers' settings: whether a maker site's layouts are committed by themselves (owner 2026-12-26). The words come with the setting. */
+export function LayoutCommits({ cfg }: { cfg: TitleRulesConfig }) {
+  const [s, setS] = useState<LayoutSetting | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [said, setSaid] = useState<{ text: string; ok: boolean } | null>(null);
+  useEffect(() => { rest<{ setting: LayoutSetting }>(cfg, "GET", "layout-commits").then((d) => setS(d.setting)).catch((e) => setSaid({ text: msg(e), ok: false })); }, [cfg]);
+  const save = async (on: boolean) => {
+    setBusy(true);
+    try {
+      setS((await rest<{ setting: LayoutSetting }>(cfg, "POST", "layout-commits", { auto_commit: on })).setting);
+      setSaid({ text: "Saved.", ok: true });
+    } catch (e) { setSaid({ text: msg(e), ok: false }); } finally { setBusy(false); }
+  };
+  if (!s) return <SettingsBox id="makers" state={said ? "" : "Loading…"}><Said said={said} /></SettingsBox>;
+  return (
+    <SettingsBox id="makers" state={`${s.label}: ${s.on ? "On" : "Off"}`}>
+      <Said said={said} />
+      <Switch id="mmi-wb-layout-commits" on={s.on} label={s.label} disabled={busy} onChange={(on) => void save(on)} />
+      <p className="description">{s.help}</p>
     </SettingsBox>
   );
 }
