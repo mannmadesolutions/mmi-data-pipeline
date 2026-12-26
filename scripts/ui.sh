@@ -3,11 +3,13 @@
 # where nginx could serve it: mirrors the UI sources to a workspace, runs npm
 # there, and copies back what belongs in the plugin (build/, package-lock.json).
 #
-#   scripts/ui.sh install | build | test | typecheck | check | e2e
+#   scripts/ui.sh install | build | test | typecheck | check | e2e | e2e-same
 #
 # e2e renders the Workbench tab's markup and assets with WP-CLI (needs this
 # plugin active on the site; WB_VIEW=<file> tests a staged view) and runs the
-# browser tests against it with mocked AJAX.
+# browser tests against it with mocked AJAX. A pass of the whole suite is kept with
+# what it loaded; e2e-same says whether a run now would load exactly the same
+# (tests/ui/e2e/inputs.mjs), which lets `mmi-git check` keep that pass.
 set -euo pipefail
 PLUGIN="$(cd "$(dirname "$0")/.." && pwd)"
 WORK="${MMI_UI_WORKDIR:-$HOME/.cache/mmi-ui-build/$(basename "$PLUGIN")}"
@@ -41,13 +43,24 @@ fi
 
 cmd="${1:-check}"
 [ "$cmd" = install ] && exit 0
-if [ "$cmd" = e2e ]; then
+if [ "$cmd" = e2e ] || [ "$cmd" = e2e-same ]; then
   SITE="$(cd "$PLUGIN/../../.." && pwd)"
   (cd "$SITE" && wp eval-file "$PLUGIN/tests/ui/harness/render-harness.php" 2>/dev/null) | grep '^{' > "$WORK/harness.json"
+  export HARNESS_JSON="$WORK/harness.json" SITE_ROOT="$SITE" BUILD_DIR="$PLUGIN/build" SERVED_LOG="$WORK/served.txt" PASS_JSON="$WORK/e2e-pass.json"
+  inputs() { node tests/ui/e2e/inputs.mjs "$@"; }
+  if [ "$cmd" = e2e-same ]; then inputs same; exit; fi
+  # Testing the kept pass's own inputs again: this run's result replaces it, whatever it is.
+  case "$(inputs same)" in '{"same":true'*) rm -f "$PASS_JSON" ;; esac
+  BEFORE="$(inputs hash)"
+  COMMIT="$(git -C "$PLUGIN" rev-parse HEAD 2>/dev/null || true)"
+  : > "$SERVED_LOG"
   # A free port each run: a fixed one failed as "already used" when another run, or a server a killed run left behind, held it.
   PORT="${PORT:-$(node -e 'const s=require("net").createServer().listen(0,"127.0.0.1",()=>{console.log(s.address().port);s.close();})')}"
-  PORT="$PORT" HARNESS_JSON="$WORK/harness.json" SITE_ROOT="$SITE" npx playwright test "${@:2}"
-  exit $?
+  PORT="$PORT" npx playwright test "${@:2}"
+  if [ $# -le 1 ] && [ -n "$COMMIT" ]; then # a filtered run proves only what it ran
+    inputs save "$BEFORE" "$COMMIT" || echo "note: this pass is not kept for e2e-same" >&2
+  fi
+  exit 0
 fi
 npm run "$cmd"
 if [ "$cmd" = build ] || [ "$cmd" = check ]; then
