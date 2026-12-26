@@ -381,6 +381,8 @@
 		.lks a { color: var(--mmi-accent); text-decoration: none; }
 		.lks a:hover { text-decoration: underline; }
 		.hd .lks { margin: 4px 0 0; }
+		.hd .s a, .hd .s .lk { color: var(--mmi-accent); font-size: inherit; text-align: left; vertical-align: top; text-decoration: none; overflow-wrap: anywhere; }
+		.hd .s a:hover { text-decoration: underline; }
 		.chk { margin: 0 0 12px; padding: 2px 10px; border: 1px solid #dcdcde; border-radius: 6px; }
 		.pg { margin: 0 0 12px; padding: 8px 10px; border-radius: 6px; background: var(--mmi-accent-soft); font-size: 12px; }
 		.pg .pt { display: flex; justify-content: space-between; gap: 8px; color: #50575e; font-weight: 600; }
@@ -392,6 +394,9 @@
 		.pg .v { color: #50575e; }
 		.pg ol { margin: 8px 0 0 18px; padding: 0; color: #50575e; }
 		.pg li.done { text-decoration: line-through; } .pg li.now { color: #1d2327; font-weight: 600; }
+		.pg li + li { margin-top: 2px; }
+		.pg li .lk { font-weight: inherit; text-align: left; vertical-align: top; } .pg li.done .lk { color: inherit; text-decoration: inherit; }
+		.pg li .lk:hover { text-decoration: underline; }
 		.sw { display: flex; margin: 0 0 6px; border: 1px solid var(--mmi-accent); border-radius: 6px; overflow: hidden; }
 		.sw button { flex: 1; min-height: 30px; padding: 0 8px; border: 0; background: #fff; color: var(--mmi-accent); font: inherit; font-weight: 600; cursor: pointer; }
 		.sw button + button { border-left: 1px solid var(--mmi-accent); }
@@ -2891,7 +2896,31 @@
 		return box;
 	}
 
-	/** Protocol 13: the site map's steps as one line, the next one with its button (or its part's row tagged). */
+	/** Words that do something when pressed, drawn as a link. */
+	function pressable( text, action, help ) {
+		const b = el( 'button', 'lk', text );
+		b.type = 'button';
+		b.title = help || '';
+		b.addEventListener( 'click', () => act( action, b ) );
+		return b;
+	}
+
+	/** Owner 2026-12-26: the line under the title (ExtBridge::place()): the maker's address opens its site, the layout the site's layouts. */
+	function placeOf( place ) {
+		return place.flatMap( ( x, i ) => {
+			let part = document.createTextNode( x.label || '' );
+			if ( x.url && sameSite( x.url ) ) {
+				part = el( 'a', '', x.label );
+				part.href = x.url; // in this tab, where the panel follows
+				part.title = x.help || '';
+			} else if ( x.drill ) {
+				part = pressable( x.label, { kind: 'drill', drill: x.drill }, x.help );
+			}
+			return [ i ? ' · ' : '', part, x.tail || '' ]; // replaceChildren() takes words as text
+		} );
+	}
+
+	/** Protocol 13: the site map's steps as one line, the next one with its button (or its part's row tagged); all of them listed on request, each opening where it is done. */
 	function progressOf( p ) {
 		const box = el( 'div', 'pg' );
 		const top = el( 'div', 'pt' );
@@ -2922,7 +2951,11 @@
 		}
 		if ( state.steps ) {
 			const ol = el( 'ol' );
-			( p.steps || [] ).forEach( ( x ) => ol.append( el( 'li', x.done ? 'done' : x.now ? 'now' : '', x.title ) ) );
+			( p.steps || [] ).forEach( ( x ) => {
+				const li = el( 'li', x.done ? 'done' : x.now ? 'now' : '' );
+				li.append( x.action ? pressable( x.title, x.action, x.action.label ) : document.createTextNode( x.title ) );
+				ol.append( li );
+			} );
 			box.append( ol );
 		}
 		return box;
@@ -2933,7 +2966,11 @@
 		const scroll = body.scrollTop;
 		const top = panel.href ? ownLink( panel.href ) : ''; // the store's Workbench on this product or site
 		h1.replaceChildren( top ? link( 'a', '', panel.title || 'Product Data', top ) : document.createTextNode( panel.title || 'Product Data' ) );
-		sub.textContent = panel.subtitle || sub.textContent;
+		if ( Array.isArray( panel.place ) ) {
+			sub.replaceChildren( ...placeOf( panel.place ) );
+		} else {
+			sub.textContent = panel.subtitle || sub.textContent;
+		}
 		hlinks.replaceChildren( ...( panel.links || [] ).map( ( l ) => [ l.label || '', ownLink( l.href || '' ) ] ).filter( ( [ , href ] ) => href ).map( ( [ label, href ] ) => link( 'a', '', label + ' ↗', href ) ) );
 		state.panel = panel;
 		state.product = panel.product || state.product;
@@ -3578,7 +3615,9 @@
 				break;
 			case 'drill': // owner 2026-12-14: a row of the site's home opens its own view ('' goes back)
 				state.drill = String( a.drill || '' );
-				state.product = 0; // from one of a group's products back to the group
+				if ( state.drill.startsWith( 'group:' ) || ! ( state.panel && state.panel.product ) ) {
+					state.product = 0; // from one of a group's products back to the group; the site's layouts, opened from a product's page, come back to that product
+				}
 				await working( b, MESSAGES.loadingSite, () => load( true ) );
 				body.scrollTop = 0;
 				break;

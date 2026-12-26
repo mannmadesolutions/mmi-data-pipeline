@@ -493,7 +493,12 @@ class ExtBridge {
 
 		$sections = [];
 		$poll     = 0;
-		if ( $v2 && $focus ) {
+		$here     = $map ? MapTypes::layout_of( $host, $url ) : null; // owner 2026-11-03: say which layout the page is part of
+		$lone     = self::fresh( $client ) && $map ? self::layout_asked( $drill, $here ) : null; // the layouts alone, one of them open (owner 2026-12-17), on a product's page too (2026-12-26); not a site's home, which has them in its own section
+		if ( $lone !== null && ! self::home_data( $host, $map, self::site_busy( $host ) === '' )['layouts'] ) {
+			$lone = null; // grouped again since the panel offered them: none left to choose
+		}
+		if ( $v2 && $focus && $lone === null ) {
 			$sections[] = self::product_section( $host, $url, $focus, $poll, (int) $client['protocol'] >= 6, (int) $client['protocol'] >= 7 );
 			$choice     = ChoiceBundles::section( $focus, $url ); // the buyer chooses what it holds: its list of choices
 			if ( $choice ) {
@@ -505,7 +510,6 @@ class ExtBridge {
 			$sections[] = $layout;
 		}
 		$site = $v4 && ( $brands || $map ) && ( ! $focus || ! empty( $client['site'] ) ); // a home, listing or unused page, or asked for
-		$here = $map ? MapTypes::layout_of( $host, $url ) : null; // owner 2026-11-03: say which layout the page is part of
 		$page = [
 			'title' => 'This page',
 			'rows'  => array_values(
@@ -524,11 +528,10 @@ class ExtBridge {
 		$one   = self::$v13 && $focus && ! empty( $sections[0]['commit'] ); // protocol 13: one_list() says the layout, the steps and the page once (the site overview, when asked, follows)
 		$ours  = $ids || $propos;
 		$steps = ! $one && $v11 && ( $brands || $map ) ? MapSteps::of( $host ) : [];
-		$lone  = self::fresh( $client ) && $map && ! $one ? self::layout_asked( $drill, $here ) : null; // the layouts alone, one of them open (owner 2026-12-17); not a site's home, which has them in its own section
 		$tmpl  = ! $one && self::$v12 && $map && $here && (int) $here['pages'] >= 2 ? self::template_section( $host, $url, (int) $here['i'], $here, $steps, self::fresh( $client ) ) : null;
 		$next  = ! $tmpl && $steps ? self::steps_section( $host, $url, $here, (bool) $focus && ! $site, $steps ) : null;
 		$home  = $site && ! $focus && ! $tmpl && $maker === '' && self::fresh( $client ); // owner 2026-12-14: home(); this download draws a row's view and Back
-		if ( $tmpl && self::fresh( $client ) ) {
+		if ( self::fresh( $client ) && ( $tmpl || ( $lone !== null && ! $home ) ) ) { // a page of no layout (built like no other) has the others to choose from
 			$tmpl = self::layouts_section( $host, $map, $here, $lone ?? (int) $here['i'], $tmpl );
 		}
 		// Owner 2026-12-06 ("too much for a user to keep an eye on"): the site and its layouts, the products linked to this
@@ -587,7 +590,7 @@ class ExtBridge {
 			$sections[] = $next;
 		}
 		$back = false;
-		if ( $tmpl && ( $lone !== null || $drill === 'map' ) && ! $home ) { // the layouts alone, opened from a row
+		if ( $tmpl && $lone !== null && ! $home ) { // the layouts alone, opened from a row
 			$sections = [ array_merge( $tmpl, [ 'fold' => false ] ) ];
 			$back     = true;
 		}
@@ -651,19 +654,37 @@ class ExtBridge {
 			$actions = array_merge( [ $first ], array_map( static fn( $a ) => ( $a['id'] ?? '' ) === 'update' ? $a : array_merge( $a, [ 'primary' => false ] ), $actions ) );
 		}
 		$out = [ 'title' => self::store_name() . ' · ' . $host, 'href' => Module::workbench_url( [ 'site' => $host ] ), 'subtitle' => self::short_url( $url ) . ( $here && (int) $here['pages'] >= 2 ? ' · Layout ' . self::letter( (int) $here['i'] ) : '' ), 'notices' => $notices, 'sections' => $sections, 'actions' => $actions, 'product' => $focus ?: (int) ( $side['product'] ?? 0 ) ];
+		$out['place'] = self::place( $url, self::short_url( $url ), $host, $here && (int) $here['pages'] >= 2 ? 'Layout ' . self::letter( (int) $here['i'] ) : '', $here );
 		if ( $back ) {
 			$out['back'] = [ 'label' => $home ? 'This site' : 'This page' ];
-		}
-		if ( $kin ) {
+		} elseif ( $kin ) {
 			$out['back'] = [ 'label' => sprintf( 'Your %d %s products', count( $kin['ids'] ), $kin['name'] ), 'drill' => 'group:' . $kin['key'] ];
 		}
 		if ( $one ) {
 			$out = self::one_list( $out, $host, $url, $map && $here && (int) $here['pages'] >= 2 ? $here : null, $here, $stored );
 		}
-		if ( $sharing ) {
+		if ( $sharing && ! $back ) { // the layouts are the site's, whichever product is in focus
 			$out['sharing'] = self::sharing_of( $ids, $focus );
 		}
 		return $poll ? $out + [ 'poll' => $poll ] : $out;
+	}
+
+	/**
+	 * Owner 2026-12-26 (uaudio.com, 8 layouts to commit and nothing to press): the line under the panel's title in parts,
+	 * for panel.js placeOf(). $said, the maker's address as shown, starts with $host, which opens the site's home page, where
+	 * the panel shows the whole site (a page's path after it, `tail`, is plain words); $layout, this page's layout in words,
+	 * opens the site's layouts to choose from. `subtitle` stays for older copies.
+	 * @return array<int,array{label:string,help?:string,url?:string,tail?:string,drill?:string}>
+	 */
+	private static function place( string $url, string $said, string $host, string $layout, ?array $here ): array {
+		$at    = (array) wp_parse_url( $url );
+		$tail  = str_starts_with( $said, $host ) ? substr( $said, strlen( $host ) ) : '';
+		$place = [ [ 'label' => $host, 'tail' => $tail === '/' ? '' : $tail, 'url' => ( $at['scheme'] ?? 'https' ) . '://' . ( $at['host'] ?? '' ) . '/', 'help' => 'Open the site’s home page, where this panel shows the whole site' ] ];
+		if ( $layout !== '' ) {
+			$n       = LayoutMaps::tally( $host )['layouts'];
+			$place[] = [ 'label' => $layout ] + ( $n ? [ 'drill' => $here && (int) $here['pages'] >= 2 ? 'layout:' . (int) $here['i'] : 'map', 'help' => sprintf( 'Show the site’s %s and what each one needs', self::counted( $n, 'layout', 'layouts' ) ) ] : [] );
+		}
+		return $place;
 	}
 
 	/**
@@ -736,6 +757,7 @@ class ExtBridge {
 		if ( $g ) {
 			$out['title']    = $g['name'];
 			$out['subtitle'] = sprintf( '%s · %d of your products use this page', $host, count( $g['ids'] ) );
+			$out['place']    = array_merge( self::place( $url, $host, $host, '', null ), [ [ 'label' => sprintf( '%d of your products use this page', count( $g['ids'] ) ) ] ] );
 			$out['group']    = GroupPanel::data( $host, $g + [ 'brand' => (string) ( $brands[0] ?? '' ) ], $read ? PageStore::read( (string) $stored['html_file'] ) : '', (bool) $map );
 			if ( isset( $out['group']['busy'] ) || array_filter( $out['group']['parts'], static fn( $p ) => ! empty( $p['gallery']['detail']['busy'] ) ) ) {
 				$out['poll'] = GroupPanel::POLL_MS;
@@ -1033,7 +1055,9 @@ class ExtBridge {
 				$out['actions'] = array_merge( (array) $out['actions'], array_map( static fn( $a ) => $a + [ 'wait' => true ], $out['wait']['actions'] ) );
 			}
 		}
-		$out['subtitle'] = $host . ( $lay ? sprintf( ' · %s, one of its %d pages', $name, (int) $lay['pages'] ) : ( $here ? ' · a layout of its own' : '' ) );
+		$whose           = $lay ? sprintf( '%s, one of its %d pages', $name, (int) $lay['pages'] ) : ( $here ? 'a layout of its own' : '' );
+		$out['subtitle'] = $host . ( $whose !== '' ? ' · ' . $whose : '' );
+		$out['place']    = self::place( $url, $host, $host, $whose, $here );
 		$out['undo']     = (array) ( $prod['undo'] ?? [] );
 		if ( ! empty( $prod['busy'] ) ) {
 			$out['busy'] = (string) $prod['busy'];
@@ -1057,7 +1081,7 @@ class ExtBridge {
 				'why'   => (string) $now['why'],
 				'part'  => $spart,
 				'href'  => Module::workbench_url( [ 'site' => $host ] ),
-				'steps' => array_map( static fn( $s ) => [ 'title' => (string) $s['title'], 'done' => (bool) $s['done'], 'now' => $s['key'] === $now['key'] ], $steps ),
+				'steps' => array_map( static fn( $s ) => [ 'title' => (string) $s['title'], 'done' => (bool) $s['done'], 'now' => $s['key'] === $now['key'], 'action' => self::step_open( $host, $url, $here, $s ) ], $steps ),
 			];
 			if ( $spart === '' && $step ) {
 				$out['progress']['action'] = $step;
@@ -2549,16 +2573,20 @@ class ExtBridge {
 	 * Owner 2026-12-17 ("different layouts don't pile up below as multiple lines … a mini UI allowing the user to select
 	 * layouts of different relevances to be worked/populated with layout parameters below once selected"): the site's layouts
 	 * as a chooser, with layout $on's parts under it. $tmpl: this page's own layout's section (template_section()), where its
-	 * parts are picked and its map committed; another layout's parts open a page of it.
+	 * parts are picked and its map committed; another layout's parts open a page of it. Null $tmpl: the page is of no
+	 * layout, so when $on isn't one either, the layout most of our products use is open.
 	 */
-	private static function layouts_section( string $host, ?array $map, array $here, int $on, array $tmpl ): array {
+	private static function layouts_section( string $host, ?array $map, ?array $here, int $on, ?array $tmpl ): ?array {
 		$d   = self::home_data( $host, $map, self::site_busy( $host ) === '' );
 		$all = array_column( $d['layouts'], null, 'i' );
 		if ( ! $all ) {
 			return $tmpl;
 		}
-		$mine = (int) $here['i'];
-		$on   = isset( $all[ $on ] ) ? $on : $mine;
+		$mine = $tmpl ? (int) $here['i'] : -1;
+		if ( ! isset( $all[ $on ] ) ) {
+			$most = array_column( $all, 'products', 'i' );
+			$on   = $tmpl ? $mine : (int) array_search( max( $most ), $most, true );
+		}
 		return self::with_chooser( $on === $mine ? $tmpl : self::home_layout( $all[ $on ], $host ), $host, $d, $on, $mine );
 	}
 
@@ -3018,6 +3046,17 @@ class ExtBridge {
 			'text'    => $compact ? sprintf( 'Step %d of %d. Show the site overview (More) for the rest.', array_search( $now, $steps, true ) + 1, count( $steps ) ) : '',
 			'actions' => [],
 		];
+	}
+
+	/**
+	 * What a step of the full list opens when it is pressed (owner 2026-12-26): a layout's commit, or a pick already made,
+	 * that layout among the site's layouts, here in the panel; any other step, where it is done (step_action()).
+	 */
+	private static function step_open( string $host, string $url, ?array $here, array $s ): ?array {
+		if ( isset( $s['layout'] ) && ( $s['done'] || (string) ( $s['part'] ?? '' ) === '' ) ) {
+			return [ 'kind' => 'drill', 'drill' => 'layout:' . (int) $s['layout'], 'label' => sprintf( 'Show Layout %s’s map here', self::letter( (int) $s['layout'] ) ) ];
+		}
+		return self::step_action( $host, $url, $here, $s );
 	}
 
 	/**
