@@ -51,6 +51,8 @@ class VendorCatalog {
 	/** @var array<string,bool> hosts whose firewall refused this server during this request */
 	private static $blocked_now = [];
 	const STAGE        = '~'; // host prefix of a list being read in steps, until it replaces the cached one
+	const KINDS        = [ 'shopify' => 'Shopify’s product list', 'woo' => 'WooCommerce’s product list', 'wp' => 'WordPress’s page list', 'sitemap' => 'The sitemap' ]; // tried in this order (next_source()), as reading() names them
+	const LATEST       = 6;  // pages found last, named by reading()
 	const STEP_TIMEOUT_S = 20; // per request in a stepped read: a step ends well inside nginx's 60 s
 	const READ_STALE_S   = 3600; // a stepped read nobody carried on for this long starts over
 
@@ -359,7 +361,7 @@ class VendorCatalog {
 		// without a list is read again, sitemap included, the first time a person asks for it.
 		$sm = $budget > 0;
 		// A host found to have no list before WordPress page lists were read is asked again once.
-		if ( $seen && strtotime( (string) $seen['at'] ) > time() - self::CACHE_DAYS * DAY_IN_SECONDS && ( $seen['count'] || (int) ( $seen['v'] ?? 1 ) >= self::LIST_VERSION ) && ( $seen['count'] || ! $sm || ! empty( $seen['sm'] ) ) ) {
+		if ( $seen && self::age( (string) $seen['at'] ) < self::CACHE_DAYS * DAY_IN_SECONDS && ( $seen['count'] || (int) ( $seen['v'] ?? 1 ) >= self::LIST_VERSION ) && ( $seen['count'] || ! $sm || ! empty( $seen['sm'] ) ) ) {
 			if ( self::progress( $host ) ) {
 				self::drop_read( $host ); // a read left behind by a list someone else finished
 			}
@@ -373,7 +375,7 @@ class VendorCatalog {
 			set_transient( $lock, 1, MINUTE_IN_SECONDS );
 		}
 		$cur = self::progress( $host );
-		if ( ! $cur || strtotime( (string) $cur['at'] ) < time() - self::READ_STALE_S ) {
+		if ( ! $cur || self::age( (string) $cur['at'] ) > self::READ_STALE_S ) {
 			$wpdb->delete( self::table(), [ 'host' => self::STAGE . $host ] );
 			$cur = [ 'at' => current_time( 'mysql' ), 'source' => 'shopify', 'page' => 1, 'n' => 0, 'sm' => $sm ];
 		}
@@ -410,12 +412,60 @@ class VendorCatalog {
 	}
 
 	/**
+	 * Seconds since a stored time. They are in the site's time zone (current_time( 'mysql' )); compared with time() as they
+	 * stand, a read begun a moment ago in Chicago looked six hours old, so every step started it over (2026-12-27).
+	 */
+	private static function age( string $at ): int {
+		return time() - (int) get_gmt_from_date( $at, 'U' );
+	}
+
+	/**
 	 * How far a stepped read of the site's list has got, or null when none is under way.
 	 * @return array{at:string,source:string,page:int,n:int}|null
 	 */
 	public static function progress( string $host ): ?array {
 		$r = Module::state( self::STATE . '_reading' )[ $host ] ?? null;
 		return is_array( $r ) ? $r : null;
+	}
+
+	/**
+	 * The stepped read under way, as a person follows it (the extension's Products and pages sheet; owner 2026-12-27: "needs a
+	 * progress tracker and a list of items it's working on"): the kinds of list tried in turn, what each came to, and the pages
+	 * found last. `asked` only grows while the read gets on, so a screen can tell one that stopped or started over.
+	 * @return array{asked:int,n:int,done:float,steps:array<int,array{word:string,state:string,said:string}>,pages:string[]}|null
+	 */
+	public static function reading( string $host ): ?array {
+		global $wpdb;
+		$cur = self::progress( $host );
+		if ( ! $cur ) {
+			return null;
+		}
+		$at    = (int) array_search( $cur['source'], array_keys( self::KINDS ), true );
+		$maps  = count( $cur['maps'] ?? [] );
+		$steps = [];
+		foreach ( array_values( self::KINDS ) as $i => $word ) {
+			$state   = $i < $at ? 'done' : ( $i === $at ? 'now' : 'wait' );
+			$steps[] = [ 'word' => $word, 'state' => $state, 'said' => [ 'done' => 'Nothing the store could read.', 'now' => self::doing( $cur ), 'wait' => 'Only if the ones above have nothing.' ][ $state ] ];
+		}
+		return [
+			'asked' => (int) ( $cur['asked'] ?? 0 ),
+			'n'     => (int) $cur['n'],
+			'done'  => round( ( $at + ( $cur['source'] === 'sitemap' && $maps ? min( 1, $cur['mi'] / $maps ) : 0 ) ) / count( self::KINDS ), 2 ),
+			'steps' => $steps,
+			'pages' => $cur['n'] ? $wpdb->get_col( $wpdb->prepare( 'SELECT name FROM ' . self::table() . ' WHERE host = %s ORDER BY id DESC LIMIT %d', self::STAGE . $host, self::LATEST ) ) : [],
+		];
+	}
+
+	/** What the read asks the site for next, in words. */
+	private static function doing( array $cur ): string {
+		if ( $cur['source'] !== 'sitemap' ) {
+			return $cur['page'] > 1 ? sprintf( 'Reading part %d.', $cur['page'] ) : 'Asking the site for it.';
+		}
+		if ( ! isset( $cur['maps'] ) ) {
+			return 'Looking in robots.txt for where it is.';
+		}
+		$file = basename( (string) wp_parse_url( (string) ( $cur['maps'][ $cur['mi'] ] ?? '' ), PHP_URL_PATH ) );
+		return empty( $cur['guess'] ) ? sprintf( 'Reading file %d of %d: %s', $cur['mi'] + 1, count( $cur['maps'] ), $file ) : sprintf( 'Trying its usual names: %s', $file );
 	}
 
 	/** Did the site's firewall refuse this server the last time its list was read? */
@@ -510,6 +560,7 @@ class VendorCatalog {
 	 */
 	private static function step( string $host, array &$cur, int $timeout ): void {
 		global $wpdb;
+		$cur['asked'] = (int) ( $cur['asked'] ?? 0 ) + 1;
 		if ( $cur['source'] === 'sitemap' ) {
 			self::sitemap_step( $host, $cur, $timeout );
 			return;

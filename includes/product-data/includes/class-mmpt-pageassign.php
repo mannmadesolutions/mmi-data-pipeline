@@ -24,6 +24,7 @@ final class PageAssign {
 	const MAX_LINKS    = 500;  // links taken from the open page
 	const MAX_AT_ONCE  = 50;   // products matched, saved or followed in one request (panel.js's ASSIGN.page)
 	const PAGE_FILE    = '/^(html?|php|aspx?|\d+)$/i'; // the endings a page's address may have ("/ivory-2.5" too); a file's is no page
+	const STEP_S       = 4.0;  // seconds one request reads the site's list for: short, so the sheet has news every few seconds
 	const SURE         = 70;   // a match ticked for the person (the Workbench's SURE, brandsApi.ts)
 
 	/**
@@ -33,7 +34,7 @@ final class PageAssign {
 	public static function listing( string $host, array $terms, array $links ): array {
 		[ $pages, $source ] = self::pages( $host, $links );
 		if ( $pages === null ) {
-			return [ 'pending' => true, 'read' => (int) ( VendorCatalog::progress( $host )['n'] ?? 0 ) ];
+			return [ 'pending' => true, 'reading' => VendorCatalog::reading( $host ) ];
 		}
 		$rows = self::rows( $terms );
 		return [
@@ -120,7 +121,7 @@ final class PageAssign {
 	 * @return array{0:array<int,array{url:string,name:string}>|null,1:string} null: the list is still being read
 	 */
 	private static function pages( string $host, array $links ): array {
-		[ $items, $source ] = BrandSites::site_pages( $host );
+		[ $items, $source ] = BrandSites::site_pages( $host, self::STEP_S );
 		if ( $items === null ) {
 			return [ null, $source ];
 		}

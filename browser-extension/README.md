@@ -25,7 +25,7 @@ shell's `bridge.js`.
 | `gallery.js` | A product's pictures before and after, as tiles, for `panel.js` and `group.js` |
 | `block.js` | Marks which part of a page several products share is one product's (when the store finds the wrong part); for `group.js`, takes the words a person points at as what the customer must own |
 | `mapper.js` | The live mapper's bridge |
-| `assign.js` | The Products and pages sheet: a maker's products beside the site's pages, each product's search of them, saved together |
+| `assign.js` | The Products and pages sheet: a maker's products beside the site's pages, each product's search of them, saved together. While the site's list is read it shows the step, the pages found and a clock, warns when nothing moves, and can be stopped and carried on |
 | `site-read.js` | Reads the site from the maker's own tab: one page, or every address its sitemap lists; for `send.js` and `assign.js`'s scan |
 | `send.js` | Send this site, from the maker's own tab |
 

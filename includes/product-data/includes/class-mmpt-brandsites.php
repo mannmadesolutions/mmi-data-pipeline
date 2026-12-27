@@ -1256,10 +1256,11 @@ class BrandSites {
 	 * A site's product pages: its store's product list or its WordPress page list, else the sitemap the
 	 * finder already read (never fetched here: a sitemap walk can take minutes). A site's own list beats
 	 * its sitemap: a maker's 2020 sitemap still lists pages that are gone (2026-10-14).
+	 * @param float $step seconds one call may read for
 	 * @return array{0:array<int,array{url:string,name:string}>|null,1:string} items null: the store's list is still being read
 	 */
-	public static function site_pages( string $host ): array {
-		$items = VendorCatalog::catalog( $host, self::READ_STEP_S ); // cached 7 days; a first look reads in steps
+	public static function site_pages( string $host, float $step = self::READ_STEP_S ): array {
+		$items = VendorCatalog::catalog( $host, $step ); // cached 7 days; a first look reads in steps
 		if ( $items === null ) {
 			return [ null, 'reading' ];
 		}

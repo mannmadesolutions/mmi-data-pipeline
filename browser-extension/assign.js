@@ -14,16 +14,25 @@
 ( function () {
 	'use strict';
 
-	const ASSIGN = { page: 50, links: 500, listMs: 3000, listTries: 100, readMs: 3000, lostTries: 5 }; // page: PageAssign::MAX_AT_ONCE
+	const ASSIGN = { page: 50, links: 500, listMs: 3000, readMs: 3000, lostTries: 5, stallMs: 45000, giveUpMs: 180000, tickMs: 1000 }; // page: PageAssign::MAX_AT_ONCE. stallMs: longer than one request of the store's can take (VendorCatalog::STEP_TIMEOUT_S)
 	const FIND = { first: 8, more: 40, typeMs: 150, names: 2 }; // pages shown at once, and products named on each
 	const SCAN = { maps: 40, urls: 5000, gapMs: 1200 }; // sitemap files and pages read at most, a person's pace between files
 	const PAGE_FILE = /^(html?|php|aspx?|\d+)$/i; // PageAssign::PAGE_FILE: a file of another kind is no page
 	const MESSAGES = {
 		title: 'Products and pages on %h',
 		sub: 'Which page of the site each of your products has. Choose or paste a page, tick it, and save them together.',
-		listing: 'Reading the site’s list of pages…',
-		listingN: 'Reading the site’s list of pages: %n so far…',
-		slow: 'The site’s list is taking long to read. Try again in a few minutes: it carries on from where it got to.',
+		listing: 'Reading the site’s list of pages',
+		listingStep: 'Step %a of up to %n',
+		listingFirst: 'Asking the store for the list…',
+		listingTime: 'Running for %t. Last progress %l ago.',
+		listingStall: 'No progress for %l (running for %t). The site or the store may be slow. It is still trying.',
+		listingFound: [ '%n page found so far. The latest:', '%n pages found so far. The latest:' ],
+		listingWhy: 'You can close this. Opened again within an hour, it carries on from here.',
+		listingStop: 'Stop',
+		listingStopped: 'Stopped after %t.',
+		listingGaveUp: 'Stopped: there was no progress for %l.',
+		listingOn: 'Carry on',
+		listingOver: 'Start over',
 		found: '%p pages found on the site.',
 		foundHere: '%p pages found, from this page’s own links: the site publishes no list the store could read. For more, open the site’s page that lists its products and come back here.',
 		foundNone: 'No pages found: the site publishes no list the store could read, and this page links to none. Open the site’s page that lists its products, or paste addresses below.',
@@ -91,6 +100,7 @@
 		undo: 'Undo',
 		undoing: 'Putting back…',
 		reading: 'Reading the pages: %d of %n done',
+		readingStall: ' No progress for %l. The reads go on in the store, so you can close this.',
 		waits: 'Waiting to be read',
 		waitsLoad: ' The server is busy, so they wait for it.',
 		read: [ 'The page is read.', 'All %n pages are read.' ],
@@ -132,6 +142,17 @@
 		.as-n li { padding: 8px 0; border-bottom: 1px solid #f0f0f1; }
 		.as-n li b { font-size: 13px; }
 		.as-g { margin: 0 0 12px; padding: 8px 10px; border-radius: 6px; background: #f6f7f7; font-size: 13px; }
+		.as-g.is-stalled { background: #fcf0f1; color: #8a2424; }
+		.wt.as-w:not(.is-stalled) { border-color: var(--mmi-accent-line); border-left-color: var(--mmi-accent); background: var(--mmi-accent-soft); }
+		.wt.as-w:not(.is-stalled) .bar { background: var(--mmi-accent-track); }
+		.wt.as-w:not(.is-stalled) .bar i { background: var(--mmi-accent); }
+		.as-l { margin: 10px 0 0; padding: 0; list-style: none; }
+		.as-l li { display: grid; grid-template-columns: 18px minmax(0, 1fr); padding: 3px 0; }
+		.as-l li.wait { color: #646970; }
+		.as-l .m { font-weight: 600; }
+		.as-l .done .m { color: #1e6b34; }
+		.as-l .spin { margin: 3px 0 0; }
+		.as-l .v { margin: 0; overflow-wrap: anywhere; }
 		.as-g progress { display: block; width: 100%; height: 8px; margin-top: 6px; accent-color: var(--mmi-accent); }
 	`;
 
@@ -152,6 +173,11 @@
 	const isUrl = ( u ) => /^https?:\/\/[^\s/]+\.[^\s]+$/i.test( u );
 	/** Fills a message's %x placeholders; a function, so a title holding "$&" stays as it is. */
 	const say = ( text, map ) => Object.entries( map ).reduce( ( t, [ k, v ] ) => t.replace( '%' + k, () => String( v ) ), text );
+	/** 65000 → "1:05"; under a minute "42 s". */
+	const lasted = ( ms ) => {
+		const s = Math.max( 0, Math.round( ms / 1000 ) );
+		return s < 60 ? `${ s } s` : `${ Math.floor( s / 60 ) }:${ String( s % 60 ).padStart( 2, '0' ) }`;
+	};
 	const count = ( words, n ) => say( words[ n === 1 ? 0 : 1 ], { n } );
 
 	/** @param ui panel.js's helpers: el, act, ask, reading, working, notice, redraw, open( review ), changed(), hide */
@@ -196,6 +222,7 @@
 			finder: null,       // the one open search of the site's pages: { id: product, q, view, n: pages shown }
 			scan: { on: false, stop: false, pages: [], files: 0, n: 0, said: '' }, // the sitemap's pages the list doesn't have
 			known: null,        // knownPages(), until what it is made of changes
+			track: null,        // the reading of the site's list under way: { since, last: when it last got on, best, now: the store's word, end, nodes }
 			parts: {},
 			following: false,
 		} );
@@ -215,37 +242,126 @@
 		/** Reads the site's list (in steps on a large site), then draws. `fresh`: read again from the start. */
 		async function start( r, fresh ) {
 			const a = r.a = r.a && ! fresh ? r.a : blank();
-			r.busy = MESSAGES.listing;
+			const t = a.track = { since: Date.now(), last: Date.now(), best: -1, now: null, end: '', nodes: null };
+			const on = () => r.a === a && a.track === t && ! t.end && ui.open( r );
+			r.busy = '';
 			r.error = '';
 			ui.redraw( r );
-			for ( let i = 0; i < ASSIGN.listTries && ui.open( r ); i++ ) {
-				const res = await ui.reading( send( 'list', { links: a.links, fresh: fresh && ! i ? 1 : 0 } ) );
-				if ( r.a !== a ) {
-					return; // started again meanwhile
+			const clock = window.setInterval( () => ( on() ? tick( r ) : window.clearInterval( clock ) ), ASSIGN.tickMs );
+			for ( let first = true; on(); first = false ) {
+				const res = await ui.reading( send( 'list', { links: a.links, fresh: fresh && first ? 1 : 0 } ) );
+				if ( ! on() ) {
+					return; // stopped, closed or started again meanwhile
 				}
 				if ( ! res || ! res.ok ) {
-					r.busy = '';
+					a.track = null;
 					r.error = wrong( res );
 					ui.redraw( r );
 					return;
 				}
 				if ( ! res.data.pending ) {
+					a.track = null;
 					a.rows = res.data.rows || [];
 					a.pages = res.data.pages || [];
 					a.info = res.data;
 					a.view = many( a, 'without' ) ? 'without' : 'linked';
-					r.busy = '';
 					r.ready = true;
 					ui.redraw( r );
 					return;
 				}
-				r.busy = res.data.read ? say( MESSAGES.listingN, { n: res.data.read } ) : MESSAGES.listing;
-				ui.redraw( r );
+				t.now = res.data.reading || t.now;
+				if ( t.now && t.now.asked > t.best ) { // one that starts over counts from 0 again: that is no progress
+					t.best = t.now.asked;
+					t.last = Date.now();
+				}
+				drawTrack( r );
 				await pause( ASSIGN.listMs );
 			}
-			r.busy = '';
-			r.error = MESSAGES.slow;
-			ui.redraw( r );
+		}
+
+		/** Ends the reading here, by the person or after giveUpMs without progress; the store keeps where it got to. */
+		function endTrack( r, said ) {
+			r.a.track.end = said;
+			drawTrack( r );
+		}
+
+		/** The tracker's clock, each second: a request that hangs is seen too, not only answers without news. */
+		function tick( r ) {
+			const t = r.a.track;
+			const quiet = Date.now() - t.last;
+			const time = { t: lasted( Date.now() - t.since ), l: lasted( quiet ) };
+			if ( quiet >= ASSIGN.giveUpMs ) {
+				endTrack( r, say( MESSAGES.listingGaveUp, time ) );
+				return;
+			}
+			const stalled = quiet >= ASSIGN.stallMs;
+			t.nodes.time.textContent = say( stalled ? MESSAGES.listingStall : MESSAGES.listingTime, time );
+			if ( stalled !== t.stalled ) {
+				t.stalled = stalled;
+				drawTrack( r );
+			}
+		}
+
+		/** The reading as it stands: its step, the lists tried and what each came to, the pages found last, its clock, and Stop. */
+		function trackBox( r ) {
+			const t = r.a.track;
+			t.nodes = t.nodes || { box: el( 'div' ), time: el( 'div', 'pc' ) };
+			const now = t.now;
+			const steps = ( now && now.steps ) || [];
+			const box = t.nodes.box;
+			box.className = 'wt as-w' + ( t.stalled || t.end ? ' is-stalled' : '' );
+			const head = el( 'div', 'wh' );
+			head.append( el( 'b', '', MESSAGES.listing ) );
+			const out = [ head ];
+			if ( steps.length ) {
+				head.append( el( 'span', '', say( MESSAGES.listingStep, { a: steps.findIndex( ( x ) => x.state === 'now' ) + 1, n: steps.length } ) ) );
+				const bar = el( 'div', 'bar' );
+				const fill = el( 'i' );
+				fill.style.width = `${ Math.round( 100 * now.done ) }%`;
+				bar.append( fill );
+				bar.setAttribute( 'role', 'progressbar' );
+				bar.setAttribute( 'aria-label', MESSAGES.listing );
+				bar.setAttribute( 'aria-valuemin', '0' );
+				bar.setAttribute( 'aria-valuemax', '100' );
+				bar.setAttribute( 'aria-valuenow', String( Math.round( 100 * now.done ) ) );
+				const list = el( 'ul', 'as-l' );
+				list.append( ...steps.map( ( x ) => {
+					const li = el( 'li', x.state );
+					const main = el( 'div' );
+					main.append( el( 'div', '', x.word ), el( 'div', 'v', x.said ) );
+					li.append( x.state === 'now' && ! t.end ? el( 'span', 'spin' ) : el( 'span', 'm', x.state === 'done' ? '✓' : '·' ), main );
+					return li;
+				} ) );
+				out.push( bar, list );
+			} else if ( ! t.end ) {
+				const first = el( 'div', 'nw' );
+				first.append( el( 'span', 'spin' ), MESSAGES.listingFirst );
+				out.push( first );
+			}
+			if ( now && now.n ) {
+				out.push( el( 'div', 'nw', count( MESSAGES.listingFound, now.n ) ), el( 'div', 'v', now.pages.join( ' · ' ) ) );
+			}
+			const row = el( 'div', 'wa' );
+			if ( t.end ) {
+				t.nodes.time.textContent = t.end;
+				row.append( button( 'b', MESSAGES.listingOn, () => start( r ) ), button( 'b', MESSAGES.listingOver, () => start( r, true ) ) );
+			} else {
+				t.nodes.time.textContent = t.nodes.time.textContent || say( MESSAGES.listingTime, { t: lasted( 0 ), l: lasted( 0 ) } );
+				row.append( button( 'b', MESSAGES.listingStop, () => endTrack( r, say( MESSAGES.listingStopped, { t: lasted( Date.now() - t.since ) } ) ) ) );
+			}
+			out.push( t.nodes.time, el( 'div', 'v', MESSAGES.listingWhy ), row );
+			box.replaceChildren( ...out );
+			return box;
+		}
+
+		/** Redrawn in place when it has news; the focus stays on the button it was on. */
+		function drawTrack( r ) {
+			const box = r.a.track.nodes.box;
+			const held = box.querySelector( 'button:focus' );
+			trackBox( r );
+			if ( held ) {
+				box.querySelector( 'button' ).focus();
+			}
 		}
 
 		/** The suggestions for the products on screen that have no page, asked once each, all in one request. */
@@ -803,10 +919,10 @@
 
 		/** The sheet's content, built once per list read; answers change its rows in place. */
 		function body( r ) {
-			if ( ! r.ready ) {
-				return [];
-			}
 			const a = r.a;
+			if ( ! r.ready ) {
+				return a && a.track ? [ trackBox( r ) ] : [];
+			}
 			if ( a.parts.box ) {
 				return [ a.parts.box ];
 			}
@@ -928,6 +1044,8 @@
 			}
 			a.following = true;
 			let lost = 0;
+			let seen = '';
+			let last = Date.now();
 			for ( ;; ) {
 				const all = [ ...a.reads.keys() ];
 				const left = all.filter( ( id ) => a.reads.get( id ).state !== 'done' );
@@ -953,7 +1071,12 @@
 					a.reads.set( id, ( res.data.reads || {} )[ id ] || { state: 'done', kind: 'review', word: MESSAGES.linked } );
 					refresh( r, id );
 				} );
-				going( r, res.data.busy );
+				const news = JSON.stringify( [ ...a.reads ] );
+				if ( news !== seen ) {
+					seen = news;
+					last = Date.now();
+				}
+				going( r, res.data.busy, Date.now() - last );
 			}
 			a.following = false;
 			const done = [ ...a.reads.values() ];
@@ -966,14 +1089,16 @@
 			}
 		}
 
-		function going( r, busy ) {
+		/** How far the saved pages' reads are. @param quiet milliseconds since any of them got on */
+		function going( r, busy, quiet ) {
 			const all = [ ...r.a.reads.values() ];
 			const done = all.filter( ( x ) => x.state === 'done' ).length;
-			const box = el( 'div', 'as-g' );
+			const stalled = quiet >= ASSIGN.stallMs;
+			const box = el( 'div', 'as-g' + ( stalled ? ' is-stalled' : '' ) );
 			const bar = el( 'progress' );
 			bar.max = all.length;
 			bar.value = done;
-			box.append( el( 'span', 'spin' ), say( MESSAGES.reading, { d: done, n: all.length } ) + ( busy ? MESSAGES.waitsLoad : '' ), bar );
+			box.append( el( 'span', 'spin' ), say( MESSAGES.reading, { d: done, n: all.length } ) + ( busy ? MESSAGES.waitsLoad : '' ) + ( stalled ? say( MESSAGES.readingStall, { l: lasted( quiet ) } ) : '' ), bar );
 			r.a.parts.going.replaceChildren( box );
 		}
 
