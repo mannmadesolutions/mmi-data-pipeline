@@ -1929,7 +1929,7 @@ class MMI_Import_Preview {
         if ( ! is_array( $cached ) || empty( $cached['computed_at'] ) ) {
             return null;
         }
-        $age = time() - strtotime( $cached['computed_at'] );
+        $age = time() - (int) get_gmt_from_date( $cached['computed_at'], 'U' ); // stored in the site's time zone
         return array_merge( $cached, [
             'stale'       => $age >= self::PENDING_STATS_FRESH_SECONDS,
             'age_seconds' => $age,
@@ -1947,13 +1947,10 @@ class MMI_Import_Preview {
      */
     public function get_profile_pending_stats( string $profile_id, bool $force_refresh = false ): array {
         $key    = self::pending_stats_setting_key( $profile_id );
-        $cached = MMI_DB::get_setting( $key, null );
+        $cached = self::get_cached_profile_pending_stats( $profile_id );
 
-        $is_fresh = is_array( $cached ) && ! empty( $cached['computed_at'] )
-            && ( time() - strtotime( $cached['computed_at'] ) ) < self::PENDING_STATS_FRESH_SECONDS;
-
-        if ( is_array( $cached ) && ! $force_refresh && $is_fresh ) {
-            return array_merge( $cached, [ 'stale' => false ] );
+        if ( $cached && ! $force_refresh && ! $cached['stale'] ) {
+            return $cached;
         }
 
         // Prevent two concurrent computations for the same profile (a

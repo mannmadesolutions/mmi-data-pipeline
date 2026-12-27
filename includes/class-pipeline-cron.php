@@ -57,6 +57,9 @@ class MMI_Pipeline_Cron {
      */
     const PROFILE_BATCH_LOCK_TTL = 10 * MINUTE_IN_SECONDS;
 
+    /** A profile import unfinished after this long is dead: it is recorded as Failed and a new one starts. */
+    const PROFILE_RUN_ABANDONED_S = 90 * MINUTE_IN_SECONDS;
+
     /**
      * Site-wide past-due Action Scheduler pending-action count above which a
      * profile-import failure alert should name the backlog as the likely root
@@ -1757,6 +1760,17 @@ class MMI_Pipeline_Cron {
 
         $state_key = 'mmi_pipeline_profile_batch_state_' . $profile_id;
 
+        // An unfinished run whose lock ran out may only be waiting in a slow queue. Until it counts as abandoned it is left
+        // alone: a new run would overwrite its state without a Failed row while its batches still fire. started_at is in the
+        // site's time zone; compared with time() as it stood, every run looked hours old here (2026-12-27).
+        $previous_state = MMI_DB::get_setting( $state_key, null );
+        $unfinished     = is_array( $previous_state ) && ! empty( $previous_state['started_at'] );
+        $age_seconds    = $unfinished ? time() - (int) get_gmt_from_date( $previous_state['started_at'], 'U' ) : 0;
+        if ( $unfinished && $age_seconds <= self::PROFILE_RUN_ABANDONED_S ) {
+            MMI_Logger::info( "Scheduled profile import skipped [{$profile_id}] — the run from {$previous_state['started_at']} hasn't finished; it counts as abandoned after " . ( self::PROFILE_RUN_ABANDONED_S / MINUTE_IN_SECONDS ) . ' min', [], 'sync', 'MMI_Pipeline_Cron' );
+            return;
+        }
+
         // Initial lock — just needs to survive until the first batch action fires
         // and renews it (see run_profile_import_batch()). If Action Scheduler never
         // picks up that first action at all, this TTL is what eventually releases
@@ -1773,71 +1787,67 @@ class MMI_Pipeline_Cron {
         // quietly gone stale — this is the actual gap behind "the email says failed
         // but the dashboard only shows Success": the dashboard never had anything to
         // show because finish_profile_import() never got called even once.
-        $previous_state = MMI_DB::get_setting( $state_key, null );
-        if ( is_array( $previous_state ) && ! empty( $previous_state['started_at'] ) ) {
-            $age_seconds = time() - strtotime( $previous_state['started_at'] );
-            if ( $age_seconds > 90 * MINUTE_IN_SECONDS ) {
-                // A batch action that's still sitting past-due in a backlogged Action
-                // Scheduler queue looks identical from here to one whose worker actually
-                // crashed — don't assert "fataled" as the cause when the more likely
-                // explanation (queue starvation) is directly checkable.
-                $as_backlog = self::get_action_scheduler_backlog();
-                $last_error = $as_backlog !== null
-                    ? 'A previous batch run never reached completion.' . self::describe_as_backlog( $as_backlog )
-                    : 'A previous batch run never reached completion — most likely a worker process fataled (e.g. memory exhaustion) without updating the state record.';
+        if ( $unfinished ) {
+            // A batch action that's still sitting past-due in a backlogged Action
+            // Scheduler queue looks identical from here to one whose worker actually
+            // crashed — don't assert "fataled" as the cause when the more likely
+            // explanation (queue starvation) is directly checkable.
+            $as_backlog = self::get_action_scheduler_backlog();
+            $last_error = $as_backlog !== null
+                ? 'A previous batch run never reached completion.' . self::describe_as_backlog( $as_backlog )
+                : 'A previous batch run never reached completion — most likely a worker process fataled (e.g. memory exhaustion) without updating the state record.';
 
-                MMI_Logger::error(
-                    "Scheduled profile import [{$profile_id}] — previous dispatch from {$previous_state['started_at']} never completed (no finish_profile_import() in " . round( $age_seconds / 60 ) . ' min); recording as Failed and starting fresh.',
-                    array_filter( [ 'previous_state' => $previous_state, 'as_backlog' => $as_backlog ] ),
-                    'sync',
-                    'MMI_Pipeline_Cron'
-                );
-                $abandoned_history_id = MMI_DB::append_import_history( [
-                    'supplier_id'  => implode( ',', array_keys( $previous_state['per_supplier'] ?? [] ) ),
-                    'profile_id'   => $profile_id,
-                    'started_at'   => $previous_state['started_at'],
-                    'completed_at' => current_time( 'mysql' ),
-                    'imported'     => 0,
-                    'updated'      => 0,
-                    'skipped'      => 0,
-                    'errors'       => 1,
-                    'status'       => 'Failed',
-                    'notes'        => wp_json_encode( [
-                        'abandoned'     => true,
-                        'last_error'    => $last_error,
-                        'partial_state' => $previous_state['per_supplier'] ?? [],
-                    ] ),
-                ] );
-                $abandoned_message = 'Previous run abandoned — ' . $last_error;
-                $abandoned_context = [
-                    [ 'label' => 'Profile',     'value' => $profile_id ],
-                    [ 'label' => 'Stuck since', 'value' => $previous_state['started_at'] ],
-                ];
-                if ( $as_backlog !== null ) {
-                    $abandoned_context[] = [ 'label' => 'AS Backlog (site-wide)', 'value' => number_format( $as_backlog['total'] ) . ' overdue' ];
-                    $abandoned_context[] = [ 'label' => 'Likely Cause',           'value' => $as_backlog['top_hook'] ];
-                }
-                self::record_problem( 'import-' . $profile_id, sprintf( 'Import failed: %s', self::get_profile_label( $profile_id ) ), $abandoned_message, $abandoned_context );
-                // Also surface this on the Data Pipeline page — main.php's notice
-                // banner reads this exact key.
-                MMI_DB::set_setting( 'mmi_pipeline_process_error_profile_' . $profile_id, [
-                    'message'    => $abandoned_message,
-                    'time'       => current_time( 'mysql' ),
-                    'process'    => sprintf( 'Import Profile: %s', self::get_profile_label( $profile_id ) ),
-                    'history_id' => (int) $abandoned_history_id,
-                ] );
-
-                // The dead run's batch actions may still be sitting in the Action
-                // Scheduler queue (e.g. paused mid-retry, or simply never picked up).
-                // Cancel them before queuing the fresh run's actions below — otherwise
-                // a zombie batch can fire later, read the FRESH state record (since
-                // it shares the same $state_key), and either corrupt it via a racing
-                // read-modify-write or hit "missing state record" after the fresh run
-                // already finished and deleted it. Filtered to this profile's own
-                // pending actions only — 'mmi-pipeline-profile-import' is a shared
-                // group across every profile, not just this one.
-                self::cancel_pending_batch_actions( $profile_id );
+            MMI_Logger::error(
+                "Scheduled profile import [{$profile_id}] — previous dispatch from {$previous_state['started_at']} never completed (no finish_profile_import() in " . round( $age_seconds / 60 ) . ' min); recording as Failed and starting fresh.',
+                array_filter( [ 'previous_state' => $previous_state, 'as_backlog' => $as_backlog ] ),
+                'sync',
+                'MMI_Pipeline_Cron'
+            );
+            $abandoned_history_id = MMI_DB::append_import_history( [
+                'supplier_id'  => implode( ',', array_keys( $previous_state['per_supplier'] ?? [] ) ),
+                'profile_id'   => $profile_id,
+                'started_at'   => $previous_state['started_at'],
+                'completed_at' => current_time( 'mysql' ),
+                'imported'     => 0,
+                'updated'      => 0,
+                'skipped'      => 0,
+                'errors'       => 1,
+                'status'       => 'Failed',
+                'notes'        => wp_json_encode( [
+                    'abandoned'     => true,
+                    'last_error'    => $last_error,
+                    'partial_state' => $previous_state['per_supplier'] ?? [],
+                ] ),
+            ] );
+            $abandoned_message = 'Previous run abandoned — ' . $last_error;
+            $abandoned_context = [
+                [ 'label' => 'Profile',     'value' => $profile_id ],
+                [ 'label' => 'Stuck since', 'value' => $previous_state['started_at'] ],
+            ];
+            if ( $as_backlog !== null ) {
+                $abandoned_context[] = [ 'label' => 'AS Backlog (site-wide)', 'value' => number_format( $as_backlog['total'] ) . ' overdue' ];
+                $abandoned_context[] = [ 'label' => 'Likely Cause',           'value' => $as_backlog['top_hook'] ];
             }
+            self::record_problem( 'import-' . $profile_id, sprintf( 'Import failed: %s', self::get_profile_label( $profile_id ) ), $abandoned_message, $abandoned_context );
+            // Also surface this on the Data Pipeline page — main.php's notice
+            // banner reads this exact key.
+            MMI_DB::set_setting( 'mmi_pipeline_process_error_profile_' . $profile_id, [
+                'message'    => $abandoned_message,
+                'time'       => current_time( 'mysql' ),
+                'process'    => sprintf( 'Import Profile: %s', self::get_profile_label( $profile_id ) ),
+                'history_id' => (int) $abandoned_history_id,
+            ] );
+
+            // The dead run's batch actions may still be sitting in the Action
+            // Scheduler queue (e.g. paused mid-retry, or simply never picked up).
+            // Cancel them before queuing the fresh run's actions below — otherwise
+            // a zombie batch can fire later, read the FRESH state record (since
+            // it shares the same $state_key), and either corrupt it via a racing
+            // read-modify-write or hit "missing state record" after the fresh run
+            // already finished and deleted it. Filtered to this profile's own
+            // pending actions only — 'mmi-pipeline-profile-import' is a shared
+            // group across every profile, not just this one.
+            self::cancel_pending_batch_actions( $profile_id );
         }
 
         try {
