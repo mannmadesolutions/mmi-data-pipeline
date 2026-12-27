@@ -5067,6 +5067,14 @@ body.mmi-page .mmi-toolbar .mmi-btn-profile:not([hidden]):not(.hidden) {
     color: var(--mmi-table-head-text);
 }
 
+/* Body cells of any `widefat` table: core's `.widefat td` sets its own text color and line height, so they read
+   lighter and taller than the Style Manager's preview. Core's own weight (0,1,1), so a screen's rules still win. */
+:where(body:not(.mmi-own-look)) .mmi-uniform-table:where(.widefat) td,
+:where(body.mmi-page:not(.mmi-own-look)) .widefat:where(:not(.form-table, .diff, [data-mmi-table="plain"]):has(> thead)) td {
+    color: inherit;
+    line-height: inherit;
+}
+
 .mmi-uniform-table tbody tr {
     border-bottom: 1px solid var(--mmi-table-border-color);
     transition: background 0.15s, border-color 0.15s;
