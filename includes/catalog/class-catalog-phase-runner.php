@@ -507,7 +507,7 @@ final class Catalog_Phase_Runner {
 
         $duration_ms = 0;
         if ( ! empty( $state['started_at'] ) ) {
-            $duration_ms = (int) round( ( time() - strtotime( $state['started_at'] ) ) * 1000 );
+            $duration_ms = (int) round( ( time() - (int) get_gmt_from_date( $state['started_at'], 'U' ) ) * 1000 ); // started_at is in the site's time zone
         }
 
         $visibility = self::reconcile_stock_visibility();
