@@ -1627,7 +1627,7 @@ tr.mmi-wb-mp-gone.is-leaving {
     color: var(--mmi-wb-muted);
 }
 .mmi-wb-split-meta .mmi-badge {
-    font-size: 10px;
+    font-size: calc(var(--mmi-badge-font-size, 11px) - 1px);
 }
 .mmi-wb-split-list .mmi-wb-split-num {
     text-align: right;
@@ -1666,7 +1666,7 @@ tr.mmi-wb-mp-gone.is-leaving {
     vertical-align: baseline;
 }
 .mmi-wb-bs-site .mmi-badge {
-    font-size: 10px;
+    font-size: calc(var(--mmi-badge-font-size, 11px) - 1px);
     vertical-align: 1px;
 }
 .mmi-wb-bs-site a {
@@ -3333,7 +3333,7 @@ tr.mmi-wb-mp-gone.is-leaving {
    the cell's right edge, so their headings were 21px tall against 37px. */
 .mmi-workbench .widefat thead th,
 .mmi-workbench .widefat thead td:not(.check-column) {
-    padding: 8px 10px;
+    padding: var(--mmi-table-cell-padding, 9px 12px);
     vertical-align: middle;
     white-space: nowrap;
     overflow: hidden;
@@ -4130,7 +4130,7 @@ a.mmi-wb-du-title:focus-visible {
 .mmi-wb-du-role-badge {
     flex: 0 0 100%;
     align-self: flex-start;
-    font-size: 12px;
+    font-size: calc(var(--mmi-badge-font-size, 11px) + 1px);
     font-weight: 600;
     color: #50575e;
 }

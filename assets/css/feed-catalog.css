@@ -129,8 +129,8 @@
     position: sticky;
     top: var(--wp-admin--admin-bar--height, 32px);
     z-index: 2;
-    padding: 8px 10px;
-    background: var(--mmi-gray-100, #f6f7f7);
+    padding: var(--mmi-table-cell-padding, 9px 12px);
+    background: var(--mmi-table-head-bg, #f6f7f7);
     box-shadow: inset 0 -1px 0 var(--mmi-gray-300, #dcdcde);
     text-align: left;
     font-weight: 600;
@@ -143,7 +143,7 @@
 /* Sort arrows: the shared th.sortable / .sorted-asc / .sorted-desc. */
 .mmi-fc-table > tbody > tr > td {
     padding: 8px 10px;
-    border-bottom: 1px solid var(--mmi-gray-200, #f0f0f1);
+    border-bottom: 1px solid var(--mmi-table-border-color, #f0f0f0);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -493,7 +493,7 @@
 .mmi-fc-cmp th,
 .mmi-fc-cmp td {
     padding: 7px 10px;
-    border-bottom: 1px solid var(--mmi-gray-200, #f0f0f1);
+    border-bottom: 1px solid var(--mmi-table-border-color, #f0f0f0);
     text-align: left;
     vertical-align: top;
     word-break: break-word;

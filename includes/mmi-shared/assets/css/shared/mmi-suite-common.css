@@ -1575,7 +1575,7 @@ div.wrap div.mmi-header p,
 /* Larger badge variant */
 .mmi-badge-lg {
   padding: 5px 12px;
-  font-size: 12px;
+  font-size: calc(var(--mmi-badge-font-size, 11px) + 1px);
 }
 
 /* ===================================
@@ -1592,37 +1592,29 @@ div.wrap div.mmi-header p,
 }
 
 .mmi-table thead {
-  background: var(--mmi-gray-100);
+  background: var(--mmi-table-head-bg);
 }
 
 .mmi-table th {
-  padding: 12px 15px;
+  padding: var(--mmi-table-cell-padding, 9px 12px);
   text-align: left;
   font-weight: 600;
-  font-size: 12px;
-  color: var(--mmi-text-secondary);
+  font-size: 11px;
+  color: var(--mmi-table-head-text);
   text-transform: uppercase;
-  letter-spacing: 0.5px;
-  border-bottom: 2px solid var(--mmi-gray-300);
+  letter-spacing: 0.4px;
+  border-bottom: 2px solid #ddd;
 }
 
 .mmi-table td {
-  padding: 12px 15px;
-  border-bottom: 1px solid var(--mmi-gray-200);
+  padding: var(--mmi-table-cell-padding, 9px 12px);
+  border-bottom: 1px solid var(--mmi-table-border-color);
   color: var(--mmi-text-primary);
   font-size: 14px;
 }
 
 .mmi-table tbody tr:hover {
-  background: rgba(69, 133, 44, 0.03);
-}
-
-.mmi-table tbody tr:nth-child(even) {
-  background: var(--mmi-gray-50);
-}
-
-.mmi-table tbody tr:nth-child(even):hover {
-  background: rgba(69, 133, 44, 0.05);
+  background: var(--mmi-table-row-hover-bg);
 }
 
 .mmi-table tbody tr:last-child td {
@@ -2371,33 +2363,6 @@ div.wrap div.mmi-header p,
 /* ===================================
    LICENSE TABLE STYLES
    =================================== */
-.mmi-table {
-    width: 100%;
-    border-collapse: collapse;
-    background: var(--mmi-bg-white);
-    border-radius: 8px;
-    overflow: hidden;
-    box-shadow: 0 1px 3px rgba(0,0,0,0.08);
-}
-
-.mmi-table thead tr {
-    background: var(--mmi-gray-100);
-}
-
-.mmi-table th {
-    padding: 12px 20px;
-    text-align: left;
-    font-weight: 600;
-    color: var(--mmi-text-primary);
-    font-size: 14px;
-}
-
-.mmi-table td {
-    padding: 12px 20px;
-    border-top: 1px solid var(--mmi-gray-300);
-    color: var(--mmi-text-secondary);
-}
-
 .mmi-table tr td:first-child {
     font-weight: 500;
 }
@@ -3000,7 +2965,7 @@ div.wrap div.mmi-header p,
     position: sticky;
     top: 0;
     z-index: var(--mmi-z-sticky, 200);
-    background: var(--mmi-gray-200);
+    background: var(--mmi-table-head-bg);
     box-shadow: 0 2px 4px rgba(0, 0, 0, 0.08);
 }
 
@@ -3052,9 +3017,9 @@ div.wrap div.mmi-header p,
     padding: 0 10px !important;
     font-size: 12px !important;
     line-height: 26px !important;
-    color: #646970 !important;
-    border-color: #c3c4c7 !important;
-    background: #fff !important;
+    color: var(--mmi-button-secondary-text, #2c3338) !important;
+    border-color: var(--mmi-button-secondary-border, #c3c4c7) !important;
+    background: var(--mmi-button-secondary-bg, #fff) !important;
 }
 .mmi-column-customize-btn:hover,
 .mmi-filter-customize-btn:hover {
@@ -5041,10 +5006,10 @@ body.mmi-page .mmi-toolbar .mmi-btn-profile:not([hidden]):not(.hidden) {
  * see the Section Card block above for the same trigger.
  *
  * Usage: add `mmi-uniform-table` to any <table> (drop WP core's own
- * `widefat striped`, which otherwise fights this look via its own competing
- * zebra-stripe/hover rules). Add the `--hoverable` modifier only when a row's
- * background is purely decorative — never on a table whose row background is
- * a real data encoding a flat hover color would visually contradict. Add
+ * `widefat striped`). Every other table on an MMI screen gets the same look from
+ * "Every data table on an MMI screen" below. Rows tint on hover without a
+ * modifier (2026-12-27): that rule is weaker than any row state's own
+ * background, which used to be why `--hoverable` was opt-in. Add
  * `mmi-uniform-row--selectable` to a <tr> for a click-to-select +
  * left-border-accent row.
  */
@@ -5139,6 +5104,71 @@ table.mmi-uniform-table:where(.widefat) {
 
 .mmi-uniform-table--hoverable tbody tr:hover {
     background: var(--mmi-table-row-hover-bg);
+}
+
+/* ── Every data table on an MMI screen (2026-12-27; owner: "Style manager should be able to be applied to every
+   element within MMI plugins"). A table with a heading row takes the Style Manager's Tables & Rows with no class of
+   its own, so one a script or the Workbench builds follows too. Left out: settings forms, layout tables, diffs, and
+   a table marked data-mmi-table="plain".
+   Two weights on purpose. A `widefat` table must outrank WordPress's own rules (up to 0,2,1). Any other table gets
+   the look at almost no weight, so a compact table's own spacing wins. Colors belong in the tokens either way.
+   Borders sit on the cells, not a collapsed table: Safari loses a sticky heading's border when it's collapsed. */
+:where(body.mmi-page table:not(.mmi-uniform-table, .form-table, .diff, [role="presentation"], [data-mmi-table="plain"]):has(> thead)) > thead > tr > :is(th, td),
+:where(body.mmi-page) table.widefat:where(:not(.mmi-uniform-table, .diff, [data-mmi-table="plain"]):has(> thead)) > thead > tr > :is(th, td) {
+    background: var(--mmi-table-head-bg);
+    color: var(--mmi-table-head-text);
+    font-size: 11px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.4px;
+    border-bottom: 2px solid #ddd;
+    border-right: 1px solid #e5e5e5;
+}
+
+:where(body.mmi-page table:not(.mmi-uniform-table, .form-table, .diff, [role="presentation"], [data-mmi-table="plain"]):has(> thead)) > tbody > tr > :is(th, td),
+:where(body.mmi-page) table.widefat:where(:not(.mmi-uniform-table, .diff, [data-mmi-table="plain"]):has(> thead)) > tbody > tr > :is(th, td) {
+    border-bottom: 1px solid var(--mmi-table-border-color);
+    border-right: 1px solid var(--mmi-table-border-color);
+}
+
+:where(body.mmi-page table:not(.mmi-uniform-table, .form-table, .diff, [role="presentation"], [data-mmi-table="plain"]):has(> thead)) > * > tr > :is(th, td):where(:not(.check-column)),
+:where(body.mmi-page) table.widefat:where(:not(.mmi-uniform-table, .diff, [data-mmi-table="plain"]):has(> thead)) > * > tr > :is(th, td):where(:not(.check-column)) {
+    padding: var(--mmi-table-cell-padding, 9px 12px);
+}
+
+/* WordPress gives a sortable heading no padding and expects a link inside to carry it; MMI headings sort by script.
+   The class is written twice to equal WordPress's rule (0,2,1) and no more. */
+:where(body.mmi-page table.widefat:not(.mmi-uniform-table, .diff, [data-mmi-table="plain"]) > thead > tr) > th:is(.sortable, .sorted):is(.sortable, .sorted):where(:not(:has(> a))) {
+    padding: var(--mmi-table-cell-padding, 9px 12px);
+    padding-right: 24px;
+}
+
+/* A heading whose sort is a link: the link fills the cell and carries the padding. */
+:where(body.mmi-page table) > thead > tr > th:is(.sortable, .sorted) > a {
+    padding: var(--mmi-table-cell-padding, 9px 12px);
+    color: inherit;
+}
+
+:where(body.mmi-page) table.widefat:where(:not(.mmi-uniform-table, .diff, [data-mmi-table="plain"]):has(> thead)) > * > tr > :is(th, td):where(:last-child) {
+    border-right: 0;
+}
+
+:where(body.mmi-page) table.widefat:where(:not(.mmi-uniform-table, .diff, [data-mmi-table="plain"]):has(> thead)) {
+    border: 0;
+    box-shadow: none;
+}
+
+/* The row tint is a variable, so a hovered row and WordPress's zebra stripe are one declaration each, and a row
+   with a state of its own (picked, open, failed) keeps that color. */
+:where(body.mmi-page table:has(> thead) > tbody, .mmi-uniform-table > tbody) > :where(tr) {
+    --mmi-row-tint: transparent;
+    background-color: var(--mmi-row-tint);
+}
+:where(body.mmi-page table:has(> thead) > tbody, .mmi-uniform-table > tbody) > :where(tr:hover) {
+    --mmi-row-tint: var(--mmi-table-row-hover-bg);
+}
+:where(body.mmi-page table).striped > tbody > :nth-child(odd) {
+    background-color: var(--mmi-row-tint, transparent);
 }
 
 .mmi-uniform-row--selectable {
@@ -6031,16 +6061,16 @@ button.mmi-cbd-chip.is-active {
 .mmi-cbd-table td {
     padding: 5px 8px;
     text-align: left;
-    border-bottom: 1px solid #f0f0f0;
+    border-bottom: 1px solid var(--mmi-table-border-color);
     line-height: 1.5;
 }
 
 .mmi-cbd-table th {
     position: sticky;
     top: 0;
-    background: #f6f7f7;
+    background: var(--mmi-table-head-bg);
     font-weight: 600;
-    color: #50575e;
+    color: var(--mmi-table-head-text);
 }
 
 .mmi-cbd-row--in-result {

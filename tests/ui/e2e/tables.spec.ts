@@ -52,8 +52,10 @@ for (const key of SECTIONS) {
     await expect(pane.locator("table thead .mmi-resize-handle").first()).toBeAttached();
     // Tables the shared sorter (mmi-table-sort.js) sorts are marked a moment after their rows arrive.
     await expect.poll(async () => (await looks(page)).flatMap((t) => t.unsorted), { timeout: 5000 }).toEqual([]);
+    // The Style Manager's cell padding, whatever it is set to.
+    const cellPadding = await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--mmi-table-cell-padding").trim() || "9px 12px");
     for (const t of await looks(page)) {
-      expect(t.pads, `${t.id} heading padding`).toEqual(["8px 10px"]);
+      expect(t.pads, `${t.id} heading padding`).toEqual([cellPadding]);
       expect(t.heights.length, `${t.id} heading heights ${t.heights.join(",")}`).toBe(1);
       expect(t.unsorted, `${t.id} headings that don't sort`).toEqual([]);
       expect(t.handles, `${t.id} resize handles`).toBe(t.heads);

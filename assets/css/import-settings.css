@@ -11,104 +11,6 @@
    a CSS Ownership violation now that a class used by more than one
    plugin must live in the shared file. */
 
-/* ── Uniform Table Row System ─────────────────────────────────────────────
- * One shared visual language for every data table this plugin renders —
- * Supplier Data Sources, Import Profiles (Import + Export tabs), Import
- * History (Import + Export tabs), Review & Compare's preview table, and
- * Export Preview — so header background, cell padding, row border color,
- * base font-size and hover behavior match across tables that sit one
- * scroll apart. Canonical values are the Supplier Data Sources table's
- * own. No table's own CSS block layers different numbers on top, so
- * there's exactly one place these values live.
- *
- * mmi-suite-common.css carries the same rules, because
- * mmi-reverb-integration's Logs tab needs this row/header look for its
- * sync-health tables. This copy is left in place deliberately
- * (identical rules) rather than risk a cross-plugin removal on this
- * heavily-used page; new consumers should use the shared definition.
- *
- * Usage: add `mmi-uniform-table` to any <table>. Add the `--hoverable`
- * modifier only when a row's background is purely decorative (Supplier
- * Data Sources, Import Profiles, Import History, Export Preview) — NOT on
- * Review & Compare's preview table, whose row backgrounds are a real data
- * encoding (create/update/conflict/supplier tint, see import-preview.css)
- * that a flat hover color would visually contradict rather than
- * complement. Add `mmi-uniform-row--selectable` to a <tr> for the
- * click-to-select + left-border-accent mechanic shared by Supplier Data
- * Sources rows and Import Profile rows (see activateSupplierRow() /
- * activateCard() in their respective JS files).
- */
-.mmi-uniform-table {
-    width: 100%;
-    border-collapse: collapse;
-    border-spacing: 0;
-    font-size: 13px;
-}
-
-.mmi-uniform-table thead tr {
-    background: #f6f7f7;
-}
-
-.mmi-uniform-table thead th {
-    /* Background set here too, not just on thead tr above — a position:sticky
-       header (Import Preview, Import History) needs its own opaque background
-       on the sticky element itself, not an inherited one, or scrolled content
-       shows through underneath it. */
-    background: #f6f7f7;
-    padding: 9px 12px;
-    text-align: left;
-    font-size: 11px;
-    font-weight: 600;
-    color: #3c434a;
-    text-transform: uppercase;
-    letter-spacing: 0.4px;
-    border-bottom: 2px solid #ddd;
-    border-right: 1px solid #e5e5e5;
-    white-space: nowrap;
-}
-
-.mmi-uniform-table thead th:last-child {
-    border-right: none;
-}
-
-.mmi-uniform-table tbody tr {
-    border-bottom: 1px solid #f0f0f0;
-    transition: background 0.15s, border-color 0.15s;
-}
-
-.mmi-uniform-table tbody tr:last-child {
-    border-bottom: none;
-}
-
-.mmi-uniform-table tbody td {
-    padding: 6px 12px;
-    vertical-align: middle;
-    border-right: 1px solid #f0f0f0;
-}
-
-.mmi-uniform-table tbody td:last-child {
-    border-right: none;
-}
-
-.mmi-uniform-table--hoverable tbody tr:hover {
-    background: #f6f9f2;
-}
-
-.mmi-uniform-row--selectable {
-    cursor: pointer;
-    border-left: 3px solid transparent;
-}
-
-.mmi-uniform-row--selectable:focus {
-    outline: 2px solid #45852C;
-    outline-offset: -2px;
-}
-
-.mmi-uniform-row--selectable.is-active {
-    background: #f0f9ea;
-    border-left-color: #45852C;
-}
-
 /* ===== IMPORT PROFILE SELECTOR ===== */
 .mmi-profile-selector {
     margin: 20px 0 20px 0;
@@ -4807,7 +4709,7 @@ ul.mmi-pk-quality-list {
 
 .mmi-psb-mode-badge {
     /* inherits .mmi-pgc-mode-badge sizing; small overrides for context bar */
-    font-size: 12px;
+    font-size: calc(var(--mmi-badge-font-size, 11px) + 1px);
     padding: 3px 10px;
 }
 
@@ -4990,8 +4892,8 @@ ul.mmi-pk-quality-list {
     display: inline-flex;
     align-items: center;
     padding: 2px 8px;
-    border-radius: 10px;
-    font-size: 11px;
+    border-radius: var(--mmi-badge-radius, 12px);
+    font-size: var(--mmi-badge-font-size, 11px);
     font-weight: 600;
     color: #333;
     background: rgba(var(--badge-raw-color, 69, 133, 44), 0.12);
@@ -5442,20 +5344,20 @@ ul.mmi-pk-quality-list {
 
 .mmi-topbar-schedule-table thead th {
     text-align: left;
-    padding: 6px 12px;
+    padding: var(--mmi-table-cell-padding, 9px 12px);
     font-size: 11px;
     font-weight: 600;
-    color: #3c434a;
+    color: var(--mmi-table-head-text, #3c434a);
     text-transform: uppercase;
     letter-spacing: 0.4px;
-    background: #eff0f1;
+    background: var(--mmi-table-head-bg, #f6f7f7);
     border-bottom: 2px solid #dcdcde;
 }
 
 .mmi-topbar-schedule-table tbody td {
-    padding: 8px 12px;
+    padding: var(--mmi-table-cell-padding, 9px 12px);
     vertical-align: middle;
-    border-bottom: 1px solid #f0f0f1;
+    border-bottom: 1px solid var(--mmi-table-border-color, #f0f0f0);
 }
 
 .mmi-topbar-schedule-table tbody tr:last-child td {
@@ -5463,7 +5365,7 @@ ul.mmi-pk-quality-list {
 }
 
 .mmi-topbar-schedule-table tbody tr:hover {
-    background: rgba(69, 133, 44, 0.04);
+    background: var(--mmi-table-row-hover-bg, #f6f9f2);
 }
 
 /* Group-header row separating the table's row types (API Data Sources vs.

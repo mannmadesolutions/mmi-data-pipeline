@@ -610,8 +610,8 @@
 .mmi-source-type-badge {
     display: inline-block;
     padding: 4px 12px;
-    border-radius: 12px;
-    font-size: 12px;
+    border-radius: var(--mmi-badge-radius, 12px);
+    font-size: calc(var(--mmi-badge-font-size, 11px) + 1px);
     font-weight: 600;
     text-transform: uppercase;
 }

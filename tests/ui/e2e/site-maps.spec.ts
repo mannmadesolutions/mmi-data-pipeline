@@ -368,7 +368,7 @@ test("the open site's tables meet the Workbench table standard: headings sort, c
         over: Math.round(el.scrollWidth - box.clientWidth),
       };
     });
-    expect(look.pads, `${id} heading padding`).toEqual(["8px 10px"]);
+    expect(look.pads, `${id} heading padding`).toEqual([await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--mmi-table-cell-padding").trim() || "9px 12px")]);
     expect(look.unsorted, `${id} headings that don't sort`).toEqual([]);
     expect(look.handles, `${id} resize handles`).toBe(look.heads);
     expect(look.over, `${id} runs past its box`).toBeLessThanOrEqual(0);

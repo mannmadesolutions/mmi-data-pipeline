@@ -83,7 +83,7 @@ if ( ! defined( 'ABSPATH' ) && ! defined( 'MMI_SHARED_LIB_STANDALONE_TEST' ) ) {
  * plugin's registration would silently report the FIRST plugin's version
  * instead of its own, breaking negotiation entirely.
  */
-$mmi_shared_lib_this_copy_version = '1.61.1';
+$mmi_shared_lib_this_copy_version = '1.61.2';
 
 /**
  * This copy's own class-name-to-file map. Registered alongside version/dir
@@ -897,7 +897,12 @@ if ( ! function_exists( 'mmi_shared_assets_enqueue' ) ) {
 					}
 				}
 				if ( $css_vars ) {
-					wp_add_inline_style( 'mmi-suite-common', ':root{' . implode( '', $css_vars ) . '}' );
+					$root = ':root{' . implode( '', $css_vars ) . '}';
+					wp_add_inline_style( 'mmi-suite-common', $root );
+					// The same values with no stylesheet, for a plugin's CSS on screens that don't load
+					// mmi-suite-common (an admin-bar panel, a WordPress dashboard widget): depend on this handle.
+					wp_register_style( 'mmi-ui-tokens', false, array(), $ver );
+					wp_add_inline_style( 'mmi-ui-tokens', $root );
 				}
 			}
 		}

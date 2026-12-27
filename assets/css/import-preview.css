@@ -539,8 +539,8 @@
     padding: 4px 10px;
     color: white;
     background: #666;
-    border-radius: 4px;
-    font-size: 10px;
+    border-radius: var(--mmi-badge-radius, 12px);
+    font-size: calc(var(--mmi-badge-font-size, 11px) - 1px);
     font-weight: 600;
     text-transform: uppercase;
 }
@@ -562,7 +562,7 @@
 }
 
 .mmi-badge-status { 
-    font-size: 10px; 
+    font-size: calc(var(--mmi-badge-font-size, 11px) - 1px); 
     white-space: nowrap; 
 }
 
@@ -593,7 +593,7 @@
     border: 1px solid #f0b849;
     display: inline-block;
     margin-left: 6px;
-    font-size: 11px;
+    font-size: var(--mmi-badge-font-size, 11px);
 }
 
 /* "N products share this key": a new-tab link to Duplicates' Collisions in the Product Workbench. */
@@ -781,12 +781,12 @@ a.mmi-badge-pk-collision:focus-visible {
 .mmi-source-inspect-tax-table td {
     text-align: left;
     padding: 6px 8px;
-    border-bottom: 1px solid #f0f0f1;
+    border-bottom: 1px solid var(--mmi-table-border-color, #f0f0f0);
     vertical-align: top;
 }
 
 .mmi-source-inspect-tax-table th {
-    background: #f6f7f7;
+    background: var(--mmi-table-head-bg, #f6f7f7);
     font-weight: 600;
 }
 
