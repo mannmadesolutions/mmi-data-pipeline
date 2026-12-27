@@ -1,1 +1,10 @@
 ui-e2e pass 354 on stand-in on this server
+lint pass 346 files
+site-rules pass
+page pass 19 features, 15 screenshots; 2 warnings
+release-audit pass 0 dead, 0 high, 0 new
+review pass 0 open, 0 fixed, 4 not real
+shared-lib pass 9 scenarios
+ui-check pass 194
+customer-site pass 27 ok on c5a8272 as installed
+ajax-timing pass 27 timed, 2 slow, 0 failed
