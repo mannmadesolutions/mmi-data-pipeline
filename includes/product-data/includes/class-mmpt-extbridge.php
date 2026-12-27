@@ -5121,8 +5121,12 @@ class ExtBridge {
 			if ( ! array_intersect( $owners[ $on ], PageAssign::brands_of( $id ) ) ) {
 				$page = str_contains( $on, '.' ) ? self::page_url( $to ) : '';
 				$list = is_string( $page ) && $page !== '' && PictureSources::is_search( $page );
-				if ( is_string( $page ) && $page !== '' && ! $list && self::is_backup( $page ) && self::backup_product( $id ) ) {
-					$away[ $id ] = $page;
+				if ( is_string( $page ) && $page !== '' && ! $list && self::is_backup( $page ) ) {
+					if ( self::backup_product( $id ) ) {
+						$away[ $id ] = $page;
+					} else {
+						$errors[ $id ] = 'A page elsewhere can’t be kept for this product: it isn’t published, is left out of Product Data, or you can’t edit it.';
+					}
 					continue;
 				}
 				$errors[ $id ] = $list ? self::SEARCH_PAGE : ( str_contains( $on, '.' ) ? $on . ' isn’t one of its brand’s sites.' : 'That is not a web address (it must start with https://).' );
