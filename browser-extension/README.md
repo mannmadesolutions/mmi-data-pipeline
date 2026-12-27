@@ -25,7 +25,7 @@ shell's `bridge.js`.
 | `gallery.js` | A product's pictures before and after, as tiles, for `panel.js` and `group.js` |
 | `block.js` | Marks which part of a page several products share is one product's (when the store finds the wrong part); for `group.js`, takes the words a person points at as what the customer must own |
 | `mapper.js` | The live mapper's bridge |
-| `assign.js` | The Products and pages sheet: a maker's products beside the site's pages, each product's search of them, saved together. While the site's list is read it shows the step, the pages found and a clock, warns when nothing moves, and can be stopped and carried on |
+| `assign.js` | The Products and pages sheet: a maker's products beside the site's pages, saved together. A product's field opens the site's pages under it, searched by typing and sorted by title, address or closest name; a product the maker has no page for can be looked up on other sites. While the site's list is read it shows the step, the pages found and a clock, warns when nothing moves, and can be stopped and carried on |
 | `site-read.js` | Reads the site from the maker's own tab: one page, or every address its sitemap lists; for `send.js` and `assign.js`'s scan |
 | `send.js` | Send this site, from the maker's own tab |
 
@@ -60,6 +60,12 @@ the Workbench's Makers (`/layout-commits`).
 On a page of no brand's maker site (a retailer's), the panel asks which product it is for, then offers its pictures (the
 picker, adding by default) and the facts a person selects on the page: system requirements and specifications. They fill
 what the product lacks, are shown before and after, and can be undone. The page is never stored or linked (`BackupSource`).
+
+Its address can be kept as the product's **page elsewhere** (`BackupSource::PAGE_META`), for a product its maker has no page
+for: in the Products and pages sheet, Find it on another site searches Google, SoundCloud or a shop in a new tab with the
+product in hand, and Use this page for it there keeps it (`ext/backup` op `keep`); or an address on another site is pasted in
+the product's field and saved (`ext/assign`). Its row then opens it to take pictures and facts from, or removes it. It never
+becomes the maker page, and a page of search results (`PictureSources::is_search()`) is refused.
 
 ## Where else a product's pictures may be
 

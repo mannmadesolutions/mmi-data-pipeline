@@ -275,6 +275,7 @@
 		heldFail: `${ STORE_HOST } didn’t answer. Hover again to retry.`,
 		handOff: 'Stop',
 		handBackup: 'Use this page for it',
+		handSearch: 'Open the page that has it: %t stays in hand there.',
 		backupSelect: 'Select the lines on the page first (drag over them), then press this again.',
 		backupTake: 'Add these to the product',
 		backupLeave: 'Leave it',
@@ -1130,7 +1131,7 @@
 	/** The site's products and their pages (assign.js). Made once: the review it draws holds what was chosen. */
 	function assign() {
 		state.assign = state.assign || ASSIGN.create( {
-			el, act, ask, reading, working, notice, redraw, hide: hideReview,
+			el, act, ask, reading, working, notice, redraw, lookLine, hide: hideReview,
 			open: ( r ) => state.reviews.assign === r && state.shown === 'assign' && host.style.display !== 'none',
 			changed: () => {
 				state.stale = true; // the panel is read again when the sheet closes (hideReview())
@@ -3069,7 +3070,7 @@
 			body.append( extra );
 		}
 		if ( state.hand ) {
-			body.append( handBar( !! panel.backup, !! panel.linkable ) );
+			body.append( handBar( !! panel.backup, !! panel.linkable, !! panel.searching ) );
 		}
 		if ( panel.back && ( state.drill || panel.back.drill ) ) {
 			body.append( backBar( panel.back ) );
@@ -3309,15 +3310,16 @@
 	}
 
 	/**
-	 * The product in hand: this page, whichever it is, can become its page; a backup source, the page to take from. Opened
+	 * The product in hand: this page, whichever it is, can become its page; a backup source, the page to take from, kept as its
+	 * page elsewhere (BackupSource::keep()); a list of search results (searching), neither: a result is opened first. Opened
 	 * for a part (h.for, PictureSources::FOR), it stays in hand from page to page: pictures and videos are picked from the
 	 * bar, system requirements are taken in the panel's row, and a description is only read.
 	 */
-	function handBar( backup, linkable ) {
+	function handBar( backup, linkable, searching ) {
 		const h = state.hand;
 		const bar = el( 'div', 'hand' );
 		const say = el( 'div' );
-		const said = { pictures: MESSAGES.handPics, videos: MESSAGES.handVideos, audio: MESSAGES.handAudio, requirements: MESSAGES.handReq, description: MESSAGES.handRead }[ h.for ] || '';
+		const said = searching && ! h.for ? MESSAGES.handSearch : { pictures: MESSAGES.handPics, videos: MESSAGES.handVideos, audio: MESSAGES.handAudio, requirements: MESSAGES.handReq, description: MESSAGES.handRead }[ h.for ] || '';
 		const pics = !! { pictures: 1, videos: 1, audio: 1 }[ h.for ]; // opened to pick from, not to link
 		const name = el( 'b', '', ( said || MESSAGES.handOn ).replace( '%t', h.title ) );
 		say.append( name );
@@ -3334,6 +3336,7 @@
 			if ( backup ) {
 				state.hand = null;
 				await ask( { type: 'hand', op: 'stop' } );
+				await ask( { type: 'backup', op: 'keep', url: location.href, product: h.product } ); // refused: the panel it opens says why
 				act( { kind: 'focus', product: h.product }, use );
 				return;
 			}

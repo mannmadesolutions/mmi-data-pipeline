@@ -2,10 +2,15 @@
  * The panel's Products and pages sheet, on any page of a maker's site (owner 2026-12-25: on a vendor's base URL "offer to the
  * user a UI to assign and manage products from the base URL to the vendor URLs which should be scanned at that point"): the
  * brand's products beside the site's own pages. A product with no page gets the page that names it best, ticked when it is a
- * sure match; any product's page can be chosen from the site's list or pasted; Save links the ticked ones together, and the
- * sheet follows each page as it is read. Search the site's pages, on a product's row, lists every page known here, the
- * closest names first, each with the products and the layout it has already, and any of them can be chosen; its scan adds the
- * pages the site's sitemap lists beyond the store's list, read in this browser (site-read.js).
+ * sure match; any product's page can be chosen in its field or pasted; Save links the ticked ones together, and the sheet
+ * follows each page as it is read. A field opens the list of every page known here under it (the picker): what is typed
+ * searches it by title, address or product, its headings sort it, and each page says which products and layout it has
+ * already. Its scan adds the pages the site's sitemap lists beyond the store's list, read in this browser (site-read.js).
+ *
+ * A product its maker has no page for can be looked up on other sites (owner 2026-12-26: "the user needs a mechanism to
+ * select whatever is available"): each search opens with the product in hand, and the page chosen there, or an address
+ * pasted here, is kept as its page elsewhere (BackupSource): a person takes pictures and facts from it by hand, and it never
+ * becomes its maker page.
  *
  * The server lists, matches, saves and follows (ExtBridge::assign(), PageAssign, PageRead); panel.js draws the sheet round this
  * and hands it its helpers (`ui`). A row is changed in place, never the whole sheet: an answer coming in while a person types
@@ -15,7 +20,7 @@
 	'use strict';
 
 	const ASSIGN = { page: 50, links: 500, listMs: 3000, readMs: 3000, lostTries: 5, stallMs: 45000, giveUpMs: 180000, tickMs: 1000 }; // page: PageAssign::MAX_AT_ONCE. stallMs: longer than one request of the store's can take (VendorCatalog::STEP_TIMEOUT_S)
-	const FIND = { first: 8, more: 40, typeMs: 150, names: 2 }; // pages shown at once, and products named on each
+	const FIND = { first: 40, more: 100, typeMs: 150, names: 2 }; // pages listed at once, and products named on each
 	const SCAN = { maps: 40, urls: 5000, gapMs: 1200 }; // sitemap files and pages read at most, a person's pace between files
 	const PAGE_FILE = /^(html?|php|aspx?|\d+)$/i; // PageAssign::PAGE_FILE: a file of another kind is no page
 	const MESSAGES = {
@@ -46,7 +51,7 @@
 		emptyFind: 'No product here matches “%q”.',
 		pageOf: 'The page of %t',
 		tick: 'Save the page of %t',
-		choose: 'Choose or paste its page',
+		choose: 'Choose its page, or paste an address',
 		looking: 'Looking for its page…',
 		match: 'Suggested: %m. Ticked, since the names agree.',
 		maybe: 'Suggested: %m. Check it, then tick it.',
@@ -59,13 +64,13 @@
 		none: 'No maker page',
 		draft: 'Not published',
 		open: 'Open',
-		seek: 'Search the site’s pages',
-		seekClose: 'Close the search',
-		seekFor: 'Search the site’s pages for %t',
-		seekHint: 'Search %n pages by name, address or product',
-		seekOrder: 'Closest names first.',
-		seekNone: 'No page here matches “%q”.',
-		seekEmpty: 'No page here.',
+		pick: 'Show the site’s pages',
+		pickList: 'The site’s pages, for %t',
+		pickCount: '%n of %t pages. Type in the field to search by title, address or product.',
+		pickNone: 'No page of the site matches “%q”.',
+		pickEmpty: 'No page here.',
+		sort: { name: 'Title', path: 'Address', near: 'Closest name' },
+		sortBy: 'Sort by %s',
 		pageViews: { all: 'All pages', free: 'No product yet', used: 'Has a product' },
 		pageMine: 'Its page now',
 		pagePicked: 'Chosen',
@@ -75,8 +80,6 @@
 		pageWants: 'Chosen for %o, not saved yet',
 		pageLayout: 'Layout %l',
 		others: '%o and %n more',
-		use: 'Use this page',
-		useFor: 'Use %p for %t',
 		showMore: 'Show %n more',
 		scan: 'Scan the whole site',
 		scanAgain: 'Scan again',
@@ -87,6 +90,15 @@
 		scanSame: 'The scan found no page that isn’t listed already.',
 		scanEmpty: 'The site has no sitemap your browser could read. Open the page yourself and paste its address above.',
 		scanWall: 'The site is showing a bot check, so the scan stopped. If you get through it yourself, scan again.',
+		away: '%h isn’t one of the maker’s sites. Saved, it is kept as this product’s page elsewhere: you take its pictures and facts from it by hand.',
+		awayStays: ' Its maker page stays as it is.',
+		other: 'Its page elsewhere: ',
+		otherTake: 'Take its pictures and facts',
+		otherDrop: 'Remove',
+		seek: 'Find it on another site',
+		seekClose: 'Close the search',
+		seekLead: 'Search for it on:',
+		seekHelp: 'Opens in a new tab. Open the page that has it there, then press “Use this page for it” in the panel. You can also paste its address in the field above and save.',
 		markNone: 'The maker has no page for it',
 		markGo: 'Click again to remove its page',
 		unmark: 'It has one after all',
@@ -120,27 +132,55 @@
 		.as-v { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 10px; }
 		.as-v button { min-height: 28px; padding: 0 10px; border: 1px solid #c3c4c7; border-radius: 14px; background: #fff; color: #1d2327; font: inherit; font-size: 13px; cursor: pointer; }
 		.as-v button[aria-pressed="true"] { border-color: var(--mmi-accent); background: var(--mmi-accent-tint); color: var(--mmi-accent-ink); font-weight: 600; }
-		.as-q, .as-f input { box-sizing: border-box; min-height: 32px; padding: 4px 8px; border: 1px solid #8c8f94; border-radius: 4px; background: #fff; color: #1d2327; font: inherit; font-size: 13px; }
+		.as-q, .as-c > input { box-sizing: border-box; min-height: 32px; padding: 4px 8px; border: 1px solid #8c8f94; border-radius: 4px; background: #fff; color: #1d2327; font: inherit; font-size: 13px; }
 		.as-q { width: 100%; }
-		.as-q:focus-visible, .as-f input:focus-visible, .as-r > input:focus-visible { outline: 2px solid var(--mmi-accent); outline-offset: 1px; }
+		.as-q:focus-visible, .as-c > input:focus-visible, .as-r > input:focus-visible { outline: 2px solid var(--mmi-accent); outline-offset: 1px; }
 		.as-r { display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: 0 10px; }
 		.as-r > input { width: 16px; height: 16px; margin: 3px 0 0; accent-color: var(--mmi-accent); }
 		.as-r > input:disabled { opacity: .35; }
 		.as-r.on { background: var(--mmi-accent-soft); }
 		.as-f { display: flex; gap: 10px; align-items: center; margin-top: 6px; }
-		.as-f input { flex: 1; min-width: 0; }
+		.as-c { position: relative; flex: 1; min-width: 0; }
+		.as-c > input { width: 100%; padding-right: 34px; text-overflow: ellipsis; }
+		.as-a { position: absolute; top: 1px; right: 1px; width: 32px; height: 30px; padding: 0; border: 0; border-radius: 4px; background: none; color: #50575e; cursor: pointer; }
+		.as-a::before { content: ''; position: absolute; top: 10px; left: 12px; width: 7px; height: 7px; border: solid currentColor; border-width: 0 2px 2px 0; transform: rotate(45deg); }
+		.as-a:hover { color: var(--mmi-accent); }
+		.as-d { position: absolute; z-index: 5; top: calc(100% + 4px); left: 0; right: 0; display: flex; flex-direction: column; max-height: min(420px, 50vh); border: 1px solid var(--mmi-accent-line); border-radius: 6px; background: #fff; box-shadow: 0 6px 20px rgba(0,0,0,.18); overflow: hidden; }
+		.as-d[hidden] { display: none; }
+		.as-d .as-v { margin: 10px 12px 8px; }
+		.as-d .as-top { flex: none; margin: 0; padding: 8px 12px; border-top: 1px solid #dcdcde; background: #f6f7f7; font-size: 12px; }
+		.as-d .as-top .lk { font-size: 12px; }
+		.as-h, .as-o { display: grid; grid-template-columns: minmax(0, 1fr) 56px; align-items: center; }
+		.as-h { flex: none; padding-right: 12px; border-top: 1px solid #dcdcde; border-bottom: 1px solid #dcdcde; background: #f6f7f7; }
+		.as-h > div, .as-o > [role="option"] { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr) 110px; gap: 0 12px; align-items: center; padding: 7px 0 7px 12px; }
+		.as-h button { padding: 0; border: 0; background: none; color: #50575e; font: inherit; font-size: 12px; font-weight: 600; text-align: left; white-space: nowrap; cursor: pointer; }
+		.as-h button:hover, .as-h button[aria-pressed="true"] { color: var(--mmi-accent); }
+		.as-h button:focus-visible, .as-a:focus-visible { outline: 2px solid var(--mmi-accent); outline-offset: 1px; }
+		.as-h button::after { content: '↕'; margin-left: 4px; opacity: .5; }
+		.as-h button[aria-pressed="true"]::after { content: '↑'; opacity: 1; }
+		.as-h button.down::after { content: '↓'; }
+		.as-h button[data-sort="near"]::after { content: ''; }
+		.as-n { flex: 1; min-height: 0; overflow-y: auto; }
+		.as-n ul { margin: 0; padding: 0; list-style: none; }
+		.as-n .b { margin: 8px 12px; }
+		.as-o { padding-right: 12px; border-bottom: 1px solid #f0f0f1; }
+		.as-o:hover, .as-o.at { background: var(--mmi-accent-soft); }
+		.as-o.at { box-shadow: inset 3px 0 0 var(--mmi-accent); }
+		.as-o > [role="option"] { font-size: 13px; cursor: pointer; }
+		.as-o b { font-size: 13px; overflow-wrap: anywhere; }
+		.as-o .chip { justify-self: start; }
+		.as-o .v { overflow-wrap: anywhere; }
+		.as-o .fx { grid-column: 1 / -1; }
+		.as-o > a { justify-self: end; color: var(--mmi-accent); font-size: 12px; text-decoration: none; }
 		.as-f a { flex: none; color: var(--mmi-accent); font-size: 13px; text-decoration: none; }
 		.as-f a[hidden] { display: none; }
 		.as-r .err { color: #a12224; }
+		.as-r .v > a { color: var(--mmi-accent); text-decoration: none; }
+		.as-r .v > a:hover { text-decoration: underline; }
 		.as-r .spin { margin-right: 6px; }
 		.as-p { display: flex; align-items: center; gap: 10px; margin-top: 12px; font-size: 13px; }
 		.as-s { margin-top: 8px; padding: 10px 12px; border: 1px solid #dcdcde; border-radius: 6px; background: #fff; }
-		.as-s[hidden] { display: none; }
-		.as-s .as-v { margin: 8px 0; }
-		.as-s .as-top { margin: 0; }
-		.as-n { margin: 8px 0; padding: 0; list-style: none; border-top: 1px solid #f0f0f1; }
-		.as-n li { padding: 8px 0; border-bottom: 1px solid #f0f0f1; }
-		.as-n li b { font-size: 13px; }
+		.as-s .as-top { margin: 4px 0 0; font-size: 12px; }
 		.as-g { margin: 0 0 12px; padding: 8px 10px; border-radius: 6px; background: #f6f7f7; font-size: 13px; }
 		.as-g.is-stalled { background: #fcf0f1; color: #8a2424; }
 		.wt.as-w:not(.is-stalled) { border-color: var(--mmi-accent-line); border-left-color: var(--mmi-accent); background: var(--mmi-accent-soft); }
@@ -170,6 +210,11 @@
 		}
 	};
 	const nameOf = ( u ) => slugOf( u ).replace( /\.(html?|php|aspx?)$/, '' ).replace( /[-_]+/g, ' ' ).trim().replace( /(^|\s)\S/g, ( c ) => c.toUpperCase() );
+	const hostOf = ( u ) => keyOf( u ).split( '/' )[ 0 ];
+	/** An address as the picker shows it: within its site ("/expansions/hi-voltage-hype"). */
+	const pathOf = ( u ) => short( u ).replace( /^[^/]*/, '' ) || '/';
+	/** The words a shop is searched for: the title without what stands in brackets at its end ("(Download)"), as PictureSources::of(). */
+	const searchFor = ( title ) => title.replace( /\s*\([^()]*\)\s*$/, '' ).trim();
 	const isUrl = ( u ) => /^https?:\/\/[^\s/]+\.[^\s]+$/i.test( u );
 	/** Fills a message's %x placeholders; a function, so a title holding "$&" stays as it is. */
 	const say = ( text, map ) => Object.entries( map ).reduce( ( t, [ k, v ] ) => t.replace( '%' + k, () => String( v ) ), text );
@@ -180,7 +225,7 @@
 	};
 	const count = ( words, n ) => say( words[ n === 1 ? 0 : 1 ], { n } );
 
-	/** @param ui panel.js's helpers: el, act, ask, reading, working, notice, redraw, open( review ), changed(), hide */
+	/** @param ui panel.js's helpers: el, act, ask, reading, working, notice, redraw, lookLine, open( review ), changed(), hide */
 	function create( ui ) {
 		const { el } = ui;
 		const send = ( op, more ) => Object.assign( { type: 'assign', url: location.href, op }, more || {} );
@@ -219,7 +264,9 @@
 			errors: new Map(),  // product → why its address wasn't saved
 			saved: [],          // products saved last, for Undo
 			nodes: new Map(),   // product → its row on screen
-			finder: null,       // the one open search of the site's pages: { id: product, q, view, n: pages shown }
+			finder: null,       // the one open picker: { id: product, q, view, n: pages listed, at: the page the arrow keys are on, list, parts }
+			sort: { by: 'near', down: false }, // the pickers' order
+			away: 0,            // the product whose searches on other sites are open
 			scan: { on: false, stop: false, pages: [], files: 0, n: 0, said: '' }, // the sitemap's pages the list doesn't have
 			known: null,        // knownPages(), until what it is made of changes
 			track: null,        // the reading of the site's list under way: { since, last: when it last got on, best, now: the store's word, end, nodes }
@@ -409,7 +456,7 @@
 			}
 			const pick = a.pick.get( id );
 			const now = pick !== undefined ? pick : x.url;
-			if ( n.field.value !== now && ! n.field.matches( ':focus' ) ) {
+			if ( n.field.value !== now && ! n.field.matches( ':focus' ) && ! ( a.finder && a.finder.id === id ) ) {
 				n.field.value = now;
 			}
 			const can = pick !== undefined && isUrl( pick );
@@ -424,6 +471,7 @@
 			n.chip.className = 'chip ' + chip[ 0 ];
 			n.chip.textContent = chip[ 1 ];
 
+			const away = can && isAway( a, pick );
 			const m = a.match.get( id );
 			const line = el( 'div', 'v' );
 			if ( a.errors.has( id ) ) {
@@ -435,6 +483,8 @@
 				line.append( el( 'span', 'spin' ), MESSAGES.looking );
 			} else if ( m && pick === m.url ) {
 				line.textContent = say( m.sure ? MESSAGES.match : MESSAGES.maybe, { m: m.name || short( m.url ) } );
+			} else if ( away ) {
+				line.textContent = say( MESSAGES.away, { h: hostOf( pick ) } ) + ( x.url ? MESSAGES.awayStays : '' );
 			} else if ( can && x.url ) {
 				line.textContent = say( MESSAGES.replaces, { u: short( x.url ) } );
 			} else if ( pick === undefined && inView.without( x ) && m === null ) {
@@ -446,11 +496,51 @@
 			if ( shared.length ) {
 				line.append( ' ' + say( MESSAGES.shared, { o: named( shared ) } ) );
 			}
-			n.line.replaceChildren( line );
+			n.line.replaceChildren( line, ...( x.other ? [ otherLine( r, x ) ] : [] ) );
 			n.acts.replaceChildren( ...actions( r, x ) );
+			n.away.hidden = a.away !== id;
+			n.away.replaceChildren( ...( a.away === id ? [ ui.lookLine( searches( a, x ), MESSAGES.seekLead ), el( 'p', 'as-top', MESSAGES.seekHelp ) ] : [] ) );
 		}
 
-		/** What else can be decided about a product: find its page by hand, or say the maker has none (and take that back). */
+		/* ── A page elsewhere, for a product its maker has none for ──── */
+
+		/** Is an address on none of the brand's sites? Only a store that keeps such a page says which sites those are. */
+		const isAway = ( a, url ) => !! a.info.sites && ! a.info.sites.includes( hostOf( url ) );
+
+		/** The searches of other sites (PictureSources::searches()) for this product, each opening with it in hand. */
+		const searches = ( a, x ) => ( a.info.searches || [] ).map( ( s ) => ( {
+			label: s.label,
+			shop: s.shop,
+			help: MESSAGES.seekHelp,
+			action: { kind: 'hand', op: 'start', url: s.search.replace( '%s', () => encodeURIComponent( searchFor( x.title ) ) ), product: x.id, title: x.title },
+		} ) );
+
+		/** The page kept for it on another site: open it to take from, or remove it. */
+		function otherLine( r, x ) {
+			const line = el( 'div', 'v' );
+			const go = el( 'a', '', short( x.other ) + ' ↗' );
+			go.href = x.other;
+			go.target = '_blank';
+			go.rel = 'noopener';
+			const links = el( 'div', 'xl' );
+			links.append(
+				button( 'lk', MESSAGES.otherTake + ' ↗', ( b ) => ui.act( { kind: 'hand', op: 'visit', url: x.other, product: x.id, title: x.title }, b ) ),
+				button( 'lk', MESSAGES.otherDrop, async ( b ) => {
+					const res = await ui.working( b, MESSAGES.saving, () => ui.ask( send( 'forget', { products: [ x.id ] } ) ) );
+					if ( ! res || ! res.ok ) {
+						r.a.errors.set( x.id, wrong( res ) );
+					} else if ( ! res.data.dry ) {
+						x.other = '';
+						ui.changed();
+					}
+					refresh( r, x.id );
+				} )
+			);
+			line.append( MESSAGES.other, go, links );
+			return line;
+		}
+
+		/** What else can be decided about a product: look for it on other sites, or say the maker has no page for it (and take that back). */
 		function actions( r, x ) {
 			const a = r.a;
 			const change = async ( b, msg, then ) => {
@@ -473,15 +563,20 @@
 				a.tick.delete( x.id );
 				a.reads.delete( x.id );
 			};
+			const open = a.away === x.id;
+			const seek = x.url || ! ( a.info.searches || [] ).length ? [] : [ button( 'lk', open ? MESSAGES.seekClose : MESSAGES.seek, () => {
+				lookAway( r, open ? 0 : x.id );
+				a.nodes.get( x.id ).acts.querySelector( '[data-seek]' ).focus();
+			} ) ];
+			seek.forEach( ( b ) => {
+				b.dataset.seek = '1';
+				b.setAttribute( 'aria-expanded', String( open ) );
+			} );
 			if ( x.none ) {
-				return [ x.was
+				return [ ...seek, x.was
 					? button( 'lk', MESSAGES.putBack, ( b ) => change( b, { op: 'restore', was: x.was }, () => Object.assign( x, { url: x.was, ok: true, none: false, was: '' } ) ) )
 					: button( 'lk', MESSAGES.unmark, ( b ) => change( b, { op: 'haspage', products: [ x.id ] }, () => Object.assign( x, { none: false } ) ) ) ];
 			}
-			const open = !! a.finder && a.finder.id === x.id;
-			const seek = button( 'lk', open ? MESSAGES.seekClose : MESSAGES.seek, () => ( open ? closeFinder( r, true ) : openFinder( r, x ) ) );
-			seek.dataset.seek = '1';
-			seek.setAttribute( 'aria-expanded', String( open ) );
 			const none = button( 'lk', MESSAGES.markNone, ( b ) => {
 				if ( x.url && b.dataset.armed !== '1' ) { // it takes a page away: asked twice
 					b.dataset.armed = '1';
@@ -493,10 +588,17 @@
 					Object.assign( x, { was: d.was || '', url: '', ok: false, none: true } );
 				} );
 			} );
-			return [ seek, none ];
+			return [ ...seek, none ];
 		}
 
-		/* ── Search the site's pages, for one product ────────────────── */
+		/** Opens product `id`'s searches on other sites (0: none), closing the ones open. */
+		function lookAway( r, id ) {
+			const was = r.a.away;
+			r.a.away = id;
+			[ was, id ].filter( Boolean ).forEach( ( y ) => refresh( r, y ) );
+		}
+
+		/* ── The picker: the site's pages, for one product ───────────── */
 
 		const named = ( titles ) => ( titles.length > FIND.names ? say( MESSAGES.others, { o: titles.slice( 0, FIND.names ).join( ', ' ), n: titles.length - FIND.names } ) : titles.join( ', ' ) );
 
@@ -527,7 +629,10 @@
 			return a.known;
 		}
 
-		/** The pages as this product sees them: how close each name is, whose page it is already, and for whom it is chosen but not saved. */
+		const words = ( m, n ) => m.localeCompare( n, undefined, { numeric: true, sensitivity: 'base' } );
+		const BY = { name: ( m, n ) => words( m.p.name, n.p.name ) || words( m.p.key, n.p.key ), path: ( m, n ) => words( m.p.key, n.p.key ) };
+
+		/** The pages as this product sees them, in the order chosen: how close each name is, whose page it is already, and for whom it is chosen but not saved. */
 		function pagesFor( a, x ) {
 			const { pages, weight } = knownPages( a );
 			const mine = [ ...wordsOf( x.title ) ];
@@ -543,64 +648,76 @@
 				}
 			} );
 			const near = ( p ) => ( p.size ? mine.reduce( ( n, w ) => n + ( p.words.has( w ) ? weight( w ) : 0 ), 0 ) / Math.sqrt( p.size ) : 0 );
+			const { by, down } = a.sort;
+			const closest = ( m, n ) => n.near - m.near || m.p.key.length - n.p.key.length || BY.name( m, n );
 			return pages.map( ( p ) => ( { p, near: near( p ), used: used.get( p.key ) || [], wanted: wanted.get( p.key ) || [] } ) )
-				.sort( ( m, n ) => n.near - m.near || m.p.key.length - n.p.key.length || m.p.name.localeCompare( n.p.name ) );
+				.sort( by === 'near' ? closest : ( m, n ) => ( down ? -1 : 1 ) * BY[ by ]( m, n ) );
 		}
 
+		/** Opens a product's picker, closing another's. The address in its field is selected: typing searches at once. */
 		function openFinder( r, x ) {
+			const a = r.a;
+			const n = a.nodes.get( x.id );
+			if ( a.finder && a.finder.id === x.id ) {
+				return;
+			}
 			closeFinder( r );
-			r.a.finder = { id: x.id, q: '', view: 'all', n: FIND.first };
-			refresh( r, x.id );
-			drawFinder( r );
-			r.a.nodes.get( x.id ).find.querySelector( 'input' ).focus();
+			a.finder = { id: x.id, q: '', view: 'all', n: FIND.first, at: -1, list: [], parts: null };
+			drawFinder( r, x, n );
+			n.field.setAttribute( 'aria-expanded', 'true' );
+			n.find.scrollIntoView( { block: 'nearest' } );
 		}
 
-		/** @param back the person closed it: the focus goes back to its link */
-		function closeFinder( r, back ) {
+		/** Closes the open picker. What was typed to search goes; the address chosen, or the one it has, is in the field. */
+		function closeFinder( r ) {
 			const a = r.a;
-			const n = a.finder && a.nodes.get( a.finder.id );
-			const id = a.finder && a.finder.id;
+			const f = a.finder;
+			const n = f && a.nodes.get( f.id );
 			a.finder = null;
 			if ( ! n ) {
 				return;
 			}
+			window.clearTimeout( f.typing );
 			n.find.hidden = true;
 			n.find.replaceChildren();
-			refresh( r, id );
-			if ( back ) {
-				n.acts.querySelector( '[data-seek]' ).focus();
-			}
+			n.field.setAttribute( 'aria-expanded', 'false' );
+			n.field.removeAttribute( 'aria-activedescendant' );
+			n.field.value = a.pick.has( f.id ) ? a.pick.get( f.id ) : a.rows.find( ( y ) => y.id === f.id ).url;
 		}
 
-		/** The open search, drawn in its product's row; typing, a pill or the scan then only change its parts (found()). */
-		function drawFinder( r ) {
+		/** The picker under its field: which pages, the headings that sort them, the pages, how many, and the scan. */
+		function drawFinder( r, x, n ) {
 			const a = r.a;
 			const f = a.finder;
-			const n = f && a.nodes.get( f.id );
-			if ( ! n ) {
-				return;
-			}
-			const x = a.rows.find( ( y ) => y.id === f.id );
-			const q = el( 'input', 'as-q' );
-			q.type = 'search';
-			q.value = f.q;
-			q.setAttribute( 'aria-label', say( MESSAGES.seekFor, { t: x.title } ) );
-			let typing = 0;
-			q.addEventListener( 'input', () => {
-				f.q = q.value;
-				f.n = FIND.first;
-				window.clearTimeout( typing );
-				typing = window.setTimeout( () => found( r ), FIND.typeMs );
-			} );
 			const views = el( 'div', 'as-v' );
 			views.setAttribute( 'role', 'group' );
-			const order = el( 'p', 'as-top' );
-			order.setAttribute( 'role', 'status' );
-			const pages = el( 'ul', 'as-n' );
+			const head = el( 'div', 'as-h' );
+			const sorts = el( 'div' );
+			sorts.setAttribute( 'role', 'group' );
+			sorts.append( ...Object.entries( MESSAGES.sort ).map( ( [ by, word ] ) => {
+				const b = button( '', word, () => {
+					a.sort = { by, down: by !== 'near' && a.sort.by === by && ! a.sort.down };
+					f.at = -1;
+					found( r );
+					f.parts.box.scrollTop = 0;
+				} );
+				b.dataset.sort = by;
+				b.setAttribute( 'aria-label', say( MESSAGES.sortBy, { s: word } ) );
+				return b;
+			} ) );
+			head.append( sorts );
+			const box = el( 'div', 'as-n' );
+			const pages = el( 'ul' );
+			pages.id = `as-pages-${ x.id }`;
+			pages.setAttribute( 'role', 'listbox' );
+			pages.setAttribute( 'aria-label', say( MESSAGES.pickList, { t: x.title } ) );
 			const more = el( 'div' );
+			box.append( pages, more );
+			const order = el( 'div', 'as-top' );
+			order.setAttribute( 'role', 'status' );
 			const scan = el( 'div', 'as-top' );
-			f.parts = { q, views, order, pages, more, scan };
-			n.find.replaceChildren( q, views, order, pages, more, scan );
+			f.parts = { views, sorts, box, order, pages, more, scan };
+			n.find.replaceChildren( views, head, box, order, scan );
 			n.find.hidden = false;
 			found( r );
 			drawScan( r );
@@ -610,23 +727,21 @@
 		function found( r ) {
 			const a = r.a;
 			const f = a.finder;
-			if ( ! f || ! f.parts ) {
+			if ( ! f ) {
 				return;
 			}
 			const x = a.rows.find( ( y ) => y.id === f.id );
 			const typed = f.q.trim();
-			const words = isUrl( typed ) ? [ keyOf( typed ) ] : typed.toLowerCase().split( /\s+/ ).filter( Boolean );
+			const terms = typed.toLowerCase().split( /\s+/ ).filter( Boolean );
 			const every = pagesFor( a, x );
 			const fit = every.filter( ( m ) => {
 				const text = [ m.p.name, m.p.key, ...m.used ].join( ' ' ).toLowerCase();
-				return words.every( ( w ) => text.includes( w ) );
+				return terms.every( ( w ) => text.includes( w ) );
 			} );
 			const by = { all: fit, free: fit.filter( ( m ) => ! m.used.length ), used: fit.filter( ( m ) => m.used.length ) };
-			f.parts.q.placeholder = say( MESSAGES.seekHint, { n: every.length } );
 			f.parts.views.replaceChildren( ...Object.keys( by ).map( ( v ) => {
 				const b = button( '', `${ MESSAGES.pageViews[ v ] } (${ by[ v ].length })`, () => {
-					f.view = v;
-					f.n = FIND.first;
+					Object.assign( f, { view: v, n: FIND.first, at: -1 } );
 					found( r );
 					f.parts.views.querySelector( `[data-pages="${ v }"]` ).focus();
 				} );
@@ -634,31 +749,54 @@
 				b.setAttribute( 'aria-pressed', String( f.view === v ) );
 				return b;
 			} ) );
-			const list = by[ f.view ];
-			f.parts.order.textContent = list.length ? MESSAGES.seekOrder : typed ? say( MESSAGES.seekNone, { q: typed } ) : MESSAGES.seekEmpty;
-			f.parts.pages.replaceChildren( ...list.slice( 0, f.n ).map( ( m ) => pageRow( r, x, m ) ) );
-			const left = Math.min( FIND.more, list.length - f.n );
+			for ( const b of f.parts.sorts.children ) {
+				const on = b.dataset.sort === a.sort.by;
+				b.setAttribute( 'aria-pressed', String( on ) );
+				b.classList.toggle( 'down', on && a.sort.down );
+			}
+			f.list = by[ f.view ];
+			f.parts.order.textContent = f.list.length ? say( say( MESSAGES.pickCount, { n: f.list.length } ), { t: every.length } ) : typed ? say( MESSAGES.pickNone, { q: typed } ) : MESSAGES.pickEmpty;
+			f.parts.pages.replaceChildren( ...f.list.slice( 0, f.n ).map( ( m, i ) => pageRow( r, x, m, i ) ) );
+			const left = Math.min( FIND.more, f.list.length - f.n );
 			f.parts.more.replaceChildren( ...( left > 0 ? [ button( 'b', say( MESSAGES.showMore, { n: left } ), () => {
 				const at = f.n;
 				f.n += FIND.more;
 				found( r );
-				const next = f.parts.pages.children[ at ]; // the button moved down: the focus goes to the first page it added
-				( next.querySelector( 'button' ) || next.querySelector( 'a' ) ).focus();
+				f.parts.pages.children[ at ].querySelector( 'a' ).focus(); // the button moved down: the focus goes to the first page it added
 			} ) ] : [] ) );
+			mark( r, f.at );
 		}
 
-		/** One page of the search: its name and address, what it is mapped to already, and its button. Any page can be used, one with products too. */
-		function pageRow( r, x, m ) {
+		/** The page the arrow keys are on (-1: none), as the field tells a screen reader. */
+		function mark( r, at ) {
+			const f = r.a.finder;
+			const rows = [ ...f.parts.pages.children ];
+			f.at = Math.max( -1, Math.min( at, rows.length - 1 ) );
+			rows.forEach( ( li, i ) => li.classList.toggle( 'at', i === f.at ) );
+			const { field } = r.a.nodes.get( f.id );
+			if ( f.at < 0 ) {
+				field.removeAttribute( 'aria-activedescendant' );
+				return;
+			}
+			field.setAttribute( 'aria-activedescendant', rows[ f.at ].firstElementChild.id );
+			rows[ f.at ].scrollIntoView( { block: 'nearest' } );
+		}
+
+		/** One page of the picker: its title and address, what it is mapped to already, and its link. Any page can be chosen, one with products too. */
+		function pageRow( r, x, m, i ) {
 			const a = r.a;
 			const pick = a.pick.get( x.id );
 			const picked = pick !== undefined && keyOf( pick ) === m.p.key;
 			const mine = !! x.url && keyOf( x.url ) === m.p.key;
 			const chip = picked ? [ 'change', MESSAGES.pagePicked ] : mine ? [ 'change', MESSAGES.pageMine ] : m.used.length ? [ 'ok', MESSAGES.pageUsed ] : [ '', MESSAGES.pageFree ];
-			const row = el( 'li' );
+			const row = el( 'li', 'as-o' );
+			row.setAttribute( 'role', 'none' );
 			row.dataset.page = m.p.key;
-			const top = el( 'div', 'lt' );
-			top.append( el( 'b', '', m.p.name ), el( 'span', 'chip ' + chip[ 0 ], chip[ 1 ] ) );
-			row.append( top, el( 'div', 'v', short( m.p.url ) ) );
+			const option = el( 'div' );
+			option.id = `as-page-${ x.id }-${ i }`;
+			option.setAttribute( 'role', 'option' );
+			option.setAttribute( 'aria-selected', String( picked || ( mine && pick === undefined ) ) );
+			option.append( el( 'b', '', m.p.name ), el( 'span', 'v', pathOf( m.p.url ) ), el( 'span', 'chip ' + chip[ 0 ], chip[ 1 ] ) );
 			const layout = ( a.info.layouts || {} )[ m.p.key ];
 			const facts = [
 				m.used.length ? say( MESSAGES.pageOfs, { o: named( m.used ) } ) : '',
@@ -666,36 +804,119 @@
 				layout ? say( MESSAGES.pageLayout, { l: layout } ) : '',
 			].filter( Boolean ).join( ' · ' );
 			if ( facts ) {
-				row.append( el( 'div', 'v', facts ) );
+				option.append( el( 'div', 'v fx', facts ) );
 			}
-			const links = el( 'div', 'xl' );
-			if ( ! picked && ! ( mine && pick === undefined ) ) {
-				const use = button( 'lk', MESSAGES.use, () => choose( r, x, m.p.url ) );
-				use.setAttribute( 'aria-label', say( MESSAGES.useFor, { p: m.p.name, t: x.title } ) );
-				links.append( use );
-			}
+			option.addEventListener( 'click', () => choose( r, x, m.p.url ) );
 			const go = el( 'a', '', MESSAGES.open + ' ↗' );
 			go.href = m.p.url;
 			go.target = '_blank';
 			go.rel = 'noopener';
-			links.append( go );
-			row.append( links );
+			row.append( option, go );
 			return row;
 		}
 
-		/** A page of the search becomes the product's choice, ticked: Save links it, as one typed in its field. */
+		/** A page of the picker becomes the product's choice, ticked: Save links it, as one pasted in its field. */
 		function choose( r, x, url ) {
 			const a = r.a;
+			pickFor( a, x, x.url && keyOf( url ) === keyOf( x.url ) ? x.url : url );
+			closeFinder( r );
+			refresh( r, x.id );
+			totals( r );
+			a.nodes.get( x.id ).field.focus();
+		}
+
+		/** The address chosen for a product, ticked when it can be saved; the one it has, or none, takes the choice back. */
+		function pickFor( a, x, url ) {
 			a.errors.delete( x.id );
-			if ( x.url && keyOf( url ) === keyOf( x.url ) ) { // the page it has
+			if ( ! url || url === x.url ) {
 				a.pick.delete( x.id );
 				a.tick.delete( x.id );
 			} else {
 				a.pick.set( x.id, url );
 				a.tick.add( x.id );
 			}
-			closeFinder( r, true );
-			totals( r );
+		}
+
+		/** A product's field: an address typed or pasted is its choice, anything else searches the site's pages in the picker it opens. */
+		function comboOf( r, x ) {
+			const a = r.a;
+			const combo = el( 'div', 'as-c' );
+			const field = el( 'input' );
+			field.type = 'text';
+			field.inputMode = 'url';
+			field.autocomplete = 'off';
+			field.spellcheck = false;
+			field.placeholder = MESSAGES.choose;
+			Object.entries( { role: 'combobox', 'aria-label': say( MESSAGES.pageOf, { t: x.title } ), 'aria-autocomplete': 'list', 'aria-expanded': 'false', 'aria-controls': `as-pages-${ x.id }` } ).forEach( ( [ k, v ] ) => field.setAttribute( k, v ) );
+			field.value = a.pick.has( x.id ) ? a.pick.get( x.id ) : x.url;
+			const find = el( 'div', 'as-d' );
+			find.hidden = true;
+			const isOpen = () => !! a.finder && a.finder.id === x.id;
+			const open = () => {
+				if ( ! isOpen() ) {
+					openFinder( r, x );
+					field.select();
+				}
+			};
+			const arrow = button( 'as-a', '', () => {
+				if ( isOpen() ) {
+					closeFinder( r );
+				} else {
+					field.focus();
+					open();
+				}
+			} );
+			arrow.tabIndex = -1; // the field's arrow keys do the same
+			arrow.setAttribute( 'aria-label', MESSAGES.pick );
+			field.addEventListener( 'click', open );
+			field.addEventListener( 'input', () => {
+				const v = field.value.trim();
+				if ( ! v || isUrl( v ) ) {
+					pickFor( a, x, v );
+					refresh( r, x.id );
+					totals( r );
+				}
+				if ( isUrl( v ) ) { // chosen: what is said of it stands under the field
+					closeFinder( r );
+					return;
+				}
+				openFinder( r, x ); // not open(): it would select what is being typed
+				const f = a.finder;
+				Object.assign( f, { q: v, n: FIND.first, at: v ? 0 : -1 } );
+				window.clearTimeout( f.typing );
+				f.typing = window.setTimeout( () => found( r ), FIND.typeMs );
+			} );
+			combo.addEventListener( 'keydown', ( e ) => {
+				const step = { ArrowDown: 1, ArrowUp: -1 }[ e.key ];
+				if ( e.key === 'Escape' && isOpen() ) {
+					e.stopPropagation(); // Escape closes the sheet otherwise
+					closeFinder( r );
+					field.focus();
+				} else if ( step && e.target === field ) {
+					e.preventDefault();
+					if ( isOpen() ) {
+						mark( r, Math.max( 0, a.finder.at + step ) );
+					} else {
+						open();
+					}
+				} else if ( e.key === 'Enter' && e.target === field && isOpen() ) {
+					e.preventDefault();
+					window.clearTimeout( a.finder.typing );
+					found( r ); // what was typed last, not what was listed before it
+					const m = a.finder.list[ a.finder.at ];
+					if ( m ) {
+						choose( r, x, m.p.url );
+					}
+				}
+			} );
+			find.addEventListener( 'mousedown', ( e ) => e.preventDefault() ); // a press in the picker leaves the focus in the field, so typing goes on
+			combo.addEventListener( 'focusout', ( e ) => {
+				if ( isOpen() && e.relatedTarget && ! combo.contains( e.relatedTarget ) ) {
+					closeFinder( r );
+				}
+			} );
+			combo.append( field, arrow, find );
+			return { combo, field, find };
 		}
 
 		/** The scan's line under the pages: its button, how far it has got, or what it found. */
@@ -761,7 +982,6 @@
 				a.tick[ tick.checked ? 'add' : 'delete' ]( x.id );
 				refresh( r, x.id );
 				totals( r );
-				found( r );
 			} );
 			const main = el( 'div' );
 			const top = el( 'div', 'lt' );
@@ -769,43 +989,18 @@
 			top.append( el( 'b', '', x.title ), chip );
 			const facts = [ '#' + x.id, x.stock ? x.stock.word : '', x.live ? '' : MESSAGES.draft ].filter( Boolean ).join( ' · ' );
 			const f = el( 'div', 'as-f' );
-			const field = el( 'input' );
-			field.type = 'url';
-			field.placeholder = MESSAGES.choose;
-			field.setAttribute( 'list', 'as-pages' );
-			field.setAttribute( 'aria-label', say( MESSAGES.pageOf, { t: x.title } ) );
-			field.value = a.pick.has( x.id ) ? a.pick.get( x.id ) : x.url;
-			field.addEventListener( 'input', () => {
-				const v = field.value.trim();
-				a.errors.delete( x.id );
-				if ( v === x.url || ( ! v && ! x.url ) ) { // as it was
-					a.pick.delete( x.id );
-					a.tick.delete( x.id );
-				} else {
-					a.pick.set( x.id, v );
-					a.tick[ isUrl( v ) ? 'add' : 'delete' ]( x.id );
-				}
-				refresh( r, x.id );
-				totals( r );
-				found( r );
-			} );
-			field.addEventListener( 'blur', () => {
-				if ( ! field.value.trim() && x.url ) { // emptied: the page it has stays (the maker having none is a button)
-					a.pick.delete( x.id );
-					refresh( r, x.id );
-				}
-			} );
+			const { combo, field, find } = comboOf( r, x );
 			const go = el( 'a', '', MESSAGES.open + ' ↗' );
 			go.target = '_blank';
 			go.rel = 'noopener';
-			f.append( field, go );
+			f.append( combo, go );
 			const line = el( 'div' );
 			const acts = el( 'div', 'xl' );
-			const find = el( 'div', 'as-s' );
-			find.hidden = true;
-			main.append( top, el( 'div', 'v', facts ), f, line, acts, find );
+			const away = el( 'div', 'as-s' );
+			away.hidden = true;
+			main.append( top, el( 'div', 'v', facts ), f, line, acts, away );
 			row.append( tick, main );
-			a.nodes.set( x.id, { row, tick, chip, field, go, line, acts, find } );
+			a.nodes.set( x.id, { row, tick, chip, field, go, line, acts, find, away } );
 			refresh( r, x.id );
 			return row;
 		}
@@ -835,6 +1030,7 @@
 			const a = r.a;
 			const box = a.parts.list;
 			a.nodes.clear();
+			a.finder = null;
 			totals( r );
 			const q = a.q.trim().toLowerCase();
 			const free = a.view === 'free';
@@ -878,7 +1074,6 @@
 				out.push( bar );
 			}
 			box.replaceChildren( ...out );
-			drawFinder( r ); // a search left open, when its product is still listed
 			if ( ! free ) {
 				suggest( r, shown );
 				shown.forEach( ( x ) => refresh( r, x.id ) ); // those just asked about say so
@@ -955,16 +1150,13 @@
 				window.clearTimeout( p.wait );
 				p.wait = window.setTimeout( () => list( r ), 400 ); // the matches of what is then listed are one request (Server Load)
 			} );
-			const pages = el( 'datalist' );
-			pages.id = 'as-pages';
-			a.pages.forEach( ( x ) => {
-				const o = el( 'option' );
-				o.value = x.url;
-				o.label = x.name;
-				pages.append( o );
-			} );
 			p.list = el( 'div' );
-			p.box.append( p.said, p.going, p.views, q, pages, p.list );
+			p.box.append( p.said, p.going, p.views, q, p.list );
+			p.box.addEventListener( 'click', ( e ) => { // a press beside the open picker closes it, also where nothing takes the focus
+				if ( a.finder && ! e.composedPath().includes( a.nodes.get( a.finder.id ).find.parentNode ) ) {
+					closeFinder( r );
+				}
+			} );
 			list( r );
 			return [ p.box ];
 		}
@@ -978,6 +1170,7 @@
 			let said = '';
 			let bad = '';
 			const done = [];
+			const away = []; // pages on other sites, kept as pages elsewhere
 			r.saving = true;
 			a.errors.clear();
 			await ui.working( b, MESSAGES.saving, async () => {
@@ -990,6 +1183,7 @@
 					}
 					said = d.message || said;
 					done.push( ...( d.dry ? [] : d.done || [] ) );
+					away.push( ...( d.dry ? [] : d.elsewhere || [] ) );
 				}
 			} );
 			r.saving = false;
@@ -1000,17 +1194,24 @@
 				a.tick.delete( d.id );
 				a.reads.set( d.id, { state: 'waiting', kind: '', word: MESSAGES.waits } );
 			} );
+			away.forEach( ( d ) => {
+				by.get( d.id ).other = d.url;
+				a.pick.delete( d.id );
+				a.tick.delete( d.id );
+				a.away = a.away === d.id ? 0 : a.away; // found: its searches close
+			} );
 			a.saved = done.map( ( d ) => d.id );
 			go.forEach( ( x ) => refresh( r, x.id ) );
 			totals( r );
 			a.known = null; // a pasted page is one of the site's now
-			found( r );
 			if ( done.length > 1 ) {
 				said = said.replace( /^\d+/, String( done.length ) ); // several requests: one count
 			}
 			tell( r, bad || a.errors.size ? 'error' : 'ok', bad || said, done.length ? { label: MESSAGES.undo, run: ( e ) => undo( r, e.currentTarget ) } : null );
-			if ( done.length ) {
+			if ( done.length || away.length ) {
 				ui.changed();
+			}
+			if ( done.length ) {
 				follow( r );
 			}
 		}

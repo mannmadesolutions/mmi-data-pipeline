@@ -38,14 +38,28 @@ final class PageAssign {
 		}
 		$rows = self::rows( $terms );
 		return [
-			'host'    => $host,
-			'rows'    => array_slice( $rows, 0, self::MAX_PRODUCTS ),
-			'more'    => count( $rows ) > self::MAX_PRODUCTS,
-			'pages'   => array_map( static fn( $p ) => [ 'url' => $p['url'], 'name' => $p['name'] ], $pages ),
-			'layouts' => (object) self::layouts( $host ),
-			'source'  => $source, // the kind of list it came from; page: the open page's links only
-			'blocked' => VendorCatalog::blocked( $host ),
+			'host'     => $host,
+			'rows'     => array_slice( $rows, 0, self::MAX_PRODUCTS ),
+			'more'     => count( $rows ) > self::MAX_PRODUCTS,
+			'pages'    => array_map( static fn( $p ) => [ 'url' => $p['url'], 'name' => $p['name'] ], $pages ),
+			'layouts'  => (object) self::layouts( $host ),
+			'source'   => $source, // the kind of list it came from; page: the open page's links only
+			'blocked'  => VendorCatalog::blocked( $host ),
+			'sites'    => self::sites( $host, $terms ), // a page on any other is kept as the product's page elsewhere (BackupSource)
+			'searches' => PictureSources::searches(),
 		];
+	}
+
+	/** The hosts the brands' pages may be on (ExtBridge::brand_terms()' rule). @param int[] $terms @return string[] */
+	private static function sites( string $host, array $terms ): array {
+		$roles = BrandSites::roles();
+		$out   = [ $host ];
+		foreach ( $terms as $t ) {
+			$mine = $roles[ $t ] ?? [];
+			$web  = BrandSites::website_host( $t );
+			$out  = array_merge( $out, array_keys( array_filter( $mine, static fn( $role ) => $role !== 'notbrand' ) ), $web !== '' && ( $mine[ $web ] ?? '' ) !== 'notbrand' ? [ $web ] : [] );
+		}
+		return array_values( array_unique( $out ) );
 	}
 
 	/**
@@ -156,7 +170,7 @@ final class PageAssign {
 
 	/**
 	 * The brands' products by title, one more than MAX_PRODUCTS so the sheet can say there are more.
-	 * @param int[] $terms @return array<int,array{id:int,title:string,url:string,ok:bool,none:bool,live:bool,stock:?array}>
+	 * @param int[] $terms @return array<int,array{id:int,title:string,url:string,ok:bool,none:bool,live:bool,stock:?array,other:string}>
 	 */
 	private static function rows( array $terms ): array {
 		global $wpdb;
@@ -166,11 +180,12 @@ final class PageAssign {
 		}
 		$rows = (array) $wpdb->get_results( // audit-ok: one indexed query (term_relationships, postmeta by post), capped at MAX_PRODUCTS
 			$wpdb->prepare(
-				"SELECT p.ID, p.post_title, p.post_status, MAX( u.meta_value ) url, MAX( v.meta_value ) ok FROM {$wpdb->posts} p
+				"SELECT p.ID, p.post_title, p.post_status, MAX( u.meta_value ) url, MAX( v.meta_value ) ok, MAX( o.meta_value ) other FROM {$wpdb->posts} p
 				JOIN {$wpdb->term_relationships} tr ON tr.object_id = p.ID
 				JOIN {$wpdb->term_taxonomy} tt ON tt.term_taxonomy_id = tr.term_taxonomy_id AND tt.taxonomy = 'product_brand'
 				LEFT JOIN {$wpdb->postmeta} u ON u.post_id = p.ID AND u.meta_key = 'vendor_product_url'
 				LEFT JOIN {$wpdb->postmeta} v ON v.post_id = p.ID AND v.meta_key = 'vendor_product_url_verified'
+				LEFT JOIN {$wpdb->postmeta} o ON o.post_id = p.ID AND o.meta_key = '" . BackupSource::PAGE_META . "'
 				WHERE p.post_type = 'product' AND p.post_status IN ('publish','draft','pending','private')
 				AND tt.term_id IN (" . implode( ',', array_fill( 0, count( $terms ), '%d' ) ) . ')
 				GROUP BY p.ID ORDER BY p.post_title LIMIT %d',
@@ -191,6 +206,7 @@ final class PageAssign {
 					'ok'    => $url !== '' && UrlFinder::is_verified( $r['ok'] ),
 					'none'  => $url === '' && isset( $none[ $id ] ),
 					'live'  => $r['post_status'] === 'publish',
+					'other' => (string) $r['other'], // its page elsewhere
 					'stock' => isset( $stock[ $id ] ) ? Store::stock_said( [ $stock[ $id ] ] ) : null,
 				];
 			},

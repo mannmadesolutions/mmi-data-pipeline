@@ -50,6 +50,9 @@ final class PictureSources {
 		'Best Service'      => 'https://www.google.com/search?q=site%3Abestservice.com+%s', // site-rules-ok: a shop in the default list, not one store's brand rule
 		'KVR Marketplace'   => 'https://www.google.com/search?q=site%3Akvraudio.com%2Fmarketplace+%s',
 	];
+	/** Searches that aren't one shop's: the whole web, and where most makers keep their demos. */
+	const WEB        = 'https://www.google.com/search?q=%s';
+	const SOUNDCLOUD = 'https://soundcloud.com/search?q=%s';
 	/** The parts a page elsewhere may give, as the panel's rows name them => what the links open the page for. */
 	const FOR       = [ 'Description' => 'description', 'Pictures' => 'pictures', 'Videos' => 'videos', 'System requirements' => 'requirements', 'Audio demos' => 'audio' ];
 	/** The words before a part's links. */
@@ -97,6 +100,10 @@ final class PictureSources {
 		if ( $kept ) {
 			$out[] = [ 'label' => 'Where you picked them', 'help' => sprintf( 'You picked its pictures on %s (%s). Opens it again in a new tab, ready to pick more there.', $kept['url'], mysql2date( 'M j, Y', $kept['at'] ) ), 'action' => $go( $kept['url'] ) ];
 		}
+		$else = BackupSource::page( $id );
+		if ( $else !== '' && ( ! $kept || $kept['url'] !== $else ) ) {
+			$out[] = [ 'label' => 'Its page on ' . BrandSites::host( $else ), 'help' => 'The page kept for it on another site. Opens it in a new tab, with this product in hand.', 'action' => $go( $else ) ];
+		}
 		$page = [
 			'description'  => 'Opens this page of the maker’s site in a new tab, to read what it says of this product.',
 			'pictures'     => 'Opens this page of the maker’s site in a new tab, ready to pick this product’s pictures there.',
@@ -122,15 +129,37 @@ final class PictureSources {
 			'audio'        => 'Open the product there, then pick the SoundCloud demos it plays. Take only the maker’s own.',
 		][ $for ];
 		if ( $for === 'audio' && $words !== '' ) { // where most makers keep their demos, and what the shops' players play
-			$out[] = [ 'label' => 'SoundCloud', 'help' => sprintf( 'Searches SoundCloud for “%s” in a new tab, ready to pick this product’s demos there. Take only the maker’s own.', $words ), 'action' => $go( 'https://soundcloud.com/search?q=' . rawurlencode( $words ) ) ];
+			$out[] = [ 'label' => 'SoundCloud', 'help' => sprintf( 'Searches SoundCloud for “%s” in a new tab, ready to pick this product’s demos there. Take only the maker’s own.', $words ), 'action' => $go( str_replace( '%s', rawurlencode( $words ), self::SOUNDCLOUD ) ) ];
 		}
-		foreach ( (array) apply_filters( 'mmpt_picture_shops', self::SHOPS, $id ) as $shop => $search ) {
-			if ( is_string( $search ) && preg_match( '#^https://[^/]+/.*%s#i', $search ) && $words !== '' ) {
-				$url   = str_replace( '%s', rawurlencode( $words ), $search );
-				$out[] = [ 'label' => (string) $shop, 'help' => sprintf( 'Searches %s for “%s” in a new tab. %s', $shop, $words, $then ), 'action' => $go( $url ), 'shop' => true ];
-			}
+		foreach ( $words !== '' ? self::shops( $id ) : [] as $shop => $search ) {
+			$url   = str_replace( '%s', rawurlencode( $words ), $search );
+			$out[] = [ 'label' => (string) $shop, 'help' => sprintf( 'Searches %s for “%s” in a new tab. %s', $shop, $words, $then ), 'action' => $go( $url ), 'shop' => true ];
 		}
 		return $out;
+	}
+
+	/** The shops this store looks products up in, name => search address. $id: the product, 0 when it is for any. @return array<string,string> */
+	private static function shops( int $id = 0 ): array {
+		return array_filter( (array) apply_filters( 'mmpt_picture_shops', self::SHOPS, $id ), static fn( $search ) => is_string( $search ) && preg_match( '#^https://[^/]+/.*%s#i', $search ) );
+	}
+
+	/**
+	 * Where a product its maker has no page for can be looked up (owner 2026-12-26, airmusictech.com's older expansions), %s
+	 * the words: the web, SoundCloud, then the shops. The Products and pages sheet opens them with the product in hand.
+	 * @return array<int,array{label:string,search:string,shop:bool}>
+	 */
+	public static function searches(): array {
+		$out = [ [ 'label' => 'Google', 'search' => self::WEB, 'shop' => false ], [ 'label' => 'SoundCloud', 'search' => self::SOUNDCLOUD, 'shop' => false ] ];
+		foreach ( self::shops() as $shop => $search ) {
+			$out[] = [ 'label' => (string) $shop, 'search' => $search, 'shop' => true ];
+		}
+		return $out;
+	}
+
+	/** Is this page one of those searches' results: a list to open a page from, never a product's page itself? */
+	public static function is_search( string $url ): bool {
+		$at = static fn( string $u ) => BrandSites::host( $u ) . self::path( $u );
+		return in_array( $at( $url ), array_map( $at, array_column( self::searches(), 'search' ) ), true );
 	}
 
 	/** The words before part $for's links. */

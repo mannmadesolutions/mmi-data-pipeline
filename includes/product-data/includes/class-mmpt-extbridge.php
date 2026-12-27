@@ -106,7 +106,7 @@ class ExtBridge {
 	const SHARED_OPEN_MAX = 4;                    // a page this few products use opens on the first of them (sharing_of()); more is a listing, which asks which
 	const MIN_PROTOCOL = 1;                       // the oldest extension still answered
 	/** The routes the extension's key signs in on (MMI_Browser_Extension, this module's part). */
-	const TOKEN_ROUTES = [ 'hello', 'page', 'snapshot', 'map', 'write', 'undo', 'pictures', 'block', 'veto', 'products', 'link', 'next', 'send', 'layout', 'site', 'example', 'disclaimer', 'mapping', 'sitepart', 'held', 'scrape', 'library', 'layoutmap', 'reqpage', 'group', 'assign', 'settings' ];
+	const TOKEN_ROUTES = [ 'hello', 'page', 'snapshot', 'map', 'write', 'undo', 'pictures', 'block', 'veto', 'products', 'link', 'next', 'send', 'layout', 'site', 'example', 'disclaimer', 'mapping', 'sitepart', 'held', 'scrape', 'library', 'layoutmap', 'reqpage', 'group', 'backup', 'assign', 'settings' ];
 	const MAX_PRODUCTS = 20;                      // product rows in one panel
 	const HELD_WORDS   = 40;                      // words of the product's text on the Finding the page card
 	const SAME_TEXT    = 120;                     // opening characters of a description that must be on a page to count as its text
@@ -301,6 +301,8 @@ class ExtBridge {
 		return rest_ensure_response( self::panel( (string) $r->get_param( 'url' ), (int) $r->get_param( 'product' ), self::client( $r ) + [ 'site' => (bool) $r->get_param( 'site' ), 'look' => (bool) $r->get_param( 'look' ), 'title' => sanitize_text_field( (string) $r->get_param( 'title' ) ), 'drill' => sanitize_text_field( (string) $r->get_param( 'drill' ) ) ] ) );
 	}
 
+	const SEARCH_PAGE = 'These are search results. Open the page that has the product, and use that one.';
+
 	/** A page of no brand's maker site, no product of ours and no site map: one a person may take a product's pictures and facts from (BackupSource). */
 	private static function is_backup( string $url ): bool {
 		$host = VendorMaps::host( $url );
@@ -319,7 +321,7 @@ class ExtBridge {
 		$actions = [];
 		self::say_stale( $client, $notices, $actions );
 		$sections = BackupSource::sections( $id );
-		$out      = [ 'title' => self::store_name() . ' · ' . $host, 'href' => Module::workbench_url(), 'subtitle' => self::short_url( $url ) . ' · backup source', 'backup' => true, 'linkable' => ! BrandSites::is_shop( $host ) && ! preg_match( '/(?:^|\.)soundcloud\.com$/', $host ), 'product' => $id ]; // linkable: it may be a maker's site no brand lists yet
+		$out      = [ 'title' => self::store_name() . ' · ' . $host, 'href' => Module::workbench_url(), 'subtitle' => self::short_url( $url ) . ' · backup source', 'backup' => true, 'searching' => PictureSources::is_search( $url ), 'linkable' => ! BrandSites::is_shop( $host ) && ! preg_match( '/(?:^|\.)soundcloud\.com$/', $host ), 'product' => $id ]; // linkable: it may be a maker's site no brand lists yet
 		if ( $id ) {
 			$pics        = self::picture_state( $id );
 			$out['back'] = [ 'label' => 'Another product', 'drill' => 'backup' ];
@@ -336,6 +338,9 @@ class ExtBridge {
 			if ( is_array( $aud ) && ! empty( $aud['added'] ) ) {
 				$sections[0]['undo'][] = [ 'text' => sprintf( 'You added %d audio demo(s) to this product.', count( (array) $aud['added'] ) ), 'action' => [ 'id' => 'undo-audio', 'label' => 'Undo', 'kind' => 'undo', 'product' => $id, 'what' => 'audio' ] ];
 			}
+			if ( UrlFinder::same_url( BackupSource::page( $id ), $url ) ) {
+				$notices[] = [ 'kind' => 'ok', 'text' => 'This page is kept as the product’s page elsewhere.' ];
+			}
 			$actions[] = [ 'id' => 'open', 'label' => 'Open the product', 'kind' => 'open', 'href' => (string) get_permalink( $id ) ];
 		} elseif ( $product ) {
 			$notices[] = [ 'kind' => 'warn', 'text' => 'Product Data leaves that product alone (not published, or excluded), or you can’t edit it.' ];
@@ -345,7 +350,8 @@ class ExtBridge {
 
 	/**
 	 * POST /ext/backup {url, product, part, html, op}: the facts a person selected on a backup source's page. op check: before
-	 * and after, nothing written; op write: what the same selection gives now is written.
+	 * and after, nothing written; op write: what the same selection gives now is written. op keep: the page becomes the
+	 * product's page elsewhere.
 	 */
 	public static function backup( \WP_REST_Request $r ): \WP_REST_Response {
 		$old = self::too_old( $r );
@@ -356,6 +362,15 @@ class ExtBridge {
 		$id  = absint( $r->get_param( 'product' ) );
 		if ( is_wp_error( $url ) || ! self::is_backup( $url ) || ! self::backup_product( $id ) ) {
 			return new \WP_REST_Response( [ 'message' => is_wp_error( $url ) ? $url->get_error_message() : 'This page can’t be used as a backup source for that product.' ], 400 );
+		}
+		if ( (string) $r->get_param( 'op' ) === 'keep' ) {
+			if ( PictureSources::is_search( $url ) ) {
+				return new \WP_REST_Response( [ 'message' => self::SEARCH_PAGE ], 400 );
+			}
+			if ( ! $r->get_param( 'dry' ) ) {
+				self::keep_elsewhere( [ $id => $url ] );
+			}
+			return rest_ensure_response( [ 'dry' => (bool) $r->get_param( 'dry' ), 'message' => 'Kept as the product’s page elsewhere.' ] );
 		}
 		$part = sanitize_key( (string) $r->get_param( 'part' ) );
 		$new  = BackupSource::read( $id, $part, (string) $r->get_param( 'html' ) );
@@ -369,6 +384,16 @@ class ExtBridge {
 			BackupSource::write( $id, $part, $new, $url );
 		}
 		return rest_ensure_response( [ 'dry' => (bool) $r->get_param( 'dry' ), 'message' => $r->get_param( 'dry' ) ? 'Checked, nothing written.' : BackupSource::PARTS[ $part ] . ' added to the product.', 'panel' => self::panel( $url, $id, self::client( $r ) ) ] );
+	}
+
+	/** Keeps each product's page elsewhere (checked by the caller), as one entry in the audit log. @param array<int,string> $pages product => address */
+	private static function keep_elsewhere( array $pages ): void {
+		foreach ( $pages as $id => $url ) {
+			BackupSource::keep( $id, $url );
+		}
+		if ( class_exists( 'MMI_Audit_Log' ) ) {
+			\MMI_Audit_Log::record( 'mmi-admin', 'product_data.backup_page', [ 'object_type' => 'product', 'details' => [ 'hosts' => array_values( array_unique( array_map( [ BrandSites::class, 'host' ], $pages ) ) ), 'ids' => array_keys( $pages ) ] ] );
+		}
 	}
 
 	/** The extension asking: its protocol and the download it came from. @return array{protocol:int,build:string} */
@@ -5029,7 +5054,8 @@ class ExtBridge {
 	 * POST /ext/assign {url, op, links, products, items, fresh, dry}: the site's products and their pages (PageAssign, the
 	 * panel's Products and pages sheet; owner 2026-12-25). list: both, or `pending` while the site's own list is read
 	 * (fresh: read again). match {products}: the page that names each best. save {items: [{id, url}]}: each page becomes
-	 * its product's, decided by a person, and is read at once. state {products}: how those reads are getting on. undo
+	 * its product's, decided by a person, and is read at once; one on no maker's site is kept as its page elsewhere
+	 * (BackupSource). forget {products}: those have none any more. state {products}: how those reads are getting on. undo
 	 * {products}: the pages they had before. `links`: the addresses the open page links to.
 	 */
 	public static function assign( \WP_REST_Request $r ): \WP_REST_Response {
@@ -5058,6 +5084,11 @@ class ExtBridge {
 				return rest_ensure_response( [ 'matches' => (object) PageAssign::matches( $host, $terms, $links, $ids ) ] );
 			case 'state':
 				return rest_ensure_response( [ 'reads' => (object) PageRead::progress( $ids ), 'busy' => PageStore::server_busy() ] );
+			case 'forget':
+				if ( ! $r->get_param( 'dry' ) ) {
+					array_map( [ BackupSource::class, 'forget' ], $ids );
+				}
+				return rest_ensure_response( [ 'dry' => (bool) $r->get_param( 'dry' ), 'done' => $ids ] );
 			case 'undo':
 				$done = $r->get_param( 'dry' ) ? $ids : array_values( array_filter( $ids, [ __CLASS__, 'undo_link' ] ) );
 				return $done
@@ -5069,7 +5100,10 @@ class ExtBridge {
 		return new \WP_REST_Response( [ 'message' => 'Unknown request.' ], 400 );
 	}
 
-	/** assign()'s save. An address must be on one of the product's own brand's sites, as everywhere a page is set (mapping_set()). @param int[] $terms */
+	/**
+	 * assign()'s save. A maker page must be on one of the product's own brand's sites, as everywhere one is set (mapping_set());
+	 * a page of no maker's site is kept as the product's page elsewhere, its maker page left as it is. @param int[] $terms
+	 */
 	private static function assign_save( \WP_REST_Request $r, string $host, array $terms ): \WP_REST_Response {
 		$want = [];
 		foreach ( array_slice( (array) $r->get_param( 'items' ), 0, PageAssign::MAX_AT_ONCE ) as $it ) {
@@ -5079,12 +5113,19 @@ class ExtBridge {
 		$owners = [ $host => $terms ];
 		$done   = [];
 		$errors = [];
+		$away   = []; // product => its page elsewhere
 		foreach ( PageAssign::of_brands( array_keys( $want ), $terms ) as $id ) {
 			$to             = $want[ $id ];
 			$on             = VendorMaps::host( $to );
 			$owners[ $on ] ??= $on !== '' ? self::brand_terms( $on ) : [];
 			if ( ! array_intersect( $owners[ $on ], PageAssign::brands_of( $id ) ) ) {
-				$errors[ $id ] = $on === '' ? 'That is not a web address (it must start with https://).' : $on . ' isn’t one of its brand’s sites.';
+				$page = str_contains( $on, '.' ) ? self::page_url( $to ) : '';
+				$list = is_string( $page ) && $page !== '' && PictureSources::is_search( $page );
+				if ( is_string( $page ) && $page !== '' && ! $list && self::is_backup( $page ) && self::backup_product( $id ) ) {
+					$away[ $id ] = $page;
+					continue;
+				}
+				$errors[ $id ] = $list ? self::SEARCH_PAGE : ( str_contains( $on, '.' ) ? $on . ' isn’t one of its brand’s sites.' : 'That is not a web address (it must start with https://).' );
 				continue;
 			}
 			$err = $dry ? '' : self::link_one( $id, $to );
@@ -5104,8 +5145,15 @@ class ExtBridge {
 				\MMI_Audit_Log::record( 'mmi-admin', 'vendor_url.set', [ 'object_type' => 'product', 'details' => [ 'host' => $host, 'count' => $n, 'ids' => $ids, 'via' => 'extension assign' ] ] );
 			}
 		}
-		$said = $n ? sprintf( $dry ? 'Checked, nothing changed: %s would be linked.' : '%s linked. Reading the pages now.', self::counted( $n, 'product', 'products' ) ) : 'Nothing was linked.';
-		return new \WP_REST_Response( [ 'dry' => $dry, 'message' => $said, 'done' => $done, 'errors' => (object) $errors ], $n || ! $errors ? 200 : 400 );
+		if ( $away && ! $dry ) {
+			self::keep_elsewhere( $away );
+		}
+		$said = $n ? sprintf( $dry ? 'Checked, nothing changed: %s would be linked.' : '%s linked. Reading the pages now.', self::counted( $n, 'product', 'products' ) ) : ( $away ? '' : 'Nothing was linked.' );
+		if ( $away ) {
+			$said = trim( $said . ' ' . sprintf( $dry ? 'A page on another site would be kept for %s.' : 'A page on another site is kept for %s: open it from its row to take pictures and facts.', self::counted( count( $away ), 'product', 'products' ) ) );
+		}
+		$kept = array_map( static fn( $id, $url ) => [ 'id' => $id, 'url' => $url ], array_keys( $away ), $away );
+		return new \WP_REST_Response( [ 'dry' => $dry, 'message' => $said, 'done' => $done, 'elsewhere' => $kept, 'errors' => (object) $errors ], $n || $away || ! $errors ? 200 : 400 );
 	}
 
 	/** Put back the product's page from before the panel linked it (link_record()), and read it again. */

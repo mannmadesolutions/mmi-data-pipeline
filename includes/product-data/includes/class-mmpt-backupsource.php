@@ -4,8 +4,10 @@
  * as a backup source for pictures and specs, picked by hand"). A person opens the page in Chrome, chooses the product, and
  * takes its pictures (the panel's picker) or the facts they selected on the page: system requirements, specifications.
  *
- * A backup fills what is missing and never replaces a fact the product has. The page is never stored, read by the server,
- * offered as the product's maker page or made a site's role: nothing here touches vendor_product_url or BrandSites. Where each
+ * A backup fills what is missing and never replaces a fact the product has. The page's text is never stored, nor the page read
+ * by the server, offered as the product's maker page or made a site's role: nothing here touches vendor_product_url or
+ * BrandSites. Its address alone can be kept as the product's page elsewhere (PAGE_META, owner 2026-12-26: a product its maker
+ * has no page for needs "whatever is available" chosen for it), so the panel can lead back to it. Where each
  * fact came from is kept on the product (META), with what Undo needs. Descriptions aren't taken: the same text as the shop's
  * helps nobody find this store.
  *
@@ -21,6 +23,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 final class BackupSource {
 
 	const META      = '_mmpt_backup_facts'; // part => { url, at, by, was: concept => value, now: concept => value, locked: keys }
+	const PAGE_META = '_mmpt_backup_page';  // the address of its page elsewhere
 	const PARTS     = [ 'requirements' => 'System requirements', 'specs' => 'Specifications' ];
 	const OS        = [ 'mac' => 'requirements_mac', 'windows' => 'requirements_windows', 'linux' => 'requirements_linux' ];
 	const OS_NAMES  = [ 'requirements_mac' => 'Mac', 'requirements_windows' => 'Windows', 'requirements_linux' => 'Linux' ];
@@ -42,6 +45,21 @@ final class BackupSource {
 			$rows[] = [ 'label' => $label, 'value' => $now ? mb_strimwidth( implode( ' · ', $now ), 0, 160, '…' ) : 'None now', 'state' => $now ? '' : 'missing', 'action' => [ 'kind' => 'backup', 'part' => $part, 'product' => $id ], 'hint' => 'Take the lines I selected' ];
 		}
 		return [ [ 'title' => self::title( $id ) . ' · #' . $id, 'rows' => $rows, 'text' => 'Take only what the maker made: its product pictures and its facts, not the shop’s own photos, reviews or text. Facts fill what the product lacks; what it has stays. Its maker page stays as it is.', 'undo' => self::undoable( $id ) ] ];
+	}
+
+	/** The product's page elsewhere ('' when none is kept). */
+	public static function page( int $id ): string {
+		return (string) get_post_meta( $id, self::PAGE_META, true );
+	}
+
+	/** Keeps $url, a backup source the caller has checked, as the product's page elsewhere. */
+	public static function keep( int $id, string $url ): void {
+		update_post_meta( $id, self::PAGE_META, wp_slash( esc_url_raw( $url, [ 'http', 'https' ] ) ) );
+	}
+
+	/** The product has no page elsewhere any more; what was taken from it stays. */
+	public static function forget( int $id ): void {
+		delete_post_meta( $id, self::PAGE_META );
 	}
 
 	private static function title( int $id ): string {
