@@ -5088,6 +5088,20 @@ body.mmi-page .mmi-toolbar .mmi-btn-profile:not([hidden]):not(.hidden) {
     border-right: none;
 }
 
+/* A table that keeps WordPress's `widefat` beside this class: core's `.widefat thead tr th` (color),
+   `.widefat th:not(tbody th)` (14px) and `table.widefat` (outer border, shadow) are more specific than the rules
+   above, so the Style Manager's Header Text never reached it. Same specificity as core's, later in the cascade.
+   :where() adds none, so a screen's own rules win or lose exactly as before. */
+table.mmi-uniform-table:where(.widefat) {
+    border: 0;
+    box-shadow: none;
+}
+
+.mmi-uniform-table:where(.widefat) thead tr th {
+    font-size: 11px;
+    color: var(--mmi-table-head-text);
+}
+
 .mmi-uniform-table tbody tr {
     border-bottom: 1px solid var(--mmi-table-border-color);
     transition: background 0.15s, border-color 0.15s;
