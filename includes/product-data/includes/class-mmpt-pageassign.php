@@ -169,10 +169,42 @@ final class PageAssign {
 	}
 
 	/**
-	 * The brands' products by title, one more than MAX_PRODUCTS so the sheet can say there are more.
-	 * @param int[] $terms @return array<int,array{id:int,title:string,url:string,ok:bool,none:bool,live:bool,stock:?array,other:string}>
+	 * How the brands' products stand, counted as the sheet lists them. @param int[] $terms
+	 * @return array{linked:int,gone:int,open:int,none:int,elsewhere:int} open: no page and no decision; elsewhere: of `none`, those with a page on another site
 	 */
+	public static function standing( array $terms ): array {
+		$n = [ 'linked' => 0, 'gone' => 0, 'open' => 0, 'none' => 0, 'elsewhere' => 0 ];
+		foreach ( self::products( $terms ) as $x ) {
+			++$n[ $x['gone'] ? 'gone' : ( $x['url'] !== '' ? 'linked' : ( $x['none'] ? 'none' : 'open' ) ) ];
+			$n['elsewhere'] += $x['none'] && $x['other'] !== '' ? 1 : 0;
+		}
+		return $n;
+	}
+
+	/** Of these products, those whose stored page the site answers 404 or 410 for. @param int[] $ids @return array<int,true> */
+	public static function gone( array $ids ): array {
+		global $wpdb;
+		$ids = array_filter( array_map( 'intval', $ids ) );
+		if ( ! $ids ) {
+			return [];
+		}
+		$in = implode( ',', $ids );
+		// audit-ok: $in is intval()ed ids; the page table is joined on its url_hash key
+		return array_fill_keys( array_map( 'intval', $wpdb->get_col( $wpdb->prepare( "SELECT u.post_id FROM {$wpdb->postmeta} u JOIN " . PageStore::table() . " pg ON pg.url_hash = MD5( u.meta_value ) WHERE u.meta_key = 'vendor_product_url' AND u.post_id IN ({$in}) AND pg.status IN (%s, %s)", ...VendorMaps::GONE ) ) ), true ); // phpcs:ignore WordPress.DB.PreparedSQL -- table names and ints only
+	}
+
+	/** products() with what the sheet's rows show beside them. @param int[] $terms @return array<int,array> */
 	private static function rows( array $terms ): array {
+		$rows  = self::products( $terms );
+		$stock = Store::stock_statuses( array_column( $rows, 'id' ) );
+		return array_map( static fn( $x ) => $x + [ 'stock' => isset( $stock[ $x['id'] ] ) ? Store::stock_said( [ $stock[ $x['id'] ] ] ) : null ], $rows );
+	}
+
+	/**
+	 * The brands' products by title, one more than MAX_PRODUCTS so the sheet can say there are more.
+	 * @param int[] $terms @return array<int,array{id:int,title:string,url:string,ok:bool,gone:bool,none:bool,live:bool,other:string}> gone: the site no longer has its page
+	 */
+	private static function products( array $terms ): array {
 		global $wpdb;
 		$terms = array_values( array_filter( array_map( 'intval', $terms ) ) );
 		if ( ! $terms ) {
@@ -194,9 +226,9 @@ final class PageAssign {
 			ARRAY_A
 		);
 		$none  = UrlFinder::no_page_ids();
-		$stock = Store::stock_statuses( array_column( $rows, 'ID' ) );
+		$gone  = self::gone( array_column( $rows, 'ID' ) );
 		return array_map(
-			static function ( $r ) use ( $none, $stock ) {
+			static function ( $r ) use ( $none, $gone ) {
 				$id  = (int) $r['ID'];
 				$url = str_starts_with( (string) $r['url'], 'http' ) ? (string) $r['url'] : '';
 				return [
@@ -204,10 +236,10 @@ final class PageAssign {
 					'title' => html_entity_decode( (string) $r['post_title'], ENT_QUOTES | ENT_HTML5, 'UTF-8' ),
 					'url'   => $url,
 					'ok'    => $url !== '' && UrlFinder::is_verified( $r['ok'] ),
+					'gone'  => $url !== '' && isset( $gone[ $id ] ),
 					'none'  => $url === '' && isset( $none[ $id ] ),
 					'live'  => $r['post_status'] === 'publish',
 					'other' => (string) $r['other'], // its page elsewhere
-					'stock' => isset( $stock[ $id ] ) ? Store::stock_said( [ $stock[ $id ] ] ) : null,
 				];
 			},
 			$rows

@@ -13,6 +13,9 @@
  * product's page (other parts are optional: LayoutMaps::REQUIRED); commit the layouts, one by one or all at once; then a
  * Fill, whose first run confirms the map.
  *
+ * Which products have a page there is no step (owner 2026-12-28, airmusictech.com: "that shouldn't prevent the user from
+ * proceeding"): a map reads the pages that are linked. aside() says beside the steps how many have none.
+ *
  * Each step: key, title, why, done (a pick made), and where it is done: `page` (url + part: the live page, the
  * mapper open on that part, saving for the site), `start` (the map is started from the extension or Makers), `send`
  * (from the browser) or `makers` (tab: map or fill). Kept per site for CACHE_S under everything it is built from.
@@ -29,7 +32,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 class MapSteps {
 
 	const CACHE_S = 600;
-	const VERSION = 9; // in the cache key: new wording shows at once
+	const VERSION = 10; // in the cache key: new wording shows at once
 	/** The parts the status reads (coverage field => what the step picks). */
 	const WEAK = [
 		'pictures'    => [ 'its pictures', 'a gallery (2 or more pictures)', 'a single picture' ],
@@ -55,9 +58,8 @@ class MapSteps {
 			return [];
 		}
 		$waiting = count( MapProposals::rows( $host, 'proposed' ) );
-		$gone    = count( array_filter( VendorMaps::pages( $host ), static fn( $p ) => in_array( $p['status'] ?? '', [ 'http_404', 'http_410' ], true ) ) );
 		$picks   = array_map( static fn( $f ) => (string) ( $f['sel'] ?? '' ), (array) $map['fields'] );
-		$key     = 'mmpt_map_steps_' . md5( (string) wp_json_encode( [ self::VERSION, $host, $status, $picks, $waiting, $gone, $map['coverage']['_at'] ?? '', $map['gaps']['at'] ?? '', SiteGaps::stamp( $host ), ( (array) get_option( LayoutMaps::OPTION, [] ) )[ $host ] ?? null ] ) );
+		$key     = 'mmpt_map_steps_' . md5( (string) wp_json_encode( [ self::VERSION, $host, $status, $picks, $waiting, $map['coverage']['_at'] ?? '', $map['gaps']['at'] ?? '', SiteGaps::stamp( $host ), ( (array) get_option( LayoutMaps::OPTION, [] ) )[ $host ] ?? null ] ) );
 		$kept    = get_transient( $key );
 		if ( is_array( $kept ) ) {
 			return $kept;
@@ -67,9 +69,6 @@ class MapSteps {
 			return [];
 		}
 		$steps = [];
-		if ( $gone ) { // moved or removed pages: Send this site can't bring them back, a page linked can (2026-12-13, plugandmix.com)
-			$steps[] = [ 'key' => 'moved', 'title' => sprintf( 'Link the new %s of %d %s', $gone === 1 ? 'page' : 'pages', $gone, $gone === 1 ? 'product' : 'products' ), 'why' => 'The site answers 404 (not found) for their stored pages: it moved or removed them, so Send this site can’t help. Open each product’s page on the site and use Link this page to a product, or set the new addresses under Makers → Pages.', 'done' => false, 'where' => 'makers', 'tab' => 'products' ];
-		}
 		if ( $status === 'refused' ) {
 			$steps[] = [ 'key' => 'send', 'title' => 'Send this site from your browser', 'why' => 'It refuses the server, so the readers have little of its pages. Send this site stores them as your browser shows them.', 'done' => false, 'where' => 'send' ];
 		}
@@ -225,10 +224,40 @@ class MapSteps {
 		return null;
 	}
 
+	/**
+	 * The products of the site's brands with no page on it, said beside the steps and never one of them: those whose stored
+	 * page is gone, those nobody decided yet and those marked as having none. Null when every product has its page.
+	 * @param int[] $terms the site's brands @return array{title:string,why:string,open:int}|null open: how many a person could still decide
+	 */
+	public static function aside( array $terms ): ?array {
+		$n    = PageAssign::standing( $terms );
+		$open = $n['gone'] + $n['open'];
+		if ( ! $open && ! $n['none'] ) {
+			return null;
+		}
+		$some = static fn( int $k, string $one, string $many ) => $k ? sprintf( '%d %s', $k, $k === 1 ? $one : $many ) : '';
+		$said = array_filter(
+			[
+				$some( $n['gone'], 'has a stored page the site no longer has (404).', 'have a stored page the site no longer has (404).' ),
+				$some( $n['open'], 'has no page chosen yet.', 'have no page chosen yet.' ),
+				$some( $n['none'], 'is marked as having none', 'are marked as having none' ) . ( $n['none'] ? ( $n['elsewhere'] ? sprintf( ' (%d with a page on another site).', $n['elsewhere'] ) : '.' ) : '' ),
+			]
+		);
+		return [
+			'title' => $some( $open + $n['none'], 'product without a maker page', 'products without a maker page' ),
+			'why'   => implode( ' ', $said ) . ' ' . ( $open ? 'You can finish the map without them.' : 'All decided: nothing is left to do for them.' ),
+			'open'  => $open,
+		];
+	}
+
 	/** A site with no map: its pages first, then Start. */
 	private static function unmapped( string $host ): array {
 		$stored = count( array_filter( VendorMaps::pages( $host ), static fn( $p ) => ( $p['status'] ?? '' ) === 'ok' ) );
 		if ( ! $stored ) {
+			$have = PageAssign::standing( ExtBridge::brand_terms( $host ) );
+			if ( $have['none'] && ! $have['linked'] && ! $have['gone'] && ! $have['open'] ) {
+				return []; // a person said its maker has a page for none of them: there is nothing to map
+			}
 			return [ [ 'key' => 'pages', 'title' => 'Find its products’ pages', 'why' => 'A map starts from our products’ stored pages on the site, and none is stored yet. Decide them under Makers → Pages, or Store this page on one. When one page is several products’ page (a site with a single page), link them to it under Products with no maker page yet.', 'done' => false, 'where' => 'makers', 'tab' => 'products' ] ];
 		}
 		return [ [ 'key' => 'start', 'title' => 'Start this site’s map', 'why' => sprintf( 'It reads our products’ %d stored pages for where the site keeps each part, and groups them into layouts.', $stored ), 'done' => false, 'where' => 'start' ] ];

@@ -314,7 +314,7 @@ export class MakerPagesMock {
             status: this.layoutCommitted ? "committed" : "draft",
             committed: this.layoutCommitted ? { at: "2026-11-15 04:12:00", who: "Pat Owner", products: 2, scrape: 0, pictures: 2, run: "20261115041200-abcd" } : null,
           }];
-          return { data: { host, status: s.status, products: 3, no_card: 0, ready: { read: 2, blocked: 0, unread: 1, broken: 0 }, pending: 0, rows, totals: { images: { A: 2, U: 1 } }, layouts: [], parts: {}, writes: {}, at: "", ms: 1, fill, steps, layout_maps: layoutMaps } };
+          return { data: { host, status: s.status, products: 3, no_card: 0, ready: { read: 2, blocked: 0, unread: 1, broken: 0 }, pending: 0, rows, totals: { images: { A: 2, U: 1 } }, layouts: [], parts: {}, writes: {}, at: "", ms: 1, fill, steps, aside: host === "acme.example" ? { title: "2 products without a maker page", why: "2 have a stored page the site no longer has (404). You can finish the map without them.", open: 2 } : null, layout_maps: layoutMaps } };
         }
         case "fill": {
           this.filled = true; s.status = "confirmed";

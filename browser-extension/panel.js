@@ -407,6 +407,7 @@
 		.pg .bar i { display: block; height: 100%; background: var(--mmi-accent); }
 		.pg .stt { font-size: 13px; font-weight: 600; }
 		.pg .v { color: #50575e; }
+		.pg .sd { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--mmi-accent-track); }
 		.pg ol { margin: 8px 0 0 18px; padding: 0; color: #50575e; }
 		.pg li.done { text-decoration: line-through; } .pg li.now { color: #1d2327; font-weight: 600; }
 		.pg li + li { margin-top: 2px; }
@@ -2978,6 +2979,11 @@
 				ol.append( li );
 			} );
 			box.append( ol );
+		}
+		if ( p.aside ) { // products with no page: said beside the steps, never one of them (owner 2026-12-28)
+			const side = el( 'div', 'v sd' );
+			side.append( el( 'b', '', p.aside.title ), el( 'div', '', p.aside.why ), pressable( p.aside.action.label, p.aside.action ) );
+			box.append( side );
 		}
 		return box;
 	}

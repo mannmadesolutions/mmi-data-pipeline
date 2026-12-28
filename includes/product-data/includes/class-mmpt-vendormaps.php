@@ -49,6 +49,9 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 class VendorMaps {
 
+	/** The answers of a page its maker moved or removed: reading it again can't bring it back. */
+	const GONE = [ 'http_404', 'http_410' ];
+
 	const DB_OPTION    = 'mmpt_vendor_maps_db_version';
 	const DB_VERSION   = '4'; // 3: gaps (SiteGaps: layouts, shared-page relations, the list's summary). 4: req_pages (ReqPages)
 	const STATE        = 'mmi_admin_vendor_maps_state';
@@ -2187,7 +2190,7 @@ class VendorMaps {
 				if ( $p['status'] === 'ok' ) {
 					$s['read']++;
 					$s['rendered'] += $p['method'] !== 'http' ? 1 : 0;
-				} elseif ( in_array( $p['status'], [ 'http_404', 'http_410' ], true ) ) {
+				} elseif ( in_array( $p['status'], self::GONE, true ) ) {
 					$s['gone']++;
 				} else {
 					$s['refused']++;
@@ -3655,6 +3658,7 @@ class VendorMaps {
 					}
 					self::measure_if_stale( (string) $r['host'] );
 					$m['steps']       = MapSteps::of( (string) $r['host'], $m ); // what the map needs next, as the extension's panel says it
+					$m['aside']       = MapSteps::aside( ExtBridge::brand_terms( (string) $r['host'] ) ); // the products with no page on it: said, never waited for
 					$m['layout_maps'] = LayoutMaps::views( (string) $r['host'], $m ); // each layout's map: its parts, and whether it is committed
 					$m['req_pages']   = count( ReqPages::all( (string) $r['host'] ) ); // the Requirements pages tab's count
 					$m['fill']  = array_diff_key( $m['fill'], [ 'scrape' => 1, 'pictures' => 1 ] ) + [ 'scrape' => count( $m['fill']['scrape'] ), 'pictures' => count( $m['fill']['pictures'] ) ];

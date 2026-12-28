@@ -1136,6 +1136,15 @@ class ExtBridge {
 				'href'  => Module::workbench_url( [ 'site' => $host ] ),
 				'steps' => array_map( static fn( $s ) => [ 'title' => (string) $s['title'], 'done' => (bool) $s['done'], 'now' => $s['key'] === $now['key'], 'action' => self::step_open( $host, $url, $here, $s ) ], $steps ),
 			];
+			$aside = MapSteps::aside( self::brand_terms( $host ) );
+			if ( $aside ) {
+				$aside['action'] = self::pages_action( $host );
+				if ( self::$current ) {
+					$out['progress']['aside'] = $aside;
+				} else { // an earlier download draws the steps only: last among them, and not counted
+					$out['progress']['steps'][] = [ 'title' => 'Optional: ' . $aside['title'], 'done' => false, 'now' => false, 'action' => $aside['action'] ];
+				}
+			}
 			if ( $spart === '' && $step ) {
 				$out['progress']['action'] = $step;
 			} elseif ( $spart === '' && $view && isset( $now['layout'] ) && (int) $now['layout'] === (int) $lay['i'] ) { // committing this page's layout: its review
@@ -2804,10 +2813,17 @@ class ExtBridge {
 		return $n ? [ [ 'id' => 'soldout', 'kind' => 'nopage', 'products' => array_map( 'intval', $out ), 'label' => $n === 1 ? 'No maker page for the 1 out of stock' : sprintf( 'No maker page for all %d out of stock', $n ), 'confirm' => sprintf( 'Mark %s? Click again', self::counted( $n, 'product', 'products' ) ), 'help' => 'Marks the out of stock products in this list as having no maker page. They keep what they have, and Undo follows.' ] ] : [];
 	}
 
-	/** POST /ext/mapping {op: nopage | haspage, products}: products of this site's brands that have no page are marked as having none, or that is taken back. */
+	/**
+	 * POST /ext/mapping {op: nopage | haspage, products}: products of this site's brands that have no page, or one the site no
+	 * longer has (404), are marked as having none, or that is taken back. `was`: the gone pages taken away, for Undo (putback).
+	 */
 	private static function mapping_none( \WP_REST_Request $r, string $url, bool $none ): \WP_REST_Response {
 		$ids = array_slice( array_values( array_unique( array_map( 'absint', (array) $r->get_param( 'products' ) ) ) ), 0, self::UNLINKED_MAX );
-		$ids = array_values( array_filter( $ids, static fn( $id ) => self::site_product( $url, $id ) && ! str_starts_with( (string) get_post_meta( $id, 'vendor_product_url', true ), 'http' ) && UrlFinder::is_no_page( $id ) !== $none ) );
+		$was = [];
+		foreach ( $none ? array_keys( PageAssign::gone( $ids ) ) : [] as $id ) {
+			$was[ $id ] = (string) get_post_meta( $id, 'vendor_product_url', true );
+		}
+		$ids = array_values( array_filter( $ids, static fn( $id ) => self::site_product( $url, $id ) && ( isset( $was[ $id ] ) || ! str_starts_with( (string) get_post_meta( $id, 'vendor_product_url', true ), 'http' ) ) && UrlFinder::is_no_page( $id ) !== $none ) );
 		$dry = (bool) $r->get_param( 'dry' );
 		if ( ! $ids ) {
 			return new \WP_REST_Response( [ 'message' => 'Nothing to change: those products are decided already, or have a page now.' ], 409 );
@@ -2824,7 +2840,26 @@ class ExtBridge {
 		$these = count( $ids ) === 1 ? html_entity_decode( get_the_title( $ids[0] ), ENT_QUOTES | ENT_HTML5, 'UTF-8' ) : count( $ids ) . ' products';
 		$said  = $none ? sprintf( '%s: marked as having no maker page.', $these ) : sprintf( '%s: back on the list of products with no maker page yet.', $these );
 		$more  = [ 'drill' => sanitize_text_field( (string) $r->get_param( 'drill' ) ), 'title' => sanitize_text_field( (string) $r->get_param( 'page_title' ) ) ];
-		return rest_ensure_response( [ 'dry' => $dry, 'message' => $dry ? 'Checked, nothing changed. ' . $said : $said, 'nopage' => $none ? $ids : [], 'panel' => self::panel( $url, 0, self::client( $r ) + $more ) ] );
+		return rest_ensure_response( [ 'dry' => $dry, 'message' => $dry ? 'Checked, nothing changed. ' . $said : $said, 'nopage' => $none ? $ids : [], 'was' => (object) array_intersect_key( $was, array_flip( $ids ) ), 'panel' => self::panel( $url, 0, self::client( $r ) + $more ) ] );
+	}
+
+	/** POST /ext/mapping {op: putback, pages: {product: address}}: Undo of mapping_none()'s `was`. Only a product still marked as having no page gets its address back. */
+	private static function mapping_putback( \WP_REST_Request $r, string $url ): \WP_REST_Response {
+		$dry  = (bool) $r->get_param( 'dry' );
+		$done = [];
+		foreach ( array_slice( (array) $r->get_param( 'pages' ), 0, self::UNLINKED_MAX, true ) as $id => $page ) {
+			$id = absint( $id );
+			if ( self::site_product( $url, $id ) && UrlFinder::is_no_page( $id ) && ( $dry || UrlQueue::set_one( $id, esc_url_raw( (string) $page ) ) === '' ) ) {
+				$done[] = $id;
+			}
+		}
+		if ( ! $done ) {
+			return new \WP_REST_Response( [ 'message' => 'There is nothing to put back: those products changed since.' ], 409 );
+		}
+		if ( ! $dry && class_exists( 'MMI_Audit_Log' ) ) {
+			\MMI_Audit_Log::record( 'mmi-admin', 'vendor_url.set', [ 'object_type' => 'product', 'details' => [ 'count' => count( $done ), 'ids' => $done, 'via' => 'extension undo' ] ] );
+		}
+		return rest_ensure_response( [ 'dry' => $dry, 'done' => $done, 'message' => ( $dry ? 'Checked, nothing changed. ' : '' ) . sprintf( '%s: the page from before is back.', self::counted( count( $done ), 'product', 'products' ) ) ] );
 	}
 
 	/** The first row a section's Needs you group can act on, as the footer's button (the store's update keeps its place). */
@@ -3218,15 +3253,20 @@ class ExtBridge {
 			case 'send':
 				return [ 'kind' => 'send', 'label' => 'Send this site' ];
 			case 'makers':
-				$brand = (int) ( self::brand_terms( $host )[0] ?? 0 );
-				$tab   = (string) ( $s['tab'] ?? 'map' );
-				if ( $tab === 'products' && $brand && self::$current ) {
-					return [ 'kind' => 'assign', 'label' => 'Assign products to pages' ];
-				}
-				$label = [ 'fill' => 'Open its Fill in Makers', 'products' => 'Open its Pages in Makers' ][ $tab ] ?? 'Open its Map in Makers';
-				return [ 'kind' => 'open', 'href' => Module::workbench_url( [ 'sec' => 'makers', 'brand' => $brand, 'site' => $host, 'tab' => $tab ] ), 'label' => $label . ' ↗' ];
+				$tab = (string) ( $s['tab'] ?? 'map' );
+				return $tab === 'products' ? self::pages_action( $host ) : self::makers_action( $host, $tab, $tab === 'fill' ? 'Open its Fill in Makers' : 'Open its Map in Makers' );
 		}
 		return null;
+	}
+
+	/** Where the site's products get their pages: the panel's Products and pages sheet, or Makers for a copy that can't draw it. */
+	private static function pages_action( string $host ): array {
+		return self::$current && self::brand_terms( $host ) ? [ 'kind' => 'assign', 'label' => 'Assign products to pages' ] : self::makers_action( $host, 'products', 'Open its Pages in Makers' );
+	}
+
+	/** A tab of the site's brand in Makers. */
+	private static function makers_action( string $host, string $tab, string $label ): array {
+		return [ 'kind' => 'open', 'href' => Module::workbench_url( [ 'sec' => 'makers', 'brand' => (int) ( self::brand_terms( $host )[0] ?? 0 ), 'site' => $host, 'tab' => $tab ] ), 'label' => $label . ' ↗' ];
 	}
 
 	/* ── The site (protocol 4: Site mode, plan §13 S1) ──────────────────── */
@@ -3500,12 +3540,13 @@ class ExtBridge {
 		$here = $map ? MapTypes::layout_of( $host, $url ) : null;
 		$rows = [];
 		if ( self::brand_terms( $host ) ) { // owner 2026-12-25: which product has which page is managed here, whether or not one is missing
+			$aside  = $d['aside'];
 			$rows[] = [
 				'label'  => 'Products and pages',
-				'value'  => $d['pageless'] ? sprintf( '%s of the brand %s no maker page yet', self::counted( $d['pageless'], 'product', 'products' ), $d['pageless'] === 1 ? 'has' : 'have' ) : 'No product of the brand is without a page. See or change which page each one has.',
-				'status' => $d['pageless'] ? [ 'kind' => 'missing', 'word' => sprintf( '%d not linked', $d['pageless'] ) ] : [ 'kind' => 'ok', 'word' => 'Linked' ],
+				'value'  => $aside ? $aside['title'] . ': ' . $aside['why'] : 'Every product of the brand has its page. See or change which one.',
+				'status' => $aside && $aside['open'] ? [ 'kind' => 'review', 'word' => sprintf( '%d to decide, optional', $aside['open'] ) ] : [ 'kind' => 'ok', 'word' => $aside ? 'All decided' : 'Linked' ],
 				'action' => [ 'kind' => 'assign' ],
-				'hint'   => $d['pageless'] ? 'Assign' : 'Manage',
+				'hint'   => $aside && $aside['open'] ? 'Assign' : 'Manage',
 			];
 		}
 		if ( $d['held'] > 0 && ! SiteGaps::reread_on( $host ) ) {
@@ -3551,7 +3592,7 @@ class ExtBridge {
 					[
 						$d['layouts'] ? self::counted( count( $d['layouts'] ), 'layout', 'layouts' ) : ( $alone ? 'One page holds every product' : ( $map ? 'No layouts yet' : 'No map yet' ) ),
 						$d['linked'] ? sprintf( '%d of your products linked', $d['linked'] ) : '',
-						$d['pageless'] ? sprintf( '%d not linked', $d['pageless'] ) : '',
+						$d['aside']['title'] ?? '',
 					]
 				)
 			),
@@ -3591,7 +3632,7 @@ class ExtBridge {
 	 * waiting to be read again. The gaps matrix behind it takes seconds on a large site.
 	 */
 	private static function home_data( string $host, ?array $map, bool $keep ): array {
-		return self::home_kept( $host, $map, $keep ) + [ 'pageless' => UrlQueue::pageless_count( self::brand_terms( $host ) ) ]; // counted each time: a person marks them from the list
+		return self::home_kept( $host, $map, $keep ) + [ 'aside' => MapSteps::aside( self::brand_terms( $host ) ) ]; // counted each time: a person marks them from the list
 	}
 
 	/** home_data()'s numbers that come from the gaps matrix. */
@@ -5201,7 +5242,7 @@ class ExtBridge {
 	}
 
 	/** Brand term ids whose maker sites include this host (brands_for()'s rule). @return int[] */
-	private static function brand_terms( string $host ): array {
+	public static function brand_terms( string $host ): array {
 		$roles = BrandSites::roles();
 		$ids   = [];
 		foreach ( get_terms( [ 'taxonomy' => 'product_brand', 'hide_empty' => false ] ) as $t ) {
@@ -5587,6 +5628,9 @@ class ExtBridge {
 		}
 		if ( ! $own && in_array( $op, [ 'nopage', 'haspage' ], true ) ) {
 			return self::mapping_none( $r, $url, $op === 'nopage' );
+		}
+		if ( ! $own && $op === 'putback' ) {
+			return self::mapping_putback( $r, $url );
 		}
 		$id   = absint( $r->get_param( 'product' ) );
 		$addr = (string) get_post_meta( $id, 'vendor_product_url', true );

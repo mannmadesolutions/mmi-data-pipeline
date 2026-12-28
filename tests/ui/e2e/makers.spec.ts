@@ -94,6 +94,7 @@ test("a maker site's ↗ asks the Chrome extension for the site overview, or ope
 test("a site's map steps show on its Map tab, the next one opening its page in the Chrome extension, or a new tab without it", async ({ page }) => {
   const { errors } = await open(page, "?wb_brand=20&wb_site=acme.example");
   const steps = page.locator("#mmi-wb-sm-steps");
+  await expect(page.locator("#mmi-wb-sm-aside")).toContainText("You can finish the map without them."); // said beside the steps, not one of them
   await expect(steps).toContainText("0 of 2 done");
   await expect(steps.locator("li")).toHaveCount(2);
   await expect(steps.locator('li[data-step="pick:pictures"]')).toHaveClass(/is-now/);

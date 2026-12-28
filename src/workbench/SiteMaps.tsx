@@ -227,6 +227,7 @@ export function SitePanel({ cfg, site, proposals, tab, onTab, onChanged, focus }
       {notice && <div className={`notice notice-${notice.kind === "error" ? "error" : "success"} inline`} role="status" id="mmi-wb-sm-notice"><p>{notice.text}</p></div>}
       {showMap && gaps?.layout_maps && gaps.layout_maps.length > 0 && <LayoutMaps maps={gaps.layout_maps} />}
       {showMap && gaps?.steps && gaps.steps.some((s) => !s.done) && <MapSteps host={host} steps={gaps.steps} />}
+      {showMap && gaps?.aside && <p className="mmi-wb-split-why is-info" id="mmi-wb-sm-aside"><strong>{gaps.aside.title}.</strong> {gaps.aside.why}{gaps.aside.open > 0 && " Pages is where they get one, or are marked as having none."}</p>}
 
       {showFill && review && plan && (
         <div className="mmi-wb-sm-review" id="mmi-wb-sm-review" onKeyDown={deckKeys({ j: () => stepReview(1), k: () => stepReview(-1) })}>

@@ -47,6 +47,8 @@ export interface Gaps {
   parts?: Record<string, { sel: string; mode: string; broken: boolean }> | [];
   /** What the map needs next (MapSteps), as the extension's panel on the site says it. */
   steps?: MapStep[];
+  /** The brand's products with no page on the site (MapSteps::aside()): said beside the steps, never one of them. */
+  aside?: { title: string; why: string; open: number } | null;
   /** Each layout's map (LayoutMaps::views()): its parts and whether it is committed. */
   layout_maps?: LayoutMap[];
 }

@@ -400,12 +400,6 @@ class UrlQueue {
 		return array_slice( $out, 0, self::PAGELESS_MAX );
 	}
 
-	/** How many products of these brands have no maker page (counted up to PAGELESS_SCAN), those marked as having none left out. */
-	public static function pageless_count( array $terms ): int {
-		$none = UrlFinder::no_page_ids();
-		return count( array_filter( self::pageless_rows( array_values( array_filter( array_map( 'intval', $terms ) ) ) ), static fn( $r ) => ! isset( $none[ (int) $r['ID'] ] ) ) );
-	}
-
 	/** Products of these brands with no vendor URL, by title, up to PAGELESS_SCAN. @param int[] $terms @return array<int,array{ID:string,post_title:string}> */
 	private static function pageless_rows( array $terms ): array {
 		global $wpdb;
@@ -469,12 +463,13 @@ class UrlQueue {
 	/**
 	 * POST /urls/none-many {ids}: "the maker doesn't publish it" for several products at once (the Brands &
 	 * sites drawer's selection), as none_url() does for one. A product whose verified page is read fine on a
-	 * site that isn't saved as a bad one is kept: that page is taken away one row at a time (owner 2026-10-08,
+	 * site that isn't saved as a bad one is kept, unless the site answers 404 for it now: that page is taken away one row at a time (owner 2026-10-08,
 	 * bulk actions never destroy verified data). One audit event lists every product with what it had.
 	 */
 	public static function none_many( \WP_REST_Request $r ): \WP_REST_Response {
 		$ids  = array_slice( array_values( array_unique( array_filter( array_map( 'intval', (array) $r->get_param( 'ids' ) ) ) ) ), 0, 200 );
 		$desc = Descriptions::get_many( $ids );
+		$gone = PageAssign::gone( $ids ); // read fine once, and the site no longer has it
 		$done = [];
 		$kept = [];
 		foreach ( $ids as $id ) {
@@ -484,7 +479,7 @@ class UrlQueue {
 			$url = (string) get_post_meta( $id, 'vendor_product_url', true );
 			$v   = (string) get_post_meta( $id, 'vendor_product_url_verified', true );
 			$res = PageReview::result_of( (string) ( $desc[ $id ]['fetch_status'] ?? '' ), (string) ( $desc[ $id ]['vendor_url'] ?? '' ), $url, $v );
-			if ( str_starts_with( $url, 'http' ) && UrlFinder::is_verified( $v ) && in_array( $res, [ 'read', 'manual', 'no_copy' ], true ) && ! BrandSites::on_bad_site( $id, $url ) ) {
+			if ( ! isset( $gone[ $id ] ) && str_starts_with( $url, 'http' ) && UrlFinder::is_verified( $v ) && in_array( $res, [ 'read', 'manual', 'no_copy' ], true ) && ! BrandSites::on_bad_site( $id, $url ) ) {
 				$kept[] = $id;
 				continue;
 			}

@@ -12,6 +12,9 @@
  * pasted here, is kept as its page elsewhere (BackupSource): a person takes pictures and facts from it by hand, and it never
  * becomes its maker page.
  *
+ * A product whose stored page the site no longer has (404) is listed under Page gone, not among those with a page (owner
+ * 2026-12-28, airmusictech.com: 22 of them were counted as linked, and nothing said which): it gets a new page or none.
+ *
  * The server lists, matches, saves and follows (ExtBridge::assign(), PageAssign, PageRead); panel.js draws the sheet round this
  * and hands it its helpers (`ui`). A row is changed in place, never the whole sheet: an answer coming in while a person types
  * takes nothing from them. Text is drawn as text.
@@ -45,9 +48,9 @@
 		send: 'Send this site',
 		again: 'Read the list again',
 		more: 'Only the first %n products by title are listed.',
-		views: { without: 'No page', linked: 'Has a page', none: 'No maker page', all: 'All products', free: 'Pages with no product' },
+		views: { without: 'No page', gone: 'Page gone', linked: 'Has a page', none: 'No maker page', all: 'All products', free: 'Pages with no product' },
 		find: 'Find a product by title or #ID',
-		empty: { without: 'Every product has a page, or is marked as having none.', linked: 'No product has a page yet.', none: 'No product is marked as having no maker page.', all: 'The brand has no products.', free: 'Every page found is some product’s.' },
+		empty: { without: 'Every product has a page, or is marked as having none.', gone: 'The site has every page your products are linked to.', linked: 'No product has a page yet.', none: 'No product is marked as having no maker page.', all: 'The brand has no products.', free: 'Every page found is some product’s.' },
 		emptyFind: 'No product here matches “%q”.',
 		pageOf: 'The page of %t',
 		tick: 'Save the page of %t',
@@ -60,6 +63,8 @@
 		replaces: 'Replaces %u',
 		unsure: 'Not confirmed: its page was never checked by a person.',
 		linked: 'Linked',
+		gone: 'Page gone',
+		goneWhy: 'The site no longer has this page (404). Choose its new one, or say the maker has none.',
 		noPage: 'No page',
 		none: 'No maker page',
 		draft: 'Not published',
@@ -104,7 +109,8 @@
 		unmark: 'It has one after all',
 		putBack: 'Put its page back',
 		soldOut: 'No maker page for the %n out of stock',
-		soldOutGo: 'Mark %n products? Click again',
+		allGone: 'No maker page for these %n',
+		markMany: 'Mark %n products? Click again',
 		save: [ 'Save %n page', 'Save %n pages' ],
 		saveNone: 'Nothing ticked',
 		saving: 'Saving…',
@@ -124,7 +130,7 @@
 		pageAt: '%a–%b of %n',
 		failed: 'The store didn’t answer. Try again.',
 	};
-	const VIEWS = [ 'without', 'linked', 'none', 'all', 'free' ];
+	const VIEWS = [ 'without', 'gone', 'linked', 'none', 'all', 'free' ];
 
 	const CSS = `
 		.as-top { margin: 0 0 10px; color: #3c434a; font-size: 13px; }
@@ -133,7 +139,7 @@
 		.as-v button { min-height: 28px; padding: 0 10px; border: 1px solid #c3c4c7; border-radius: 14px; background: #fff; color: #1d2327; font: inherit; font-size: 13px; cursor: pointer; }
 		.as-v button[aria-pressed="true"] { border-color: var(--mmi-accent); background: var(--mmi-accent-tint); color: var(--mmi-accent-ink); font-weight: 600; }
 		.as-q, .as-c > input { box-sizing: border-box; min-height: 32px; padding: 4px 8px; border: 1px solid #8c8f94; border-radius: 4px; background: #fff; color: #1d2327; font: inherit; font-size: 13px; }
-		.as-q { width: 100%; }
+		.as-q { width: 100%; margin-bottom: 8px; }
 		.as-q:focus-visible, .as-c > input:focus-visible, .as-r > input:focus-visible { outline: 2px solid var(--mmi-accent); outline-offset: 1px; }
 		.as-r { display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: 0 10px; }
 		.as-r > input { width: 16px; height: 16px; margin: 3px 0 0; accent-color: var(--mmi-accent); }
@@ -275,10 +281,13 @@
 		} );
 		const inView = {
 			without: ( x ) => ! x.url && ! x.none,
-			linked: ( x ) => !! x.url,
+			gone: ( x ) => !! x.url && !! x.gone,
+			linked: ( x ) => !! x.url && ! x.gone,
 			none: ( x ) => x.none,
 			all: () => true,
 		};
+		/** Is a product still to get a page? One is looked for and suggested. */
+		const wants = ( x ) => inView.without( x ) || inView.gone( x );
 		const freePages = ( a ) => {
 			const used = new Set( a.rows.filter( ( x ) => x.url ).map( ( x ) => keyOf( x.url ) ) );
 			return a.pages.filter( ( p ) => ! used.has( keyOf( p.url ) ) );
@@ -311,7 +320,7 @@
 					a.rows = res.data.rows || [];
 					a.pages = res.data.pages || [];
 					a.info = res.data;
-					a.view = many( a, 'without' ) ? 'without' : 'linked';
+					a.view = [ 'without', 'gone' ].find( ( v ) => many( a, v ) ) || 'linked';
 					r.ready = true;
 					ui.redraw( r );
 					return;
@@ -414,15 +423,15 @@
 		/** The suggestions for the products on screen that have no page, asked once each, all in one request. */
 		async function suggest( r, rows ) {
 			const a = r.a;
-			const ids = rows.filter( ( x ) => inView.without( x ) && ! a.match.has( x.id ) ).map( ( x ) => x.id );
+			const ids = rows.filter( ( x ) => wants( x ) && ! a.match.has( x.id ) ).map( ( x ) => x.id );
 			if ( ! ids.length ) {
 				return;
 			}
 			ids.forEach( ( id ) => a.match.set( id, undefined ) ); // under way
 			const res = await ui.reading( send( 'match', { products: ids, links: a.links } ) );
 			const got = ( res && res.ok && res.data.matches ) || {};
-			ids.forEach( ( id ) => {
-				const m = got[ id ] || null;
+			rows.filter( ( x ) => ids.includes( x.id ) ).forEach( ( { id, url } ) => {
+				const m = got[ id ] && keyOf( got[ id ].url ) !== keyOf( url ) ? got[ id ] : null; // a list may still name the page that is gone
 				a.match.set( id, m );
 				if ( m && ! a.pick.has( id ) ) { // an address typed meanwhile stays
 					a.pick.set( id, m.url );
@@ -467,7 +476,7 @@
 			n.go.href = isUrl( now ) ? now : '#';
 
 			const read = a.reads.get( id );
-			const chip = read && read.state === 'done' ? [ read.kind, read.word ] : x.url ? [ x.ok ? 'ok' : 'review', MESSAGES.linked ] : x.none ? [ '', MESSAGES.none ] : [ 'missing', MESSAGES.noPage ];
+			const chip = read && read.state === 'done' ? [ read.kind, read.word ] : inView.gone( x ) ? [ 'missing', MESSAGES.gone ] : x.url ? [ x.ok ? 'ok' : 'review', MESSAGES.linked ] : x.none ? [ '', MESSAGES.none ] : [ 'missing', MESSAGES.noPage ];
 			n.chip.className = 'chip ' + chip[ 0 ];
 			n.chip.textContent = chip[ 1 ];
 
@@ -479,7 +488,7 @@
 				line.textContent = a.errors.get( id );
 			} else if ( read && read.state !== 'done' ) {
 				line.append( el( 'span', 'spin' ), read.word );
-			} else if ( pick === undefined && inView.without( x ) && a.match.has( id ) && m === undefined ) {
+			} else if ( pick === undefined && wants( x ) && a.match.has( id ) && m === undefined ) {
 				line.append( el( 'span', 'spin' ), MESSAGES.looking );
 			} else if ( m && pick === m.url ) {
 				line.textContent = say( m.sure ? MESSAGES.match : MESSAGES.maybe, { m: m.name || short( m.url ) } );
@@ -487,6 +496,8 @@
 				line.textContent = say( MESSAGES.away, { h: hostOf( pick ) } ) + ( x.url ? MESSAGES.awayStays : '' );
 			} else if ( can && x.url ) {
 				line.textContent = say( MESSAGES.replaces, { u: short( x.url ) } );
+			} else if ( pick === undefined && inView.gone( x ) ) {
+				line.textContent = MESSAGES.goneWhy;
 			} else if ( pick === undefined && inView.without( x ) && m === null ) {
 				line.textContent = MESSAGES.noMatch;
 			} else if ( x.url && ! x.ok ) {
@@ -564,7 +575,7 @@
 				a.reads.delete( x.id );
 			};
 			const open = a.away === x.id;
-			const seek = x.url || ! ( a.info.searches || [] ).length ? [] : [ button( 'lk', open ? MESSAGES.seekClose : MESSAGES.seek, () => {
+			const seek = inView.linked( x ) || ! ( a.info.searches || [] ).length ? [] : [ button( 'lk', open ? MESSAGES.seekClose : MESSAGES.seek, () => {
 				lookAway( r, open ? 0 : x.id );
 				a.nodes.get( x.id ).acts.querySelector( '[data-seek]' ).focus();
 			} ) ];
@@ -574,18 +585,18 @@
 			} );
 			if ( x.none ) {
 				return [ ...seek, x.was
-					? button( 'lk', MESSAGES.putBack, ( b ) => change( b, { op: 'restore', was: x.was }, () => Object.assign( x, { url: x.was, ok: true, none: false, was: '' } ) ) )
+					? button( 'lk', MESSAGES.putBack, ( b ) => change( b, { op: 'restore', was: x.was }, () => Object.assign( x, { url: x.was, ok: true, gone: !! x.wasGone, none: false, was: '' } ) ) )
 					: button( 'lk', MESSAGES.unmark, ( b ) => change( b, { op: 'haspage', products: [ x.id ] }, () => Object.assign( x, { none: false } ) ) ) ];
 			}
 			const none = button( 'lk', MESSAGES.markNone, ( b ) => {
-				if ( x.url && b.dataset.armed !== '1' ) { // it takes a page away: asked twice
+				if ( inView.linked( x ) && b.dataset.armed !== '1' ) { // it takes a page away: asked twice
 					b.dataset.armed = '1';
 					b.textContent = MESSAGES.markGo;
 					return;
 				}
 				change( b, x.url ? { op: 'none' } : { op: 'nopage', products: [ x.id ] }, ( d ) => {
 					clear();
-					Object.assign( x, { was: d.was || '', url: '', ok: false, none: true } );
+					Object.assign( x, { was: d.was || '', wasGone: x.gone, url: '', ok: false, gone: false, none: true } );
 				} );
 			} );
 			return [ ...seek, none ];
@@ -616,7 +627,7 @@
 				}
 			};
 			a.pages.forEach( ( p ) => add( p.url, p.name ) );
-			a.rows.filter( ( x ) => x.url ).forEach( ( x ) => add( x.url, nameOf( x.url ) ) );
+			a.rows.filter( inView.linked ).forEach( ( x ) => add( x.url, nameOf( x.url ) ) );
 			a.scan.pages.forEach( ( p ) => add( p.url, p.name ) );
 			const pages = [ ...by.values() ];
 			const seen = new Map();
@@ -1008,7 +1019,7 @@
 		/** The pills' counts and the footer's button follow every change. */
 		function totals( r ) {
 			const a = r.a;
-			a.parts.views.replaceChildren( ...VIEWS.map( ( v ) => {
+			a.parts.views.replaceChildren( ...VIEWS.filter( ( v ) => v !== 'gone' || a.view === v || many( a, v ) ).map( ( v ) => {
 				const b = button( '', `${ MESSAGES.views[ v ] } (${ many( a, v ) })`, () => {
 					a.view = v;
 					a.at = 0;
@@ -1043,7 +1054,9 @@
 				out.push( el( 'p', 'as-top', q ? say( MESSAGES.emptyFind, { q: a.q.trim() } ) : MESSAGES.empty[ a.view ] ) );
 			}
 			if ( a.view === 'without' ) {
-				out.push( ...soldOut( r, shown ) );
+				out.push( ...markMany( r, shown.filter( ( x ) => x.stock && x.stock.kind === 'missing' ), MESSAGES.soldOut ) );
+			} else if ( a.view === 'gone' ) {
+				out.push( ...markMany( r, shown, MESSAGES.allGone ) );
 			}
 			out.push( ...shown.map( ( x ) => {
 				if ( ! free ) {
@@ -1080,17 +1093,16 @@
 			}
 		}
 
-		/** One button for the listed products that are out of stock: the maker often took their pages down (owner 2026-12-17). */
-		function soldOut( r, shown ) {
+		/** One button marking listed products as having no maker page: those out of stock (owner 2026-12-17), or whose page is gone. */
+		function markMany( r, out, label ) {
 			const a = r.a;
-			const out = shown.filter( ( x ) => x.stock && x.stock.kind === 'missing' );
 			if ( out.length < 2 ) {
 				return [];
 			}
-			return [ button( 'b', say( MESSAGES.soldOut, { n: out.length } ), async ( b ) => {
+			return [ button( 'b', say( label, { n: out.length } ), async ( b ) => {
 				if ( b.dataset.armed !== '1' ) {
 					b.dataset.armed = '1';
-					b.textContent = say( MESSAGES.soldOutGo, { n: out.length } );
+					b.textContent = say( MESSAGES.markMany, { n: out.length } );
 					return;
 				}
 				const res = await ui.working( b, MESSAGES.saving, () => ui.ask( { type: 'mapping', url: location.href, op: 'nopage', products: out.map( ( x ) => x.id ) } ) );
@@ -1098,18 +1110,34 @@
 					tell( r, 'error', wrong( res ) );
 					return;
 				}
+				const was = res.data.was || {}; // the gone pages taken away
 				if ( ! res.data.dry ) {
 					const done = new Set( res.data.nopage || [] );
 					out.filter( ( x ) => done.has( x.id ) ).forEach( ( x ) => {
-						x.none = true;
+						Object.assign( x, { was: was[ x.id ] || '', wasGone: x.gone, url: '', ok: false, gone: false, none: true } );
 						a.pick.delete( x.id );
 						a.tick.delete( x.id );
 					} );
 					ui.changed();
 				}
+				a.known = null;
 				list( r );
-				tell( r, 'ok', res.data.message || '' );
+				tell( r, 'ok', res.data.message || '', ! res.data.dry && Object.keys( was ).length ? { label: MESSAGES.undo, run: ( e ) => putBack( r, was, e.currentTarget ) } : null );
 			} ) ];
+		}
+
+		/** Undo of markMany(): the gone pages it took away are the products' again. @param was product → address */
+		async function putBack( r, was, b ) {
+			const res = await ui.working( b, MESSAGES.undoing, () => ui.ask( { type: 'mapping', url: location.href, op: 'putback', pages: was } ) );
+			if ( ! res || ! res.ok ) {
+				tell( r, 'error', wrong( res ) );
+				return;
+			}
+			const done = new Set( res.data.dry ? [] : res.data.done );
+			r.a.rows.filter( ( x ) => done.has( x.id ) ).forEach( ( x ) => Object.assign( x, { url: was[ x.id ], ok: true, gone: true, none: false, was: '' } ) );
+			ui.changed();
+			list( r );
+			tell( r, 'ok', res.data.message || '' );
 		}
 
 		/** The sheet's content, built once per list read; answers change its rows in place. */
@@ -1166,7 +1194,7 @@
 		async function save( r, b ) {
 			const a = r.a;
 			const go = unsaved( a );
-			const was = new Map( go.map( ( x ) => [ x.id, { url: x.url, ok: x.ok, none: x.none } ] ) );
+			const was = new Map( go.map( ( x ) => [ x.id, { url: x.url, ok: x.ok, gone: x.gone, none: x.none } ] ) );
 			let said = '';
 			let bad = '';
 			const done = [];
@@ -1189,7 +1217,7 @@
 			r.saving = false;
 			const by = new Map( a.rows.map( ( x ) => [ x.id, x ] ) );
 			done.forEach( ( d ) => {
-				Object.assign( by.get( d.id ), { url: d.url, ok: true, none: false, before: was.get( d.id ) } );
+				Object.assign( by.get( d.id ), { url: d.url, ok: true, gone: false, none: false, before: was.get( d.id ) } );
 				a.pick.delete( d.id );
 				a.tick.delete( d.id );
 				a.reads.set( d.id, { state: 'waiting', kind: '', word: MESSAGES.waits } );
