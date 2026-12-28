@@ -2069,11 +2069,12 @@ class VendorMaps {
 	 * What the general reader finds on one stored page that the map as the editor holds it leaves out: losses() counts it,
 	 * this shows it, so a person can tell a pick that is too small from things that aren't the product's (owner 2026-12-28,
 	 * airmusictech.com: the "missing" pictures were a slider's arrows and artists' portraits, the "missing" features were
-	 * system requirements). Pictures by address (MapCheck::mark()); features and text a few lines, LEFT_CHARS each.
-	 * @return array{pictures:string[],features:string[],description:string[]}
+	 * system requirements). Pictures by address (MapCheck::mark()), then by what they show, with why one is most likely not the
+	 * product's (PictureHints::look()) and the ones the map takes; features and text a few lines, LEFT_CHARS each.
+	 * @return array{pictures:string[],features:string[],description:string[],takes:string[],why:array<string,string>}
 	 */
 	public static function left_out( string $host, string $url ): array {
-		$out = [ 'pictures' => [], 'features' => [], 'description' => [] ];
+		$out = [ 'pictures' => [], 'features' => [], 'description' => [], 'takes' => [], 'why' => [] ];
 		$row = self::get( $host );
 		$p   = $row ? array_values( array_filter( self::pages( $row['host'] ), static fn( $x ) => $x['url'] === $url && $x['status'] === 'ok' ) )[0] ?? null : null;
 		$src = $p ? PageStore::read( (string) $p['file'] ) : '';
@@ -2097,7 +2098,10 @@ class VendorMaps {
 			self::$preview = null;
 		}
 		$has             = array_flip( array_map( [ MapCheck::class, 'mark' ], $now[0] ) );
-		$out['pictures'] = array_values( array_filter( $was[0], static fn( $u ) => ! isset( $has[ MapCheck::mark( (string) $u ) ] ) ) );
+		$look            = PictureHints::look( $src, $url, array_values( array_filter( $was[0], static fn( $u ) => ! isset( $has[ MapCheck::mark( (string) $u ) ] ) ) ), $now[0] );
+		$out['pictures'] = $look['left'];
+		$out['why']      = $look['why'];
+		$out['takes']    = $now[0];
 		foreach ( [ 'features' => [ 1, 3 ], 'description' => [ 2, 20 ] ] as $part => [ $k, $min ] ) { // $min: a breadcrumb's "HOME" and ">" say nothing
 			$had          = array_flip( array_map( [ MapCheck::class, 'text_key' ], $now[ $k ] ) );
 			$left         = array_filter( $was[ $k ], static fn( $t ) => mb_strlen( trim( $t ) ) >= $min && ! isset( $had[ MapCheck::text_key( $t ) ] ) );

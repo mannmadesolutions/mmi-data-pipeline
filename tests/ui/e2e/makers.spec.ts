@@ -176,8 +176,18 @@ test("what a layout's commit waits on: its products, the pictures marked with Un
   await page.waitForTimeout(100);
   await box.locator('[data-issue="description"] [data-fix]').click();
   await expect.poll(() => page.evaluate(() => (window as unknown as { asked: unknown[] }).asked)).toEqual([["https://acme.example/products/synth-2", "description", "layout", true]]);
-  // The repeated picture is chosen already; marking it clears Pictures, and Undo brings it back.
-  await expect(box.locator('.mmi-wb-li-pic[aria-pressed="true"]')).toHaveCount(1);
+  // The picture with a reason is chosen already and says it. It is one choice in the list and on each product's row, beside what the pick takes there.
+  const list = box.locator(".mmi-wb-li-grid .mmi-wb-li-pic");
+  await expect(list.first()).toContainText("Slider button");
+  await expect(list.first()).toHaveAttribute("aria-pressed", "true");
+  await expect(list.nth(1)).toHaveAttribute("aria-pressed", "false");
+  const own = box.locator('[data-issue="pictures"] tr[data-id="4001"]');
+  await expect(own.locator(".is-taken img")).toHaveAttribute("src", "https://acme.example/hero.png");
+  await own.locator('button[title$="arrow.svg"]').click();
+  await expect(box.locator('button.mmi-wb-li-pic[title$="arrow.svg"][aria-pressed="false"]')).toHaveCount(3);
+  await list.first().click();
+  await expect(box.locator('button.mmi-wb-li-pic[title$="arrow.svg"][aria-pressed="true"]')).toHaveCount(3);
+  // Marking it clears Pictures, and Undo brings it back.
   await box.locator('[data-action="mark"]').click();
   await expect(box.locator('[data-issue="pictures"]')).toHaveCount(0);
   await expect(box.locator('[role="status"]').first()).toContainText("1 picture marked not product pictures");

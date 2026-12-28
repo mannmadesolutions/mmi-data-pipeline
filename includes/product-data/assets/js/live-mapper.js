@@ -174,7 +174,7 @@
 			left: 'Left out there: %t%',
 			keep: 'Keep the saved pick too',
 			keepTitle: 'Adds what is saved now to this pick, so the pages it reads stay read',
-			pics: 'Left out, most repeated first. Click the ones that aren’t pictures of the product:',
+			pics: 'Left out, most repeated first. Click the ones that aren’t pictures of the product. Point at one that is chosen already to see why:',
 			mark: 'Not product pictures (%n%)',
 			marking: 'Marking…',
 			markNote: 'For the whole site.',
@@ -1040,9 +1040,9 @@ details.pages a { color: var(--mmi-accent); text-decoration: underline; overflow
 					p.part !== 'pictures' && ( x.left || [] ).length ? h( 'div', { class: 'muted', text: fill( MESSAGES.loss.left, { t: x.left.slice( 0, 3 ).join( ' · ' ) } ) } ) : null ) ) ),
 				more > 0 ? h( 'div', { class: 'muted', text: fill( MESSAGES.loss.more, { n: more } ) } ) : null ) );
 			if ( p.part === 'pictures' && ( p.pictures || [] ).length ) {
-				const on = ( x ) => ( l.on.has( x.url ) || ( x.shared && ! l.off.has( x.url ) ) );
+				const on = ( x ) => ( l.on.has( x.url ) || ( !! x.why && ! l.off.has( x.url ) ) );
 				const picked = p.pictures.filter( on ).map( ( x ) => x.url );
-				box.append( h( 'div', { text: MESSAGES.loss.pics } ), h( 'div', { class: 'lpics' }, p.pictures.map( ( x ) => h( 'button', { type: 'button', 'aria-pressed': String( on( x ) ), title: x.url, onclick: () => {
+				box.append( h( 'div', { text: MESSAGES.loss.pics } ), h( 'div', { class: 'lpics' }, p.pictures.map( ( x ) => h( 'button', { type: 'button', 'aria-pressed': String( on( x ) ), title: x.why ? `${ x.why }: ${ x.url }` : x.url, onclick: () => {
 					const was = on( x );
 					l[ was ? 'off' : 'on' ].add( x.url );
 					l[ was ? 'on' : 'off' ].delete( x.url );
@@ -2353,6 +2353,8 @@ details.pages a { color: var(--mmi-accent); text-decoration: underline; overflow
 		shieldFrames( state.picking && ! state.browse );
 		const active = keepFocus ? root.activeElement : null;
 		const caret = active && active.selectionStart;
+		const pics = scroller.querySelector( '.lpics' );
+		const picsAt = pics ? pics.scrollTop : 0; // choosing one of its pictures draws it again: it stays where it was
 		const m = state.map;
 		const status = m ? MESSAGES.status[ m.status ] || m.status : '';
 		const working = m || ( state.focus && ! state.greeted ); // a row's part shows while the server answers
@@ -2373,6 +2375,12 @@ details.pages a { color: var(--mmi-accent); text-decoration: underline; overflow
 				working ? workArea() : null,
 				working && state.focus && BRIDGE.single && MESSAGES.single[ state.part ] ? h( 'button', { type: 'button', class: 'linkbtn', text: `${ MESSAGES.single[ state.part ] } ›`, onclick: () => BRIDGE.single( state.part ) } ) : null,
 				h( 'div', { class: 'foot' }, h( 'span', { class: 'muted', text: m ? thisPage() : '' } ), state.focus ? null : h( 'a', { href: `${ BRIDGE.origin }${ ADMIN_PATH }${ m ? `&wb_site=${ encodeURIComponent( state.host ) }` : '' }`, target: '_blank', rel: 'noopener', text: MESSAGES.openMaps } ) ) ) );
+		if ( picsAt ) {
+			const now = scroller.querySelector( '.lpics' );
+			if ( now ) {
+				now.scrollTop = picsAt;
+			}
+		}
 		if ( active && active.classList && active.classList.contains( 'sel' ) ) {
 			const again = panel.querySelector( 'input.sel' );
 			if ( again ) {

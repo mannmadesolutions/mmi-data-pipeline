@@ -62,20 +62,22 @@ export interface LayoutMap {
 }
 
 /** A page a map leaves something out on (LayoutMaps::issues()): was, the general reader's count; now, the map's. */
-export interface IssuePage { url: string; path: string; was: number; now: number; left?: string[]; products: { id: number; title: string; edit: string }[] }
+export interface IssuePage { url: string; path: string; was: number; now: number; left?: string[]; takes?: string[]; products: { id: number; title: string; edit: string }[] }
 /** A part a layout's commit waits on: `cause`, the part whose pick does it (`by`, its name); `unit`, what was and now count, "" when it is there or not. */
 export interface IssuePart {
   part: string; label: string; unit: string; cause?: string; by?: string; pages: number; products: number; text: string; do?: string; rows: IssuePage[];
-  /** Pictures only: every one left out; shared, on several pages, so most likely the site's own. */
-  pictures?: { url: string; pages: number; shared: boolean }[];
+  /** Pictures only: every one left out; rows' left and takes name them by url. */
+  pictures?: LeftPicture[];
 }
+/** A picture a pick leaves out; why: what says it is most likely not the product's ("" when nothing does), so it is chosen already. */
+export interface LeftPicture { url: string; pages: number; why: string }
 export interface LayoutIssues { letter: string; more: boolean; busy?: boolean; waits: string; checked: number; of: number; complete: boolean; parts: Record<string, IssuePart>; settled: Record<string, IssuePart> }
 export type IssueCol = "id" | "title" | "page" | "lost";
-export interface IssueRow { id: number; title: string; edit: string; url: string; path: string; was: number; now: number; left: string[] }
+export interface IssueRow { id: number; title: string; edit: string; url: string; path: string; was: number; now: number; left: string[]; takes: string[] }
 
 /** An issue's products, one row each, as the server lists its pages (the largest loss first) or by a heading. */
 export function issueRows(p: IssuePart, sort: { col: IssueCol; desc: boolean } | null): IssueRow[] {
-  const rows = p.rows.flatMap((x) => x.products.map((q) => ({ ...q, url: x.url, path: x.path.replace(/^[^/]+/, "") || x.path, was: x.was, now: x.now, left: x.left ?? [] })));
+  const rows = p.rows.flatMap((x) => x.products.map((q) => ({ ...q, url: x.url, path: x.path.replace(/^[^/]+/, "") || x.path, was: x.was, now: x.now, left: x.left ?? [], takes: x.takes ?? [] })));
   if (!sort) return rows;
   const by: Record<IssueCol, (a: IssueRow, b: IssueRow) => number> = {
     id: (a, b) => a.id - b.id, title: (a, b) => a.title.localeCompare(b.title), page: (a, b) => a.path.localeCompare(b.path), lost: (a, b) => (a.was - a.now) - (b.was - b.now),

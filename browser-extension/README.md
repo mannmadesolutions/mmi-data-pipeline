@@ -26,7 +26,7 @@ shell's `bridge.js`.
 | `block.js` | Marks which part of a page several products share is one product's (when the store finds the wrong part); for `group.js`, takes the words a person points at as what the customer must own |
 | `mapper.js` | The live mapper's bridge |
 | `assign.js` | The Products and pages sheet: a maker's products beside the site's pages, saved together. A product's field opens the site's pages under it, searched by typing and sorted by title, address or closest name; a product the maker has no page for can be looked up on other sites; those whose stored page the site no longer has (404) are listed under Page gone, and can be marked as having none together. While the site's list is read it shows the step, the pages found and a clock, warns when nothing moves, and can be stopped and carried on |
-| `issues.js` | What a layout's commit waits on, in the panel's review: each part with its pages and products, what is left out, and the ways to settle it |
+| `issues.js` | What a layout's commit waits on, in the panel's review: each part with its pages and products, what is left out, and the ways to settle it. Left-out pictures are toggles, in the list of all and on each page's row; the ones chosen already say why (`PictureHints`) |
 | `site-read.js` | Reads the site from the maker's own tab: one page, or every address its sitemap lists; for `send.js` and `assign.js`'s scan |
 | `send.js` | Send this site, from the maker's own tab |
 

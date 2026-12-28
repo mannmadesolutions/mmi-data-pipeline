@@ -1319,6 +1319,7 @@
 		}
 		const keep = sheet.querySelector( '.shb' );
 		const scroll = keep ? keep.scrollTop : 0;
+		const inner = new Map( [ ...sheet.querySelectorAll( '[data-keep]' ) ].map( ( n ) => [ n.dataset.keep, n.scrollTop ] ) ); // a list with its own scroll stays where it was too
 		const focused = sheet.contains( root.activeElement ); // Escape needs the focus in here after a redraw
 		const c = r.c;
 		const hd = el( 'div', 'shh' );
@@ -1374,6 +1375,9 @@
 			r.data.parts.filter( ( p ) => r.parts.includes( p.key ) ).forEach( ( p ) => bd.append( partCard( r, p ) ) );
 		}
 		sheet.replaceChildren( hd, bd, reviewFoot( r ) );
+		sheet.querySelectorAll( '[data-keep]' ).forEach( ( n ) => {
+			n.scrollTop = inner.get( n.dataset.keep ) || 0;
+		} );
 		bd.scrollTop = scroll;
 		if ( focused ) {
 			sheet.focus();

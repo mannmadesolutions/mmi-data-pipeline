@@ -2238,6 +2238,26 @@ tr.mmi-wb-mp-gone.is-leaving {
     font-size: 12px;
     cursor: pointer;
 }
+.mmi-wb-li-pic strong {
+    display: block;
+}
+/* A product's own pictures in its row: what the pick takes there (green), and what it leaves out. */
+.mmi-wb-li-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+.mmi-wb-li-row .mmi-wb-li-pic {
+    width: 84px;
+    box-sizing: border-box;
+}
+.mmi-wb-li-row .mmi-wb-li-pic img {
+    height: 56px;
+}
+.mmi-wb-li-pic.is-taken {
+    border-color: #1a7f37;
+    cursor: default;
+}
 .mmi-wb-li-pic[aria-pressed="true"] {
     border-color: #b32d2e;
     background: #fcf0f1;

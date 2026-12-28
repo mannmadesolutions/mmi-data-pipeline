@@ -266,6 +266,7 @@ class PictureMatch {
 	 * the page reader's gap between each.
 	 */
 	public static function prefetch( array $urls ): void {
+		require_once ABSPATH . 'wp-admin/includes/file.php'; // wp_tempnam(): not loaded on a REST request
 		$todo = [];
 		foreach ( array_unique( array_filter( array_map( 'strval', $urls ) ) ) as $u ) {
 			if ( ! is_array( get_transient( self::url_key( $u ) ) ) && wp_http_validate_url( $u ) ) {
@@ -289,8 +290,21 @@ class PictureMatch {
 			$ok = isset( $res[ $u ] ) && $res[ $u ] instanceof \WpOrg\Requests\Response && $res[ $u ]->status_code === 200;
 			$fp = $ok ? ( self::of_file( $tmp ) ?? [] ) : [];
 			set_transient( self::url_key( $u ), $fp, $ok ? self::FP_TTL : HOUR_IN_SECONDS );
+			if ( $ok && ! $fp && preg_match( '/^\s*(?:<\?xml|<!--|<!DOCTYPE svg|<svg\b)/i', (string) file_get_contents( $tmp, false, null, 0, 200 ) ) ) { // phpcs:ignore WordPress.WP.AlternativeFunctions -- a local file
+				set_transient( self::drawing_key( $u ), 1, self::FP_TTL );
+			}
 			wp_delete_file( $tmp );
 		}
+	}
+
+	/** Where it is kept that a vendor picture is a line drawing, which has no fingerprint. */
+	private static function drawing_key( string $url ): string {
+		return 'mmpt_fpd' . self::FP_VERSION . '_' . md5( $url );
+	}
+
+	/** Whether a vendor picture prefetch() fetched is an SVG, whatever its address ends in. */
+	public static function is_drawing( string $url ): bool {
+		return (bool) get_transient( self::drawing_key( $url ) );
 	}
 
 	/** A vendor picture in a temporary file (the site's polite gap), or ''. */

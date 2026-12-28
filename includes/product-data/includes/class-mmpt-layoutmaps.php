@@ -542,6 +542,7 @@ class LayoutMaps {
 			return $out;
 		}
 		[ $lost, $done, $every ] = self::lost( $host, $urls, $max, $until );
+		$lost                    = $lost === null ? null : self::less_copies( $host, $lost );
 		$out['checked']          = $done;
 		$out['complete']         = $every;
 		if ( $lost === null ) {
@@ -647,6 +648,32 @@ class LayoutMaps {
 		return $cause;
 	}
 
+	/** Where what the pages lose is kept once looked at (detailed()): per state of the map and a pick laid over it. */
+	private static function left_key( string $host, array $trial = [] ): string {
+		return 'mmpt_layout_left_' . md5( (string) wp_json_encode( [ MMI_PIPELINE_VERSION, $host, SiteGaps::stamp( $host ), $trial ] ) );
+	}
+
+	/**
+	 * Losses with what a look at the pages found since (left_out()): VendorMaps::losses() counts pictures by address, and one
+	 * the pick takes under another address isn't lost (airmusictech.com 2026-12-28: Multiband Filterbank's main picture was
+	 * listed as left out of the pick that takes it). A page that leaves out nothing else loses no pictures. Pages not looked
+	 * at yet keep their count, so a commit never goes ahead on a page nobody read.
+	 */
+	private static function less_copies( string $host, array $lost, array $trial = [] ): array {
+		$kept = get_transient( self::left_key( $host, $trial ) );
+		foreach ( is_array( $kept ) ? array_intersect_key( $lost, $kept ) : [] as $url => $parts ) {
+			$n = count( $kept[ $url ]['pictures'] );
+			if ( ! isset( $parts['pictures'] ) || ( ! $n && ! $kept[ $url ]['takes'] ) ) {
+				continue; // no pictures lost, or the look found none at all: the stored page couldn't be opened, so its count stands
+			}
+			$lost[ $url ]['pictures'] = [ $parts['pictures'][1] + $n, $parts['pictures'][1] ];
+			if ( ! $n ) {
+				unset( $lost[ $url ]['pictures'] );
+			}
+		}
+		return array_filter( $lost );
+	}
+
 	/** Where lost() keeps an answer: per pages, how many of them, the map's state, a pick laid over it and this version's reading of them. */
 	private static function lost_key( string $host, string $stamp, array $urls, int $max, array $trial = [] ): string {
 		return 'mmpt_layout_lost_' . md5( (string) wp_json_encode( [ MMI_PIPELINE_VERSION, $host, $stamp, $urls, $max, $trial ] ) );
@@ -699,10 +726,10 @@ class LayoutMaps {
 	/**
 	 * What layout $i's commit waits on, for the screens that show it (the extension's review, Makers): checked() over every
 	 * page, a step per ask (`more` while pages are left; what the panel's spread found stands in until then), each part with
-	 * its pages, our products on them and what is left out there. A picture left out on SHARED_PAGES or more of the
-	 * pages is `shared`: it is most likely the site's own (a badge, a "works with" logo), not one product's, and marking it
-	 * "not a product picture" (MapCheck::set_skips()) is cleaning, where a bigger pick would take it for every product
-	 * (`clears`: the pages that lose nothing once those are marked). `waits`: the re-read a commit waits on besides. Null: the
+	 * its pages, our products on them and what is left out there. A left-out picture with a `why` (PictureHints, or on
+	 * SHARED_PAGES or more of the pages) is most likely the site's own, not one product's: the screens choose it already, and
+	 * marking it "not a product picture" (MapCheck::set_skips()) is cleaning, where a bigger pick would take it for every
+	 * product. `waits`: the re-read a commit waits on besides. Null: the
 	 * layout isn't measured. `busy`: the server is, so the check waits: ask again in a while.
 	 * @return array{letter:string,pending:string,more:bool,busy?:bool,waits:string,checked:int,of:int,complete:bool,parts:array<string,array>}|null
 	 */
@@ -764,6 +791,7 @@ class LayoutMaps {
 		if ( $lost === null ) {
 			return $out;
 		}
+		$lost  = self::less_copies( $host, $lost, $trial );
 		$t     = $i === null ? null : MapTypes::for_layout( $host, $i );
 		$t     = $t && ! is_wp_error( $t ) ? $t : null;
 		$mine  = [ $part => 1 ] + ( $part === 'description' && self::pick_of( $t, $row, 'features' ) === '' ? [ 'features' => 1 ] : [] );
@@ -813,11 +841,11 @@ class LayoutMaps {
 
 	/**
 	 * Each issue with what its pages lose (VendorMaps::left_out(), kept per page and state of the map, read until $until:
-	 * $unread counts the pages not reached yet): a few lines of text, or for pictures every one left out, the most repeated
-	 * first, with how many pages marking the shared ones clears.
+	 * $unread counts the pages not reached yet, and those whose count of pictures the look has just corrected, which the next
+	 * ask counts again): a few lines of text, or for pictures every one left out, the most repeated first.
 	 */
 	private static function detailed( string $host, array $parts, float $until, array $trial, int &$unread ): array {
-		$key  = 'mmpt_layout_left_' . md5( (string) wp_json_encode( [ MMI_PIPELINE_VERSION, $host, SiteGaps::stamp( $host ), $trial ] ) );
+		$key  = self::left_key( $host, $trial );
 		$kept = get_transient( $key );
 		$kept = is_array( $kept ) ? $kept : [];
 		$new  = false;
@@ -831,10 +859,16 @@ class LayoutMaps {
 					$kept[ $u ] = VendorMaps::with_trial( $trial, static fn() => VendorMaps::left_out( $host, $u ) );
 					$new        = true;
 				}
-				$unread                 += isset( $kept[ $u ] ) ? 0 : 1;
-				$p['rows'][ $k ]['left'] = (array) ( $kept[ $u ][ $part ] ?? [] );
+				$left                    = (array) ( $kept[ $u ][ $part ] ?? [] );
+				$takes                   = (array) ( $kept[ $u ]['takes'] ?? [] );
+				$counted                 = $part !== 'pictures' || $r['was'] - $r['now'] === count( $left ) || ( ! $left && ! $takes ); // as less_copies() counts it
+				$unread                 += isset( $kept[ $u ] ) && $counted ? 0 : 1;
+				$p['rows'][ $k ]['left'] = $left;
+				if ( $part === 'pictures' ) {
+					$p['rows'][ $k ]['takes'] = $takes;
+				}
 			}
-			$parts[ $part ] = $part === 'pictures' ? self::repeated( $p ) : $p;
+			$parts[ $part ] = $part === 'pictures' ? self::repeated( $p, $kept ) : $p;
 		}
 		if ( $new ) {
 			set_transient( $key, $kept, DAY_IN_SECONDS );
@@ -842,21 +876,28 @@ class LayoutMaps {
 		return $parts;
 	}
 
-	/** A Pictures issue's pictures over all its pages, the most repeated first (`shared`: SHARED_PAGES or more), and how many pages marking those clears. */
-	private static function repeated( array $p ): array {
-		$on = []; // MapCheck::mark() → [ address, pages ]
-		foreach ( $p['rows'] as $r ) {
-			foreach ( $r['left'] as $u ) {
-				$at        = MapCheck::mark( (string) $u );
-				$on[ $at ] = [ $on[ $at ][0] ?? (string) $u, ( $on[ $at ][1] ?? 0 ) + 1 ];
+	/**
+	 * A Pictures issue's pictures over all its pages, the most repeated first: each with the pages it is on and `why` it is
+	 * most likely not the product's ('': nothing says so, or not on every page it is on). $kept: each page as left_out() has
+	 * it. One a pick takes on another page is never chosen for being repeated. The rows name a picture by the list's address.
+	 */
+	private static function repeated( array $p, array $kept ): array {
+		$on    = []; // MapCheck::mark() → [ address, pages ]
+		$why   = [];
+		$taken = [];
+		foreach ( $p['rows'] as $k => $r ) {
+			foreach ( $r['left'] as $n => $u ) {
+				$at                            = MapCheck::mark( (string) $u );
+				$on[ $at ]                     = [ $on[ $at ][0] ?? (string) $u, ( $on[ $at ][1] ?? 0 ) + 1 ];
+				$p['rows'][ $k ]['left'][ $n ] = $on[ $at ][0];
+				$why[ $at ]                    = ( $why[ $at ] ?? '-' ) === '' ? '' : (string) ( $kept[ $r['url'] ]['why'][ $at ] ?? '' );
 			}
+			$taken += array_flip( array_map( [ MapCheck::class, 'mark' ], $r['takes'] ) );
 		}
 		uasort( $on, static fn( $a, $b ) => $b[1] <=> $a[1] );
-		$p['pictures'] = array_values( array_map( static fn( $x ) => [ 'url' => $x[0], 'pages' => $x[1], 'shared' => $x[1] >= self::SHARED_PAGES ], $on ) );
-		$p['clears']   = 0;
-		foreach ( $p['rows'] as $r ) {
-			$mine         = count( array_filter( $r['left'], static fn( $u ) => $on[ MapCheck::mark( (string) $u ) ][1] >= self::SHARED_PAGES ) );
-			$p['clears'] += $mine && $r['was'] - $mine <= $r['now'] ? 1 : 0;
+		$p['pictures'] = [];
+		foreach ( $on as $at => [ $u, $pages ] ) {
+			$p['pictures'][] = [ 'url' => $u, 'pages' => $pages, 'why' => $why[ $at ] ?: ( $pages >= self::SHARED_PAGES && ! isset( $taken[ $at ] ) ? 'Repeats' : '' ) ];
 		}
 		return $p;
 	}
