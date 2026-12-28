@@ -64,6 +64,7 @@ class VendorPage {
 		'/\b(get (a |the )?(free )?trial|free trial|try (it )?for free|audio demos?|user manual|download (the )?(pdf|trial|demo|manual)|check compatibility|system requirements|authori[sz]e|licensing system|overview resources|watch (the )?video)\b/i',
 		'/^\s*(from:?\s*|price:?\s*|only\s*)?[$€£]\s?\d[\d,.]*\s*(usd|eur)?\s*$/i',
 		'/^\s*(order as|sku|part (no|number)|item #?)\s*:?\s*$/i',
+		'/^[-–−]\s?\d{1,3}\s?%(?!\s*\p{Ll})/u', // a sale badge, alone or glued to its banner ("-69%Cyber Sale: Spend more…", 2026-12-28)
 		'/\b(click here|print this page|we need your consent|third[- ]party service|accept the service|not permitted to load|trackers that are not disclosed|enable javascript|your browser (does not|doesn.t) support)\b/i',
 		// Store price lines (2026-10-08: "Prices in EUR incl. 19% VAT", "Sale price$6.99 Regular price$35.00", "Save $50").
 		'/\b((incl|excl)\.?|including|excluding|plus) (\d+(\.\d+)?\s?% )?(vat|sales tax|tax)\b|\b(sales tax may apply|sale price|regular price|displayed price|sold out|save [$€£]\s?\d|add to wish ?list|payment plan|monthly payments?)\b/i',
@@ -95,15 +96,23 @@ class VendorPage {
 	const VENDOR_VOICE = '/\b(?:[Ww]e|WE|[Oo]urs?|OURS?|[Oo]urselves|[Ww]e(?:\'|’)(?:re|ve|ll|d)|[Uu]s|[Mm]y|[Mm]e)\b|\bI(?:\'|’)(?:m|ve|d|ll)\b|\bI\s+(?:am|was|have|had|use|used|love|loved|think|thought|found|find|tried|turned|can|could|would|will|really|just|recently|bought|got|highly|ever|never|always|do|did|don\'t|don’t|need|needed|wanted|want|recommend|own|started|personally)\b/u';
 
 	/** A sentence that sends the reader somewhere or sells something: "Click here", "Contact us", "free trial", "sign up". Judged on short sentences only. */
-	const VENDOR_ASK = '/\b(for the price of \w+|discounted from|click (?:here|below|above|on (?:the )?(?:link|button))|click the (?:link|button)|tap here|visit (?:our|the) (?:website|site|store|shop|page)|contact (?:us|our)|get in touch|sign up|subscribe|join (?:our|the) (?:community|newsletter|mailing list)|follow us|download (?:the |a |your )?(?:free )?(?:trial|demo)|try (?:it )?(?:for )?free|free trial|buy (?:it )?now|order now|add to (?:cart|basket)|scroll (?:down|up)|see (?:below|above)|use (?:the )?(?:code|coupon)|e-?mail us|opens in a new (?:window|tab)|clicking (?:on )?(?:the )?(?:button|link)|hover over (?:the )?(?:dots|image|icons?)|need help|download (?:the )?press kit|view screenshots?|shop now|save (?:up to )?\d+(?=\s?%)|\d+\s?% off|limited[- ]time|sale ends|intro(?:ductory)? (?:price|offer))\b/iu';
+	const VENDOR_ASK = '/\b(for the price of \w+|discounted from|click (?:here|below|above|on (?:the )?(?:link|button))|click the (?:link|button)|tap here|visit (?:our|the) (?:website|site|store|shop|page)|contact (?:us|our)|get in touch|sign up|subscribe|join (?:our|the) (?:community|newsletter|mailing list)|follow us|download (?:the |a |your )?(?:free )?(?:trial|demo)|try (?:it )?(?:for )?free|free trial|buy (?:it )?now|order now|add to (?:cart|basket)|scroll (?:down|up)|see (?:below|above)|use (?:the )?(?:code|coupon)|e-?mail us|opens in a new (?:window|tab)|clicking (?:on )?(?:the )?(?:button|link)|hover over (?:the )?(?:dots|image|icons?)|need help|download (?:the )?press kit|view screenshots?|shop now|save (?:up to )?\d+(?=\s?%)|\d+\s?% off|limited[- ]time|sale ends|shop (?:all|the) [\w ]{0,20}(?:deals|sale|offers)|save (?:up to )?an? (?:extra |additional )\d+(?=\s?%)|(?:cyber(?: monday| week)?|black friday|(?:summer|winter|spring|fall|autumn|holiday|christmas|easter|flash|clearance|anniversary)) (?:sale|deals?)|intro(?:ductory)? (?:price|offer))\b/iu';
 	/** A shop's product meta line ("Category: Equalizers, Mastering", "SKU: …"), at any length. */
 	const STORE_META    = '/^(?:categor(?:y|ies)|tags?|sku|product code|item (?:no\.?|number))\s*:/iu';
 	const CARD_MARK = 'data-mmpt-card="1"'; // on the page SharedPages::card() makes of a card: everything in it is this product's
 	const CARD_PICTURES = 2; // a card shows a product, not a gallery: more than this and it isn't really a card
 	const VENDOR_ASK_MAX = 160; // longer sentences that merely mention a trial or a store are product copy
 	const PRICE         = '/[$€£]\s?\d|^\/\s?(?:mo|month|yr|year)\b|^(?:or|and|0)$/iu'; // the vendor's price (never ours), or a piece of its price widget ("/month", "or"): a short sentence carrying one goes
-	/** Glued to the front of a block: a breadcrumb ("HOME > ") or the vendor's prices ("$31.00 $49.00 "). */
-	const LEAD_CHROME   = '/^(?:home\s*(?:>|›|»|\/)\s*|(?:[$€£]\s?\d[\d.,]*\s*)+)+/iu';
+	/** Glued to the front of a block: a breadcrumb ("HOME > ", "Home › Plugins › ") or the vendor's prices ("$31.00 $49.00 "). */
+	const LEAD_CHROME   = '/^(?:home\s*(?:>|›|»|\/)\s*(?:[^>›».!?]{1,40}\s*[>›»]\s*)*|(?:[$€£]\s?\d[\d.,]*\s*)+)+/iu';
+	/** A breadcrumb in pieces, one block each ("HOME", ">", "EXPANSIONS", ">", owner 2026-12-28, airmusictech.com), and one written whole. */
+	const CRUMB_HOME    = '/^(?:home(?:\s?page)?)$/iu';
+	const CRUMB_MARK    = '/^[>›»\/|→]+$/u';
+	const CRUMB_TRAIL   = '/^home\s*[>›»\/|→]\s*[^.!?]{1,120}$/iu';
+	const CRUMB_MAX     = 60; // characters: a longer line beside a mark is copy, not a page's name
+	/** A label whose value the page draws as a button, a link or a picture ("Requires:" over a link to Jura), so the reader has the label alone. */
+	const STRAY_LABEL   = '/^(?:requires?|required|price|from|only|now|was|format|platforms?|quantity|qty|options?|share|tags?|category|sku|availability|select|choose)\s*:$/iu';
+	const REPEAT_MIN    = 40; // characters: a shorter paragraph found inside another may be a tagline
 
 	/**
 	 * Chrome that marks a block even when it is long: a long block is usually prose, so only phrases
@@ -210,6 +219,7 @@ class VendorPage {
 			$meta = trim( (string) ( $og['description'] ?? '' ) );
 			$pick = $meta !== '' ? self::clean_blocks( [ [ 'type' => 'paragraph', 'text' => $meta ] ], $skip ) + [ 'method' => 'meta_only' ] : [ 'blocks' => [], 'removed' => [], 'method' => 'none' ];
 		}
+		$pick                    = self::tidied( $pick );
 		$out['blocks']           = $pick['blocks'];
 		$out['description_html'] = self::render( $pick['blocks'] );
 		$out['text_chars']       = self::blocks_len( $pick['blocks'] );
@@ -1369,6 +1379,9 @@ class VendorPage {
 					continue;
 				}
 				$k = mb_strtolower( $b['text'] );
+				if ( isset( $seen[ $k ] ) && $out && preg_match( self::CRUMB_MARK, $k ) ) {
+					$out[ array_key_last( $out ) ]['crumb'] = true; // a repeated ">" goes as any repeat does; the line before it is one of the trail's pages (without_crumbs())
+				}
 				if ( isset( $seen[ $k ] ) || ( $b['type'] !== 'heading' && self::is_junk( $b['text'] ) ) || preg_match( self::CODE_TEXT, $b['text'] ) ) {
 					continue;
 				}
@@ -1402,15 +1415,78 @@ class VendorPage {
 				break;
 			}
 		}
-		// Trailing headings (or headings followed only by other headings) carry no copy.
-		$clean = [];
-		foreach ( $out as $i => $b ) {
-			if ( $b['type'] === 'heading' && ( ! isset( $out[ $i + 1 ] ) || $out[ $i + 1 ]['type'] === 'heading' ) ) {
+		return [ 'blocks' => self::without_bare_headings( $out ), 'removed' => array_map( static fn( $t ) => mb_substr( $t, 0, 160 ), $removed ) ];
+	}
+
+	/** The blocks without headings that have no copy under them: the last block, or followed by another heading. */
+	private static function without_bare_headings( array $blocks ): array {
+		return array_values( array_filter( $blocks, static fn( $b, $i ) => $b['type'] !== 'heading' || ( isset( $blocks[ $i + 1 ] ) && $blocks[ $i + 1 ]['type'] !== 'heading' ), ARRAY_FILTER_USE_BOTH ) );
+	}
+
+	/**
+	 * A chosen description without its breadcrumb pieces, stray labels and repeated paragraphs. After the choice, never in
+	 * clean_blocks(): a container that repeats its teaser would measure shorter there and lose to a worse one (ilio.com's
+	 * Fujara Flute lost its whole description that way), and text past MAX_BLOCKS would move up into the room.
+	 * @param array{blocks:array,removed:string[]} $pick
+	 */
+	private static function tidied( array $pick ): array {
+		[ $blocks, $crumbs ] = self::without_crumbs( $pick['blocks'] );
+		[ $blocks, $twice ]  = self::without_repeats( $blocks );
+		return [ 'blocks' => self::without_bare_headings( $blocks ), 'removed' => array_merge( $pick['removed'], array_map( static fn( $t ) => mb_substr( $t, 0, 160 ), [ ...$crumbs, ...$twice ] ) ) ] + $pick;
+	}
+
+	/**
+	 * The blocks without the page's breadcrumb, lines with no letter or digit in them (">", "|", "★★★★★") and labels
+	 * whose value isn't text (STRAY_LABEL). A trail in pieces starts at its "Home"; a short line in it
+	 * with another mark after it is one of its pages. The last one stays: it is the product's name, which opening() knows,
+	 * or the tagline that follows the trail ("Classic Sound, New Sonic Possibilities"). @return array{0:array,1:string[]} the blocks left, the lines taken out
+	 */
+	private static function without_crumbs( array $blocks ): array {
+		$blocks = array_values( $blocks );
+		$text   = array_map( static fn( $b ) => trim( (string) ( $b['text'] ?? '' ) ), $blocks );
+		$mark   = static fn( int $i ): bool => isset( $text[ $i ] ) && preg_match( self::CRUMB_MARK, $text[ $i ] );
+		// What follows a label is its value when it is a list or a short line; a heading, prose or nothing isn't.
+		$value  = static fn( int $i ): bool => isset( $blocks[ $i ] ) && ( $blocks[ $i ]['type'] === 'list' || ( $blocks[ $i ]['type'] === 'paragraph' && mb_strlen( $text[ $i ] ) < self::PROSE_MIN ) );
+		$gone   = [];
+		$trail  = false; // inside a trail that began with "Home"
+		foreach ( $blocks as $i => $b ) {
+			$t = $text[ $i ];
+			if ( $b['type'] === 'list' ) {
+				$trail = false;
+				if ( preg_match( self::CRUMB_HOME, trim( (string) $b['items'][0] ) ) && ! array_filter( $b['items'], static fn( $it ) => mb_strlen( $it ) > self::CRUMB_MAX ) ) {
+					$gone[ $i ] = implode( ' · ', $b['items'] ); // a menu or a breadcrumb written as a list
+				}
 				continue;
 			}
-			$clean[] = $b;
+			$home  = (bool) preg_match( self::CRUMB_HOME, $t );
+			$trail = $home || ( $trail && ( $mark( $i ) || ( ( $mark( $i + 1 ) || ! empty( $b['crumb'] ) ) && mb_strlen( $t ) <= self::CRUMB_MAX ) ) );
+			if ( $trail || ! preg_match( '/[\p{L}\p{N}]/u', $t ) || preg_match( self::CRUMB_TRAIL, $t ) || ( $b['type'] === 'paragraph' && preg_match( self::STRAY_LABEL, $t ) && ! $value( $i + 1 ) ) ) {
+				$gone[ $i ] = $t;
+			}
 		}
-		return [ 'blocks' => $clean, 'removed' => array_map( static fn( $t ) => mb_substr( $t, 0, 160 ), $removed ) ];
+		return [ array_values( array_diff_key( $blocks, $gone ) ), array_values( $gone ) ];
+	}
+
+	/**
+	 * The blocks without a paragraph another paragraph already holds: a page's teaser, cut short or whole, over the copy
+	 * it was taken from. @return array{0:array,1:string[]} the blocks left, the paragraphs taken out
+	 */
+	private static function without_repeats( array $blocks ): array {
+		$key  = static fn( string $t ): string => (string) preg_replace( '/\s*(?:\.{3}|…)$/u', '', mb_strtolower( $t ) );
+		$text = array_map( static fn( $b ) => $key( (string) $b['text'] ), array_filter( $blocks, static fn( $b ) => $b['type'] === 'paragraph' ) );
+		$gone = [];
+		foreach ( $text as $i => $t ) { // at most MAX_BLOCKS paragraphs, compared as text already in memory
+			if ( mb_strlen( $t ) < self::REPEAT_MIN ) {
+				continue;
+			}
+			foreach ( $text as $j => $other ) {
+				if ( $i !== $j && strlen( $other ) > strlen( $t ) && str_contains( $other, $t ) ) {
+					$gone[ $i ] = (string) $blocks[ $i ]['text'];
+					break;
+				}
+			}
+		}
+		return [ array_values( array_diff_key( $blocks, $gone ) ), array_values( $gone ) ];
 	}
 
 	/**
