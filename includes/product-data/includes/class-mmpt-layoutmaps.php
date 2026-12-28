@@ -680,8 +680,9 @@ class LayoutMaps {
 		$parts = array_chunk( $urls, self::CHECK_PAGES );
 		$until ??= microtime( true ) + Background::STEP_S;
 		while ( $s['done'] < count( $parts ) && ( ! $s['done'] || microtime( true ) < $until ) ) { // a step always checks something
-			$s['lost'] += VendorMaps::with_trial( $trial, static function () use ( $host, $parts, $s, &$read ) {
-				return VendorMaps::losses( $host, $parts[ $s['done'] ], 0, $read );
+			$chunk      = $parts[ $s['done'] ];
+			$s['lost'] += VendorMaps::with_trial( $trial, static function () use ( $host, $chunk, &$read ) {
+				return VendorMaps::losses( $host, $chunk, 0, $read );
 			} );
 			$s['read'] += (int) $read;
 			++$s['done'];
