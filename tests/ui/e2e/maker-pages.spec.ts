@@ -117,6 +117,9 @@ test("a moved page, a home page, a product with none: new address, keep, set wit
   await row(page, 4005).getByRole("button", { name: "Keep this page" }).click();
   await expect(row(page, 4005).locator(".notice")).toHaveText("Kept: this is its page. It leaves this list.");
   expect(api.callsTo("page-list/4005/keep")).toHaveLength(1);
+  // #4003 (just above #4004) and #4005 fade and leave: wait for the list to settle, or #4004 moves mid-click.
+  await expect(row(page, 4003)).toHaveCount(0);
+  await expect(row(page, 4005)).toHaveCount(0);
 
   await row(page, 4004).getByRole("button", { name: "Set the page" }).click();
   const input = row(page, 4004).getByRole("combobox");
