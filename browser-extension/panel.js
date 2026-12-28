@@ -169,7 +169,9 @@
 		hasOff: 'Not on this page',
 		hasFind: 'Show it on the page',
 		pickPlayers: 'Pick videos for this product',
-		pickPlayersHelp: 'Opens the video picker for this product only. Its Click the page button lets you press a Watch or Play button first.',
+		pickPlayersHelp: 'Opens the video picker for this product only. Its Browse button lets you press a Watch or Play button first.',
+		pickAudio: 'Pick audio demos for this product',
+		pickAudioHelp: 'Opens the audio demo picker for this product only. Its Browse button lets you press a Listen or Play button first.',
 		hasAway: 'Not on this page as shown. If a button opens it (a video’s Watch or Play), press that, then point here again.',
 		waitPages: '%d of %t pages read',
 		reqWords: 'The products whose title has',
@@ -2879,7 +2881,8 @@
 			add( { label: ( r.hint || '' ).split( ' · ' )[ 0 ] || r.label }, 'b pr', ( b ) => act( r.action, b ) );
 		}
 		if ( r.action && r.action.kind === 'map' && /^(?:videos|audio)$/.test( r.action.part ) ) { // a player behind a button isn't in the stored pages a pick is tested on: this product's own picks
-			add( { label: MESSAGES.pickPlayers, help: MESSAGES.pickPlayersHelp }, 'b', ( b ) => act( { kind: 'pictures', part: r.action.part, product: r.action.product, title: r.action.title }, b ) );
+			const audio = r.action.part === 'audio';
+			add( { label: audio ? MESSAGES.pickAudio : MESSAGES.pickPlayers, help: audio ? MESSAGES.pickAudioHelp : MESSAGES.pickPlayersHelp }, 'b', ( b ) => act( { kind: 'pictures', part: r.action.part, product: r.action.product, title: r.action.title }, b ) );
 		}
 		const ctl = r.ctl || {};
 		const part = ( r.key || '' ).replace( /^product:/, '' );
