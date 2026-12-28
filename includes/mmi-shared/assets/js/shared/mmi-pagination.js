@@ -25,7 +25,19 @@
  *   pager.setTotalPages(3);
  *   pager.setPage(1);
  *
- * Two optional slots, both off by default:
+ * THE STANDARD, wherever this control pages a table (owner, 2026-12-28):
+ *   1. One pager above the table and one below it. Give both mounts the same
+ *      class and pass it as `container`: one init() draws every mount it
+ *      matches and keeps them on the same page and page size.
+ *   2. Both carry the rows-per-page picker (pageSizes). Keep the pager on
+ *      screen when there is only one page: a picker that disappears once
+ *      every row fits can't be set back.
+ *
+ *   <div class="my-table-pager"></div>
+ *   <table>…</table>
+ *   <div class="my-table-pager"></div>
+ *
+ * The slots:
  *   showFirstLast: true          — adds First/Last buttons flanking Prev/Next.
  *                                  For a real WordPress-native First/Last
  *                                  pagination convention (DEC-07), not just
@@ -56,7 +68,10 @@
  *   });
  * onPageChange/onPageSizeChange are never called in this mode — there is no
  * page-state to own client-side, the next real page load re-renders fresh
- * from the server's own $current_page/$total_pages, same as today.
+ * from the server's own $current_page/$total_pages, same as today. For the
+ * rows-per-page picker pass getSizeHref (size) => url with pageSizes: a new
+ * size opens that URL, in place when the pager sits in a
+ * data-mmi-sort-region (MMITableSort.load()), as its page links do.
  *
  * @package MannMade
  */
@@ -92,8 +107,15 @@ window.MMIPagination = (function ($) {
         return $('<button type="button"></button>').addClass(classes.join(' ')).attr('data-dir', dir).html(label).prop('disabled', disabled);
     }
 
-    /** Draws the label, the nav controls and (with pageSizes) the page-size <select> into the container. */
+    /** Draws the pager into every mount the container matched (one above the table, one below). */
     function render($container, state, cfg) {
+        $container.each(function () {
+            draw($(this), state, cfg);
+        });
+    }
+
+    /** Draws the label, the nav controls and (with pageSizes) the page-size <select> into one mount. */
+    function draw($mount, state, cfg) {
         const label = MESSAGES.PAGE_LABEL
             .replace('%current%', state.page)
             .replace('%total%', state.totalPages);
@@ -113,7 +135,7 @@ window.MMIPagination = (function ($) {
             $controls.append(navControl('last', 'Last &raquo;', atLast, cfg, state.totalPages));
         }
 
-        $container.empty().addClass('mmi-pagination').append(
+        $mount.empty().addClass('mmi-pagination').append(
             $('<span class="mmi-pagination-label"></span>').text(label),
             $controls
         );
@@ -124,7 +146,7 @@ window.MMIPagination = (function ($) {
                 $select.append($('<option></option>').val(size).text(size));
             });
             $select.val(state.pageSize);
-            $container.append(
+            $mount.append(
                 $('<label class="mmi-pagination-size-label"></label>')
                     .text(MESSAGES.PER_PAGE_LABEL)
                     .append($select)
@@ -132,17 +154,28 @@ window.MMIPagination = (function ($) {
         }
     }
 
+    /** Opens a link-mode page: in place when the pager sits in a data-mmi-sort-region, else by page load. */
+    function openHref(href, mount) {
+        const region = mount.closest('[data-mmi-sort-region]');
+        if (region && window.MMITableSort) {
+            window.MMITableSort.load(href, region);
+        } else {
+            window.location.assign(href);
+        }
+    }
+
     /**
      * @param {object} options
-     * @param {string|Element|jQuery} options.container
+     * @param {string|Element|jQuery} options.container every mount it matches is drawn and kept in step
      * @param {number} options.totalPages
      * @param {number} [options.page] initial page, 1-indexed, default 1
      * @param {Function} options.onPageChange (page) => void — ignored/omit if options.getHref given
      * @param {boolean} [options.showFirstLast] render First/Last boundary buttons
      * @param {number[]} [options.pageSizes] render a page-size <select> with these options
      * @param {number} [options.pageSize] initial page-size selection, required if pageSizes given
-     * @param {Function} [options.onPageSizeChange] (newSize) => void, required if pageSizes given
+     * @param {Function} [options.onPageSizeChange] (newSize) => void, required if pageSizes given without getHref
      * @param {Function} [options.getHref] (page) => url string — switches to link mode (see file header)
+     * @param {Function} [options.getSizeHref] (newSize) => url string — link mode's onPageSizeChange
      */
     function createInstance(options) {
         const cfg = Object.assign({ page: 1, showFirstLast: false }, options);
@@ -165,7 +198,7 @@ window.MMIPagination = (function ($) {
         }
 
         // Link mode navigates via real hrefs — no client-side page state to
-        // drive, so no click delegation or page-size change handler either.
+        // drive, so no click delegation either.
         if (!cfg.getHref) {
             const DIR_TARGETS = {
                 /** The first page. */
@@ -183,10 +216,17 @@ window.MMIPagination = (function ($) {
             });
         }
 
-        if (!cfg.getHref && Array.isArray(cfg.pageSizes) && cfg.pageSizes.length) {
+        // A link-mode caller without getSizeHref handles the picker itself.
+        if (Array.isArray(cfg.pageSizes) && cfg.pageSizes.length && (!cfg.getHref || cfg.getSizeHref)) {
             $container.on('change', '.mmi-pagination-size', function () {
                 state.pageSize = parseInt($(this).val(), 10);
-                cfg.onPageSizeChange(state.pageSize);
+                // Set, not redrawn: a redraw would drop the keyboard focus from this picker.
+                $container.find('.mmi-pagination-size').val(state.pageSize);
+                if (cfg.getHref) {
+                    openHref(cfg.getSizeHref(state.pageSize), this);
+                } else {
+                    cfg.onPageSizeChange(state.pageSize);
+                }
             });
         }
 

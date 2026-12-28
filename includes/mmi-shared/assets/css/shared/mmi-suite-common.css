@@ -3397,7 +3397,9 @@ div.wrap div.mmi-header p,
  * smallest footprint, and the right fit for AJAX-repaginated data (a server
  * fetch per page) — see js/shared/mmi-pagination.js for the
  * in-memory-slice variant used with already-loaded data, per this suite's
- * Data Tables convention of never re-fetching to page data already in hand. */
+ * Data Tables convention of never re-fetching to page data already in hand.
+ * The standard (owner, 2026-12-28): one above the table and one below it, both
+ * with the rows-per-page picker. One MMIPagination.init() draws the pair. */
 /* --mmi-pagination-padding/-gap/-label-color/-btn-bg/-btn-border-color/
    -btn-radius are Style Manager's Pagination group (class-ui-styles.php) —
    nested var() fallbacks, so a site that hasn't published styles renders
