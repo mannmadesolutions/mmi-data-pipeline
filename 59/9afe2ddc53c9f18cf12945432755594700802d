@@ -4,3 +4,8 @@ site-rules pass ship 16 files
 page pass 19 features, 15 screenshots; 7 warnings
 release-audit pass 0 dead, 0 high, 0 new
 review fail 2 open, 1 fixed, 1 not real
+shared-lib pass 9 scenarios
+ui-check pass 196
+ui-e2e fail exit 1
+customer-site pass 27 ok on 599afe2 as installed
+ajax-timing pass 27 timed, 3 slow, 0 failed
