@@ -22,7 +22,10 @@ if (!defined('ABSPATH')) {
 }
 
 class ProductImportController {
-    
+
+    /** Rows-per-page choices of the "Field changes" detail pager; the first is the default. Localized as mmiImportSettings.fieldChangePageSizes. */
+    public const FIELD_CHANGE_PAGE_SIZES = [25, 50, 100];
+
     /**
      * Constructor - Register AJAX hooks
      */
@@ -76,7 +79,7 @@ class ProductImportController {
         }
 
         $per_page = isset($_POST['per_page']) ? absint($_POST['per_page']) : 0;
-        $per_page = in_array($per_page, [50, 100], true) ? $per_page : 25;
+        $per_page = in_array($per_page, self::FIELD_CHANGE_PAGE_SIZES, true) ? $per_page : self::FIELD_CHANGE_PAGE_SIZES[0];
         $result   = MMI_DB::get_field_change_items($run_id, $supplier, $field, $page, $per_page);
 
         $items = array_map(static function ($row) {

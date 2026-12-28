@@ -1301,7 +1301,10 @@ jQuery(document).ready(function($) {
      * to see exactly which products it affected — a paginated, filtered view
      * over MMI_DB::get_field_change_items(), similar to checking a log but
      * visual and scoped to just this one field's changes. */
-    const FC_PAGE_SIZES = [25, 50, 100];
+    // The sizes the server accepts (ProductImportController::FIELD_CHANGE_PAGE_SIZES); 25 alone if they weren't localized.
+    const FC_PAGE_SIZES = ((window.mmiImportSettings && window.mmiImportSettings.fieldChangePageSizes) || []).length
+        ? window.mmiImportSettings.fieldChangePageSizes
+        : [25];
     let fcPageSize      = FC_PAGE_SIZES[0];
     const fcPageState   = {}; // cache key -> current page number, so re-collapsing/re-expanding remembers where you were
 

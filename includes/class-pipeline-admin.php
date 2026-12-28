@@ -675,7 +675,11 @@ class MMI_Pipeline_Admin {
             'ajaxurl'             => admin_url( 'admin-ajax.php' ),
             'nonce'               => wp_create_nonce( 'mmi_pipeline_import_settings' ),
             'importNonce'         => wp_create_nonce( 'mmi_pipeline_nonce' ),
-            'badgeMap'            => [
+            // The sizes handle_get_field_change_products() accepts, so the pager offers only those.
+            'fieldChangePageSizes' => class_exists( '\MannMade\DataPipeline\AJAX\ProductImportController' )
+                ? \MannMade\DataPipeline\AJAX\ProductImportController::FIELD_CHANGE_PAGE_SIZES
+                : [],
+            'badgeMap'          => [
                 'validated'    => [ 'class' => 'info',    'label' => 'Ready' ],
                 'configured'   => [ 'class' => 'warning', 'label' => 'Needs Test' ],
                 'error'        => [ 'class' => 'error',   'label' => 'Error' ],
