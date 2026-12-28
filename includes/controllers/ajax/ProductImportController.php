@@ -75,7 +75,8 @@ class ProductImportController {
             return;
         }
 
-        $per_page = 25;
+        $per_page = isset($_POST['per_page']) ? absint($_POST['per_page']) : 0;
+        $per_page = in_array($per_page, [50, 100], true) ? $per_page : 25;
         $result   = MMI_DB::get_field_change_items($run_id, $supplier, $field, $page, $per_page);
 
         $items = array_map(static function ($row) {

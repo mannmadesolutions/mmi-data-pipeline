@@ -22,8 +22,7 @@
  *       },
  *   });
  *   // later, e.g. after a filter changes row count server-side:
- *   pager.setTotalPages(3);
- *   pager.setPage(1);
+ *   pager.update(1, 3);   // page, page count: redraws, fires nothing
  *
  * THE STANDARD, wherever this control pages a table (owner, 2026-12-28):
  *   1. One pager above the table and one below it. Give both mounts the same
@@ -66,12 +65,16 @@
  *       showFirstLast: true,
  *       getHref: function (page) { return addQueryArg('paged', page); },
  *   });
+ * A table the server pages needs no script of its own: MMI_Pager::html()
+ * (class-pager.php) prints the mounts and this file draws them, now and after
+ * a data-mmi-sort-region is loaded in place. A screen that swaps them in some
+ * other way calls MMIPagination.draw(element) after.
  * onPageChange/onPageSizeChange are never called in this mode — there is no
  * page-state to own client-side, the next real page load re-renders fresh
  * from the server's own $current_page/$total_pages, same as today. For the
  * rows-per-page picker pass getSizeHref (size) => url with pageSizes: a new
- * size opens that URL, in place when the pager sits in a
- * data-mmi-sort-region (MMITableSort.load()), as its page links do.
+ * size opens that URL as a click on a page link would, in place wherever
+ * those are.
  *
  * @package MannMade
  */
@@ -154,14 +157,14 @@ window.MMIPagination = (function ($) {
         }
     }
 
-    /** Opens a link-mode page: in place when the pager sits in a data-mmi-sort-region, else by page load. */
+    /**
+     * Opens a link-mode address as a click on one of the pager's own links does, so whatever loads those in place
+     * (mmi-table-sort.js in a data-mmi-sort-region, a list with a loader of its own) loads this too.
+     */
     function openHref(href, mount) {
-        const region = mount.closest('[data-mmi-sort-region]');
-        if (region && window.MMITableSort) {
-            window.MMITableSort.load(href, region);
-        } else {
-            window.location.assign(href);
-        }
+        const link = $('<a hidden></a>').attr('href', href).appendTo(mount)[0];
+        link.click();
+        link.remove();
     }
 
     /**
@@ -223,7 +226,7 @@ window.MMIPagination = (function ($) {
                 // Set, not redrawn: a redraw would drop the keyboard focus from this picker.
                 $container.find('.mmi-pagination-size').val(state.pageSize);
                 if (cfg.getHref) {
-                    openHref(cfg.getSizeHref(state.pageSize), this);
+                    openHref(cfg.getSizeHref(state.pageSize), this.closest('.mmi-pagination'));
                 } else {
                     cfg.onPageSizeChange(state.pageSize);
                 }
@@ -237,6 +240,12 @@ window.MMIPagination = (function ($) {
             getPage: function () { return state.page; },
             /** Moves to page and fires onPageChange, as a click would. */
             setPage: function (page) { go(page); },
+            /** Shows what the server answered with, without firing onPageChange. */
+            update: function (page, totalPages) {
+                state.totalPages = Math.max(1, totalPages);
+                state.page = Math.min(state.totalPages, Math.max(1, page));
+                render($container, state, cfg);
+            },
             /** Update the known page count (e.g. after a filter changes row count) without firing onPageChange. */
             setTotalPages: function (totalPages) {
                 state.totalPages = Math.max(1, totalPages);
@@ -248,5 +257,33 @@ window.MMIPagination = (function ($) {
         };
     }
 
-    return { init: createInstance };
+    /** Draws the pagers MMI_Pager::html() printed inside scope, in link mode on this screen's own address. */
+    function drawPrinted(scope) {
+        $(scope).find('.mmi-pager').each(function () {
+            const $mount = $(this).off(); // drawn before: its picker answers once
+            const data = $mount.data();
+            /** This address with one query argument set, from the first page unless it is the page. */
+            const href = function (param, value) {
+                const url = new URL(window.location.href);
+                url.searchParams.delete(data.pageParam);
+                url.searchParams.set(param, value);
+                return url.pathname + url.search + (data.hash ? `#${data.hash}` : '');
+            };
+            createInstance({
+                container: $mount,
+                page: data.page,
+                totalPages: data.totalPages,
+                showFirstLast: true,
+                pageSizes: data.pageSizes,
+                pageSize: data.perPage,
+                getHref: function (page) { return href(data.pageParam, page); },
+                getSizeHref: function (size) { return href(data.sizeParam, size); },
+            });
+        });
+    }
+
+    $(function () { drawPrinted(document); });
+    document.addEventListener('mmi:sort-region-loaded', function (e) { drawPrinted(e.detail.region); });
+
+    return { init: createInstance, draw: drawPrinted };
 })(jQuery);

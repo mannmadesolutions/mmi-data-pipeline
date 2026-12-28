@@ -71,7 +71,7 @@
     const SKIP_HEADING_TEXT  = /^(actions?|image|thumbnail|thumb|photo|select)$/i;
 
     // Pagination next to a client-sorted table means only one page is loaded.
-    const PAGINATION = '.tablenav-pages .page-numbers, .tablenav-pages a, .mmi-pagination [data-dir], .mmi-pagination a';
+    const PAGINATION = '.tablenav-pages .page-numbers, .tablenav-pages a, .mmi-pagination [data-dir]:enabled, .mmi-pagination a';
 
     /* ── Setup ───────────────────────────────────────────────────────────── */
 

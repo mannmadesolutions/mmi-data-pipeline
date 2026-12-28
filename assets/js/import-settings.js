@@ -1301,7 +1301,8 @@ jQuery(document).ready(function($) {
      * to see exactly which products it affected — a paginated, filtered view
      * over MMI_DB::get_field_change_items(), similar to checking a log but
      * visual and scoped to just this one field's changes. */
-    const FC_PAGE_SIZE = 25;
+    const FC_PAGE_SIZES = [25, 50, 100];
+    let fcPageSize      = FC_PAGE_SIZES[0];
     const fcPageState   = {}; // cache key -> current page number, so re-collapsing/re-expanding remembers where you were
 
     /** fcPageState's key for one run, supplier and field. */
@@ -1326,8 +1327,9 @@ jQuery(document).ready(function($) {
                 supplier: supplier,
                 field:    field,
                 page:     page,
+                per_page: fcPageSize,
             },
-            /** Draws the rows and total, and a fresh MMIPagination pager when there is more than one page. */
+            /** Draws the rows and total between fresh MMIPagination pagers. */
             success: function(response) {
                 if (!response.success || !response.data) {
                     $body.html('<p class="mmi-text-error mmi-m-0">Could not load products for this field.</p>');
@@ -1365,11 +1367,8 @@ jQuery(document).ready(function($) {
                          + '<tbody>' + rows + '</tbody></table>';
 
                 html += '<div class="mmi-fc-total-label">' + total.toLocaleString() + ' total</div>';
-                if (totalPages > 1) {
-                    html += '<div class="mmi-fc-pagination-mount"></div>';
-                }
 
-                $body.html(html);
+                $body.html('<div class="mmi-fc-pagination-mount"></div>' + html + '<div class="mmi-fc-pagination-mount"></div>');
 
                 /* Shared "Compact" pagination component (mmi-pagination.js) —
                    reinitialized fresh on every render since $body.html()
@@ -1377,17 +1376,24 @@ jQuery(document).ready(function($) {
                    file's own fcPageState still owns "which page was open"
                    across collapse/re-expand, MMIPagination only owns the
                    prev/next click handling and disabled-state rendering. */
-                if (totalPages > 1) {
-                    MMIPagination.init({
-                        container: $body.find('.mmi-fc-pagination-mount'),
-                        totalPages: totalPages,
-                        page: page,
-                        /** Loads the chosen page into the same detail row. */
-                        onPageChange: function (nextPage) {
-                            fcRenderPage($body, runId, supplier, field, nextPage);
-                        },
-                    });
-                }
+                MMIPagination.init({
+                    container: $body.find('.mmi-fc-pagination-mount'),
+                    totalPages: totalPages,
+                    page: page,
+                    showFirstLast: true,
+                    pageSizes: FC_PAGE_SIZES,
+                    pageSize: fcPageSize,
+                    /** Loads the chosen page into the same detail row. */
+                    onPageChange: function (nextPage) {
+                        fcRenderPage($body, runId, supplier, field, nextPage);
+                    },
+                    /** Reloads this detail row from page 1 at the new size; other rows take it when next opened. */
+                    onPageSizeChange: function (size) {
+                        fcPageSize = size;
+                        Object.keys(fcPageState).forEach(function (key) { delete fcPageState[key]; });
+                        fcRenderPage($body, runId, supplier, field, 1);
+                    },
+                });
             },
             /** Shows a load-failed message in the detail row. */
             error: function() {
