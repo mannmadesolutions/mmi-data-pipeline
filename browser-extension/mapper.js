@@ -25,6 +25,7 @@
 	window.mmptLiveMapperBridge = {
 		origin: STORE.base || STORE.origin || '',
 		part: ( window.__mmiExtPickFor || {} ).part || '', // the panel row clicked: the mapper opens on that part, picking
+		fix: !! ( window.__mmiExtPickFor || {} ).fix, // opened to mend a page: the saved pick stays, and picks here add to it
 		scope: ( window.__mmiExtPickFor || {} ).scope || '', // 'site': a map step, saving for the whole site, not this page's layout
 		ask( op, payload ) {
 			const page = op === 'hello' ? { html: window.__mmiExtPageHtml() } : {}; // the server finds this page's layout from it when it has no stored copy
@@ -34,7 +35,7 @@
 		},
 		pageHtml: () => window.__mmiExtPageHtml(),
 		/** Browse on: the next page of this site opens the mapper on $part (sw-part.js carryPick); off: nothing is carried. */
-		browse: ( on, part ) => chrome.runtime.sendMessage( { type: 'carry', url: location.href, part: on ? part : '', scope: window.mmptLiveMapperBridge.scope } ).catch( () => null ),
+		browse: ( on, part ) => chrome.runtime.sendMessage( { type: 'carry', url: location.href, part: on ? part : '', scope: window.mmptLiveMapperBridge.scope, fix: window.mmptLiveMapperBridge.fix ? 1 : 0 } ).catch( () => null ),
 		/**
 		 * The pick not saved yet for $part and $layout (-1: the whole site), kept by the extension for this site (sw-part.js
 		 * mapDraft): no $draft reads it ({ pages, letter } or null), null drops it, an object keeps it.

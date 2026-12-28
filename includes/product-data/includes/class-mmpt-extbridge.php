@@ -1089,7 +1089,7 @@ class ExtBridge {
 			$out['links'] = array_values( $out['links'] );
 			if ( $view && ! empty( $view['losses'] ) && isset( $out['commit']['layout'] ) ) {
 				$fix = array_map( static fn( $k ) => VendorMaps::FIELDS[ $k ][0] ?? $k, array_keys( (array) $view['losses'] ) );
-				$out['commit']['layout']['label'] = sprintf( 'Commit waits on %s', implode( ' and ', $fix ) );
+				$out['commit']['layout']['label'] = sprintf( 'Commit waits on %s', self::listed( $fix ) );
 				$out['commit']['layout']['fix']   = true; // its review says why, part by part
 			}
 			if ( $view && ! empty( $view['recheck'] ) ) {
@@ -1196,9 +1196,7 @@ class ExtBridge {
 				if ( ! empty( $view['losses'][ $k ] ) ) { // the commit waits on this part: its row says why, and what to do
 					$l['group']  = 'look';
 					$l['tier']   = 'blocked';
-					$l['status'] = ( $view['parts'][ $k ]['source'] ?? '' ) === 'none' // marked not on its pages, and the general reader finds it on some
-						? [ 'kind' => 'missing', 'word' => 'Found anyway', 'help' => sprintf( 'Marked not on %1$s’s pages, but the general reader finds it on some of them. If it is there, open this row and choose “It is on %1$s’s pages”.', $name ) ]
-						: [ 'kind' => 'missing', 'word' => 'Too small', 'help' => (string) $view['losses'][ $k ] ];
+					$l['status'] = [ 'kind' => 'missing', 'word' => 'Leaves some out', 'help' => (string) $view['losses'][ $k ] ];
 				}
 				unset( $l );
 			}
@@ -1228,7 +1226,7 @@ class ExtBridge {
 				return $row;
 			}
 			if ( ( $row['tier'] ?? '' ) === 'blocked' ) {
-				$red = [ (string) ( $s['word'] ?? 'Too small' ), (string) ( $s['help'] ?? '' ), 'blocked' ]; // as_form's word (Too small, Found anyway), or LayoutMaps::TIER_WORDS' in the older layout section
+				$red = [ (string) ( $s['word'] ?? 'Leaves some out' ), (string) ( $s['help'] ?? '' ), 'blocked' ]; // as_form's word, or LayoutMaps::TIER_WORDS' in the older layout section
 			} elseif ( ( $row['group'] ?? '' ) === 'look' || ( $row['tier'] ?? '' ) === 'hand' ) {
 				$red = [ 'Needs a pick', 'Nothing reads it on some of this layout’s pages. Pick it, or mark it not on its pages.', 'hand' ];
 			}
@@ -2582,6 +2580,9 @@ class ExtBridge {
 		if ( $l['commit']['can'] ) {
 			$sec['actions'][] = [ 'id' => 'layoutcommit', 'kind' => 'layoutcommit', 'layout' => $i, 'label' => sprintf( 'Commit %s’s map to your %s', $name, self::counted( (int) $v['products'], 'product', 'products' ) ), 'confirm' => sprintf( 'Commit to %s’s %d products? Click again', $name, $v['products'] ), 'primary' => ! $pick ]; // with the chooser, the footer's button commits the site
 		}
+		if ( $v['losses'] && self::$current ) { // the panel's review of it: the pages, and the ways to settle each part
+			$sec['actions'][] = [ 'id' => 'layoutissues', 'kind' => 'issues', 'label' => sprintf( 'See what %s waits on', $name ), 'map' => [ 'key' => self::layout_sig( $host, $i ) ] + $l['commit'], 'primary' => ! $pick ];
+		}
 		return $sec;
 	}
 
@@ -2956,6 +2957,7 @@ class ExtBridge {
 				'said'     => $said,
 				'will'     => $will,
 				'blocked'  => array_values( (array) $v['blocked'] ),
+				'issues'   => $v['losses'] || $v['recheck'], // the sheet asks for each one's pages and fixes (op issues), also while the site's pages wait to be read again
 				'lines'    => $lines,
 				'keeps'    => 'It fills what its products lack (a thin description counts as lacking) and adds new pictures, without replacing what they have. To replace one product’s copy, commit it under This product.',
 				'label'    => $can ? sprintf( 'Review %s’s commit', $name ) : ( $v['status'] === 'committed' ? sprintf( '%s’s map is committed', $name ) : sprintf( '%s can’t be committed yet', $name ) ),
@@ -2966,8 +2968,9 @@ class ExtBridge {
 
 	/**
 	 * POST /ext/layoutmap {url, layout, key, op, part, undo}: a part isn't on this page's layout (none, or undo), or commit the
-	 * layout's map (LayoutMaps); with `key` (layout_sig()), a layout of the site this page isn't of. Op commitsite: every
-	 * layout that is ready (commit_all()). Answers with what happened and the panel as it is now.
+	 * layout's map (LayoutMaps); with `key` (layout_sig()), a layout of the site this page isn't of. Op issues: what its
+	 * commit waits on, page by page (LayoutMaps::issues()); skippics {pictures, undo}: pictures that aren't product
+	 * pictures on this site. Op commitsite: every layout that is ready (commit_all()). Answers with what happened and the panel as it is now.
 	 */
 	public static function layoutmap( \WP_REST_Request $r ): \WP_REST_Response {
 		$old = self::too_old( $r );
@@ -2986,7 +2989,10 @@ class ExtBridge {
 		if ( $op === 'commitsite' ) {
 			return self::commit_all( $host, ! empty( $r->get_param( 'dry' ) ), $panel );
 		}
-		if ( in_array( $op, [ 'none', 'commit' ], true ) && $key !== '' ) { // a layout chosen in the panel, from any page of the site
+		if ( $op === 'skippics' ) {
+			return self::skip_pictures( $r, $host, $panel );
+		}
+		if ( in_array( $op, [ 'none', 'commit', 'issues' ], true ) && $key !== '' ) { // a layout chosen in the panel, from any page of the site
 			$i   = absint( $r->get_param( 'layout' ) );
 			$lay = self::layout_sig( $host, $i ) === $key ? [ 'i' => $i, 'pages' => count( (array) ( MapTypes::layout_pages( $host )[ $i ]['urls'] ?? [] ) ) ] : null;
 		}
@@ -2997,6 +3003,10 @@ class ExtBridge {
 			return new \WP_REST_Response( [ 'message' => 'The site’s pages were grouped again since the panel showed this layout: look at it again.', 'panel' => $panel() ], 409 );
 		}
 		$name = 'Layout ' . self::letter( (int) $lay['i'] );
+		if ( $op === 'issues' ) { // what its commit waits on, page by page (read only)
+			$found = LayoutMaps::issues( $host, (int) $lay['i'] );
+			return $found ? rest_ensure_response( $found ) : new \WP_REST_Response( [ 'message' => 'That layout is no longer measured.' ], 409 );
+		}
 		if ( $op === 'none' ) {
 			$part = sanitize_key( (string) $r->get_param( 'part' ) );
 			$undo = (bool) $r->get_param( 'undo' );
@@ -3029,6 +3039,20 @@ class ExtBridge {
 			? sprintf( ' Filling %d of its products now (their pages read %d, pictures %d); Makers → Fill → Last fills lists it, with Undo.', $res['fills'], $res['scrape'], $res['pictures'] )
 			: ( ! $res['writes'] ? ' Nothing was written: writing from vendor pages is switched off (Product Data → Applying).' : ' Its products already have what its pages give.' );
 		return rest_ensure_response( [ 'message' => sprintf( '%s’s map is committed: its %d products’ pages read with it.', $name, $res['products'] ) . $wrote, 'panel' => $panel() ] );
+	}
+
+	/**
+	 * Pictures marked "not a product picture" on this site, or the mark taken back (undo): LayoutMaps::issues() shows the
+	 * ones a pick leaves out, and a slider's arrows or a portrait would hold the commit for good otherwise (MapCheck::mark_pictures()).
+	 * $panel: answers with the panel as it is now; null for the mapper, which isn't one.
+	 */
+	private static function skip_pictures( \WP_REST_Request $r, string $host, ?callable $panel ): \WP_REST_Response {
+		$dry  = ! empty( $r->get_param( 'dry' ) ); // the browser check: nothing marked
+		$said = MapCheck::mark_pictures( $host, (array) $r->get_param( 'pictures' ), (bool) $r->get_param( 'undo' ), $dry );
+		if ( is_wp_error( $said ) ) {
+			return new \WP_REST_Response( [ 'message' => $said->get_error_message() ], 400 );
+		}
+		return rest_ensure_response( [ 'message' => $said ] + ( $dry ? [ 'dry' => true ] : ( $panel ? [ 'panel' => $panel() ] : [] ) ) );
 	}
 
 	/**
@@ -4249,6 +4273,12 @@ class ExtBridge {
 		if ( $op === 'effect' ) { // what the pick being made would do to the products it reaches, before anything is saved
 			return self::map_effect( $r, $url );
 		}
+		if ( $op === 'losses' ) { // the pick being made, checked on every page it reaches before it is saved
+			return self::map_losses( $r, $url );
+		}
+		if ( $op === 'skippics' ) {
+			return self::skip_pictures( $r, VendorMaps::site_of( $url ), null );
+		}
 		if ( $op === 'reads' ) { // how the pages this pick reaches are stored: what the mapper judges a pick against
 			return rest_ensure_response( LiveMapper::reads( $url ) );
 		}
@@ -4359,6 +4389,25 @@ class ExtBridge {
 		$now  = [ 'rows' => $rows, 'next' => $res['next'], 'total' => $res['total'], 'ids' => $res['ids'] ];
 		set_transient( $key, $now, self::LAYOUT_S );
 		return rest_ensure_response( $res['next'] === null ? $say( $now ) : [ 'next' => $res['next'], 'done' => count( $rows ), 'total' => $res['total'] ] );
+	}
+
+	/**
+	 * What the map would leave out with the pick being made (LayoutMaps::trial()), a step per ask (`more`): the check a commit
+	 * makes, at the moment of picking (owner 2026-12-28). `skipped`: nothing to check for this part. Read-only.
+	 */
+	private static function map_losses( \WP_REST_Request $r, string $url ): \WP_REST_Response {
+		$part = sanitize_key( (string) $r->get_param( 'field' ) );
+		$sel  = trim( sanitize_text_field( (string) $r->get_param( 'sel' ) ) );
+		$mode = sanitize_key( (string) $r->get_param( 'mode' ) );
+		if ( ! isset( LayoutMaps::PARTS[ $part ] ) || $sel === '' || is_wp_error( VendorMaps::css_to_xpath( $sel, $part === 'pictures' ) ) ) {
+			return rest_ensure_response( [ 'skipped' => true ] );
+		}
+		if ( PageStore::server_busy() ) {
+			return rest_ensure_response( [ 'busy' => true ] );
+		}
+		$mode = in_array( $mode, VendorMaps::MODES[ $part ], true ) ? $mode : VendorMaps::MODES[ $part ][0];
+		$i    = is_numeric( $r->get_param( 'layout' ) ) && (int) $r->get_param( 'layout' ) >= 0 ? (int) $r->get_param( 'layout' ) : null;
+		return rest_ensure_response( LayoutMaps::trial( VendorMaps::site_of( $url ), $i, $part, [ 'sel' => $sel, 'mode' => $mode, 'source' => 'person' ] + ( $mode === 'page' ? [ 'src' => $url ] : [] ) ) ?? [ 'skipped' => true ] );
 	}
 
 	/**

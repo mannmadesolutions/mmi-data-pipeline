@@ -45,6 +45,8 @@ export class MakerPagesMock {
   ];
   filled = false;
   undone = false;
+  issueAsks = 0; // layout-issues answers in two steps, as a check of every page does
+  skipped: string[] = []; // pictures marked as not product pictures
   layoutCommitted = false; // acme's Layout A map, committed from the extension (LayoutMaps)
   proposals: Proposal[] = [
     { id: 27, host: "acme.example", field: "pictures", layout: -1, scope: "site", sel: "section#hero img", mode: "img", found: 3, of: 3, note: "Checked: the product's banner picture.", checked: "claude", status: "proposed",
@@ -286,7 +288,7 @@ export class MakerPagesMock {
       }
       return { data: { pages: view() } };
     }
-    const mp = path.match(/^maps\/([a-z0-9.-]+)\/(gaps|fills|fill|fills\/undo|reading|reread|off|reopen|requirements|none|text|text-skip|settings)$/);
+    const mp = path.match(/^maps\/([a-z0-9.-]+)\/(gaps|fills|fill|fills\/undo|reading|reread|off|reopen|requirements|none|text|text-skip|settings|layout-issues|picture-skip)$/);
     if (mp) {
       const host = decodeURIComponent(mp[1]!);
       const s = this.sites.find((x) => x.host === host)!;
@@ -315,6 +317,20 @@ export class MakerPagesMock {
             committed: this.layoutCommitted ? { at: "2026-11-15 04:12:00", who: "Pat Owner", products: 2, scrape: 0, pictures: 2, run: "20261115041200-abcd" } : null,
           }];
           return { data: { host, status: s.status, products: 3, no_card: 0, ready: { read: 2, blocked: 0, unread: 1, broken: 0 }, pending: 0, rows, totals: { images: { A: 2, U: 1 } }, layouts: [], parts: {}, writes: {}, at: "", ms: 1, fill, steps, aside: host === "acme.example" ? { title: "2 products without a maker page", why: "2 have a stored page the site no longer has (404). You can finish the map without them.", open: 2 } : null, layout_maps: layoutMaps } };
+        }
+        case "layout-issues": { // LayoutMaps::issues(): every page checked in two steps, then nothing left out once its pictures are marked
+          const more = this.issueAsks++ === 0;
+          const on = (n: number) => ({ id: 4000 + n, title: `Acme Synth ${n} (Download)`, edit: `post.php?post=${4000 + n}` });
+          const row = (n: number, was: number, now: number, left: string[]) => ({ url: `https://acme.example/products/synth-${n}`, path: `acme.example/products/synth-${n}`, was, now, left, products: [on(n)] });
+          const pictures = { part: "pictures", label: "Pictures", unit: "pictures", cause: "pictures", by: "Pictures", pages: 2, products: 2, text: "Pictures: Layout A’s pick reads fewer pictures than the general reader on 2 of Layout A’s 2 pages.", do: "Look at the pictures it leaves out.", rows: [row(1, 5, 1, []), row(2, 3, 1, [])],
+            pictures: [{ url: "https://acme.example/arrow.svg", pages: 24, shared: true }, { url: "https://acme.example/face.png", pages: 1, shared: false }] };
+          const description = { part: "description", label: "Description", unit: "characters", cause: "description", by: "Description", pages: 1, products: 1, text: "Description: Layout A’s pick reads too little text on 1 of Layout A’s 2 pages.", do: "Open one of those pages.", rows: [row(2, 590, 167, ["Whether you’re crafting house"])] };
+          return { data: { letter: "A", more, waits: "", checked: more ? 1 : 2, of: 2, complete: !more, parts: { ...(this.skipped.length ? {} : { pictures }), description }, settled: { features: { part: "features", label: "Features", unit: "features", pages: 1, products: 1, text: "Features: marked not on Layout A, so nothing waits on it.", rows: [row(1, 12, 0, [])] } } } };
+        }
+        case "picture-skip": {
+          const urls = (body.pictures as string[]) ?? [];
+          this.skipped = body.undo ? this.skipped.filter((u) => !urls.includes(u)) : [...this.skipped, ...urls];
+          return { data: { message: body.undo ? "1 picture can be read as product pictures on acme.example again." : "1 picture marked not product pictures on acme.example." } };
         }
         case "fill": {
           this.filled = true; s.status = "confirmed";

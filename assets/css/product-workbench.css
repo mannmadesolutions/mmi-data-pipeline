@@ -2186,6 +2186,72 @@ tr.mmi-wb-mp-gone.is-leaving {
 .mmi-wb-sm-layouts li .button {
     margin-top: 6px;
 }
+.mmi-wb-sm-layouts li .button + .button {
+    margin-left: 6px;
+}
+/* What a layout's commit waits on (LayoutIssues): a block per part, its pictures to mark and its products. */
+.mmi-wb-li {
+    margin: 10px 0 4px;
+    padding: 10px 12px;
+    border: 1px solid var(--mmi-wb-border);
+    background: #fff;
+}
+.mmi-wb-li-part + .mmi-wb-li-part {
+    margin-top: 16px;
+    padding-top: 12px;
+    border-top: 1px solid var(--mmi-wb-border);
+}
+.mmi-wb-li p {
+    margin: 4px 0 8px;
+}
+.mmi-wb-sm-layouts li .mmi-wb-li-pics .description {
+    display: inline;
+}
+.mmi-wb-li .button {
+    margin-top: 0;
+}
+.mmi-wb-li .mmi-table-scroll-wrapper {
+    max-height: 420px;
+    overflow: auto;
+}
+.mmi-wb-li-left ul {
+    margin: 0;
+    padding-left: 16px;
+    list-style: disc;
+}
+.mmi-wb-sm-layouts .mmi-wb-li-left li {
+    margin: 0;
+}
+.mmi-wb-li-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+    gap: 8px;
+    max-height: 290px;
+    padding: 2px;
+    overflow-y: auto;
+}
+.mmi-wb-li-pic {
+    padding: 4px;
+    border: 2px solid var(--mmi-wb-border);
+    border-radius: 6px;
+    background: #fff;
+    font-size: 12px;
+    cursor: pointer;
+}
+.mmi-wb-li-pic[aria-pressed="true"] {
+    border-color: #b32d2e;
+    background: #fcf0f1;
+    color: #8a2424;
+    font-weight: 600;
+}
+.mmi-wb-li-pic img {
+    display: block;
+    width: 100%;
+    height: 72px;
+    margin-bottom: 3px;
+    object-fit: contain;
+    background: #c3c4c7; /* mid grey: a white icon and a dark one both show */
+}
 /* The open item's tabs: WordPress's nav tabs in the suite's look, at a section's size. */
 .mmi-page .wrap .mmi-wb-split .mmi-wb-split-tabs {
     display: flex;

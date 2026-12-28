@@ -150,6 +150,11 @@ class VendorMaps {
 	const CONTENT_AXIS = 'ancestor::main or ancestor::article or ancestor::*[@role="main"] or ancestor::*[contains(concat(" ", normalize-space(@class), " "), " type-product ")]';
 	const CHROME_AXIS  = 'ancestor::nav or ancestor::header[not(' . self::CONTENT_AXIS . ')] or ancestor::footer[not(' . self::CONTENT_AXIS . ')] or ancestor::aside[not(' . self::CONTENT_AXIS . ')] or ancestor::script or ancestor::style or ancestor::noscript';
 	const HEALTH_HOOK = 'mmpt_maps_health';
+	const LOSS_BASE   = 'mmpt_reader_base_'; // transient prefix: what the general reader finds on each stored page (losses())
+	const LEFT_LINES  = 8;   // lines of text left_out() shows of a page
+	const LEFT_CHARS  = 160;
+	/** What losses() compares, of a page's compact reading (Coverage::read_page()). */
+	const LOSS_KEYS   = [ 'images' => 1, 'description' => 1, 'features' => 1, 'os' => 1, 'videos' => 1, 'manual' => 1 ];
 	const HEALTH_MIN  = 3;    // stored pages a field needs before a check can call it broken
 	const HEALTH_DROP = 0.5;  // broken when it now works on under half the share of pages it did when a person saw it
 	const HEALTH_WAIT = 3 * HOUR_IN_SECONDS; // the check waits this long at most for the nightly read to finish
@@ -1995,22 +2000,37 @@ class VendorMaps {
 	 * there were 3, fewer pictures, or requirements, videos or manuals gone. A description pick shorter than the general
 	 * reader's text is no loss: it leaves out what isn't the product's copy, by design (VendorPage::keep_lists()). $urls: the pages to read
 	 * (a layout's). A layout's map is committed only when this is empty (LayoutMaps, owner 2026-11-15).
-	 * $max: read an even spread of at most this many (0: every one).
+	 * $max: read an even spread of at most this many (0: every one). $read: how many pages were read.
+	 * The general reader's half is kept per page (reader_base()): only the map's half is read again after each change to it.
 	 * @param string[] $urls
 	 */
-	public static function losses( string $host, array $urls, int $max = 0 ): array {
-		$row = self::get( $host );
+	public static function losses( string $host, array $urls, int $max = 0, ?int &$read = null ): array {
+		$row  = self::get( $host );
+		$read = 0;
 		if ( ! $row || ! $urls ) {
 			return [];
 		}
-		$want = array_flip( $urls );
-		$out  = [];
-		foreach ( self::readable( array_values( array_filter( self::pages( $row['host'] ), static fn( $p ) => isset( $want[ $p['url'] ] ) ) ), $max ) as $p ) {
-			self::$bypass = true;
-			try {
-				$was = Coverage::read_page( (string) $p['url'], (string) $p['file'], (string) $p['title'] );
-			} finally {
-				self::$bypass = false;
+		$want  = array_flip( $urls );
+		$out   = [];
+		$pages = self::readable( array_values( array_filter( self::pages( $row['host'] ), static fn( $p ) => isset( $want[ $p['url'] ] ) ) ), $max );
+		$read  = count( $pages );
+		$bkey  = self::LOSS_BASE . md5( implode( '|', [ $row['host'], MapCheck::skip_stamp( $row['host'] ), MapCheck::text_stamp( $row['host'] ), Coverage::OFFERS_VERSION, MMI_PIPELINE_VERSION ] ) );
+		$base  = get_transient( $bkey );
+		$base  = is_array( $base ) ? $base : [];
+		$fresh = false;
+		foreach ( $pages as $p ) {
+			$at  = md5( (string) $p['url'] );
+			$as  = md5( $p['hash'] . '|' . $p['title'] ); // the page as stored and the product it is read for
+			$was = isset( $base[ $at ] ) && $base[ $at ][0] === $as ? $base[ $at ][1] : null;
+			if ( $was === null ) {
+				self::$bypass = true;
+				try {
+					$was = array_intersect_key( Coverage::read_page( (string) $p['url'], (string) $p['file'], (string) $p['title'] ), self::LOSS_KEYS );
+				} finally {
+					self::$bypass = false;
+				}
+				$base[ $at ] = [ $as, $was ];
+				$fresh       = true;
 			}
 			self::$preview = [ $row['host'] => self::editor_entry( $row ) ];
 			try {
@@ -2038,6 +2058,50 @@ class VendorMaps {
 			if ( $lost ) {
 				$out[ (string) $p['url'] ] = $lost;
 			}
+		}
+		if ( $fresh ) {
+			set_transient( $bkey, $base, DAY_IN_SECONDS );
+		}
+		return $out;
+	}
+
+	/**
+	 * What the general reader finds on one stored page that the map as the editor holds it leaves out: losses() counts it,
+	 * this shows it, so a person can tell a pick that is too small from things that aren't the product's (owner 2026-12-28,
+	 * airmusictech.com: the "missing" pictures were a slider's arrows and artists' portraits, the "missing" features were
+	 * system requirements). Pictures by address (MapCheck::mark()); features and text a few lines, LEFT_CHARS each.
+	 * @return array{pictures:string[],features:string[],description:string[]}
+	 */
+	public static function left_out( string $host, string $url ): array {
+		$out = [ 'pictures' => [], 'features' => [], 'description' => [] ];
+		$row = self::get( $host );
+		$p   = $row ? array_values( array_filter( self::pages( $row['host'] ), static fn( $x ) => $x['url'] === $url && $x['status'] === 'ok' ) )[0] ?? null : null;
+		$src = $p ? PageStore::read( (string) $p['file'] ) : '';
+		if ( $src === '' ) {
+			return $out;
+		}
+		$read         = static function () use ( $src, $p, $url ): array {
+			$x = VendorPage::extract( $src, $url, (string) $p['title'] );
+			return [ array_column( (array) $x['images'], 'url' ), array_map( 'strval', (array) VendorPage::fields( $src, $url, $x )['features'] ), array_map( static fn( $b ) => trim( (string) ( $b['text'] ?? '' ) ), array_filter( (array) $x['blocks'], static fn( $b ) => $b['type'] === 'paragraph' ) ) ];
+		};
+		self::$bypass = true;
+		try {
+			$was = $read();
+		} finally {
+			self::$bypass = false;
+		}
+		self::$preview = [ $row['host'] => self::editor_entry( $row ) ];
+		try {
+			$now = $read();
+		} finally {
+			self::$preview = null;
+		}
+		$has             = array_flip( array_map( [ MapCheck::class, 'mark' ], $now[0] ) );
+		$out['pictures'] = array_values( array_filter( $was[0], static fn( $u ) => ! isset( $has[ MapCheck::mark( (string) $u ) ] ) ) );
+		foreach ( [ 'features' => [ 1, 3 ], 'description' => [ 2, 20 ] ] as $part => [ $k, $min ] ) { // $min: a breadcrumb's "HOME" and ">" say nothing
+			$had          = array_flip( array_map( [ MapCheck::class, 'text_key' ], $now[ $k ] ) );
+			$left         = array_filter( $was[ $k ], static fn( $t ) => mb_strlen( trim( $t ) ) >= $min && ! isset( $had[ MapCheck::text_key( $t ) ] ) );
+			$out[ $part ] = array_map( static fn( $t ) => wp_html_excerpt( $t, self::LEFT_CHARS, '…' ), array_slice( array_values( $left ), 0, self::LEFT_LINES ) );
 		}
 		return $out;
 	}

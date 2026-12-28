@@ -48,8 +48,11 @@ export function openSite(host: string): void {
 /** The extension is connected in this browser and can open a page with the mapper on a part. */
 export const canPick = (): boolean => !!here?.paired && here.can.includes("pick");
 
-/** $url with the mapper on $part, saving for the whole site; in a plain new tab where the extension can't. */
-export function openPick(url: string, part: string): void {
-  if (canPick()) post("pick", { url, part, scope: "site" });
+/**
+ * $url with the mapper on $part, saving for the whole site or (scope "layout") that page's layout; fix: the saved pick stays
+ * and is added to. In a plain new tab where the extension can't.
+ */
+export function openPick(url: string, part: string, scope: "site" | "layout" = "site", fix = false): void {
+  if (canPick()) post("pick", { url, part, scope, fix });
   else window.open(url, "_blank", "noopener");
 }

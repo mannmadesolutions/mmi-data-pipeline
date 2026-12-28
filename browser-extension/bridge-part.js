@@ -22,7 +22,7 @@
 		post( Object.assign( { op: 'overviewing', host: d.host }, said( r ) ) );
 	} );
 	B.on( 'pick', async ( d, { post, ask } ) => {
-		const r = await ask( { type: 'openpick', url: String( d.url || '' ), part: String( d.part || '' ), scope: String( d.scope || '' ) } );
+		const r = await ask( { type: 'openpick', url: String( d.url || '' ), part: String( d.part || '' ), scope: String( d.scope || '' ), fix: !! d.fix } );
 		post( Object.assign( { op: 'picking', url: d.url }, said( r ) ) );
 	} );
 	B.on( 'sendstop', ( d, { ask } ) => {

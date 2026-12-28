@@ -21,6 +21,7 @@ import {
   LAYOUT_SOURCE, siteState, type LayoutMap, type MapStep, type Reading, type SiteRow, type Tally, type TextSkips,
 } from "./mapsApi";
 import { openPick, openSite, watchExtension } from "./extension";
+import { LayoutIssues } from "./LayoutIssues";
 import { msg, type Notice } from "./pageRows";
 import { ReqPagesPanel } from "./ReqPages";
 import { ProductPictures, SitePicturesPanel } from "./SitePictures";
@@ -225,7 +226,7 @@ export function SitePanel({ cfg, site, proposals, tab, onTab, onChanged, focus }
         {reading?.r && <p className="description" role="status"><span className="mmi-loading" aria-hidden="true" /> Reading: {reading.r.done} done, {reading.r.working} now, {reading.r.waiting} waiting</p>}
       </div>
       {notice && <div className={`notice notice-${notice.kind === "error" ? "error" : "success"} inline`} role="status" id="mmi-wb-sm-notice"><p>{notice.text}</p></div>}
-      {showMap && gaps?.layout_maps && gaps.layout_maps.length > 0 && <LayoutMaps maps={gaps.layout_maps} />}
+      {showMap && gaps?.layout_maps && gaps.layout_maps.length > 0 && <LayoutMaps cfg={cfg} host={host} maps={gaps.layout_maps} onChanged={load} />}
       {showMap && gaps?.steps && gaps.steps.some((s) => !s.done) && <MapSteps host={host} steps={gaps.steps} />}
       {showMap && gaps?.aside && <p className="mmi-wb-split-why is-info" id="mmi-wb-sm-aside"><strong>{gaps.aside.title}.</strong> {gaps.aside.why}{gaps.aside.open > 0 && " Pages is where they get one, or are marked as having none."}</p>}
 
@@ -754,9 +755,11 @@ function MapSteps({ host, steps }: { host: string; steps: MapStep[] }) {
 /**
  * Each layout's map (owner 2026-11-15: "if the user commits, I want to see that reflected in [Makers] clearly"): its
  * products, whether its map is committed (when, by whom, what it filled) or changed since, and where each part is read
- * from. Its maps are made and committed in the Chrome extension.
+ * from. Its maps are made and committed in the Chrome extension; what a commit waits on opens here, product by product
+ * (LayoutIssues), one layout at a time.
  */
-function LayoutMaps({ maps }: { maps: LayoutMap[] }) {
+function LayoutMaps({ cfg, host, maps, onChanged }: { cfg: TitleRulesConfig; host: string; maps: LayoutMap[]; onChanged: () => Promise<void> }) {
+  const [open, setOpen] = useState<number | null>(null);
   const committed = maps.filter((m) => m.status === "committed").length;
   return (
     <div className="mmi-wb-sm-layouts" id="mmi-wb-sm-layouts">
@@ -782,6 +785,11 @@ function LayoutMaps({ maps }: { maps: LayoutMap[] }) {
                 <button type="button" className="button button-small" data-layout-open={m.letter} title={`Opens ${m.url} with the Chrome extension's panel, where its map is made and committed`}
                   onClick={() => openPick(m.url, "")}>Open a Layout {m.letter} page ↗</button>
               )}
+              {m.status !== "committed" && (
+                <button type="button" className="button button-small" data-layout-check={m.letter} aria-expanded={open === m.i} title="Checks every page of this layout for what its map would leave out"
+                  onClick={() => setOpen(open === m.i ? null : m.i)}>{open === m.i ? "Hide the check" : "Check what a commit would leave out"}</button>
+              )}
+              {open === m.i && <LayoutIssues cfg={cfg} host={host} map={m} onChanged={onChanged} />}
             </li>
           );
         })}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { adds, cellActions, siteState, choiceBody, drillRows, findProducts, gapKey, layoutName, noteParts, partRows, partsHint, proposalHosts, fillDone, fillLabel, fillRows, gainOf, idsWith, sitesIn, siteViewCount, kindsText, sliceN, sortParts, sortSites, tally, tallyText, tilesOf, waitingParts, waitingSites, type Gaps, type SiteRow, noteBody, proposalGrid, verdictBatches, verdictOf, VERDICTS, type Proposal } from "../../src/workbench/mapsApi";
+import { adds, cellActions, siteState, choiceBody, drillRows, findProducts, gapKey, layoutName, noteParts, partRows, partsHint, proposalHosts, fillDone, fillLabel, fillRows, gainOf, idsWith, sitesIn, siteViewCount, kindsText, sliceN, sortParts, sortSites, tally, tallyText, tilesOf, waitingParts, waitingSites, type Gaps, type SiteRow, noteBody, proposalGrid, issueRows, type IssuePart, verdictBatches, verdictOf, VERDICTS, type Proposal } from "../../src/workbench/mapsApi";
 
 const site = (host: string, status: string, fields: number): SiteRow => ({
   host, status, pattern: "", render: 0, stats: { products: 5, pages: 5, read: 5, refused: 0, blocked: 0, at: "" },
@@ -207,5 +207,22 @@ describe("Makers → Map: proposed parts by verdict", () => {
     expect(g.parts).toEqual(["pictures", "features", "version", "manual"]);
     expect(g.at("pictures", 2)?.id).toBe(5);
     expect(g.at("audio", -1)).toBeNull(); // decided
+  });
+});
+
+describe("what a layout's commit waits on, as products", () => {
+  const on = (id: number, title: string) => ({ id, title, edit: "" });
+  const p: IssuePart = { part: "pictures", label: "Pictures", unit: "pictures", pages: 2, products: 3, text: "", rows: [
+    { url: "https://m.example/b/", path: "m.example/b/", was: 8, now: 1, products: [on(9, "Bank"), on(3, "Amp")] },
+    { url: "https://m.example/a/", path: "m.example/a/", was: 3, now: 1, products: [on(5, "Tape")] },
+  ] };
+  it("gives each product a row, the largest loss first, and none for a page with no product", () => {
+    expect(issueRows(p, null).map((r) => [r.id, r.path, r.was - r.now])).toEqual([[9, "/b/", 7], [3, "/b/", 7], [5, "/a/", 2]]);
+    expect(issueRows({ ...p, rows: [{ ...p.rows[0]!, products: [] }] }, null)).toEqual([]);
+  });
+  it("sorts by a heading, either way", () => {
+    expect(issueRows(p, { col: "id", desc: false }).map((r) => r.id)).toEqual([3, 5, 9]);
+    expect(issueRows(p, { col: "title", desc: true }).map((r) => r.title)).toEqual(["Tape", "Bank", "Amp"]);
+    expect(issueRows(p, { col: "lost", desc: false })[0]!.id).toBe(5);
   });
 });

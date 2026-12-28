@@ -38,7 +38,8 @@ class MapCheck {
 
 	const DB_OPTION   = 'mmpt_map_checks_db_version';
 	const DB_VERSION  = '1';
-	const SKIP_OPTION = 'mmpt_map_skip'; // host → stems that aren't product pictures
+	const SKIP_OPTION = 'mmpt_map_skip'; // host → pictures that aren't the product's: a person's marks (mark()) and file name stems
+	const SKIP_MAX    = 500;             // marked pictures kept per site
 	const TEXT_OPTION = 'mmpt_map_text_skip'; // host → lines that aren't product copy (text_key() form)
 	const TEXT_SCAN   = 'mmpt_map_text_scan_'; // transient prefix: the last suggestion scan per site
 	const TEXT_PREFIX_MIN = 20;  // a marked line this long also marks lines that start with it
@@ -51,6 +52,9 @@ class MapCheck {
 	const BUDGET_S    = 25.0;
 	const STANDARD    = 800;  // the product picture standard (ImageConvert)
 	const LIST_MAX    = 40;
+
+	/** @var array<string,array<string,int>> each site's marked stems, for this request (skipped()) */
+	private static array $skip_memo = [];
 
 	/** The stored-checks table: one result per site and map part. */
 	public static function table(): string {
@@ -92,7 +96,16 @@ class MapCheck {
 		return trim( (string) preg_replace( '/(_\d{1,3})+$/', '', $f ) );
 	}
 
-	/** @return string[] the site's stems that aren't product pictures */
+	/**
+	 * One picture as a person's mark keeps it: '=' and its address without scheme, query or size (-300x200). Not its file
+	 * name alone: two products' own pictures can both be called hero.jpg, in folders of their own.
+	 */
+	public static function mark( string $url ): string {
+		$p = wp_parse_url( $url );
+		return empty( $p['host'] ) ? '' : '=' . preg_replace( '/-\d{2,4}x\d{2,4}(?=\.[a-z0-9]{2,5}$)/', '', strtolower( $p['host'] . ( $p['path'] ?? '' ) ) );
+	}
+
+	/** @return string[] the site's pictures that aren't product pictures: a person's marks (mark()) and file name stems */
 	public static function skips( string $host ): array {
 		$all = (array) get_option( self::SKIP_OPTION, [] );
 		return array_values( (array) ( $all[ VendorMaps::host( $host ) ] ?? [] ) );
@@ -100,12 +113,59 @@ class MapCheck {
 
 	/** Is this picture on this site marked "not a product picture"? */
 	public static function skipped( string $page_url, string $image_url ): bool {
-		static $memo = [];
 		$h = VendorMaps::host( $page_url );
-		if ( ! isset( $memo[ $h ] ) ) {
-			$memo[ $h ] = array_flip( self::skips( $h ) );
+		if ( ! isset( self::$skip_memo[ $h ] ) ) {
+			self::$skip_memo[ $h ] = array_flip( self::skips( $h ) );
 		}
-		return $memo[ $h ] && isset( $memo[ $h ][ self::stem( $image_url ) ] );
+		return self::$skip_memo[ $h ] && ( isset( self::$skip_memo[ $h ][ self::mark( $image_url ) ] ) || isset( self::$skip_memo[ $h ][ self::stem( $image_url ) ] ) );
+	}
+
+	/**
+	 * Marks pictures "not a product picture" on a site, or takes the mark away, by address (mark()). The reader, the map's
+	 * tests and this check leave marked pictures out wherever the site's pages are read (skipped()), so its pages wait to be
+	 * read again. What products have stays. $add, $remove: picture addresses. @return string[] the site's marks now
+	 */
+	public static function set_skips( string $host, array $add, array $remove = [] ): array {
+		$host = VendorMaps::host( $host );
+		$all  = (array) get_option( self::SKIP_OPTION, [] );
+		$was  = array_values( (array) ( $all[ $host ] ?? [] ) );
+		$mark = static fn( array $urls ) => array_flip( array_filter( array_map( static fn( $u ) => self::mark( (string) $u ), $urls ) ) );
+		$list = array_diff_key( array_flip( $was ) + $mark( $add ), $mark( $remove ) );
+		$list = array_slice( array_keys( $list ), 0, self::SKIP_MAX );
+		if ( $list === $was ) {
+			return $was;
+		}
+		if ( $list ) {
+			$all[ $host ] = $list;
+		} else {
+			unset( $all[ $host ] );
+		}
+		update_option( self::SKIP_OPTION, $all, false );
+		self::$skip_memo = []; // what this request reads next is read with the list as it is now
+		VendorMaps::forget_confirmed();
+		VendorMaps::queue( 'refresh', $host ); // the site's numbers follow (its pages' readings carry skip_stamp())
+		if ( class_exists( 'MMI_Audit_Log' ) ) {
+			\MMI_Audit_Log::record( 'mmi-admin', 'vendor_maps.picture_skip', [ 'object_type' => 'site', 'object_id' => $host, 'details' => [ 'added' => count( array_diff( $list, $was ) ), 'removed' => count( array_diff( $was, $list ) ), 'total' => count( $list ) ] ] );
+		}
+		return $list;
+	}
+
+	/**
+	 * set_skips() from a screen: the addresses as they arrive, and what was done in words. $dry: checked only.
+	 * @return string|\WP_Error
+	 */
+	public static function mark_pictures( string $host, array $urls, bool $undo, bool $dry = false ) {
+		$urls = array_slice( array_values( array_filter( array_map( static fn( $u ) => esc_url_raw( is_string( $u ) ? $u : '', [ 'http', 'https' ] ), $urls ) ) ), 0, self::SKIP_MAX );
+		if ( ! $urls ) {
+			return new \WP_Error( 'mmpt_skip', 'Choose at least one picture.', [ 'status' => 400 ] );
+		}
+		$host = VendorMaps::host( $host );
+		$n    = count( $urls ) === 1 ? '1 picture' : count( $urls ) . ' pictures';
+		if ( $dry ) {
+			return sprintf( 'Checked, nothing changed: %s would be marked %s on %s.', $n, $undo ? 'as product pictures again' : 'not product pictures', $host );
+		}
+		self::set_skips( $host, $undo ? [] : $urls, $undo ? $urls : [] );
+		return $undo ? sprintf( '%s can be read as product pictures on %s again.', $n, $host ) : sprintf( '%s marked not product pictures on %s: its pages no longer give them to a product. What products already have stays.', $n, $host );
 	}
 
 	/** A stamp of the site's skip list (VendorMaps::stamp(): pages are read again when it changes). */
@@ -709,6 +769,29 @@ class MapCheck {
 						return rest_ensure_response( [ 'skips' => self::text_skips( $h ), 'scan' => self::text_scan( $h, true ) ] );
 					},
 				],
+			]
+		);
+		register_rest_route( // what a layout's commit waits on, a step per ask (Makers; the extension asks ExtBridge::layoutmap())
+			Module::NS,
+			'/maps/(?P<host>[a-z0-9.-]+)/layout-issues',
+			[
+				'methods'             => 'GET',
+				'permission_callback' => $admin,
+				'args'                => $host + [ 'layout' => [ 'required' => true, 'validate_callback' => static fn( $v ) => is_numeric( $v ) && (int) $v >= 0 ] ],
+				'callback'            => static fn( \WP_REST_Request $r ) => rest_ensure_response( LayoutMaps::issues( (string) $r['host'], (int) $r['layout'] ) ?? new \WP_Error( 'mmpt_layout', 'That layout is no longer measured: the site’s pages were grouped again. Reload to see its layouts.', [ 'status' => 409 ] ) ),
+			]
+		);
+		register_rest_route(
+			Module::NS,
+			'/maps/(?P<host>[a-z0-9.-]+)/picture-skip',
+			[
+				'methods'             => 'POST',
+				'permission_callback' => $admin,
+				'args'                => $host,
+				'callback'            => static function ( \WP_REST_Request $r ) {
+					$said = self::mark_pictures( (string) $r['host'], (array) $r->get_param( 'pictures' ), rest_sanitize_boolean( $r->get_param( 'undo' ) ) );
+					return is_wp_error( $said ) ? $said : rest_ensure_response( [ 'message' => $said ] );
+				},
 			]
 		);
 		register_rest_route(

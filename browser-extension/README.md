@@ -26,6 +26,7 @@ shell's `bridge.js`.
 | `block.js` | Marks which part of a page several products share is one product's (when the store finds the wrong part); for `group.js`, takes the words a person points at as what the customer must own |
 | `mapper.js` | The live mapper's bridge |
 | `assign.js` | The Products and pages sheet: a maker's products beside the site's pages, saved together. A product's field opens the site's pages under it, searched by typing and sorted by title, address or closest name; a product the maker has no page for can be looked up on other sites; those whose stored page the site no longer has (404) are listed under Page gone, and can be marked as having none together. While the site's list is read it shows the step, the pages found and a clock, warns when nothing moves, and can be stopped and carried on |
+| `issues.js` | What a layout's commit waits on, in the panel's review: each part with its pages and products, what is left out, and the ways to settle it |
 | `site-read.js` | Reads the site from the maker's own tab: one page, or every address its sitemap lists; for `send.js` and `assign.js`'s scan |
 | `send.js` | Send this site, from the maker's own tab |
 
@@ -49,6 +50,13 @@ A layout (a group of pages built alike) needs pictures and a description; its ot
 site's own map for its other pages, as one Fill with one Undo (`layoutmap` op `commitsite`, `LayoutMaps::commit_site()`); a
 layout open in the chooser can be committed alone. Every page is checked first for what a map would take away: a layout
 that would lose anything is left, with why.
+
+What a commit waits on is listed page by page (`layoutmap` op `issues`, `LayoutMaps::issues()`; Makers has the same list): the
+part whose pick causes it, which need not be the part that loses (a description pick leaves out feature lists), the products
+on each page, and what is left out. Pictures that aren't the product's are marked for the site (`skippics`,
+`MapCheck::mark_pictures()`), an optional part can be marked as not on the layout, which settles it, and a page opens with the
+mapper keeping the saved pick (`fix`), because a save replaces it. The mapper makes the same check on the pick being made,
+before it is saved (`map` op `losses`, `LayoutMaps::trial()`). Over the server's load limit the check waits.
 
 With Commit layouts automatically on (the default), opening the panel on a maker's site, or reading its pages again, has the
 map runner do the same for the layouts whose pictures and description are found for at least half of their products. It

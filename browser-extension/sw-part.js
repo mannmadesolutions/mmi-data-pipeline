@@ -30,7 +30,7 @@
 		block: [ `${ DIR }page-copy.js`, 'theme.js', `${ DIR }block.js` ],
 		send: [ `${ DIR }site-read.js`, `${ DIR }send.js` ],
 	};
-	const PANEL_FILES = [ `${ DIR }page-copy.js`, 'theme.js', 'dock.js', `${ DIR }gallery.js`, `${ DIR }group.js`, `${ DIR }site-read.js`, `${ DIR }assign.js`, `${ DIR }panel.js` ]; // theme.js: the extension's colours; dock.js: where the panels sit (one setting for the panel and the mapper)
+	const PANEL_FILES = [ `${ DIR }page-copy.js`, 'theme.js', 'dock.js', `${ DIR }gallery.js`, `${ DIR }group.js`, `${ DIR }site-read.js`, `${ DIR }assign.js`, `${ DIR }issues.js`, `${ DIR }panel.js` ]; // theme.js: the extension's colours; dock.js: where the panels sit (one setting for the panel and the mapper)
 	const FOCUS_MS = 15 * 60 * 1000; // a product Next opened is remembered this long
 	const CARRY_MAX = 40; // picks the picture picker carries to the next page: pictures.js LIMITS.picks
 	const DRAFT = { ms: 12 * 60 * 60 * 1000, pages: 12, sel: 2000, pics: 12 }; // a mapper pick not saved yet (mapDraft): kept 12 hours, this much of it
@@ -38,11 +38,14 @@
 	const PARTS = /^[a-z_]{2,20}$/;
 
 	/** Messages that change a product, with the ops of theirs that only read. */
-	const CHANGES = { write: [], undo: [], snapshot: [], scrape: [], link: [], veto: [], disclaimer: [], layoutmap: [], block: [], pictures: [ 'check', 'how' ], mapping: [ 'list', 'brands' ], reqpage: [ 'match' ], group: [ 'review' ], backup: [ 'check' ], assign: [ 'list', 'match', 'state' ] };
+	const CHANGES = { write: [], undo: [], snapshot: [], scrape: [], link: [], veto: [], disclaimer: [], layoutmap: [ 'issues' ], block: [], pictures: [ 'check', 'how' ], mapping: [ 'list', 'brands' ], reqpage: [ 'match' ], group: [ 'review' ], backup: [ 'check' ], assign: [ 'list', 'match', 'state' ] };
 
 	/** A shared page's picks for its other products ({ product id: [picture] }), bounded as the server reads it (ExtBridge::also_for). */
 	const alsoFor = ( also ) => Object.fromEntries( Object.entries( also && typeof also === 'object' ? also : {} ).slice( 0, 12 )
 		.map( ( [ id, list ] ) => [ String( Number( id ) || 0 ), ( Array.isArray( list ) ? list : [] ).slice( 0, 40 ).map( String ) ] ) );
+
+	/** Pictures marked as not the product's, bounded as the server reads them (MapCheck::SKIP_MAX). */
+	const marks = ( list ) => ( Array.isArray( list ) ? list : [] ).slice( 0, 500 ).map( String );
 
 	/** What a page calls its audio files ({ address: words }), bounded as the server reads it (AudioFile::LABEL_MAX). */
 	const namesOf = ( names ) => Object.fromEntries( Object.entries( names && typeof names === 'object' ? names : {} ).slice( 0, 40 ).map( ( [ url, words ] ) => [ url, String( words ).slice( 0, 80 ) ] ) );
@@ -172,7 +175,7 @@
 	 * already lets the extension onto the site the panel comes up as the page loads (reopen()); otherwise the button shows
 	 * "+" and its first click opens it there. Not connected: the site opens, nothing more.
 	 */
-	async function openOverview( sender, host, page = '', part = '', scope = '' ) {
+	async function openOverview( sender, host, page = '', part = '', scope = '', fix = false ) {
 		const s = await storeNow();
 		if ( page ) { // openpick (a site's map step): that page of the maker's site, the mapper on $part there
 			host = originOf( page ) ? new URL( page ).hostname : '';
@@ -185,7 +188,7 @@
 		if ( ! s || ! ( await saved() ).token ) {
 			return { ok: true, data: { allowed: false, message: MESSAGES.notConnected } };
 		}
-		const flag = page ? ( part ? { [ `pick${ tab.id }` ]: { part, scope: scopeOf( scope ), host: bareHost( url ), at: Date.now() } } : {} ) : { [ `site${ tab.id }` ]: { host } }; // no part: the page with its panel (a layout's map)
+		const flag = page ? ( part ? { [ `pick${ tab.id }` ]: { part, scope: scopeOf( scope ), fix, host: bareHost( url ), at: Date.now() } } : {} ) : { [ `site${ tab.id }` ]: { host } }; // no part: the page with its panel (a layout's map)
 		await chrome.storage.session.set( { [ `panel${ tab.id }` ]: { open: true, folded: false }, ...flag } );
 		return { ok: true, data: { allowed: await allowed( url ) } };
 	}
@@ -194,7 +197,7 @@
 	 * A map step on another page of the site (the panel's gopick): the panel there opens the mapper on $part as it loads,
 	 * once. Kept for this tab until then (FOCUS_MS at most).
 	 */
-	async function carryPick( sender, url, part, scope ) {
+	async function carryPick( sender, url, part, scope, fix ) { // fix: the saved pick stays there and is added to
 		if ( sender.tab && sender.tab.id && part === '' ) { // the live mapper stopped browsing on this page: nothing to carry
 			await chrome.storage.session.remove( `pick${ sender.tab.id }` );
 			return { ok: true };
@@ -202,7 +205,7 @@
 		if ( ! sender.tab || ! sender.tab.id || ! originOf( url ) || ! PARTS.test( part ) ) {
 			return { ok: false, data: { message: MESSAGES.badPage } };
 		}
-		await chrome.storage.session.set( { [ `pick${ sender.tab.id }` ]: { part, scope: scopeOf( scope ), host: bareHost( url ), at: Date.now() } } );
+		await chrome.storage.session.set( { [ `pick${ sender.tab.id }` ]: { part, scope: scopeOf( scope ), fix, host: bareHost( url ), at: Date.now() } } );
 		return { ok: true };
 	}
 
@@ -271,7 +274,7 @@
 		return c.host === bareHost( url ) && Date.now() - c.at < FOCUS_MS ? { product: c.product, title: c.title, how: c.how, picks: c.picks, from: c.from } : null;
 	}
 
-	/** The part a map step asked for on this tab's page, once: { part, scope } or null. */
+	/** The part a map step asked for on this tab's page, once: { part, scope, fix } or null. */
 	async function takePick( tabId, url ) {
 		const key = `pick${ tabId }`;
 		const p = ( await chrome.storage.session.get( key ) )[ key ];
@@ -279,7 +282,7 @@
 			return null;
 		}
 		await chrome.storage.session.remove( key );
-		return p.host === bareHost( url ) && Date.now() - p.at < FOCUS_MS ? { part: p.part, scope: p.scope } : null;
+		return p.host === bareHost( url ) && Date.now() - p.at < FOCUS_MS ? { part: p.part, scope: p.scope, fix: !! p.fix } : null;
 	}
 
 	/** Send starts on this tab, once, if a Send opened it. The panel is on the page by now. */
@@ -531,7 +534,7 @@
 			page: async ( msg, sender ) => api( 'ext/page', { url: String( msg.url || '' ), product: Number( msg.product ) || ( await takeFocus( sender, String( msg.url || '' ) ) ), site: msg.site ? 1 : 0, look: msg.look ? 1 : 0, title: String( msg.title || '' ).slice( 0, 300 ), drill: String( msg.drill || '' ).slice( 0, 40 ) } ),
 			scrape: ( msg, sender ) => api( 'ext/scrape', { url: String( msg.url || '' ), product: Number( msg.product ) || 0 } ),
 			snapshot: ( msg, sender ) => api( 'ext/snapshot', { url: String( msg.url || '' ), html: String( msg.html || '' ), product: Number( msg.product ) || 0 } ),
-			map: ( msg, sender ) => api( 'ext/map', { url: String( msg.url || '' ), op: String( msg.op || '' ), field: String( msg.field || '' ), sel: String( msg.sel || '' ), mode: String( msg.mode || '' ), html: String( msg.html || '' ), warn: String( msg.warn || '' ), where: String( msg.where || '' ), layout: Number.isInteger( msg.layout ) ? msg.layout : '', lines: ( msg.lines || [] ).slice( 0, 20 ).map( String ), offset: Number( msg.offset ) || 0, proposal: Number( msg.proposal ) || 0, decision: String( msg.decision || '' ) } ),
+			map: ( msg, sender ) => api( 'ext/map', { url: String( msg.url || '' ), op: String( msg.op || '' ), field: String( msg.field || '' ), sel: String( msg.sel || '' ), mode: String( msg.mode || '' ), html: String( msg.html || '' ), warn: String( msg.warn || '' ), where: String( msg.where || '' ), layout: Number.isInteger( msg.layout ) ? msg.layout : '', lines: ( msg.lines || [] ).slice( 0, 20 ).map( String ), pictures: marks( msg.pictures ), undo: msg.undo ? 1 : 0, offset: Number( msg.offset ) || 0, proposal: Number( msg.proposal ) || 0, decision: String( msg.decision || '' ) } ),
 			write: ( msg, sender ) => api( 'ext/write', { url: String( msg.url || '' ), product: Number( msg.product ) || 0, expect: ( msg.expect || [] ).map( String ), only: ( msg.only || [] ).map( String ), gallery: setOf( msg.gallery ), how: String( msg.how || '' ), html: String( msg.html || '' ) } ),
 			undo: ( msg, sender ) => api( 'ext/undo', { url: String( msg.url || '' ), product: Number( msg.product ) || 0, what: String( msg.what || '' ) } ),
 			pictures: ( msg, sender ) => api( 'ext/pictures', { op: String( msg.op || '' ), url: String( msg.url || '' ), product: Number( msg.product ) || 0, pictures: ( msg.pictures || [] ).map( String ), also: alsoFor( msg.also ), how: String( msg.how || '' ), drill: String( msg.drill || '' ), videos: ( msg.videos || [] ).map( String ), audio: ( msg.audio || [] ).map( String ), audio_names: namesOf( msg.audio_names ), html: String( msg.html || '' ) } ),
@@ -547,7 +550,7 @@
 			mapping: ( msg, sender ) => api( 'ext/mapping', { url: String( msg.url || '' ), op: String( msg.op || '' ), product: Number( msg.product ) || 0, was: String( msg.was || '' ), target: String( msg.target || '' ), term: Number( msg.term ) || 0, q: String( msg.q || '' ), html: String( msg.html || '' ), panel: msg.panel ? 1 : 0, ...( msg.pages ? { pages: Object.fromEntries( Object.entries( msg.pages ).slice( 0, 50 ).map( ( [ id, page ] ) => [ Number( id ), String( page ) ] ) ) } : {} ), ...( msg.products ? { products: msg.products.slice( 0, 50 ).map( Number ), drill: String( msg.drill || '' ).slice( 0, 40 ), page_title: String( msg.title || '' ).slice( 0, 300 ) } : {} ) } ),
 			assign: ( msg, sender ) => api( 'ext/assign', { url: String( msg.url || '' ), op: String( msg.op || '' ), links: ( msg.links || [] ).slice( 0, 500 ).map( String ), products: ( msg.products || [] ).slice( 0, 50 ).map( Number ), items: ( msg.items || [] ).slice( 0, 50 ).map( ( x ) => ( { id: Number( x.id ) || 0, url: String( x.url || '' ) } ) ), fresh: msg.fresh ? 1 : 0 } ),
 			settings: ( msg, sender ) => api( 'ext/settings', { url: String( msg.url || '' ), key: String( msg.key || '' ), on: msg.on ? 1 : 0, product: Number( msg.product ) || 0, drill: String( msg.drill || '' ) } ),
-			layoutmap: ( msg, sender ) => api( 'ext/layoutmap', { url: String( msg.url || '' ), op: String( msg.op || '' ), layout: Number( msg.layout ) || 0, key: String( msg.key || '' ), part: String( msg.part || '' ), undo: msg.undo ? 1 : 0, product: Number( msg.product ) || 0, drill: String( msg.drill || '' ).slice( 0, 40 ), dry: msg.dry ? 1 : 0 } ),
+			layoutmap: ( msg, sender ) => api( 'ext/layoutmap', { url: String( msg.url || '' ), op: String( msg.op || '' ), layout: Number( msg.layout ) || 0, key: String( msg.key || '' ), part: String( msg.part || '' ), undo: msg.undo ? 1 : 0, pictures: marks( msg.pictures ), product: Number( msg.product ) || 0, drill: String( msg.drill || '' ).slice( 0, 40 ), dry: msg.dry ? 1 : 0 } ),
 			sitepart: ( msg, sender ) => api( 'ext/sitepart', { url: String( msg.url || '' ), op: String( msg.op || '' ), part: String( msg.part || '' ), offset: Number( msg.offset ) || 0, product: Number( msg.product ) || 0, batch: String( msg.batch || '' ), fresh: msg.fresh ? 1 : 0 } ),
 			group: ( msg, sender ) => api( 'ext/group', { url: String( msg.url || '' ), key: String( msg.key || '' ), op: String( msg.op || '' ), src: msg.src || {}, only: msg.only || {}, facts: msg.facts || {}, gallery: setOf( msg.gallery ), token: String( msg.token || '' ), html: String( msg.html || '' ) } ),
 			held: ( msg, sender ) => api( 'ext/held', { url: String( msg.url || '' ), product: Number( msg.product ) || 0 } ),
@@ -559,8 +562,8 @@
 			inject: ( msg, sender ) => inject( sender, String( msg.set || '' ) ),
 			opensend: ( msg, sender ) => openSend( String( msg.host || '' ) ),
 			openoverview: ( msg, sender ) => openOverview( sender, String( msg.host || '' ) ),
-			openpick: ( msg, sender ) => openOverview( sender, '', String( msg.url || '' ), String( msg.part || '' ), String( msg.scope || '' ) ),
-			carry: ( msg, sender ) => carryPick( sender, String( msg.url || '' ), String( msg.part || '' ), String( msg.scope || '' ) ),
+			openpick: ( msg, sender ) => openOverview( sender, '', String( msg.url || '' ), String( msg.part || '' ), String( msg.scope || '' ), !! msg.fix ),
+			carry: ( msg, sender ) => carryPick( sender, String( msg.url || '' ), String( msg.part || '' ), String( msg.scope || '' ), !! msg.fix ),
 			carrypics: ( msg, sender ) => carryPics( sender, msg ),
 			mapdraft: ( msg ) => mapDraft( msg ),
 			sendstop: ( msg, sender ) => stopSend( String( msg.host || '' ) ),

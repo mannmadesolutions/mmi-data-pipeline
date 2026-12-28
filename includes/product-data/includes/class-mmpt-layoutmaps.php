@@ -52,6 +52,23 @@ class LayoutMaps {
 	const UNREAD = [ 'S', 'P', 'N' ];
 	/** Pages read twice for what the map would take away while the panel shows a layout (every page at commit). */
 	const CHECK_PAGES = 40;
+	/** A picture the general reader finds on this many of a layout's pages is the site's own, not one product's (issues()). */
+	const SHARED_PAGES = 3;
+	/** Pages an issue lists, the largest losses first. */
+	const ISSUE_ROWS = 100;
+	/** Seconds one ask from a screen spends checking a layout's pages (issues()); the next ask goes on. */
+	const ISSUE_STEP_S = 8;
+	/** Losing pages read again to find which pick causes a loss (cause()). */
+	const CAUSE_PAGES = 2;
+	/** A lost part in words: what the map does there, and what its numbers count ('' when it is there or not). */
+	const LOSS_WORDS = [
+		'pictures'     => [ 'reads fewer pictures than the general reader', 'pictures' ],
+		'description'  => [ 'reads too little text where the general reader finds a description', 'characters' ],
+		'features'     => [ 'leaves out the feature lists the general reader finds', 'features' ],
+		'requirements' => [ 'finds no system requirements where the general reader does', '' ],
+		'videos'       => [ 'finds no videos where the general reader does', '' ],
+		'manual'       => [ 'finds no manuals where the general reader does', '' ],
+	];
 	/** A part's chip by where its criteria come from (the extension panel and Makers say the same words). */
 	const SOURCE_WORDS = [ 'layout' => 'Picked', 'site' => 'Site’s pick', 'generic' => 'General reader', 'none' => 'Not on this layout' ];
 	/**
@@ -59,7 +76,7 @@ class LayoutMaps {
 	 * vs what gaps exist to be attempted manually"): auto, what the readers do is fine as it is; hand, a REQUIRED part a
 	 * person picks or marks not on the pages; option, any other part nothing is read for; blocked, the commit waits on it.
 	 */
-	const TIER_WORDS = [ 'hand' => [ 'Needs a pick', 'missing' ], 'option' => [ 'Optional', 'same' ], 'blocked' => [ 'Too small', 'missing' ] ]; // owner 2026-12-08: a part is right (green) or not (red, and the word says why)
+	const TIER_WORDS = [ 'hand' => [ 'Needs a pick', 'missing' ], 'option' => [ 'Optional', 'same' ], 'blocked' => [ 'Leaves some out', 'missing' ] ]; // owner 2026-12-08: a part is right (green) or not (red, and the word says why)
 
 	/** The layout's record (none, commit), or an empty one. */
 	public static function entry( string $host, int $i ): array {
@@ -145,7 +162,8 @@ class LayoutMaps {
 		$pics   = array_values( array_intersect( (array) ( $fill['pictures'] ?? [] ), $ids ) );
 		$stamp  = self::stamp( $t, $row, $e );
 		$commit = $e['commit'] ? $e['commit'] + [ 'who' => self::who( (int) ( $e['commit']['by'] ?? 0 ) ) ] : null;
-		$why    = $check === null ? [] : self::blockers( $host, $m, (array) $l['urls'], $check );
+		$found  = $check === null ? null : self::checked( $host, $m, $i, $check );
+		$why    = $found ? self::blockers( $found ) : [];
 		$losses = array_diff_key( $why, [ 'pending' => 1 ] ); // part → why its commit waits on it
 		foreach ( array_intersect_key( $parts, $losses ) as $part => $p ) {
 			$parts[ $part ] = self::tiered( $p, 'blocked' );
@@ -266,7 +284,7 @@ class LayoutMaps {
 			return new \WP_Error( 'mmpt_site_commit', 'This site has no map waiting to be committed.' );
 		}
 		if ( ! empty( $m['pending'] ) ) {
-			return new \WP_Error( 'mmpt_layout_blocked', self::blockers( $host, $m, [], 0 )['pending'] );
+			return new \WP_Error( 'mmpt_layout_blocked', self::pending( $m ) );
 		}
 		$plan = self::ready( $host, $m, $auto );
 		$out  = [ 'more' => $plan['more'], 'checked' => $plan['checked'], 'of' => $plan['of'], 'done' => [], 'left' => $plan['left'], 'site' => false, 'site_why' => '', 'products' => 0, 'fills' => 0, 'scrape' => 0, 'pictures' => 0, 'run' => '', 'writes' => ! empty( $m['writes']['enabled'] ) ];
@@ -330,7 +348,7 @@ class LayoutMaps {
 		foreach ( $open as $v ) {
 			$why = self::missing( $v, $auto );
 			if ( $why === '' ) {
-				$block = microtime( true ) < $until ? self::blockers( $host, $m, (array) $pages[ $v['i'] ]['urls'], 0, $until ) : [ 'pending' => '' ];
+				$block = microtime( true ) < $until ? self::blockers( self::checked( $host, $m, (int) $v['i'], 0, $until ) ) : [ 'pending' => '' ];
 				if ( isset( $block['pending'] ) ) { // out of time: the next call goes on
 					$out['more'] = true;
 					break;
@@ -476,7 +494,7 @@ class LayoutMaps {
 				++$n[ $k ];
 			}
 		}
-		$source = $none ? 'none' : ( ! empty( $own['sel'] ) ? 'layout' : ( ! empty( $own['generic'] ) ? 'generic' : ( ! empty( $sitef['sel'] ) ? 'site' : 'generic' ) ) );
+		$source = $none ? 'none' : ( self::pick_of( $t, $site, $part ) ?: 'generic' );
 		$sel    = $source === 'layout' ? (string) $own['sel'] : ( $source === 'site' ? (string) $sitef['sel'] : '' );
 		$hand   = $source === 'generic' && ( $n['unread'] || ( $n['gap'] && ! $n['has'] && ! $n['adds'] ) ); // pages show it and nothing reads it, or none of them has it
 		$view   = [ 'label' => VendorMaps::FIELDS[ $part ][0] ?? $part, 'source' => $source, 'sel' => $sel, 'found' => (int) ( ( $source === 'layout' ? $own : $sitef )['found'] ?? 0 ), 'of' => (int) ( ( $source === 'layout' ? $own : $sitef )['of'] ?? 0 ), 'counts' => $n ];
@@ -489,68 +507,357 @@ class LayoutMaps {
 		return array_merge( $p, [ 'tier' => $tier, 'word' => $word, 'kind' => $kind ] );
 	}
 
+	/** Whose pick reads $part on a layout's pages: 'layout' (its own), 'site' (the site's), or '' (the general reader). $t: its rule (MapTypes::for_layout()). */
+	private static function pick_of( ?array $t, array $site, string $part ): string {
+		$own = (array) ( $t['fields'][ $part ] ?? [] );
+		return ! empty( $own['sel'] ) ? 'layout' : ( empty( $own['generic'] ) && ! empty( $site['fields'][ $part ]['sel'] ) ? 'site' : '' );
+	}
+
+	/** Why a commit waits while the site's pages are read again with the map as it is now ('' when they aren't). $m: SiteGaps::matrix(). */
+	private static function pending( ?array $m ): string {
+		if ( empty( $m['pending'] ) ) {
+			return '';
+		}
+		$of = max( (int) $m['pending'], (int) ( $m['ready']['read'] ?? 0 ) );
+		if ( ! empty( $m['held'] ) && empty( $m['reread'] ) ) {
+			return sprintf( 'The map changed since the site’s pages were read: %d of %d wait to be read again with it, so the review can show what committing really writes. Press Read pages again; Commit opens when they’re done.', (int) $m['pending'], $of );
+		}
+		return sprintf( 'The site’s pages are being read again with the map as it is now (%d of %d left), so the review can show what committing really writes. Commit opens when they’re done.', (int) $m['pending'], $of );
+	}
+
 	/**
-	 * What stops a commit, keyed: `pending` for the re-read, else each part the map would take away (owner 2026-11-15: "Why not? What
-	 * needs to happen for that to happen?": the panel names the part and says on its row what to do). @return array<string,string>
+	 * What stops layout $i's commit, as facts (owner 2026-11-15: "Why not? What needs to happen for that to happen?"; owner
+	 * 2026-12-28: the notice counted a sample as the whole layout, named one page, and told a part with no pick to pick a
+	 * bigger area): `pending` while pages are read again or a large layout's check isn't done, else each part the map would
+	 * take away with the pick that causes it (cause()), how many pages it loses on, and how many were checked. $max: an even
+	 * spread of that many pages (0: every page, in steps until $until). $rows: each losing page too, largest loss first.
+	 * A part a person marked not on this layout is `settled`, and stops nothing: a commit only adds to products, and the
+	 * mark says what the general reader takes for it there isn't it.
+	 * @return array{pending:string,checked:int,of:int,complete:bool,parts:array<string,array>,settled:array<string,array>}
 	 */
-	private static function blockers( string $host, ?array $m, array $urls, int $max, ?float $until = null ): array { // $until: when a large layout's check stops for the next call
-		if ( ! empty( $m['pending'] ) ) {
-			$of = max( (int) $m['pending'], (int) ( $m['ready']['read'] ?? 0 ) );
-			if ( ! empty( $m['held'] ) && empty( $m['reread'] ) ) {
-				return [ 'pending' => sprintf( 'The map changed since the site’s pages were read: %d of %d wait to be read again with it, so the review can show what committing really writes. Press Read pages again; Commit opens when they’re done.', (int) $m['pending'], $of ) ];
+	private static function checked( string $host, ?array $m, int $i, int $max, ?float $until = null, bool $rows = false ): array {
+		$urls = (array) ( MapTypes::layout_pages( $host )[ $i ]['urls'] ?? [] );
+		$out  = [ 'pending' => $rows ? '' : self::pending( $m ), 'checked' => 0, 'of' => count( $urls ), 'complete' => false, 'parts' => [], 'settled' => [] ]; // the list ($rows) reads the map as it is now, whatever the site's own numbers still wait for
+		if ( $out['pending'] !== '' || ! $urls ) {
+			return $out;
+		}
+		[ $lost, $done, $every ] = self::lost( $host, $urls, $max, $until );
+		$out['checked']          = $done;
+		$out['complete']         = $every;
+		if ( $lost === null ) {
+			$out['pending'] = sprintf( 'Every page of this layout is being checked for what the map would take away (%d of %d checked). Press Commit again to go on.', $done, count( $urls ) );
+			return $out;
+		}
+		$row    = (array) VendorMaps::get( $host );
+		$t      = MapTypes::for_layout( $host, $i );
+		$t      = $t && ! is_wp_error( $t ) ? $t : null;
+		$none   = (array) self::entry( $host, $i )['none'];
+		$letter = self::letter( $i );
+		foreach ( self::by_part( $lost ) as $part => $pages ) {
+			if ( ! empty( $none[ $part ] ) ) {
+				$name                     = VendorMaps::FIELDS[ $part ][0] ?? ucfirst( $part );
+				$out['settled'][ $part ] = [ 'part' => $part, 'label' => $name, 'unit' => self::LOSS_WORDS[ $part ][1] ?? '', 'pages' => count( $pages ), 'text' => sprintf( '%s: marked not on Layout %s, so nothing waits on it. The general reader takes something for it on %d of the %d pages.', $name, $letter, count( $pages ), $done ) ] + ( $rows ? [ 'rows' => array_slice( $pages, 0, self::ISSUE_ROWS ) ] : [] );
+				continue;
 			}
-			return [ 'pending' => sprintf( 'The site’s pages are being read again with the map as it is now (%d of %d left), so the review can show what committing really writes. Commit opens when they’re done.', (int) $m['pending'], $of ) ];
+			$cause = self::pick_of( $t, $row, $part ) !== '' ? $part : self::cause( $host, $t, $row, $part, array_column( array_slice( $pages, 0, self::CAUSE_PAGES ), 'url' ) );
+			$whose = $cause !== '' ? self::pick_of( $t, $row, $cause ) : '';
+			$label = VendorMaps::FIELDS[ $part ][0] ?? ucfirst( $part );
+			$by_l  = $cause !== '' ? ( VendorMaps::FIELDS[ $cause ][0] ?? ucfirst( $cause ) ) : '';
+			$does  = self::LOSS_WORDS[ $part ][0] ?? 'reads less than the general reader';
+			$who   = $cause === '' ? 'the map' : ( $cause !== $part ? sprintf( 'the %s pick', $by_l ) : ( $whose === 'site' ? 'the site’s pick' : sprintf( 'Layout %s’s pick', $letter ) ) );
+			$where = $every
+				? sprintf( 'on %d of Layout %s’s %d pages', count( $pages ), $letter, $done )
+				: sprintf( 'on %d of the %d pages checked so far (Layout %s has %d)', count( $pages ), $done, $letter, count( $urls ) );
+			$out['parts'][ $part ] = [
+				'part'   => $part,
+				'label'  => $label,
+				'unit'   => self::LOSS_WORDS[ $part ][1] ?? '',
+				'cause'  => $cause,       // the part whose pick does it ('' when no single pick does)
+				'by'     => $by_l,
+				'whose'  => $whose,       // where that pick is kept: layout, site
+				'pages'  => count( $pages ),
+				'first'  => $pages[0],
+				'text'   => sprintf( '%s: %s %s %s.', $label, $who, $does, $where ),
+				'do'     => match ( true ) {
+					$cause === ''      => sprintf( 'Open one of those pages and pick %s there.', $label ),
+					$cause !== $part   => sprintf( 'Look at what is left out: if it isn’t %3$s, mark %2$s not on this layout. If it is, open one of those pages and add to the %1$s pick there, or pick %2$s.', $by_l, $label, strtolower( $label ) ),
+					$part === 'pictures' => 'Look at the pictures it leaves out: mark the ones that aren’t the product’s, and add the rest to the pick.',
+					default            => 'Open one of those pages and add to the pick there, or switch it to Reader.',
+				},
+			] + ( $rows ? [ 'rows' => array_slice( $pages, 0, self::ISSUE_ROWS ) ] : [] );
 		}
-		$key  = 'mmpt_layout_loss_' . md5( (string) wp_json_encode( [ $host, SiteGaps::stamp( $host ), $urls, $max ] ) );
-		$lost = get_transient( $key );
-		if ( ! is_array( $lost ) ) {
-			if ( $max || count( $urls ) <= self::CHECK_PAGES ) {
-				$lost = VendorMaps::losses( $host, $urls, $max );
-			} else {
-				[ $lost, $done, $of ] = self::losses_in_steps( $host, $urls, $key, $until ?? microtime( true ) + Background::STEP_S );
-				if ( $lost === null ) {
-					return [ 'pending' => sprintf( 'Every page of this layout is being checked for what the map would take away (%d of %d checked). Press Commit again to go on.', $done, $of ) ];
-				}
-			}
-			set_transient( $key, $lost, DAY_IN_SECONDS );
-		}
-		if ( ! $lost ) {
-			return [];
-		}
+		return $out;
+	}
+
+	/** Losses (VendorMaps::losses()) by part: its pages, the largest loss first. @return array<string,array<int,array{url:string,was:int,now:int}>> */
+	private static function by_part( array $lost ): array {
 		$by = [];
 		foreach ( $lost as $url => $parts ) {
 			foreach ( $parts as $part => [ $was, $now ] ) {
-				$by[ $part ][] = [ $url, $was, $now ];
+				$by[ $part ][] = [ 'url' => (string) $url, 'was' => (int) $was, 'now' => (int) $now ];
 			}
 		}
+		foreach ( $by as &$pages ) {
+			usort( $pages, static fn( $a, $b ) => ( $b['was'] - $b['now'] ) <=> ( $a['was'] - $a['now'] ) );
+		}
+		unset( $pages );
+		return array_replace( array_intersect_key( self::PARTS, $by ), $by ); // in the map's order, whichever page came first
+	}
+
+	/**
+	 * What stops a commit, in words, keyed: `pending`, else each part the map would take away. $found: checked().
+	 * @return array<string,string>
+	 */
+	private static function blockers( array $found ): array {
+		if ( $found['pending'] !== '' ) {
+			return [ 'pending' => $found['pending'] ];
+		}
 		$out = [];
-		foreach ( $by as $part => $pages ) {
-			[ $url, $was, $now ] = $pages[0];
-			$unit         = [ 'description' => 'characters', 'pictures' => 'pictures', 'features' => 'features' ][ $part ] ?? ''; // the other parts are there or not (VendorMaps::losses())
-			$out[ $part ] = sprintf( '%s: your pick gets less than the general reader on %d %s (%s%s). Pick a bigger area, or switch it to Reader.', VendorMaps::FIELDS[ $part ][0] ?? ucfirst( $part ), count( $pages ), count( $pages ) === 1 ? 'page' : 'pages', self::short( $url ), $unit !== '' ? sprintf( ': %s → %s %s', number_format( $was ), number_format( $now ), $unit ) : '' );
+		foreach ( $found['parts'] as $part => $p ) {
+			$f            = $p['first'];
+			$out[ $part ] = sprintf( '%s For one: %s%s. %s', $p['text'], self::short( $f['url'] ), $p['unit'] !== '' ? sprintf( ', %s → %s %s', number_format( $f['was'] ), number_format( $f['now'] ), $p['unit'] ) : '', $p['do'] );
 		}
 		return $out;
 	}
 
 	/**
-	 * Every page's losses, CHECK_PAGES at a time until $until, kept under $key's steps: a large
-	 * layout's full check spans Commit clicks instead of one request. @return array{0:?array,1:int,2:int} losses (null:
-	 * not done), pages checked, pages
+	 * The picked part that makes $part read less on $urls (two of the pages it loses on), when $part has no pick of its own:
+	 * the map is read again there with the general reader laid over each picked part in turn, and the one without which
+	 * nothing is lost is the cause. A description pick does it to Features, whose lists are read from the description
+	 * (airmusictech.com 2026-12-28: Features 12 → 0, and its row had nothing to pick bigger or switch). '' when no single pick does.
 	 */
-	private static function losses_in_steps( string $host, array $urls, string $key, float $until ): array {
-		$s     = get_transient( $key . '_steps' );
-		$s     = is_array( $s ) ? $s : [ 'done' => 0, 'lost' => [] ];
+	private static function cause( string $host, ?array $t, array $row, string $part, array $urls ): string {
+		$key  = 'mmpt_layout_cause_' . md5( (string) wp_json_encode( [ MMI_PIPELINE_VERSION, $host, SiteGaps::stamp( $host ), $part, $urls ] ) );
+		$kept = get_transient( $key );
+		if ( is_string( $kept ) ) {
+			return $kept;
+		}
+		$cause = '';
+		foreach ( array_keys( self::PARTS ) as $other ) {
+			if ( $other === $part || self::pick_of( $t, $row, $other ) === '' ) {
+				continue;
+			}
+			$still = VendorMaps::with_trial( [ $other => [ 'generic' => true ] ], static fn() => VendorMaps::losses( $host, $urls ) );
+			if ( ! array_filter( $still, static fn( $parts ) => isset( $parts[ $part ] ) ) ) {
+				$cause = $other;
+				break;
+			}
+		}
+		set_transient( $key, $cause, DAY_IN_SECONDS );
+		return $cause;
+	}
+
+	/** Where lost() keeps an answer: per pages, how many of them, the map's state, a pick laid over it and this version's reading of them. */
+	private static function lost_key( string $host, string $stamp, array $urls, int $max, array $trial = [] ): string {
+		return 'mmpt_layout_lost_' . md5( (string) wp_json_encode( [ MMI_PIPELINE_VERSION, $host, $stamp, $urls, $max, $trial ] ) );
+	}
+
+	/**
+	 * What a layout's pages lose under the map as it is (VendorMaps::losses()), kept per state of the map: every page
+	 * ($max 0; a large layout's in steps of CHECK_PAGES until $until, so its check spans asks instead of one request) or an
+	 * even spread of $max. Once every page is checked that answer stands for a spread too, so the panel, the review and the
+	 * commit count the same pages. $trial: a pick not saved yet, laid over the map (trial()). @return array{0:?array,1:int,2:bool}
+	 * losses (null: every page isn't checked yet), pages checked, whether that is every page
+	 */
+	private static function lost( string $host, array $urls, int $max, ?float $until = null, array $trial = [] ): array {
+		$stamp = SiteGaps::stamp( $host );
+		$key   = static fn( int $n ) => self::lost_key( $host, $stamp, $urls, $n, $trial );
+		$all   = get_transient( $key( 0 ) );
+		if ( is_array( $all ) ) {
+			return [ $all['lost'], (int) $all['read'], true ];
+		}
+		if ( $max && count( $urls ) > $max ) {
+			$some = get_transient( $key( $max ) );
+			if ( ! is_array( $some ) ) {
+				$some = [ 'lost' => VendorMaps::losses( $host, $urls, $max, $read ), 'read' => (int) $read ];
+				set_transient( $key( $max ), $some, DAY_IN_SECONDS );
+			}
+			return [ $some['lost'], (int) $some['read'], false ];
+		}
+		$steps = $key( 0 ) . '_steps';
+		$s     = get_transient( $steps );
+		$s     = is_array( $s ) ? $s : [ 'done' => 0, 'read' => 0, 'lost' => [] ];
 		$parts = array_chunk( $urls, self::CHECK_PAGES );
-		while ( $s['done'] < count( $parts ) && microtime( true ) < $until ) {
-			$s['lost'] += VendorMaps::losses( $host, $parts[ $s['done'] ], 0 );
+		$until ??= microtime( true ) + Background::STEP_S;
+		while ( $s['done'] < count( $parts ) && ( ! $s['done'] || microtime( true ) < $until ) ) { // a step always checks something
+			$s['lost'] += VendorMaps::with_trial( $trial, static function () use ( $host, $parts, $s, &$read ) {
+				return VendorMaps::losses( $host, $parts[ $s['done'] ], 0, $read );
+			} );
+			$s['read'] += (int) $read;
 			++$s['done'];
 		}
 		if ( $s['done'] < count( $parts ) ) {
-			set_transient( $key . '_steps', $s, DAY_IN_SECONDS );
-			return [ null, $s['done'] * self::CHECK_PAGES, count( $urls ) ];
+			set_transient( $steps, $s, DAY_IN_SECONDS );
+			return [ null, min( $s['done'] * self::CHECK_PAGES, count( $urls ) ), false ];
 		}
-		delete_transient( $key . '_steps' );
-		return [ $s['lost'], count( $urls ), count( $urls ) ];
+		delete_transient( $steps );
+		set_transient( $key( 0 ), [ 'lost' => $s['lost'], 'read' => $s['read'] ], DAY_IN_SECONDS );
+		return [ $s['lost'], (int) $s['read'], true ];
+	}
+
+	/**
+	 * What layout $i's commit waits on, for the screens that show it (the extension's review, Makers): checked() over every
+	 * page, a step per ask (`more` while pages are left; what the panel's spread found stands in until then), each part with
+	 * its pages, our products on them and what is left out there. A picture left out on SHARED_PAGES or more of the
+	 * pages is `shared`: it is most likely the site's own (a badge, a "works with" logo), not one product's, and marking it
+	 * "not a product picture" (MapCheck::set_skips()) is cleaning, where a bigger pick would take it for every product
+	 * (`clears`: the pages that lose nothing once those are marked). `waits`: the re-read a commit waits on besides. Null: the
+	 * layout isn't measured. `busy`: the server is, so the check waits: ask again in a while.
+	 * @return array{letter:string,pending:string,more:bool,busy?:bool,waits:string,checked:int,of:int,complete:bool,parts:array<string,array>}|null
+	 */
+	public static function issues( string $host, int $i, ?float $until = null ): ?array {
+		$host = VendorMaps::host( $host );
+		$urls = (array) ( MapTypes::layout_pages( $host )[ $i ]['urls'] ?? [] );
+		$m    = VendorMaps::get( $host ) && $urls ? SiteGaps::matrix( $host, false ) : null;
+		if ( ! $m ) {
+			return null;
+		}
+		$start = microtime( true );
+		$stamp = SiteGaps::stamp( $host );
+		if ( PageStore::server_busy() && ! get_transient( self::lost_key( $host, $stamp, $urls, 0 ) ) ) { // what is kept, one page looked at, and the screen asks again
+			$some = count( $urls ) > self::CHECK_PAGES && get_transient( self::lost_key( $host, $stamp, $urls, self::CHECK_PAGES ) );
+			$kept = $some ? self::checked( $host, $m, $i, self::CHECK_PAGES, null, true ) : [ 'pending' => '', 'checked' => 0, 'of' => count( $urls ), 'complete' => false, 'parts' => [], 'settled' => [] ];
+			$unread = 0;
+			foreach ( [ 'parts', 'settled' ] as $k ) {
+				$kept[ $k ] = self::detailed( $host, self::with_products( $host, $kept[ $k ] ), 0.0, [], $unread );
+			}
+			return [ 'letter' => self::letter( $i ), 'more' => true, 'busy' => true, 'waits' => self::pending( $m ) ] + $kept;
+		}
+		$until ??= $start + self::ISSUE_STEP_S;
+		$found   = self::checked( $host, $m, $i, 0, $until, true );
+		$more    = $found['pending'] !== '';
+		if ( $more ) { // every page isn't checked yet: the spread's answer meanwhile
+			$done             = $found['checked'];
+			$found            = self::checked( $host, $m, $i, self::CHECK_PAGES, null, true );
+			$found['checked'] = max( $done, $found['checked'] );
+		}
+		$unread = 0;
+		foreach ( [ 'parts', 'settled' ] as $k ) {
+			$found[ $k ] = self::detailed( $host, self::with_products( $host, $found[ $k ] ), $until, [], $unread );
+		}
+		Module::info( 'Layout checked for its commit', [ 'host' => $host, 'layout' => $i, 'checked' => $found['checked'], 'ms' => (int) round( ( microtime( true ) - $start ) * 1000 ) ] );
+		return [ 'letter' => self::letter( $i ), 'more' => $more || $unread, 'waits' => self::pending( $m ) ] + $found;
+	}
+
+	/**
+	 * A pick checked before it is saved (owner 2026-12-28: "when selecting elements for entire layouts, the alert should happen
+	 * then"): what the map would take away with $f read for $part on every page the pick reaches (layout $i's, or the site's
+	 * but for layouts that read the part their own way), counted as the commit counts it, a step per ask. Losses of other
+	 * parts aren't this pick's to answer for, except the feature lists a description leaves out. `before`: the pages the map
+	 * as saved loses the part on, when that is known. Nothing is stored but the answer.
+	 * @return array{more:bool,checked:int,of:int,before:?int,parts:array<string,array>}|null
+	 */
+	public static function trial( string $host, ?int $i, string $part, array $f, ?float $until = null ): ?array {
+		$host = VendorMaps::host( $host );
+		$row  = VendorMaps::get( $host );
+		$urls = $row ? self::reach( $host, $i, $part ) : [];
+		if ( ! $urls ) {
+			return null;
+		}
+		$start   = microtime( true );
+		$until ??= $start + self::ISSUE_STEP_S;
+		$trial   = [ $part => $f ];
+		[ $lost, $done ] = self::lost( $host, $urls, 0, $until, $trial );
+		$kept    = get_transient( self::lost_key( $host, SiteGaps::stamp( $host ), $urls, 0 ) );
+		$out     = [ 'more' => $lost === null, 'checked' => $done, 'of' => count( $urls ), 'before' => is_array( $kept ) ? count( array_filter( $kept['lost'], static fn( $p ) => isset( $p[ $part ] ) ) ) : null, 'parts' => [] ];
+		if ( $lost === null ) {
+			return $out;
+		}
+		$t     = $i === null ? null : MapTypes::for_layout( $host, $i );
+		$t     = $t && ! is_wp_error( $t ) ? $t : null;
+		$mine  = [ $part => 1 ] + ( $part === 'description' && self::pick_of( $t, $row, 'features' ) === '' ? [ 'features' => 1 ] : [] );
+		$parts = [];
+		foreach ( array_intersect_key( self::by_part( $lost ), $mine ) as $k => $pages ) {
+			$parts[ $k ] = [ 'part' => $k, 'label' => VendorMaps::FIELDS[ $k ][0] ?? ucfirst( $k ), 'unit' => self::LOSS_WORDS[ $k ][1] ?? '', 'pages' => count( $pages ), 'rows' => array_slice( $pages, 0, self::ISSUE_ROWS ) ];
+		}
+		$unread       = 0;
+		$out['parts'] = self::detailed( $host, self::with_products( $host, $parts ), $until, $trial, $unread );
+		$out['more']  = $unread > 0;
+		Module::info( 'Pick checked on the pages it reaches', [ 'host' => $host, 'layout' => $i ?? 'site', 'part' => $part, 'checked' => $done, 'ms' => (int) round( ( microtime( true ) - $start ) * 1000 ) ] );
+		return $out;
+	}
+
+	/** The pages a pick of $part reaches: layout $i's, or the site's but for those of layouts with their own way of reading it. @return string[] */
+	private static function reach( string $host, ?int $i, string $part ): array {
+		$pages = MapTypes::layout_pages( $host );
+		if ( $i !== null ) {
+			return (array) ( $pages[ $i ]['urls'] ?? [] );
+		}
+		$own = [];
+		foreach ( $pages as $k => $l ) {
+			$t = MapTypes::for_layout( $host, (int) $k );
+			if ( $t && ! is_wp_error( $t ) && ! empty( $t['fields'][ $part ] ) ) {
+				$own += array_flip( (array) $l['urls'] );
+			}
+		}
+		$all = array_unique( array_map( static fn( $p ) => (string) $p['url'], array_filter( VendorMaps::pages( $host ), static fn( $p ) => $p['status'] === 'ok' ) ) );
+		return array_values( array_filter( $all, static fn( $u ) => ! isset( $own[ $u ] ) ) );
+	}
+
+	/** Each part's rows with their short address and our products on them, and how many products that is. */
+	private static function with_products( string $host, array $parts ): array {
+		$ours = [];
+		foreach ( $parts ? VendorMaps::pages( $host ) : [] as $p ) {
+			$ours[ (string) $p['url'] ][] = [ 'id' => (int) $p['id'], 'title' => (string) $p['title'], 'edit' => (string) admin_url( 'post.php?post=' . (int) $p['id'] . '&action=edit' ) ];
+		}
+		foreach ( $parts as $part => $p ) {
+			foreach ( $p['rows'] as $k => $r ) {
+				$p['rows'][ $k ] += [ 'path' => self::short( $r['url'] ), 'products' => $ours[ $r['url'] ] ?? [] ];
+			}
+			$p['products']  = array_sum( array_map( static fn( $r ) => count( $r['products'] ), $p['rows'] ) );
+			$parts[ $part ] = $p;
+		}
+		return $parts;
+	}
+
+	/**
+	 * Each issue with what its pages lose (VendorMaps::left_out(), kept per page and state of the map, read until $until:
+	 * $unread counts the pages not reached yet): a few lines of text, or for pictures every one left out, the most repeated
+	 * first, with how many pages marking the shared ones clears.
+	 */
+	private static function detailed( string $host, array $parts, float $until, array $trial, int &$unread ): array {
+		$key  = 'mmpt_layout_left_' . md5( (string) wp_json_encode( [ MMI_PIPELINE_VERSION, $host, SiteGaps::stamp( $host ), $trial ] ) );
+		$kept = get_transient( $key );
+		$kept = is_array( $kept ) ? $kept : [];
+		$new  = false;
+		foreach ( $parts as $part => $p ) {
+			if ( ! in_array( $part, [ 'pictures', 'features', 'description' ], true ) ) {
+				continue; // there or not: nothing to show
+			}
+			foreach ( $p['rows'] as $k => $r ) {
+				$u = $r['url'];
+				if ( ! isset( $kept[ $u ] ) && ( ! $new || microtime( true ) < $until ) ) { // an ask always reads one more
+					$kept[ $u ] = VendorMaps::with_trial( $trial, static fn() => VendorMaps::left_out( $host, $u ) );
+					$new        = true;
+				}
+				$unread                 += isset( $kept[ $u ] ) ? 0 : 1;
+				$p['rows'][ $k ]['left'] = (array) ( $kept[ $u ][ $part ] ?? [] );
+			}
+			$parts[ $part ] = $part === 'pictures' ? self::repeated( $p ) : $p;
+		}
+		if ( $new ) {
+			set_transient( $key, $kept, DAY_IN_SECONDS );
+		}
+		return $parts;
+	}
+
+	/** A Pictures issue's pictures over all its pages, the most repeated first (`shared`: SHARED_PAGES or more), and how many pages marking those clears. */
+	private static function repeated( array $p ): array {
+		$on = []; // MapCheck::mark() → [ address, pages ]
+		foreach ( $p['rows'] as $r ) {
+			foreach ( $r['left'] as $u ) {
+				$at        = MapCheck::mark( (string) $u );
+				$on[ $at ] = [ $on[ $at ][0] ?? (string) $u, ( $on[ $at ][1] ?? 0 ) + 1 ];
+			}
+		}
+		uasort( $on, static fn( $a, $b ) => $b[1] <=> $a[1] );
+		$p['pictures'] = array_values( array_map( static fn( $x ) => [ 'url' => $x[0], 'pages' => $x[1], 'shared' => $x[1] >= self::SHARED_PAGES ], $on ) );
+		$p['clears']   = 0;
+		foreach ( $p['rows'] as $r ) {
+			$mine         = count( array_filter( $r['left'], static fn( $u ) => $on[ MapCheck::mark( (string) $u ) ][1] >= self::SHARED_PAGES ) );
+			$p['clears'] += $mine && $r['was'] - $mine <= $r['now'] ? 1 : 0;
+		}
+		return $p;
 	}
 
 	/** What the layout's map is made of now: a commit of another one is out of date. */

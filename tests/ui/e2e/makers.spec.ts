@@ -151,6 +151,41 @@ test("a site's layouts' maps show on its Map tab: not committed, then committed 
   expect(errors).toEqual([]);
 });
 
+test("what a layout's commit waits on: its products, the pictures marked with Undo, and a page opened to be corrected", async ({ page }) => {
+  const { errors } = await open(page, "?wb_sec=makers&wb_brand=20&wb_site=acme.example&wb_tab=map");
+  const a = page.locator('#mmi-wb-sm-layouts li[data-layout="A"]');
+  await a.locator('[data-layout-check="A"]').click();
+  const box = a.locator('[data-layout-issues="A"]');
+  await expect(box).toHaveAttribute("aria-busy", "false");
+  await expect(box.locator('[data-issue="pictures"] .mmi-badge')).toHaveText("2 pages · 2 products");
+  await expect(box.locator('[data-settled="features"]')).toContainText("nothing waits on it");
+  // Its products, one row each with the ID first, sorted by a heading in place.
+  const rows = box.locator('[data-issue="pictures"] tbody tr');
+  await expect(rows).toHaveCount(2);
+  await expect(rows.first().locator("td").first()).toHaveText("4001");
+  await expect(rows.first()).toContainText("5 → 1");
+  await box.locator('[data-issue="pictures"] th', { hasText: "Now read" }).click();
+  await expect(rows.first()).toContainText("3 → 1");
+  await expect(box.locator('[data-issue="description"] .mmi-wb-li-left')).toContainText("crafting house");
+  // A page opens in the extension on the part, for its layout, with the saved pick kept.
+  await page.evaluate(() => {
+    (window as unknown as { asked: unknown[] }).asked = [];
+    window.addEventListener("message", (e) => { if (e.data?.mmiExt && e.data.from === "page" && e.data.op === "pick") (window as unknown as { asked: unknown[] }).asked.push([e.data.url, e.data.part, e.data.scope, e.data.fix]); });
+    window.postMessage({ mmiExt: true, from: "extension", op: "here", paired: true, can: ["send", "overview", "pick"] }, location.origin);
+  });
+  await page.waitForTimeout(100);
+  await box.locator('[data-issue="description"] [data-fix]').click();
+  await expect.poll(() => page.evaluate(() => (window as unknown as { asked: unknown[] }).asked)).toEqual([["https://acme.example/products/synth-2", "description", "layout", true]]);
+  // The repeated picture is chosen already; marking it clears Pictures, and Undo brings it back.
+  await expect(box.locator('.mmi-wb-li-pic[aria-pressed="true"]')).toHaveCount(1);
+  await box.locator('[data-action="mark"]').click();
+  await expect(box.locator('[data-issue="pictures"]')).toHaveCount(0);
+  await expect(box.locator('[role="status"]').first()).toContainText("1 picture marked not product pictures");
+  await box.locator('[data-action="unmark"]').click();
+  await expect(box.locator('[data-issue="pictures"]')).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
 test("a link to a brand's Fill tab (wb_tab) opens Makers there", async ({ page }) => {
   const { errors } = await open(page, "?wb_sec=makers&wb_brand=20&wb_site=acme.example&wb_tab=fill");
   await expect(drawer(page).locator('[data-stab="fill"]')).toHaveAttribute("aria-selected", "true");

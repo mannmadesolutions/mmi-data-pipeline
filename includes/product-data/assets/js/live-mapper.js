@@ -23,7 +23,13 @@
  *
  * A pick says what it would do before it is saved (owner 2026-11-04: "calculate these exposures at the time of selection"):
  * a moment after a pick settles the mapper asks the server (effect, ExtBridge::map_effect()) what committing it would do to
- * the products it reaches, the panel's commit report, slice by slice. A new pick drops the old answer.
+ * the products it reaches, the panel's commit report, slice by slice. A new pick drops the old answer. Before that it checks
+ * the pick on every page it reaches (losses, ExtBridge::map_losses(); owner 2026-12-28: "when selecting elements for entire
+ * layouts, the alert should happen then"): what it leaves out that the general reader finds, page by page, the check a
+ * commit makes. Save waits for it, and a pick that leaves something out is saved on a second press.
+ *
+ * A save replaces what was saved for the part. Opened to mend one page (BRIDGE.fix), or on Keep the saved pick too, the saved
+ * pick is an item of its own beside the picks (keepSaved()), so the pages it reads stay read.
  *
  * The page stays usable while picking (owner 2026-11-04: "they're on another tab. Should webpage navigation be allowed when
  * selecting elements?"). A click on a text tab opens it rather than picking its label, so what is in it can be picked;
@@ -71,7 +77,7 @@
 
 	const PARTS = [ 'pictures', 'description', 'features', 'requirements', 'manual', 'videos', 'audio', 'disclaimer', 'contents' ]; // VendorMaps::FIELDS without NOT_MAPPED (version: the generic reader); contents names other products (RELATIONS)
 	const COLORS = { pictures: '#2f7de1', description: '#2e7d32', features: '#00897b', requirements: '#8d6e63', version: '#5c6bc0', manual: '#c2185b', videos: '#e65100', audio: '#6a1b9a', disclaimer: '#ad5a00', contents: '#455a64', extra: '#d63638', hover: '#1d2327' };
-	const LIMITS = { effectMs: 900, tabChars: 60, picks: 60, boxes: 80, editMs: 350, previewChars: 160, snapMs: 250, thumbs: 4, strip: 12, minPicture: 300, flashMs: 1800, lineChars: 200, measure: 60 };
+	const LIMITS = { effectMs: 900, tabChars: 60, picks: 60, boxes: 80, editMs: 350, previewChars: 160, snapMs: 250, thumbs: 4, strip: 12, minPicture: 300, flashMs: 1800, lineChars: 200, measure: 60, lossRows: 6, busyMs: 5000 };
 	const THRESHOLDS = { bannerAspect: 1.6, bannerShare: 0.6, menuShare: 0.6, menuItemChars: 40, shellShare: 0.15, shellMinChars: 400 }; // shell: a copy with under 15% of a page's text (of 400+)
 	const KEYS = { wider: 'p', narrower: 'c', browse: 'b', stop: 'Escape' };
 	const ADMIN_PATH = '/wp-admin/admin.php?page=mmi-data-pipeline&pipeline_tab=workbench&wb_sec=maps'; // + &wb_site=<host>: the Workbench's Site maps, this site open
@@ -153,6 +159,33 @@
 		saved: '%part% saved: found on %found% of %of% stored pages. When the site’s map looks right, confirm it with Fill in Product Data → Site maps.',
 		savedContents: '%part% saved: it names products on %found% of %of% bundle pages. It writes nothing to products. %said%',
 		stop: 'Stop picking',
+		// The pick checked on every page it reaches, before it is saved (ExtBridge::map_losses()).
+		loss: {
+			checking: 'Checking this pick on every page it reaches: %n% of %t%…',
+			first: 'Checking this pick on every page it reaches before it is saved…',
+			ok: 'Checked on %n% pages: it leaves out nothing the general reader finds.',
+			okBefore: 'Checked on %n% pages: it leaves out nothing the general reader finds. The saved pick did on %b%.',
+			head: 'Checked on %n% pages. It leaves something out on some of them:',
+			part: '%part%: %p% of %n% pages (%u% of your products)',
+			before: ' The saved pick: %b%.',
+			change: '%a% → %b% %u%',
+			gone: 'not found',
+			more: 'and %n% more pages',
+			left: 'Left out there: %t%',
+			keep: 'Keep the saved pick too',
+			keepTitle: 'Adds what is saved now to this pick, so the pages it reads stay read',
+			pics: 'Left out, most repeated first. Click the ones that aren’t pictures of the product:',
+			mark: 'Not product pictures (%n%)',
+			marking: 'Marking…',
+			markNote: 'For the whole site.',
+			busy: 'The server is busy, so the check of this pick on its other pages waits for it. It goes on by itself; you can save meanwhile, and a commit checks every page before anything is written.',
+			failed: 'This pick couldn’t be checked on the other pages (%w%). A commit checks them all before anything is written.',
+			look: 'Look at what it leaves out, then save again to keep it as it is.',
+			saveAnyway: 'Save as it is',
+			saved: 'Saved now',
+			savedHere: 'The pick as saved, kept so the other pages stay as they are. Add what this page needs.',
+			warn: 'Leaves out %part% on %p% of %n% pages.',
+		},
 		draft: {
 			back: 'Your pick isn’t saved yet: it is back as you left it. Save it when it is complete.',
 			backN: 'Your pick isn’t saved yet: it is back, with what you picked on %n% other page(s) of layout %l%. Pick more here, or Save when it is complete.',
@@ -377,6 +410,14 @@ details.pages a { color: var(--mmi-accent); text-decoration: underline; overflow
 .warnbox .wa { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 3px }
 .warnbox .wa button { min-height: 22px; padding: 0 8px; border: 1px solid #996800; border-radius: 3px; background: #fff; color: #6d4c00; font: inherit; font-size: 11.5px; cursor: pointer }
 .warnbox .wa button:hover { background: #fff8e1 }
+.warnbox .wa button:disabled { opacity: .6; cursor: default }
+.picklist li.saved code { display: block; max-height: 3.2em; overflow-y: auto }
+.warnbox .lp { margin-top: 6px }
+.warnbox .lp a { color: var(--mmi-accent); overflow-wrap: anywhere }
+.warnbox .lpics { display: flex; flex-wrap: wrap; gap: 5px; max-height: 176px; margin: 5px 0; overflow-y: auto }
+.warnbox .lpics button { position: relative; width: 56px; padding: 2px; border: 2px solid #dcdcde; border-radius: 4px; background: #fff; color: #50575e; font: inherit; font-size: 11px; line-height: 1.3; cursor: pointer }
+.warnbox .lpics button[aria-pressed="true"] { border-color: #a12224; background: #fcf0f1; color: #a12224; font-weight: 600 }
+.warnbox .lpics img { display: block; width: 100%; height: 44px; object-fit: contain; border-radius: 2px; background: #c3c4c7 }
 .foot { border-top: 1px solid #dcdcde; padding-top: 8px; display: flex; justify-content: space-between; gap: 8px; font-size: 12.5px }
 .foot a { color: var(--mmi-accent) }
 @media (prefers-reduced-motion: no-preference) { .part, button.btn { transition: background-color .12s } }
@@ -415,7 +456,7 @@ details.pages a { color: var(--mmi-accent); text-decoration: underline; overflow
 		map: null, products: 0, host: location.hostname.replace( /^www\./, '' ), part: fromRow ? BRIDGE.part : 'pictures', focus: fromRow, greeted: false, ref: 'delivered',
 		picking: fromRow, mode: 'add', proposals: {}, picks: [], stack: [], sel: '', custom: false, matched: [], extras: [], alike: [], layout: null, scope: 'site', dismissed: new Set(), dismissedFor: '', shown: {}, flash: null, shell: null, storedAt: '', testedSel: '',
 		carried: [], carriedHere: [], ownSel: '', draftFor: '', // carried: [ { url, sel, pics } ] picked on this layout's other pages, not saved yet (keepDraft()); ownSel: this page's share of sel
-		hover: null, tipText: '', browse: false, effect: null, showSaved: false, saved: [], pageMode: false, away: '',
+		hover: null, tipText: '', browse: false, effect: null, loss: null, redraw: false, showSaved: false, saved: [], pageMode: false, away: '',
 		note: { text: MESSAGES.connecting, type: 'info', busy: true }, test: null, busy: false, editTimer: 0,
 	};
 
@@ -805,7 +846,7 @@ details.pages a { color: var(--mmi-accent); text-decoration: underline; overflow
 		if ( ! BRIDGE.draft || state.draftFor !== state.part ) {
 			return; // this part's draft isn't read yet (restoreDraft()), and an empty pick would wipe it
 		}
-		const pages = state.carried.slice();
+		const pages = state.carried.filter( ( c ) => ! c.saved ); // the saved pick is on the store: keepSaved() puts it back
 		if ( state.ownSel && ! state.selError ) {
 			const els = topOnly( SEL.matchAll( document, state.ownSel ) || [] );
 			pages.push( { url: pageKey(), sel: state.ownSel, pics: state.part === 'pictures' ? picturesOf( els ).slice( 0, LIMITS.strip ).map( ( x ) => x.src ) : [] } );
@@ -863,15 +904,161 @@ details.pages a { color: var(--mmi-accent); text-decoration: underline; overflow
 		return f ? { sel: f.sel, mode: f.mode || '', ...( own ? { layout: state.layout.i } : {} ) } : null;
 	}
 
-	/** Drops the answer about what the pick would do and asks again a moment later, once the server has greeted the mapper and the site has a map. */
-	function effectSoon() {
+	/** A pick as its check is kept: the part, what it takes and whose pages it reaches. */
+	const pickKey = ( pick ) => JSON.stringify( [ state.part, pick.sel, pick.mode, pick.layout ] );
+
+	/**
+	 * Drops the answer about what the pick would do and asks again a moment later, once the server has greeted the mapper and
+	 * the site has a map. The same pick again (the page's copy arrived, a save) keeps its answer, or its look under way: a
+	 * Save may be waiting for it. $again: what it is judged by changed, so it is asked whatever the pick.
+	 */
+	function effectSoon( again ) {
+		const pick = state.greeted && state.map ? effectPick() : null;
+		if ( ! again && pick && state.loss && state.loss.key === pickKey( pick ) ) {
+			return;
+		}
 		window.clearTimeout( effectTimer );
 		effectRun++;
 		state.effect = null;
-		const pick = state.greeted && state.map ? effectPick() : null;
+		state.loss = null;
 		if ( pick ) {
-			effectTimer = window.setTimeout( () => lookEffect( pick, effectRun ), LIMITS.effectMs );
+			const run = effectRun;
+			effectTimer = window.setTimeout( () => lookLoss( pick, run ).then( () => run === effectRun && lookEffect( pick, run ) ), LIMITS.effectMs ); // one after the other: the store answers one ask at a time
 		}
+	}
+
+	/** Draws an answer that arrived by itself; while the pointer outlines a pick from the panel's list, once it leaves: a redraw takes the row from under it. */
+	function renderLater() {
+		if ( state.peek && state.peek.node.isConnected ) {
+			state.redraw = true;
+		} else {
+			render( true );
+		}
+	}
+
+	/**
+	 * The pick checked on every page it reaches (owner 2026-12-28: "when selecting elements for entire layouts, the alert should
+	 * happen then"), a step per ask: { sel, busy, d } in state.loss, d being LayoutMaps::trial()'s answer. A newer pick ends it.
+	 */
+	async function lookLoss( pick, run, once ) { // once: a Save waits for it, so a busy server isn't waited for
+		const mine = state.loss = { key: pickKey( pick ), sel: pick.sel, busy: true, d: null, off: new Set(), on: new Set() };
+		for ( let left = 200; left > 0; left-- ) { // a step checks at least one page: this ends whatever the server says
+			const r = await ask( 'losses', { field: state.part, ...pick } );
+			if ( run !== effectRun || state.loss !== mine ) {
+				return;
+			}
+			if ( r.ok && r.data.busy ) {
+				mine.waiting = true;
+				mine.say = MESSAGES.loss.busy;
+				renderLater();
+				if ( once ) {
+					return;
+				}
+				do {
+					await new Promise( ( go ) => window.setTimeout( go, LIMITS.busyMs ) );
+				} while ( document.hidden && state.loss === mine );
+				if ( run !== effectRun || state.loss !== mine ) {
+					return;
+				}
+				continue;
+			}
+			mine.waiting = false;
+			if ( ! r.ok || r.data.skipped || typeof r.data.checked !== 'number' ) {
+				Object.assign( mine, { d: null, say: r.ok ? '' : fill( MESSAGES.loss.failed, { w: r.message || MESSAGES.noAnswer } ) } );
+				break;
+			}
+			mine.d = r.data;
+			if ( ! r.data.more ) {
+				mine.busy = false;
+				break;
+			}
+			renderLater();
+		}
+		mine.busy = false;
+		renderLater();
+	}
+
+	/** The parts the checked pick leaves something out of, or none while it isn't checked. */
+	const lossParts = () => ( state.loss && state.loss.sel === state.sel && state.loss.d ? Object.values( state.loss.d.parts || {} ) : [] );
+
+	/** Whether the part's saved pick is in what is being picked now (its own item, or its selector whole). */
+	function hasSaved( f ) {
+		const now = new Set( splitSel( state.sel ) );
+		return splitSel( f.sel ).every( ( x ) => now.has( x ) );
+	}
+
+	/** The saved pick put beside the picks as an item of its own, so saving adds to it: a save replaces what was saved. */
+	function keepSaved() {
+		const f = savedField( state.part );
+		if ( f && f.sel && ! state.carried.some( ( c ) => c.saved ) ) {
+			state.carried.unshift( { saved: true, url: pageKey(), sel: f.sel, pics: [] } );
+		}
+	}
+
+	/** Pictures the pick leaves out, marked as not the product's for the whole site; then the pick is checked again. */
+	async function markPictures( urls ) {
+		state.busy = true;
+		state.note = { text: MESSAGES.loss.marking, type: 'info', busy: true };
+		render();
+		const r = await ask( 'skippics', { field: state.part, pictures: urls } );
+		state.busy = false;
+		state.note = { text: r.ok ? r.data.message : r.message, type: r.ok ? 'success' : 'error' };
+		if ( r.ok ) {
+			effectSoon( true );
+		}
+		render();
+	}
+
+	/** What the check found: nothing left out, or each part with its pages, what is left out there and the ways to settle it. */
+	function lossBox() {
+		const l = state.loss;
+		if ( ! l || ( state.sel && l.sel !== state.sel ) ) {
+			return null;
+		}
+		const d = l.d;
+		if ( l.waiting ) {
+			return h( 'div', { class: 'note info loss', role: 'status', text: l.say } );
+		}
+		if ( l.busy && ! ( d && d.parts && Object.keys( d.parts ).length ) ) {
+			return h( 'div', { class: 'note busy loss', role: 'status', text: d ? fill( MESSAGES.loss.checking, { n: d.checked, t: d.of } ) : MESSAGES.loss.first } );
+		}
+		if ( ! d ) {
+			return l.say ? h( 'div', { class: 'note info loss', role: 'status', text: l.say } ) : null;
+		}
+		const parts = Object.values( d.parts || {} );
+		if ( ! parts.length ) {
+			return h( 'div', { class: 'note success loss', role: 'status', text: fill( d.before ? MESSAGES.loss.okBefore : MESSAGES.loss.ok, { n: d.checked, b: d.before } ) } );
+		}
+		const f = savedField( state.part );
+		const box = h( 'div', { class: 'warnbox loss', role: 'note' }, h( 'b', { text: fill( MESSAGES.loss.head, { n: d.checked } ) } ) );
+		for ( const p of parts ) {
+			const more = p.rows.length - LIMITS.lossRows;
+			box.append( h( 'div', { class: 'lp' }, h( 'div', { text: fill( MESSAGES.loss.part, { part: p.label, p: p.pages, n: d.checked, u: p.products } ) + ( p.part === state.part && typeof d.before === 'number' ? fill( MESSAGES.loss.before, { b: d.before } ) : '' ) } ),
+				h( 'ul', {}, p.rows.slice( 0, LIMITS.lossRows ).map( ( x ) => h( 'li', {},
+					h( 'a', { href: x.url, target: '_blank', rel: 'noopener', title: x.products.map( ( q ) => q.title ).join( ', ' ), text: x.path.replace( /^[^/]+/, '' ) || x.path } ),
+					h( 'span', { text: ` ${ p.unit ? fill( MESSAGES.loss.change, { a: x.was, b: x.now, u: p.unit } ) : MESSAGES.loss.gone }` } ),
+					p.part !== 'pictures' && ( x.left || [] ).length ? h( 'div', { class: 'muted', text: fill( MESSAGES.loss.left, { t: x.left.slice( 0, 3 ).join( ' · ' ) } ) } ) : null ) ) ),
+				more > 0 ? h( 'div', { class: 'muted', text: fill( MESSAGES.loss.more, { n: more } ) } ) : null ) );
+			if ( p.part === 'pictures' && ( p.pictures || [] ).length ) {
+				const on = ( x ) => ( l.on.has( x.url ) || ( x.shared && ! l.off.has( x.url ) ) );
+				const picked = p.pictures.filter( on ).map( ( x ) => x.url );
+				box.append( h( 'div', { text: MESSAGES.loss.pics } ), h( 'div', { class: 'lpics' }, p.pictures.map( ( x ) => h( 'button', { type: 'button', 'aria-pressed': String( on( x ) ), title: x.url, onclick: () => {
+					const was = on( x );
+					l[ was ? 'off' : 'on' ].add( x.url );
+					l[ was ? 'on' : 'off' ].delete( x.url );
+					render( true );
+				} }, h( 'img', { src: x.url, alt: '', loading: 'lazy' } ), h( 'span', { text: `×${ x.pages }` } ) ) ) ),
+				h( 'span', { class: 'wa' }, h( 'button', { type: 'button', class: 'use', disabled: ! picked.length || state.busy || l.busy || undefined, onclick: () => markPictures( picked ), text: fill( MESSAGES.loss.mark, { n: picked.length } ) } ), h( 'span', { class: 'muted', text: MESSAGES.loss.markNote } ) ) );
+			}
+		}
+		if ( state.sel && f && f.sel && ! hasSaved( f ) ) {
+			box.append( h( 'span', { class: 'wa' }, h( 'button', { type: 'button', class: 'use', title: MESSAGES.loss.keepTitle, onclick: () => {
+				keepSaved();
+				recompute();
+				render();
+			}, text: MESSAGES.loss.keep } ) ) );
+		}
+		return box;
 	}
 
 	/** Asks the server what committing the pick would do, a slice of products at a time until it's done; stops as soon as a newer pick has started its own look. */
@@ -883,7 +1070,7 @@ details.pages a { color: var(--mmi-accent); text-decoration: underline; overflow
 			}
 			const d = r.ok ? r.data : {};
 			state.effect = d.busy ? MESSAGES.effectBusy : d.message || ( typeof d.next === 'number' ? fill( MESSAGES.effectLooking, { n: d.done, t: d.total } ) : null );
-			render( true );
+			renderLater();
 			if ( typeof d.next !== 'number' || d.next <= offset ) {
 				return;
 			}
@@ -1231,7 +1418,12 @@ details.pages a { color: var(--mmi-accent); text-decoration: underline; overflow
 			const waiting = Object.values( state.proposals ).filter( ( p ) => p.status === 'proposed' ).length;
 			state.note = state.away ? { text: fill( MESSAGES.pageAway, { h: state.away } ), type: 'info' } : r.data.map ? { text: thisPage() + ( waiting ? fill( MESSAGES.waiting, { n: waiting } ) : '' ), type: 'info' } : { text: MESSAGES.noMap, type: 'warning' };
 		}
-		const back = r.ok && r.data.map ? await restoreDraft() : '';
+		let back = r.ok && r.data.map ? await restoreDraft() : '';
+		if ( r.ok && r.data.map && BRIDGE.fix && savedField( state.part ) ) { // opened to mend this page: what is saved stays, and picks here add to it
+			keepSaved();
+			recompute();
+			back = back || MESSAGES.loss.savedHere;
+		}
 		if ( r.ok && r.data.map && state.focus ) {
 			const browsing = state.browse && state.picking; // Browse pressed before this answer came stays on: picking again would drop the part carried to the next page
 			if ( ! browsing ) {
@@ -1508,7 +1700,28 @@ details.pages a { color: var(--mmi-accent); text-decoration: underline; overflow
 	 * shows the pages it was read on; one about reading a single page for Requirements offers each product's own instead.
 	 */
 	async function save() {
-		const warn = warnings();
+		const pick = { sel: state.sel, mode: mode(), ...scoped() };
+		if ( ! state.loss || state.loss.key !== pickKey( pick ) || ( state.loss.busy && ! state.loss.waiting ) ) { // saved before the check was done: it ends first
+			window.clearTimeout( effectTimer );
+			const run = ++effectRun;
+			state.busy = true;
+			state.note = { text: MESSAGES.loss.first, type: 'info', busy: true };
+			render();
+			await lookLoss( pick, run, true );
+			state.busy = false;
+			if ( run !== effectRun ) { // the pick changed meanwhile: Save is pressed for the new one
+				state.note = { text: hint( state.part ), type: 'info' };
+				render();
+				return;
+			}
+			lookEffect( pick, run ); // the commit report the cut-short look would have given
+			if ( lossParts().length ) {
+				state.note = { text: MESSAGES.loss.look, type: 'warning' };
+				render();
+				return;
+			}
+		}
+		const warn = [ ...warnings(), ...lossParts().map( ( p ) => ( { text: fill( MESSAGES.loss.warn, { part: p.label, p: p.pages, n: state.loss.d.checked } ) } ) ) ];
 		state.busy = true;
 		state.note = { text: MESSAGES.saving, type: 'info', busy: true };
 		render();
@@ -1535,6 +1748,9 @@ details.pages a { color: var(--mmi-accent); text-decoration: underline; overflow
 			recompute();
 			stopPicking( true );
 			showSavedPick();
+			if ( state.loss && state.loss.waiting ) {
+				effectSoon( true ); // saved while the server was busy: checked once it isn't
+			}
 		} else {
 			const why = r.data || {};
 			state.test = why.test || state.test; // refused for reading nothing: the pages it was read on, one by one
@@ -1763,6 +1979,10 @@ details.pages a { color: var(--mmi-accent); text-decoration: underline; overflow
 			window.clearTimeout( snap );
 			if ( state.peek && state.peek.node === node ) {
 				state.peek = null;
+				if ( state.redraw ) {
+					state.redraw = false;
+					render( true );
+				}
 			}
 		} );
 		return node;
@@ -1897,8 +2117,8 @@ details.pages a { color: var(--mmi-accent); text-decoration: underline; overflow
 	function carriedItem( c, i ) {
 		const here = topOnly( SEL.matchAll( document, c.sel ) || [] );
 		const pics = ( c.pics || [] ).map( ( src ) => ( { src } ) );
-		const li = h( 'li', {},
-			h( 'div', { class: 'top' }, h( 'a', { href: c.url, target: '_blank', rel: 'noopener', title: c.url, text: c.url.replace( /^https?:\/\/[^/]+/, '' ) || c.url } ), h( 'button', { type: 'button', class: 'icon', 'aria-label': 'Remove', text: '×', onclick: () => {
+		const li = h( 'li', c.saved ? { class: 'saved' } : {},
+			h( 'div', { class: 'top' }, c.saved ? h( 'b', { text: MESSAGES.loss.saved } ) : h( 'a', { href: c.url, target: '_blank', rel: 'noopener', title: c.url, text: c.url.replace( /^https?:\/\/[^/]+/, '' ) || c.url } ), h( 'button', { type: 'button', class: 'icon', 'aria-label': 'Remove', text: '×', onclick: () => {
 				state.carried.splice( i, 1 );
 				recompute();
 				render();
@@ -1927,7 +2147,7 @@ details.pages a { color: var(--mmi-accent); text-decoration: underline; overflow
 		if ( state.picking ) {
 			box.append( modeSwitch() );
 		}
-		if ( f ) {
+		if ( f && ! state.carried.some( ( c ) => c.saved ) ) { // kept beside the picks (keepSaved()), it is said there
 			const own = state.layout && state.layout.own && state.layout.own[ k ] === f;
 			box.append( h( 'div', { class: 'savedbox' },
 				h( 'b', { text: own ? fill( MESSAGES.savedForLayout, { l: state.layout.letter } ) : MESSAGES.savedForSite } ),
@@ -1939,14 +2159,19 @@ details.pages a { color: var(--mmi-accent); text-decoration: underline; overflow
 			box.append( inspectBox( state.proposals[ k ] ) );
 		}
 		const said = state.effect ? h( 'div', { class: 'effect', role: 'status', text: state.effect } ) : null;
+		const loss = lossBox();
 		if ( ! state.picks.length && ! state.custom && ! state.carried.length ) {
+			if ( loss ) {
+				box.append( loss );
+			}
 			if ( said ) {
 				box.append( said );
 			}
 			return box;
 		}
 		if ( state.carried.length ) {
-			box.append( h( 'div', { class: 'muted', text: fill( MESSAGES.draft.head, { n: state.carried.length } ) } ), h( 'ul', { class: 'picklist' }, state.carried.map( carriedItem ) ) );
+			const away = state.carried.filter( ( c ) => ! c.saved ).length;
+			box.append( away ? h( 'div', { class: 'muted', text: fill( MESSAGES.draft.head, { n: away } ) } ) : '', h( 'ul', { class: 'picklist' }, state.carried.map( carriedItem ) ) );
 		}
 		box.append( h( 'div', { class: 'muted', text: fill( MESSAGES.picks, { n: state.picks.length } ) } ), h( 'ul', { class: 'picklist' }, state.picks.map( pickItem ) ) );
 		const input = h( 'input', { class: 'sel', type: 'text', value: state.sel, 'aria-label': MESSAGES.selector, spellcheck: 'false' } );
@@ -2018,6 +2243,9 @@ details.pages a { color: var(--mmi-accent); text-decoration: underline; overflow
 		box.append( h( 'div', { class: 'row' },
 			h( 'button', { type: 'button', class: 'btn quiet', disabled: ! state.picks.length || state.busy || undefined, onclick: wider, text: MESSAGES.wider } ),
 			h( 'button', { type: 'button', class: 'btn quiet', disabled: ! state.stack.length || state.busy || undefined, onclick: narrower, text: MESSAGES.narrower } ) ) );
+		if ( loss ) {
+			box.append( loss ); // before what looks wrong on this page: it is about every page the pick reaches
+		}
 		if ( state.shell ) {
 			const say = state.ref === 'stored' ? MESSAGES.shell.stored : MESSAGES.shell.delivered;
 			box.append( h( 'div', { class: 'note warning', role: 'note', text: fill( say, { n: state.shell.n.toLocaleString(), live: state.shell.live.toLocaleString(), at: state.storedAt ? fill( MESSAGES.shell.at, { at: state.storedAt } ) : '' } ) } ) );
@@ -2066,7 +2294,7 @@ details.pages a { color: var(--mmi-accent); text-decoration: underline; overflow
 		}
 		box.append( h( 'div', { class: 'row acts' },
 			h( 'button', { type: 'button', class: 'btn', disabled: ! ready || undefined, onclick: test, text: MESSAGES.test } ),
-			h( 'button', { type: 'button', class: `btn ${ warn.length ? 'warn' : 'primary' }`, disabled: ! ready || undefined, onclick: save, text: ( warn.length ? MESSAGES.saveWarn : fill( MESSAGES.save, { part: partName( k ) } ) ) + ( scoped().layout !== undefined ? ` · ${ fill( MESSAGES.layoutShort, { l: state.layout.letter } ) }` : ( state.layout && state.layout.pages >= 2 ? ` · ${ MESSAGES.siteShort }` : '' ) ) } ) ) );
+			h( 'button', { type: 'button', class: `btn ${ warn.length || lossParts().length ? 'warn' : 'primary' }`, disabled: ! ready || undefined, onclick: save, text: ( lossParts().length ? MESSAGES.loss.saveAnyway : warn.length ? MESSAGES.saveWarn : fill( MESSAGES.save, { part: partName( k ) } ) ) + ( scoped().layout !== undefined ? ` · ${ fill( MESSAGES.layoutShort, { l: state.layout.letter } ) }` : ( state.layout && state.layout.pages >= 2 ? ` · ${ MESSAGES.siteShort }` : '' ) ) } ) ) );
 		return box;
 	}
 

@@ -677,7 +677,8 @@
 	const GALLERY = window.__mmiExtGallery || null; // a product's pictures before and after (gallery.js)
 	const GROUP = window.__mmiExtGroup || null; // the view of a page that sells one product several ways (group.js)
 	const ASSIGN = window.__mmiExtAssign || null; // the site's products and their pages (assign.js)
-	const style = el( 'style', '', THEME + CSS + ( DOCK ? DOCK.CSS : '' ) + ( GALLERY ? GALLERY.CSS : '' ) + ( GROUP ? GROUP.CSS : '' ) + ( ASSIGN ? ASSIGN.CSS : '' ) );
+	const ISSUES = window.__mmiExtIssues || null; // what a layout's commit waits on, page by page (issues.js)
+	const style = el( 'style', '', THEME + CSS + ( DOCK ? DOCK.CSS : '' ) + ( GALLERY ? GALLERY.CSS : '' ) + ( GROUP ? GROUP.CSS : '' ) + ( ASSIGN ? ASSIGN.CSS : '' ) + ( ISSUES ? ISSUES.CSS : '' ) );
 	const box = el( 'div', 'p' );
 	box.setAttribute( 'role', 'complementary' );
 	box.setAttribute( 'aria-label', 'MannMade: Product Data' );
@@ -1105,8 +1106,12 @@
 			hideReview();
 			return;
 		}
-		state.reviews.layoutmap = { scope: 'layoutmap', key: '', c: {}, m, parts: [], plans: [], data: null, busy: '', error: '', open: {}, examples: {}, all: {} };
+		const r = { scope: 'layoutmap', key: '', c: {}, m, parts: [], plans: [], data: null, busy: '', error: '', open: {}, examples: {}, all: {} };
+		state.reviews.layoutmap = r;
 		showReview( 'layoutmap' );
+		if ( ISSUES && m.issues ) {
+			issues().start( r );
+		}
 	}
 
 	/** A review started from the layout section: one part, no product in focus. */
@@ -1141,6 +1146,15 @@
 			},
 		} );
 		return state.assign;
+	}
+
+	/** What a layout's commit waits on and the ways to settle it (issues.js). Made once; each review holds its own answers. */
+	function issues() {
+		state.issues = state.issues || ISSUES.create( {
+			el, act, ask, reading, working, answered, notice, spinning, redraw, counted, sameSite, link, failed: MESSAGES.failed,
+			open: ( r ) => state.reviews.layoutmap === r && state.shown === 'layoutmap', product: () => state.product, drill: () => state.drill,
+		} );
+		return state.issues;
 	}
 
 	function lookFor( r, fresh ) {
@@ -1336,7 +1350,7 @@
 		} else if ( r.scope === 'assign' ) {
 			bd.append( ...assign().body( r ) );
 		} else if ( r.scope === 'layoutmap' ) {
-			mapBody( r.m ).forEach( ( n ) => bd.append( n ) );
+			mapBody( r ).forEach( ( n ) => bd.append( n ) );
 		} else if ( r.scope === 'links' ) {
 			if ( r.data ) {
 				const d = r.data;
@@ -1405,12 +1419,16 @@
 		return card;
 	}
 
-	/** Protocol 13: the layout's map review, part by part, with what it keeps and what blocks it. */
-	function mapBody( m ) {
+	/** Protocol 13: the layout's map review, part by part, with what it keeps and what blocks it (issues.js: with the ways to settle it). */
+	function mapBody( r ) {
+		const m = r.m;
 		const out = [];
 		if ( m.wait ) { // protocol 14: the re-read it waits on, as a bar
 			out.push( waitOf( m.wait ) );
-		} else {
+		}
+		if ( r.issues ) {
+			out.push( issues().body( r ) );
+		} else if ( ! m.wait ) {
 			( m.blocked || [] ).forEach( ( t ) => out.push( notice( 'warn', t ) ) );
 		}
 		if ( m.will && m.can ) {
@@ -1685,7 +1703,7 @@
 
 	/** Protocol 13: the layout's map, committed from its review (the review is the second look the button used to ask for). */
 	async function commitMap( r, b ) {
-		const res = await working( b, MESSAGES.working, () => ask( { type: 'layoutmap', url: location.href, op: 'commit', layout: r.m.i, product: state.product } ) );
+		const res = await working( b, MESSAGES.working, () => ask( { type: 'layoutmap', url: location.href, op: 'commit', layout: r.m.i, key: r.m.key || '', product: state.product, drill: state.drill } ) );
 		forgetReviews();
 		answered( res );
 	}
@@ -3060,7 +3078,7 @@
 		state.base = panel.base || '';
 		settle( panel );
 		followReview( panel );
-		if ( state.shown === 'layoutmap' && state.reviews.layoutmap && panel.commit && panel.commit.layout ) { // protocol 14: an open layout review follows the re-read
+		if ( state.shown === 'layoutmap' && state.reviews.layoutmap && ! state.reviews.layoutmap.m.key && panel.commit && panel.commit.layout ) { // protocol 14: an open layout review follows the re-read (key: a layout chosen from the site's, not this page's)
 			state.reviews.layoutmap.m = panel.commit.layout;
 			drawReview();
 		}
@@ -3586,7 +3604,7 @@
 		if ( state.pick && res && res.ok ) { // the map step that opened this page: its part, picking
 			const p = state.pick;
 			state.pick = null;
-			act( { kind: 'map', part: String( p.part || '' ), scope: p.scope === 'site' || p.scope === 'layout' ? p.scope : '' }, el( 'button' ) ); // 'layout': a layout's row browsed here, and its pick goes on
+			act( { kind: 'map', part: String( p.part || '' ), scope: p.scope === 'site' || p.scope === 'layout' ? p.scope : '', fix: !! p.fix }, el( 'button' ) ); // 'layout': a layout's row browsed here, and its pick goes on
 		} else if ( state.carry && res && res.ok ) { // the picture picker browsed here (pictures.js): it opens again with the picks it had
 			const c = state.carry;
 			state.carry = null;
@@ -3728,7 +3746,7 @@
 				if ( ! sameSite( a.url ) ) {
 					break;
 				}
-				const res = await ask( { type: 'carry', url: a.url, part: a.part || '', scope: a.scope || '' } );
+				const res = await ask( { type: 'carry', url: a.url, part: a.part || '', scope: a.scope || '', fix: a.fix ? 1 : 0 } );
 				if ( res && res.ok ) {
 					body.prepend( notice( 'ok', MESSAGES.goingPick ) );
 					location.assign( a.url );
@@ -3839,6 +3857,12 @@
 					toggleMap( state.panel.commit.layout );
 				}
 				break;
+			case 'issues': // what a layout chosen from the site's waits on (a.map: its commit as layout_rows() describes it)
+				if ( a.map ) {
+					hideReview();
+					toggleMap( a.map );
+				}
+				break;
 			case 'field': { // protocol 14: a part opened under the other scope (a layout row of a part only a product picks)
 				state.scope = a.scope || 'product';
 				state.field = `${ state.scope }:${ a.part || '' }`;
@@ -3889,7 +3913,7 @@
 			case 'pictures':
 			case 'owns': // what the customer must own, pointed at on the page (group.js): its words go to a.take
 			case 'block': {
-				window.__mmiExtPickFor = { product: a.product || state.product, title: a.title || '', part: a.part || '', scope: a.scope || '', marked: !! a.marked, how: a.how || '', take: a.take || null, carried: a.carried || null }; // carried: picks the picker brought from the page before; scope 'site': a map step saves for the whole site; marked: a block the store keeps (block.js)
+				window.__mmiExtPickFor = { product: a.product || state.product, title: a.title || '', part: a.part || '', scope: a.scope || '', fix: !! a.fix, marked: !! a.marked, how: a.how || '', take: a.take || null, carried: a.carried || null }; // carried: picks the picker brought from the page before; scope 'site': a map step saves for the whole site; fix: the saved pick stays and is added to (issues.js); marked: a block the store keeps (block.js)
 				const res = await working( b, MESSAGES.opening, () => ask( { type: 'inject', set: { map: 'mapper', pictures: 'pictures', block: 'block', owns: 'block' }[ a.kind ] } ) );
 				if ( res && res.ok ) {
 					stopPolling();
