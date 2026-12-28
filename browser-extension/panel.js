@@ -3194,6 +3194,9 @@
 		if ( s.chosen ) {
 			sec.append( chosenOf( s.chosen ) );
 		}
+		if ( s.wait ) { // the re-read a layout's commit waits on
+			sec.append( waitOf( s.wait ) );
+		}
 		sec.append( ...( Array.isArray( s.groups ) && s.groups.length ? tiersOf( s.id || s.title || '', s.groups, rows ) : rows.map( rowOf ) ) );
 		if ( s.find ) {
 			sec.append( findBox( s.find, false ) );

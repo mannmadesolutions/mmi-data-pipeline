@@ -578,10 +578,11 @@ class ExtBridge {
 		if ( self::fresh( $client ) && ( $tmpl || ( $lone !== null && ! $home ) ) ) { // a page of no layout (built like no other) has the others to choose from
 			$tmpl = self::layouts_section( $host, $map, $here, $lone ?? (int) $here['i'], $tmpl );
 			$busy = $tmpl ? self::site_busy( $host ) : '';
-			if ( $busy !== '' ) { // a commit or a re-read under way: the layouts follow it
+			if ( $busy !== '' ) { // a commit or a regrouping under way: the layouts follow it
 				$tmpl['busy'] = $busy;
 				$poll         = self::SITE_POLL_MS;
 			}
+			$poll = $tmpl ? self::wait_poll( $tmpl, $poll ) : $poll;
 		}
 		// Owner 2026-12-06 ("too much for a user to keep an eye on"): the site and its layouts, the products linked to this
 		// address, then this page's layout's map with what needs a person first; each section folds.
@@ -2552,6 +2553,12 @@ class ExtBridge {
 				$rows[ $k ]['action'] += [ 'label' => sprintf( 'Pick %s on this page', strtolower( (string) $row['label'] ) ) ];
 			}
 		}
+		$wait = $v['recheck'] ? self::recheck_wait( $host, $v['recheck'] ) : null; // owner 2026-12-28: "I see no red areas". A re-read holds the commit too, and is no part's fault
+		$why  = $v['losses'] ? ' It can’t be committed until the red parts are fixed.' : '';
+		if ( $wait ) {
+			$why = $wait['held'] ? ' The site’s pages have to be read again before it can be committed.' : ' Commit opens when the site’s pages have been read again.';
+			$why .= $pick ? '' : ' ' . $wait['now']; // with the chooser, the bar says it (with_chooser())
+		}
 		$sec  = [
 			'id'      => 'layout',
 			'title'   => $pick ? sprintf( 'This page’s layout: %s', $v['letter'] ) : sprintf( '%s’s map · %d %s built like this one', $name, $v['products'], $v['products'] === 1 ? 'product' : 'products' ),
@@ -2560,8 +2567,8 @@ class ExtBridge {
 			'href'    => Module::workbench_url( [ 'site' => $host ] ),
 			'rows'    => array_map( static fn( $r ) => array_diff_key( $r, [ 'group' => 1 ] ), $rows ),
 			'groups'  => $pick ? self::ELSEWHERE : self::TIERS,
-			'text'    => $l['said'] . ( $l['commit']['blocked'] ? ' It can’t be committed until the red parts are fixed.' : '' ),
-			'actions' => [],
+			'text'    => $l['said'] . $why,
+			'actions' => $wait && ! $pick && self::$v14 ? $wait['actions'] : [],
 		];
 		if ( $l['commit']['can'] ) {
 			$sec['actions'][] = [ 'id' => 'layoutcommit', 'kind' => 'layoutcommit', 'layout' => $i, 'label' => sprintf( 'Commit %s’s map to your %s', $name, self::counted( (int) $v['products'], 'product', 'products' ) ), 'confirm' => sprintf( 'Commit to %s’s %d products? Click again', $name, $v['products'] ), 'primary' => ! $pick ]; // with the chooser, the footer's button commits the site
@@ -2648,7 +2655,10 @@ class ExtBridge {
 		return self::with_chooser( $on === $mine ? $tmpl : self::home_layout( $all[ $on ], $host, $map, $d ), $host, $d, $on, $mine );
 	}
 
-	/** $sec, a layout's own section, under the chooser it was picked from. */
+	/**
+	 * $sec, a layout's own section, under the chooser it was picked from, with the re-read its commit waits on as the
+	 * panel's bar (`wait`). The bar goes by $d, as the footer's commit does (site_commit()), so one takes the other's place.
+	 */
 	private static function with_chooser( array $sec, string $host, array $d, int $on, int $mine ): array {
 		return array_merge(
 			$sec,
@@ -2659,8 +2669,14 @@ class ExtBridge {
 				'badge'   => null,
 				'picker'  => self::chooser( $host, $d, $on, $mine ),
 				'chosen'  => [ 'title' => 'Layout ' . self::letter( $on ) . ( $on === $mine ? ' · this page' : '' ), 'badge' => $sec['badge'] ?? null, 'text' => (string) ( $sec['summary'] ?? '' ) ],
+				'wait'    => $d['left'] ? self::recheck_wait( $host, $d ) : null,
 			]
 		);
+	}
+
+	/** How soon the panel asks again: while the re-read its commit waits on goes on, soon enough to follow it; one that waits for a person doesn't move by itself. */
+	private static function wait_poll( array $sec, int $poll ): int {
+		return ! empty( $sec['wait'] ) && ! $sec['wait']['held'] ? self::SITE_POLL_MS : $poll;
 	}
 
 	/** The layouts as the panel's chooser draws them, the one most of our products use first; $on: the one open (-1: none). */
@@ -3473,7 +3489,9 @@ class ExtBridge {
 			foreach ( $d['layouts'] as $l ) {
 				if ( (int) $l['i'] === (int) substr( $drill, 7 ) ) {
 					$poll = $busy !== '' ? self::SITE_POLL_MS : $poll;
-					return [ 'sections' => [ [ 'fold' => false ] + ( $busy !== '' ? [ 'busy' => $busy ] : [] ) + self::with_chooser( self::home_layout( $l, $host, $map, $d ), $host, $d, (int) $l['i'], -1 ) ], 'back' => true ];
+					$sec  = self::with_chooser( self::home_layout( $l, $host, $map, $d ), $host, $d, (int) $l['i'], -1 );
+					$poll = self::wait_poll( $sec, $poll );
+					return [ 'sections' => [ [ 'fold' => false ] + ( $busy !== '' ? [ 'busy' => $busy ] : [] ) + $sec ], 'back' => true ];
 				}
 			}
 		} elseif ( $drill === 'page' && $mine ) {
@@ -3579,7 +3597,7 @@ class ExtBridge {
 	/** home_data()'s numbers that come from the gaps matrix. */
 	private static function home_kept( string $host, ?array $map, bool $keep ): array {
 		$linked = VendorMaps::site_products( $host );
-		$key    = ( $keep ? 'mmpt_ext_home5_' : 'mmpt_ext_home5b_' ) . md5( (string) wp_json_encode( [ $host, SiteGaps::stamp( $host ), $map['drafted_at'] ?? 'none', $map['gaps']['at'] ?? '', ( (array) get_option( LayoutMaps::OPTION, [] ) )[ $host ] ?? null, array_keys( $linked ) ] ) );
+		$key    = ( $keep ? 'mmpt_ext_home6_' : 'mmpt_ext_home6b_' ) . md5( (string) wp_json_encode( [ $host, SiteGaps::stamp( $host ), $map['drafted_at'] ?? 'none', $map['gaps']['at'] ?? '', ( (array) get_option( LayoutMaps::OPTION, [] ) )[ $host ] ?? null, array_keys( $linked ) ] ) );
 		$kept   = get_transient( $key );
 		if ( is_array( $kept ) ) {
 			return $kept;
@@ -3612,8 +3630,9 @@ class ExtBridge {
 			'top'      => $pages ? [ 'key' => (string) array_key_first( $pages ), 'n' => (int) reset( $pages ) ] : null,
 			'held'     => (int) ( $m['held'] ?? 0 ),
 			'left'     => (int) ( $m['pending'] ?? 0 ),
+			'of'       => max( (int) ( $m['pending'] ?? 0 ), (int) ( $m['ready']['read'] ?? 0 ) ), // as LayoutMaps::view()'s recheck
 		];
-		set_transient( $key, $data, $keep ? self::HOME_CACHE_S : self::HOME_BUSY_S );
+		set_transient( $key, $data, $keep && ! $data['left'] ? self::HOME_CACHE_S : self::HOME_BUSY_S ); // pages still to read: the numbers follow them, and the commit opens when they're done
 		return $data;
 	}
 
