@@ -35,6 +35,10 @@ export function MakerPages({ cfg }: { cfg: TitleRulesConfig }) {
   const [selected, setSelected] = useState<number[]>([]);
   const [brands, setBrands] = useState<TermOption[]>([]);
   const seq = useRef(0);
+  /** Decided rows that leave the list: fading (leaving), and their show-then-go timers per product. */
+  const [leaving, setLeaving] = useState<ReadonlySet<number>>(new Set());
+  const timers = useRef(new Map<number, number[]>());
+  const stopTimers = useCallback(() => { timers.current.forEach((ts) => ts.forEach((t) => window.clearTimeout(t))); timers.current.clear(); }, []);
 
   const load = useCallback(async (f: PageFilter) => {
     const mine = ++seq.current;
@@ -42,12 +46,16 @@ export function MakerPages({ cfg }: { cfg: TitleRulesConfig }) {
     try {
       const d = await rest<PageListReply>(cfg, "GET", `page-list?${pagesQuery(f)}`);
       if (mine !== seq.current) return;
+      // A new list no longer holds the rows that were about to leave: their timers stop in the same task as the rows
+      // are replaced, so none fires on the new list and takes its row away (the effect below schedules them again).
+      stopTimers();
+      setLeaving(new Set());
       setReply(d);
       setRows(d.rows);
     } catch (e) {
       if (mine === seq.current) { setRows([]); setNotice({ text: msg(e), kind: "error" }); }
     } finally { if (mine === seq.current) setLoading(false); }
-  }, [cfg]);
+  }, [cfg, stopTimers]);
   useEffect(() => { void load(filter); setSelected([]); reset(); }, [filter, load]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { rest<{ brands: TermOption[] }>(cfg, "GET", "brands").then((d) => setBrands(d.brands)).catch(() => {}); }, [cfg]);
   // The search box narrows the list after a pause in typing.
@@ -74,12 +82,6 @@ export function MakerPages({ cfg }: { cfg: TitleRulesConfig }) {
   const { state, busy, setBusy, armed, setArmed, reset, cells, offerOpen } = usePageRows(cfg, refetch);
 
   /* ── Decided rows leave ── */
-  const [leaving, setLeaving] = useState<ReadonlySet<number>>(new Set());
-  const timers = useRef(new Map<number, number[]>());
-  const stopTimers = () => { timers.current.forEach((ts) => ts.forEach((t) => window.clearTimeout(t))); timers.current.clear(); };
-  // A new list (filter, page, bulk reload) no longer holds the rows that were about to leave. Before the effect below, so
-  // its rows are scheduled again after the clear.
-  useEffect(() => { stopTimers(); setLeaving(new Set()); }, [reply?.rows]);
   // When the rows or their state change: a row that no longer belongs (and has no brand-wide offer waiting) is scheduled to leave, once.
   useEffect(() => {
     for (const [id, st] of Object.entries(state)) {
