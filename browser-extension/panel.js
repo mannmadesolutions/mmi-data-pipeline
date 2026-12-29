@@ -53,7 +53,8 @@
  * A part's row carries its criteria's selector (`sel`): hovered or focused, what it reads is outlined on the page and
  * brought into view if it is out of sight (owner 2026-11-04: "why don't the corresponding DOM element get highlighted?").
  * A row with no pick here (none, or it finds nothing on this page) carries the two ends of the text read (`find`):
- * what holds both is outlined, so the outline shows what was read, not only what was picked.
+ * what holds both is outlined, so the outline shows what was read, not only what was picked. A description carries each of
+ * its blocks' ends (`ends`) and is outlined by them, so what the reader left out of it stays outside (readBoxes()).
  *
  * Open until the owner closes it (owner 2026-11-02): the panel reports open / folded to the service worker, which puts
  * it back on the next page of a site Chrome allows; "Keep it open as you browse" asks Chrome for the site.
@@ -715,7 +716,7 @@
 	const pill = el( 'button', 'pill', MESSAGES.open );
 	pill.hidden = true;
 	const layer = el( 'div', 'peek' );
-	const PEEK = { max: 40, waitMs: 300, words: 50 };
+	const PEEK = { max: 40, waitMs: 300, words: 50, pad: 6 };
 	/*
 	 * What a player part reads (page-copy.js VIDEO_SRC, AUDIO_PLAYER, AUDIO_FILE): a pick's selector can be broader than the
 	 * player (owner 2026-12-09, airmusictech.com Layout A: Videos' "div.builder-block.builder-has-component iframe" outlined the
@@ -1840,6 +1841,64 @@
 		const best = ( both.length ? both : boxes ).sort( ( x, y ) => x[ 1 ].length - y[ 1 ].length )[ 0 ];
 		return best ? [ best[ 0 ] ] : [];
 	}
+	/**
+	 * The words the reader took, as they stand on the page: `ends` are each block's opening and closing words, in order.
+	 * Blocks with nothing but spaces and signs between them share one outline; where the page has words the reader left out
+	 * (a requirements list), the outline stops and the next one starts after them. Nothing drawn: none.
+	 */
+	function readBoxes( ends ) {
+		const bare = ( t ) => t.replace( /\s+/g, '' );
+		const blocks = ends.map( ( e ) => e.map( bare ) );
+		const holds = Array.from( document.querySelectorAll( 'body div, body section, body article, body main, body td' ) ).map( ( e ) => [ e, bare( e.textContent ) ] )
+			.filter( ( [ , t ] ) => t.includes( blocks[ 0 ][ 0 ] ) && t.includes( blocks[ blocks.length - 1 ][ 1 ] ) ).sort( ( x, y ) => x[ 1 ].length - y[ 1 ].length );
+		const walk = document.createTreeWalker( holds.length ? holds[ 0 ][ 0 ] : document.body, NodeFilter.SHOW_TEXT, ( n ) => ( n.parentElement.closest( 'script, style, noscript, template' ) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT ) );
+		const nodes = []; // [ text node, where its words start in all ]
+		let all = '';
+		while ( walk.nextNode() ) {
+			nodes.push( [ walk.currentNode, all.length ] );
+			all += bare( walk.currentNode.data );
+		}
+		const runs = [];
+		let from = 0;
+		blocks.forEach( ( [ a, b ] ) => {
+			const start = all.indexOf( a, from );
+			const last = start < 0 ? -1 : all.indexOf( b, start );
+			if ( last < 0 ) {
+				return; // the reader reworded it, or the page changed: the blocks around it still show
+			}
+			const run = runs[ runs.length - 1 ];
+			from = last + b.length;
+			if ( run && ! /[\p{L}\p{N}]/u.test( all.slice( run.end, start ) ) ) {
+				run.end = from;
+			} else {
+				runs.push( { start, end: from } );
+			}
+		} );
+		/** The text node holding the word character at `i`, and where in it that character is. */
+		const spot = ( i ) => {
+			const [ node, at ] = nodes.filter( ( n ) => n[ 1 ] <= i ).pop();
+			let left = i - at;
+			return [ node, Array.from( { length: node.data.length }, ( x, n ) => n ).find( ( n ) => /\S/.test( node.data[ n ] ) && left-- === 0 ) ];
+		};
+		return runs.map( ( run ) => {
+			const [ first, a ] = spot( run.start );
+			const [ last, b ] = spot( run.end - 1 );
+			const range = document.createRange();
+			range.setStart( first, a );
+			range.setEnd( last, b + 1 );
+			return { // what peekOn() and peekDraw() ask of an element
+				get isConnected() {
+					return first.isConnected && last.isConnected;
+				},
+				contains: () => false,
+				getBoundingClientRect() {
+					const r = range.getBoundingClientRect();
+					return r.width && r.height ? new DOMRect( r.x - PEEK.pad, r.y - PEEK.pad, r.width + 2 * PEEK.pad, r.height + 2 * PEEK.pad ) : r;
+				},
+				scrollIntoView: ( how ) => first.parentElement.scrollIntoView( how ),
+			};
+		} ).filter( ( x ) => x.getBoundingClientRect().height );
+	}
 	/** Each item's own element on the page, the smallest showing its opening words: the items can sit in separate lists. */
 	function itemBoxes( items ) {
 		const bare = ( t ) => t.replace( /\s+/g, '' );
@@ -1891,7 +1950,8 @@
 		peekOff();
 		try {
 			const re = PLAYS[ ( r.key || '' ).split( ':' ).pop() ];
-			const all = r.sel ? Array.from( document.querySelectorAll( r.sel.replace( /:tab\([^)]*\)/g, '' ) ) ).filter( ( e ) => ! re || plays( e, re ) ) : r.keys ? mediaBoxes( r.keys, r.pics ) : r.items ? itemBoxes( r.items ) : textBox( r.find );
+			const read = r.ends && r.ends.length ? readBoxes( r.ends ) : [];
+			const all = read.length ? read : r.sel ? Array.from( document.querySelectorAll( r.sel.replace( /:tab\([^)]*\)/g, '' ) ) ).filter( ( e ) => ! re || plays( e, re ) ) : r.keys ? mediaBoxes( r.keys, r.pics ) : r.items ? itemBoxes( r.items ) : textBox( r.find );
 			peeking = all.filter( ( e ) => ! all.some( ( o ) => o !== e && o.contains( e ) ) ).slice( 0, PEEK.max );
 		} catch ( e ) {
 			peeking = [];

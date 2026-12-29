@@ -109,6 +109,8 @@ class ExtBridge {
 	const TOKEN_ROUTES = [ 'hello', 'page', 'snapshot', 'map', 'write', 'undo', 'pictures', 'block', 'veto', 'products', 'link', 'next', 'send', 'layout', 'site', 'example', 'disclaimer', 'mapping', 'sitepart', 'held', 'scrape', 'library', 'layoutmap', 'reqpage', 'group', 'backup', 'assign', 'settings' ];
 	const MAX_PRODUCTS = 20;                      // product rows in one panel
 	const HELD_WORDS   = 40;                      // words of the product's text on the Finding the page card
+	const ENDS_MAX     = 150;                     // blocks of a description the panel outlines on the page (block_ends())
+	const ENDS_CHARS   = 40;                      // characters of each block's opening and closing words sent for that
 	const SAME_TEXT    = 120;                     // opening characters of a description that must be on a page to count as its text
 	const BUNDLED      = [ 'map-select.js', 'live-mapper.js' ]; // assets/js files this part of the extension carries
 	const JOB_SHOWN    = 900;                     // seconds after a write or a read of its page that our product page still opens on it, with its answer
@@ -1689,7 +1691,7 @@ class ExtBridge {
 			array_shift( $sec['rows'] ); // the Vendor page row above says it
 		}
 		foreach ( $sec['rows'] as &$row ) {
-			unset( $row['action'], $row['hint'], $row['sel'], $row['find'], $row['items'] ); // these work on the maker's page
+			unset( $row['action'], $row['hint'], $row['sel'], $row['find'], $row['ends'], $row['items'] ); // these work on the maker's page
 			$row = self::shown_here( $id, $row );
 			if ( isset( $row['status']['help'] ) ) {
 				$row['status']['help'] = str_replace( 'If it’s on the page, click the part and pick it.', 'If it’s on the page, open its page to pick it.', (string) $row['status']['help'] );
@@ -2142,6 +2144,9 @@ class ExtBridge {
 			if ( $k === 'description' && $row['sel'] === '' && $read !== '' ) {
 				$row['find'] = [ mb_substr( $read, 0, 60 ), mb_substr( $read, -60 ) ]; // no selector to follow: the text's two ends find what was read
 			}
+			if ( $k === 'description' && $read !== '' ) {
+				$row['ends'] = self::block_ends( (string) $plan['raw']['description'] ); // what was read, and nothing the reader left out between
+			}
 			if ( $k === 'requirements' && $row['state'] === 'missing' && ( $c['f']['mode'] ?? '' ) === 'follow' && $own !== null ) { // it says where they are, and that page can't be read yet
 				$went = VendorMaps::eval_field( $k, (string) $c['sel'], 'follow', $own, (string) $plan['url'], false );
 				if ( ! empty( $went['link'] ) && empty( $went['stored'] ) ) {
@@ -2173,6 +2178,18 @@ class ExtBridge {
 			'site'    => $site && ! ( self::$v12 && $lay ) ? [ 'products' => count( VendorMaps::site_products( $host ) ) ] : null,
 		];
 		return [ $lay, $t ];
+	}
+
+	/**
+	 * The opening and closing words of each heading, paragraph and list item of a description, in order: the panel outlines
+	 * those on the page. One box around the whole text also held what the reader leaves out (owner 2026-12-29,
+	 * safariaudio.com: "Plugin Requirements" was outlined as part of the description).
+	 * @return array<int,array{0:string,1:string}>
+	 */
+	private static function block_ends( string $html ): array {
+		preg_match_all( '#<(h[1-6]|p|li)\b[^>]*>(.*?)</\1>#is', $html, $m );
+		$text = array_filter( array_map( [ Descriptions::class, 'plain' ], array_slice( $m[2], 0, self::ENDS_MAX ) ), 'strlen' );
+		return array_values( array_map( static fn( string $t ): array => [ mb_substr( $t, 0, self::ENDS_CHARS ), mb_substr( $t, -self::ENDS_CHARS ) ], $text ) );
 	}
 
 	/**

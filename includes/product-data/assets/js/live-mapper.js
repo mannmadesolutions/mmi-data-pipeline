@@ -1767,7 +1767,10 @@ details.pages a { color: var(--mmi-accent); text-decoration: underline; overflow
 
 	// The extension's colours (theme.js, through the bridge), the mapper's own rules, and the dock controls' (dock.js).
 	const STYLE = ( ( BRIDGE.theme || window.__mmiExtTheme || {} ).CSS || '' ) + CSS + ( BRIDGE.dock ? BRIDGE.dock.CSS : '' );
+	// The page's own rules never reach the box: Shopify's stock theme hides every empty <div>, and to the page this one is
+	// empty, so My pick opened a mapper nobody could see (owner 2026-12-29, safariaudio.com).
 	const host = h( 'div', { id: 'mmpt-live-mapper' } );
+	host.style.setProperty( 'all', 'initial', 'important' );
 	const root = host.attachShadow( { mode: 'open' } );
 	try {
 		const sheet = new CSSStyleSheet();
