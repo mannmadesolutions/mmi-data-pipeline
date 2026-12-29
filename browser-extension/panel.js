@@ -1874,11 +1874,20 @@
 				runs.push( { start, end: from } );
 			}
 		} );
+		let near = 0; // runs come in page order: each search goes on from the node before
 		/** The text node holding the word character at `i`, and where in it that character is. */
 		const spot = ( i ) => {
-			const [ node, at ] = nodes.filter( ( n ) => n[ 1 ] <= i ).pop();
-			let left = i - at;
-			return [ node, Array.from( { length: node.data.length }, ( x, n ) => n ).find( ( n ) => /\S/.test( node.data[ n ] ) && left-- === 0 ) ];
+			while ( near + 1 < nodes.length && nodes[ near + 1 ][ 1 ] <= i ) {
+				near++;
+			}
+			const [ node, at ] = nodes[ near ];
+			let n = -1;
+			for ( let left = i - at; left >= 0; left-- ) {
+				do {
+					n++;
+				} while ( /\s/.test( node.data[ n ] ) );
+			}
+			return [ node, n ];
 		};
 		return runs.map( ( run ) => {
 			const [ first, a ] = spot( run.start );
