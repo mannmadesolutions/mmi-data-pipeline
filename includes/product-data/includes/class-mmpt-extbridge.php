@@ -3337,6 +3337,9 @@ class ExtBridge {
 		$m      = $map ? SiteGaps::matrix( $host, false ) : null;
 		$stored = count( array_filter( VendorMaps::pages( $host ), static fn( $p ) => ( $p['status'] ?? '' ) === 'ok' ) );
 		$unread = $m ? (int) $m['pending'] - (int) $m['held'] : 0; // held pages wait for Read pages again
+		if ( $m && $m['pending'] ) {
+			$m['layouts'] = self::kept_layouts( $host );
+		}
 		if ( $unread > 0 && $busy === '' ) {
 			VendorMaps::queue( 'refresh', $host ); // pages read since the last grouping, or never grouped
 			$busy = self::site_busy( $host );
@@ -3363,9 +3366,19 @@ class ExtBridge {
 			$poll        = $poll ? min( $poll, self::SITE_POLL_MS ) : self::SITE_POLL_MS;
 			return $sec; // not kept: the next look shows the progress
 		}
-		$grouped = $m && $m['layouts'];
+		$grouped = $m && $m['layouts'] && ! $m['pending'];
 		set_transient( $key, $sec, $grouped ? self::SITE_CACHE_S : MINUTE_IN_SECONDS );
 		return $sec;
+	}
+
+	/**
+	 * The site's layouts as its pages were last grouped, for a site with pages to read again: SiteGaps::matrix() counts
+	 * only pages read with the map and reader as they are now, so 5 layouts showed as "not grouped yet" beside a header
+	 * naming one of them (soundiron.com, 2026-12-29). What each part reads isn't known until then (`per` empty).
+	 */
+	private static function kept_layouts( string $host ): array {
+		$all = MapTypes::layout_pages( $host );
+		return array_map( static fn( $i, $l ) => [ 'i' => (int) $i, 'pages' => count( $l['urls'] ), 'samples' => array_slice( $l['urls'], 0, 1 ), 'per' => [] ], array_keys( $all ), $all );
 	}
 
 	/** The site in one line, under its section's title: its layouts, our products on it and its stored pages. */
@@ -3521,14 +3534,14 @@ class ExtBridge {
 				continue;
 			}
 			$parts = [];
-			foreach ( $read as $f => $name ) {
+			foreach ( $l['per'] ? $read : [] as $f => $name ) {
 				$p        = array_map( 'intval', (array) ( $l['per'][ $f ] ?? [ 0, 0, 0 ] ) );
 				$parts[] = $name . ' ' . ( $p[0] + $p[1] ) . '/' . array_sum( $p );
 			}
 			$t      = $types[ (int) $l['i'] ] ?? null;
 			$own    = $t ? ' · its own picks (' . ( ( $t['status'] ?? '' ) === 'confirmed' ? 'confirmed' : 'draft' ) . ')' : '';
 			$sample = (string) ( $l['samples'][0] ?? '' );
-			$row    = [ 'label' => sprintf( 'Layout %s · %d pages', self::letter( (int) $l['i'] ), (int) $l['pages'] ), 'value' => 'Reads ' . implode( ', ', $parts ) . $own . ( $sample !== '' ? ' · click to open a page of it' : '' ), 'state' => $t ? 'add' : '' ];
+			$row    = [ 'label' => sprintf( 'Layout %s · %d pages', self::letter( (int) $l['i'] ), (int) $l['pages'] ), 'value' => ( $parts ? 'Reads ' . implode( ', ', $parts ) : 'What its parts read shows once its pages are read again' ) . $own . ( $sample !== '' ? ' · click to open a page of it' : '' ), 'state' => $t ? 'add' : '' ];
 			$rows[] = $sample !== '' ? $row + [ 'action' => [ 'kind' => 'go', 'url' => $sample ] ] : $row;
 		}
 		if ( $ones ) {
@@ -3941,11 +3954,25 @@ class ExtBridge {
 				}
 			}
 		}
+		$unread = self::unread_pages( $m );
 		if ( ! $n ) {
-			return sprintf( 'Its %d products’ pages hold no work right now.', (int) $m['products'] );
+			return $unread !== '' ? $unread : sprintf( 'Its %d products’ pages hold no work right now.', (int) $m['products'] );
 		}
 		arsort( $n );
-		return sprintf( 'Work on its %d products’ pages: ', (int) $m['products'] ) . implode( '; ', array_map( static fn( $what, $k ) => $what . ' on ' . $k, array_keys( $n ), $n ) ) . '.';
+		return sprintf( 'Work on its %d products’ pages: ', (int) $m['products'] ) . implode( '; ', array_map( static fn( $what, $k ) => $what . ' on ' . $k, array_keys( $n ), $n ) ) . '.' . ( $unread !== '' ? ' ' . $unread : '' );
+	}
+
+	/**
+	 * What the site's work can't say yet: its pages with no current reading (matrix cell C), after a map or a reader change
+	 * ('' when all are read). Without it 261 soundiron.com pages waiting to be read counted as "no work" (2026-12-29).
+	 * $m: SiteGaps::matrix().
+	 */
+	private static function unread_pages( array $m ): string {
+		$held = (int) $m['held'];
+		if ( $held ) {
+			return sprintf( '%s to be read again, so any work there doesn’t show yet: press Read pages again on a layout here, or in Makers.', self::counted( $held, 'page waits', 'pages wait' ) );
+		}
+		return (int) $m['pending'] ? sprintf( '%s still being read, so any work there doesn’t show yet.', self::counted( (int) $m['pending'], 'page is', 'pages are' ) ) : '';
 	}
 
 	/** "This page"'s rows inside the site's section: its layout and stored copy (the title says whose site it is, the site its map). */
@@ -5109,13 +5136,14 @@ class ExtBridge {
 				$work[ (int) $row['id'] ] = [ 'url' => (string) $row['url'], 'product' => (int) $row['id'], 'title' => html_entity_decode( (string) $row['title'], ENT_QUOTES, 'UTF-8' ), 'what' => $what ];
 			}
 		}
+		$unread = self::unread_pages( $m );
 		if ( ! $work ) {
-			return new \WP_REST_Response( [ 'message' => 'No other product on this site has work on its page.' ], 404 );
+			return new \WP_REST_Response( [ 'message' => $unread !== '' ? $unread : 'No other product on this site has work on its page.' ], 404 );
 		}
 		ksort( $work );
 		$later = array_filter( $work, static fn( $k ) => $k > $after, ARRAY_FILTER_USE_KEY );
 		$pick  = $later ? reset( $later ) : reset( $work ); // past the last one: from the start
-		return rest_ensure_response( $pick + [ 'left' => count( $work ), 'message' => sprintf( 'Next: %s (%s). %d product(s) on this site have work on their page.', $pick['title'], implode( ', ', $pick['what'] ), count( $work ) ) ] );
+		return rest_ensure_response( $pick + [ 'left' => count( $work ), 'message' => sprintf( 'Next: %s (%s). %d product(s) on this site have work on their page.', $pick['title'], implode( ', ', $pick['what'] ), count( $work ) ) . ( $unread !== '' ? ' ' . $unread : '' ) ] );
 	}
 
 	/**
