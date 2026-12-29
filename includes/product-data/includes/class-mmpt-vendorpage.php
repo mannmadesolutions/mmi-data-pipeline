@@ -111,7 +111,9 @@ class VendorPage {
 	const CRUMB_TRAIL   = '/^home\s*[>›»\/|→]\s*[^.!?]{1,120}$/iu';
 	const CRUMB_MAX     = 60; // characters: a longer line beside a mark is copy, not a page's name
 	/** A label whose value the page draws as a button, a link or a picture ("Requires:" over a link to Jura), so the reader has the label alone. */
-	const STRAY_LABEL   = '/^(?:requires?|required|price|from|only|now|was|format|platforms?|quantity|qty|options?|share|tags?|category|sku|availability|select|choose)\s*:$/iu';
+	const STRAY_LABEL   = '/^(?:requires?|required|works with|compatible with|price|from|only|now|was|format|platforms?|quantity|qty|options?|share|tags?|category|sku|availability|select|choose)\s*:$/iu';
+	/** Of those, the ones that name other products: their value is a list or a label over one ("Windows:"), never a short line (every stored page, 2026-12-29). */
+	const WORKS_WITH    = '/^(?:works|compatible) with\s*:$/iu';
 	const REPEAT_MIN    = 40; // characters: a shorter paragraph found inside another may be a tagline
 
 	/**
@@ -1445,8 +1447,6 @@ class VendorPage {
 		$blocks = array_values( $blocks );
 		$text   = array_map( static fn( $b ) => trim( (string) ( $b['text'] ?? '' ) ), $blocks );
 		$mark   = static fn( int $i ): bool => isset( $text[ $i ] ) && preg_match( self::CRUMB_MARK, $text[ $i ] );
-		// What follows a label is its value when it is a list or a short line; a heading, prose or nothing isn't.
-		$value  = static fn( int $i ): bool => isset( $blocks[ $i ] ) && ( $blocks[ $i ]['type'] === 'list' || ( $blocks[ $i ]['type'] === 'paragraph' && mb_strlen( $text[ $i ] ) < self::PROSE_MIN ) );
 		$gone   = [];
 		$trail  = false; // inside a trail that began with "Home"
 		foreach ( $blocks as $i => $b ) {
@@ -1460,11 +1460,26 @@ class VendorPage {
 			}
 			$home  = (bool) preg_match( self::CRUMB_HOME, $t );
 			$trail = $home || ( $trail && ( $mark( $i ) || ( ( $mark( $i + 1 ) || ! empty( $b['crumb'] ) ) && mb_strlen( $t ) <= self::CRUMB_MAX ) ) );
-			if ( $trail || ! preg_match( '/[\p{L}\p{N}]/u', $t ) || preg_match( self::CRUMB_TRAIL, $t ) || ( $b['type'] === 'paragraph' && preg_match( self::STRAY_LABEL, $t ) && ! $value( $i + 1 ) ) ) {
+			if ( $trail || ! preg_match( '/[\p{L}\p{N}]/u', $t ) || preg_match( self::CRUMB_TRAIL, $t ) || ( $b['type'] === 'paragraph' && preg_match( self::STRAY_LABEL, $t ) && ! self::label_value( $t, $blocks[ $i + 1 ] ?? null ) ) ) {
 				$gone[ $i ] = $t;
 			}
 		}
 		return [ array_values( array_diff_key( $blocks, $gone ) ), array_values( $gone ) ];
+	}
+
+	/**
+	 * Is $next the value of $label (a STRAY_LABEL)? A list is, and so is a short line. A heading, a headline in capitals, a
+	 * sentence, prose, another such label or nothing isn't: the page draws the value as a link or a picture.
+	 */
+	private static function label_value( string $label, ?array $next ): bool {
+		if ( ! $next || $next['type'] !== 'paragraph' ) {
+			return $next && $next['type'] === 'list';
+		}
+		$t = trim( (string) $next['text'] );
+		if ( preg_match( self::WORKS_WITH, $label ) ) {
+			return mb_strlen( $t ) <= self::LABEL_MAX && str_ends_with( $t, ':' ); // "Windows:" over its list
+		}
+		return mb_strlen( $t ) < self::PROSE_MIN && ! preg_match( '/[.!?]$/u', $t ) && ! preg_match( self::STRAY_LABEL, $t ) && ! self::pseudo_heading( $next );
 	}
 
 	/**
