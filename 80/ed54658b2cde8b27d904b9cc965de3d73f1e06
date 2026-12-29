@@ -3,4 +3,9 @@ audit pass ship 2 files
 site-rules pass ship 2 files
 page pass 19 features, 15 screenshots; 7 warnings
 release-audit pass 0 dead, 0 high, 0 new
-review fail 1 open, 0 fixed, 4 not real
+review pass 0 open, 0 fixed, 5 not real
+shared-lib pass 9 scenarios
+ui-check pass 196
+ui-e2e pass carried from d971460, same page, assets and tests
+customer-site pass 27 ok on 80ed546 as installed
+ajax-timing pass 27 timed, 2 slow, 0 failed
