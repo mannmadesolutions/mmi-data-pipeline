@@ -96,7 +96,7 @@ class VendorPage {
 	const VENDOR_VOICE = '/\b(?:[Ww]e|WE|[Oo]urs?|OURS?|[Oo]urselves|[Ww]e(?:\'|’)(?:re|ve|ll|d)|[Uu]s|[Mm]y|[Mm]e)\b|\bI(?:\'|’)(?:m|ve|d|ll)\b|\bI\s+(?:am|was|have|had|use|used|love|loved|think|thought|found|find|tried|turned|can|could|would|will|really|just|recently|bought|got|highly|ever|never|always|do|did|don\'t|don’t|need|needed|wanted|want|recommend|own|started|personally)\b/u';
 
 	/** A sentence that sends the reader somewhere or sells something: "Click here", "Contact us", "free trial", "sign up". Judged on short sentences only. */
-	const VENDOR_ASK = '/\b(for the price of \w+|discounted from|click (?:here|below|above|on (?:the )?(?:link|button))|click the (?:link|button)|tap here|visit (?:our|the) (?:website|site|store|shop|page)|contact (?:us|our)|get in touch|sign up|subscribe|join (?:our|the) (?:community|newsletter|mailing list)|follow us|download (?:the |a |your )?(?:free )?(?:trial|demo)|try (?:it )?(?:for )?free|free trial|buy (?:it )?now|order now|add to (?:cart|basket)|scroll (?:down|up)|see (?:below|above)|use (?:the )?(?:code|coupon)|e-?mail us|opens in a new (?:window|tab)|clicking (?:on )?(?:the )?(?:button|link)|hover over (?:the )?(?:dots|image|icons?)|need help|download (?:the )?press kit|view screenshots?|shop now|save (?:up to )?\d+(?=\s?%)|\d+\s?% off|limited[- ]time|sale ends|shop (?:all|the) [\w ]{0,20}(?:deals|sale|offers)|save (?:up to )?an? (?:extra |additional )\d+(?=\s?%)|(?:cyber(?: monday| week)?|black friday|(?:summer|winter|spring|fall|autumn|holiday|christmas|easter|flash|clearance|anniversary)) (?:sale|deals?)|intro(?:ductory)? (?:price|offer))\b/iu';
+	const VENDOR_ASK = '/\b(for the price of \w+|discounted from|click (?:here|below|above|on (?:the )?(?:link|button))|click the (?:link|button)|tap here|visit (?:our|the) (?:website|site|store|shop|page)|contact (?:us|our)|get in touch|sign up|subscribe|join (?:our|the) (?:community|newsletter|mailing list)|follow us|download (?:the |a |your )?(?:free )?(?:trial|demo)|try (?:it )?(?:for )?free|free trial|buy (?:it )?now|order now|add to (?:cart|basket)|scroll (?:down|up)|see (?:below|above)|use (?:the )?(?:code|coupon)|e-?mail us|opens in a new (?:window|tab)|clicking (?:on )?(?:the )?(?:button|link)|hover over (?:the )?(?:dots|image|icons?)|need help|download (?:the )?press kit|view screenshots?|shop now|save (?:up to )?\d+(?=\s?%)|\d+\s?% off|limited[- ]time|sale ends|shop (?:all|the) [\w ]{0,20}(?:deals|sale|offers)|save (?:up to )?an? (?:extra |additional )\d+(?=\s?%)|(?:cyber(?: monday| week)?|black friday|(?:summer|winter|spring|fall|autumn|holiday|halloween|thanksgiving|christmas|new year(?:[\'’]s)?|easter|flash|clearance|anniversary)) (?:sale|deals?)|intro(?:ductory)? (?:price|offer))\b/iu';
 	/** A shop's product meta line ("Category: Equalizers, Mastering", "SKU: …"), at any length. */
 	const STORE_META    = '/^(?:categor(?:y|ies)|tags?|sku|product code|item (?:no\.?|number))\s*:/iu';
 	const CARD_MARK = 'data-mmpt-card="1"'; // on the page SharedPages::card() makes of a card: everything in it is this product's
@@ -114,6 +114,17 @@ class VendorPage {
 	const STRAY_LABEL   = '/^(?:requires?|required|works with|compatible with|price|from|only|now|was|format|platforms?|quantity|qty|options?|share|tags?|category|sku|availability|select|choose)\s*:$/iu';
 	/** Of those, the ones that name other products: their value is a list or a label over one ("Windows:"), never a short line (every stored page, 2026-12-29). */
 	const WORKS_WITH    = '/^(?:works|compatible) with\s*:$/iu';
+	/**
+	 * A whole line that is only a page's button or its cart ("WATCH NOW", "Listen to audio sample", "Add products to get
+	 * started"), in words that say nothing about the product (owner 2026-12-29). "Hear it in action" heads real copy: it stays.
+	 */
+	const BUTTON_LINE   = '/^\W*(?:(?:watch|listen)|(?:watch|listen|play|hear|see|view|preview)(?:\W+(?:now|here|to|the|an?|our|all|full|official|multi|track|audio|video|samples?|demos?|trailers?|teasers?|walkthroughs?|videos?|tutorials?))+|(?:trailer video|video (?:trailer|demos?))|browse categories|shopping cart|0 items|add products to get started|(?:share the love|shopping for someone else)|grab an? [\w ]{1,30}gift card(?: now)?|try any product free for \d+ days|download for (?:mac(?:os)?|pc|windows)|read the (?:rest of the|full) review(?: here)?|(?:tap|click)(?: on)?(?: the)? image for [\w ]{1,30})\W*$/iu';
+	/** A maker's own bundle deal, as a line or a short paragraph: we don't sell it ("Buy 2 Plugins Get 2 Free", waves.com, "GET MORE, SAVE MORE", overloud.com). */
+	const OFFER_LINE    = '/^\W*(?:(?:buy|get) (?:\d+|two|three|four|five)\b[\w ]{0,20},? (?:get|pay for) (?:\d+|one|two|three|four)\b[\w ]{0,12}|get \d+ free [\w ]{1,20}with every order|get more,? save more|save more (?:with|when)\b[\w ]{0,30}bundles?|save money by bundling[\w ]{0,20}|(?:buy|get|upgrade)\b[\w ]{0,20} at a reduced price|or pick your favou?rite and buy it separately|terms (?:&|and) conditions apply)\W*$|^after a purchase of \d+ or more\b|^bundles of \d+ (?:and|or) \d+ [\w ]{1,20} with increasing discounts\b|^you can purchase a bundle of \d+ (?:and|or) \d+\b|^this plug-?in is also available free in\b|^buy the [\w ]{1,40}bundle and get all (?:two|three|four|five)\b/iu';
+	/** A heading over how to buy or try it from the maker: the part goes up to the next heading (payment methods, an email box). */
+	const OFFER_SECTION = '/^\W*(?:get your copy|try a free sample|ready to add the complete collection)\W*$/iu';
+	/** The names of a page's tabs: a line or a list of three or more of them is its tab bar ("Product, Included In, Tech Specs, Chains, Reviews"). */
+	const TAB_NAMES     = [ 'product', 'overview', 'description', 'details', 'features', 'included in', 'tech specs', 'specs', 'specifications', 'chains', 'reviews', 'videos', 'audio', 'audio demos', 'demos', 'media', 'faq', 'faqs', 'support', 'downloads', 'manual', 'tutorials', 'resources', 'system requirements', 'requirements', 'compatibility' ];
 	const REPEAT_MIN    = 40; // characters: a shorter paragraph found inside another may be a tagline
 
 	/**
@@ -1433,8 +1444,55 @@ class VendorPage {
 	 */
 	private static function tidied( array $pick ): array {
 		[ $blocks, $crumbs ] = self::without_crumbs( $pick['blocks'] );
+		[ $blocks, $shop ]   = self::without_shop_lines( $blocks );
 		[ $blocks, $twice ]  = self::without_repeats( $blocks );
-		return [ 'blocks' => self::without_bare_headings( $blocks ), 'removed' => array_merge( $pick['removed'], array_map( static fn( $t ) => mb_substr( $t, 0, 160 ), [ ...$crumbs, ...$twice ] ) ) ] + $pick;
+		return [ 'blocks' => self::without_bare_headings( $blocks ), 'removed' => array_merge( $pick['removed'], array_map( static fn( $t ) => mb_substr( $t, 0, 160 ), [ ...$crumbs, ...$shop, ...$twice ] ) ) ] + $pick;
+	}
+
+	/**
+	 * The blocks without the page's buttons, tab bar and the maker's own bundle deals (BUTTON_LINE, OFFER_LINE,
+	 * OFFER_SECTION, TAB_NAMES). A heading that is only a button goes and the copy under it stays.
+	 * @return array{0:array,1:string[]} the blocks left, the lines taken out
+	 */
+	private static function without_shop_lines( array $blocks ): array {
+		$out     = [];
+		$gone    = [];
+		$section = false; // under an OFFER_SECTION heading
+		foreach ( $blocks as $b ) {
+			$t = trim( (string) $b['text'] );
+			if ( $b['type'] === 'heading' ) {
+				$section = (bool) preg_match( self::OFFER_SECTION, $t );
+			}
+			if ( $section || self::shop_line( $t, $b['type'] ) || self::tab_bar( $b['type'] === 'list' ? $b['items'] : preg_split( '/\s*[,|·•]\s*/u', $t ) ) ) {
+				$gone[] = $b['type'] === 'list' ? implode( ' · ', $b['items'] ) : $t;
+				continue;
+			}
+			if ( $b['type'] === 'list' ) {
+				$keep = array_values( array_filter( $b['items'], static fn( $it ) => ! self::shop_line( trim( $it ), 'item' ) ) );
+				if ( count( $keep ) < count( $b['items'] ) ) {
+					array_push( $gone, ...array_diff( $b['items'], $keep ) );
+					$b = [ 'items' => $keep, 'text' => implode( ' ', $keep ) ] + $b;
+				}
+				if ( ! $keep ) {
+					continue;
+				}
+			}
+			$out[] = $b;
+		}
+		return [ $out, $gone ];
+	}
+
+	/** Is this whole line a button or a maker's deal? A list is read item by item, and a heading of one word ("LISTEN") may head its own list. */
+	private static function shop_line( string $t, string $type ): bool {
+		if ( $type === 'list' || ( $type === 'heading' && ! preg_match( '/\s/u', $t ) ) ) {
+			return false;
+		}
+		return (bool) preg_match( self::BUTTON_LINE, $t ) || (bool) preg_match( self::OFFER_LINE, $t );
+	}
+
+	/** Three or more parts, every one a tab's name (TAB_NAMES). */
+	private static function tab_bar( array $parts ): bool {
+		return count( $parts ) >= 3 && ! array_diff( array_map( static fn( $p ) => mb_strtolower( trim( $p ) ), $parts ), self::TAB_NAMES );
 	}
 
 	/**
