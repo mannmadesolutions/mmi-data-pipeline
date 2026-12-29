@@ -406,6 +406,9 @@ final class ProductPreview {
 		$note   = '';
 		Activity::mark_vendor_pages();
 		Scraper::$only = $only ?: null;
+		if ( isset( $writes['description'] ) ) {
+			Enrichment::$commit = [ $id => (string) $plan['fields']['description']['proposed']['html'] ]; // the text the review showed
+		}
 		try {
 			VendorMaps::with_editor_map(
 				$host,
@@ -423,9 +426,13 @@ final class ProductPreview {
 				}
 			);
 		} finally {
-			Scraper::$only = null;
+			Scraper::$only      = null;
+			Enrichment::$commit = [];
 		}
 		$c   = self::changes( $before, self::snapshot( $id ) );
+		if ( ( $writes['description'] ?? '' ) === 'write' && ! in_array( 'description', $c['wrote'], true ) ) {
+			$note = trim( $note . ' ' . ( Enrichment::settings()['enabled'] ? 'The description was not written.' : 'The description was not written: writing from vendor pages is switched off (Product Data → Applying).' ) );
+		}
 		self::log_changes( $id, $c, 'product-extension' );
 		$rec = self::write_record( $id, [
 			'state'   => 'done',

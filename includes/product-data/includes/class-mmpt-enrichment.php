@@ -353,6 +353,14 @@ class Enrichment {
 	/* ── Generation ─────────────────────────────────────────────────────── */
 
 	/**
+	 * Descriptions a person is committing from the maker's page (ProductPreview::write()), product id => the HTML the
+	 * review showed. That text is written, never the distributor's in its place: feed first is for automatic fills
+	 * (owner 2026-12-29).
+	 * @var array<int,string>
+	 */
+	public static $commit = [];
+
+	/**
 	 * Propose content and images for every eligible product that needs them.
 	 * Open rows are refreshed; accepted/rejected/applied/reverted rows keep
 	 * their decision unless the proposal itself changed.
@@ -397,17 +405,22 @@ class Enrichment {
 				// applied that someone edited since, or one a person reverted, stays as it is.
 				$replace = $maker && ! $ours && ! $thin && ! ( $was && ( in_array( $was['status'], [ 'applied', 'reverted' ], true ) || strpos( (string) $was['detail'], 'refresh' ) !== false ) );
 				if ( $ours || $thin || $replace ) {
-					$shared = SharedPages::description_for( $id, (string) ( $descs[ $id ]['vendor_url'] ?? '' ) ); // its share of a page others use too
+					$commit = self::$commit[ $id ] ?? '';
+					$shared = $commit !== '' ? '' : SharedPages::description_for( $id, (string) ( $descs[ $id ]['vendor_url'] ?? '' ) ); // its share of a page others use too
 					// Feed first (owner 2026-10-29: "start the product data journey there and utilize the scraping platform
 					// when it is needed only after"): a thin description takes the distributor's text before the maker's page.
-					$c = $thin && ! $ours
-						? ( self::compose_feed( $pvid, $wa[ $sku ]['blocks'] ?? [], $pv, $id ) ?? self::compose_content( [], $descs[ $id ] ?? null, $shared ) )
-						: ( self::compose_content( $wa[ $sku ]['blocks'] ?? [], $descs[ $id ] ?? null, $shared )
-							?? self::compose_plugivery( $pv[ $pvid !== '' ? $pvid : Pictures::plugivery_match( $id ) ]['blocks'] ?? [] ) );
+					if ( $commit !== '' ) {
+						$c = [ 'source' => 'vendor_page', 'source_url' => (string) ( $descs[ $id ]['vendor_url'] ?? '' ), 'proposed_value' => $commit ];
+					} else {
+						$c = $thin && ! $ours
+							? ( self::compose_feed( $pvid, $wa[ $sku ]['blocks'] ?? [], $pv, $id ) ?? self::compose_content( [], $descs[ $id ] ?? null, $shared ) )
+							: ( self::compose_content( $wa[ $sku ]['blocks'] ?? [], $descs[ $id ] ?? null, $shared )
+								?? self::compose_plugivery( $pv[ $pvid !== '' ? $pvid : Pictures::plugivery_match( $id ) ]['blocks'] ?? [] ) );
+					}
 					if ( $c && $replace && ( $c['source'] !== 'vendor_page' || trim( $c['proposed_value'] ) === trim( (string) $p['post_content'] ) ) ) {
 						$c = null; // only the maker's own words replace a full description, and only when they differ
 					}
-					if ( $c && $c['source'] === 'vendor_page' && self::is_home( (string) ( $c['source_url'] ?? '' ) ) && ! UrlFinder::kept_page( $id, (string) ( $c['source_url'] ?? '' ) ) ) {
+					if ( $c && $commit === '' && $c['source'] === 'vendor_page' && self::is_home( (string) ( $c['source_url'] ?? '' ) ) && ! UrlFinder::kept_page( $id, (string) ( $c['source_url'] ?? '' ) ) ) {
 						$c = null; // a site's home page isn't this product's page: its copy is the site's (bitwig.com, 2026-10-21), unless a person linked the product there (a one-page site)
 					}
 					if ( $c && $ours ) {
@@ -629,7 +642,8 @@ class Enrichment {
 
 	/**
 	 * Stores a proposal: inserts a new row, or refreshes an open one. Applied and reverted rows are left alone;
-	 * a changed proposal goes back to `proposed` and loses its pick.
+	 * a changed proposal goes back to `proposed` and loses its pick. A description a person commits ($commit) opens a
+	 * decided row again: committing after an Undo wrote nothing (found 2026-12-29).
 	 */
 	private static function put( int $id, string $kind, array $f, ?array $row ): void {
 		global $wpdb;
@@ -650,7 +664,10 @@ class Enrichment {
 			return;
 		}
 		if ( in_array( $row['status'], [ 'applied', 'reverted' ], true ) ) {
-			return;
+			if ( $kind !== 'content' || empty( self::$commit[ $id ] ) ) {
+				return;
+			}
+			$fields += [ 'status' => 'proposed', 'detail' => '' ]; // what it noted was about the earlier write
 		}
 		if ( $row['proposed_value'] !== $fields['proposed_value'] ) {
 			$fields['status'] = 'proposed'; // a decision was about different text

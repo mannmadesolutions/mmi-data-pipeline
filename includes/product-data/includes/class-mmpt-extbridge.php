@@ -1996,6 +1996,8 @@ class ExtBridge {
 		}
 		if ( ! $running && ( $written['state'] ?? '' ) === 'error' && ( $written['host'] ?? '' ) === $host ) {
 			$notes[] = (string) ( $written['note'] ?? 'The last write didn’t finish.' );
+		} elseif ( ! $running && ( $written['state'] ?? '' ) === 'done' && ( $written['host'] ?? '' ) === $host && empty( $written['wrote'] ) && ! empty( $written['note'] ) ) {
+			$notes[] = 'The last commit changed nothing. ' . $written['note']; // said, not left to look done
 		}
 		if ( ! $pics['busy'] && $pics['text'] !== '' ) {
 			$notes[] = $pics['text'];
