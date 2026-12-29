@@ -275,13 +275,9 @@ final class Catalog_Phase_Runner {
                 if ( ! empty( $result['skipped'] ) ) {
                     return [ 0, 'Skipped: ' . ( $result['reason'] ?? '' ) ];
                 }
-                $gone    = (int) $result['gone'];
-                $back    = (int) $result['back'];
-                $message = "{$gone} out of stock, {$back} back in stock";
-                if ( $result['held'] ) {
-                    $message .= "; {$result['held']} waiting for your review (Needs a decision › Gone from its source)";
-                }
-                return [ $gone + $back, $message ];
+                $gone = (int) $result['gone'];
+                $back = (int) $result['back'];
+                return [ $gone + $back, "{$gone} out of stock, {$back} back in stock" ];
 
             case 'override_stock':
                 if ( ! class_exists( 'MannMade\\DataPipeline\\Stock_Override_Resolver' ) ) {

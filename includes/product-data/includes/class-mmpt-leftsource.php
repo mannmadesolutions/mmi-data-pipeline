@@ -8,8 +8,6 @@
  * decision's "Gone from its source" (Waiting, Issues) and as one notice on the MMI dashboard, which clears itself.
  *
  * Reasons (why()), the same checks MMI_Pipeline_Catalog_Updater::sync_supplier_feed_public() makes:
- *   review   held for the owner's review (Supplier_Feeds::held()): gone and in stock when Feed sync first covered every
- *            feed. The one alert with a fix, Set out of stock.
  *   kept     Force In Stock is set on it
  *   grouped  it belongs to a canonical group, whose main listing decides its stock
  *   off      Catalog upkeep is switched off
@@ -30,11 +28,9 @@ final class LeftSource {
 
 	const KEY    = 'left_source'; // Waiting's and Issues' key
 	const NOTICE = 'left-source';
-	const FIX    = 'stock:out';   // the review alert's one-click fix (Issues::fix_action())
 
 	/** Why Feed sync left a gone product in stock: an alert of its own beside "Gone from its source". reason => [ label, what it means ]. */
 	const WHY = [
-		'review'  => [ 'Waiting for your review', 'Feed sync held this product back for you to look at: it was in stock and gone from its source when Feed sync started covering every supplier feed. Set it out of stock here. To keep it on sale, set Force In Stock on it first.' ],
 		'kept'    => [ 'Force In Stock is set', 'Force In Stock is set on this product, on the product itself or by a standing rule, so Feed sync leaves it in stock. Clear it if the product is gone.' ],
 		'grouped' => [ 'Part of a canonical group', 'This product belongs to a canonical group, so its stock follows the group’s main listing, not its own feed.' ],
 		'off'     => [ 'Catalog upkeep is off', 'Catalog upkeep is switched off, so Feed sync doesn’t run and nothing takes a product out of stock when its source drops it.' ],
@@ -74,7 +70,6 @@ final class LeftSource {
 		if ( ! Catalog_Phase_Runner::is_enabled() ) {
 			return array_fill_keys( $ids, 'off' );
 		}
-		$review  = array_flip( Supplier_Feeds::held() );
 		$grouped = ( new \MMI_Pipeline_Catalog_Updater() )->associated_ids_public();
 		$kept    = [];
 		foreach ( array_chunk( $ids, 1000 ) as $chunk ) { // audit-ok: one query per 1,000 products
@@ -84,7 +79,7 @@ final class LeftSource {
 		$kept = array_flip( array_map( 'intval', $kept ) );
 		$out  = [];
 		foreach ( $ids as $id ) {
-			$why = isset( $grouped[ $id ] ) ? 'grouped' : ( isset( $review[ $id ] ) ? 'review' : ( isset( $kept[ $id ] ) ? 'kept' : '' ) );
+			$why = isset( $grouped[ $id ] ) ? 'grouped' : ( isset( $kept[ $id ] ) ? 'kept' : '' );
 			if ( $why !== '' ) {
 				$out[ $id ] = $why;
 			}
@@ -106,7 +101,7 @@ final class LeftSource {
 		return $why ? [ $why[0], 'warning' ] : null;
 	}
 
-	/** Each product's alerts. Only "Waiting for your review" has a fix. @param int[] $ids @return array<int,array<int,array>> */
+	/** Each product's alerts. @param int[] $ids @return array<int,array<int,array>> */
 	public static function issues( array $ids ): array {
 		$out = [];
 		foreach ( self::blocked( $ids ) as $id => $why ) {
@@ -126,23 +121,12 @@ final class LeftSource {
 					'label' => self::WHY[ $why ][0],
 					'tone'  => 'warning',
 					'help'  => self::WHY[ $why ][1],
-					'fixes' => $why === 'review' ? [ [ 'kind' => 'action', 'action' => self::FIX, 'label' => 'Set out of stock', 'primary' => true ] ] : [],
+					'fixes' => [],
 					'told'  => true,
 				]
 			);
 		}
 		return $out;
-	}
-
-	/** The review fix for one product: off sale the way Feed sync does it, logged for Recent changes, out of the hold. */
-	public static function set_out( int $id ): array {
-		$status = get_post_meta( $id, '_stock_status', true );
-		$qty    = get_post_meta( $id, '_stock', true );
-		( new \MMI_Pipeline_Catalog_Updater() )->mark_out_of_stock_public( [ $id ] );
-		Write::logged( $id, '_stock_status', $status === '' ? null : (string) $status, 'product-issue-fixes' );
-		Write::logged( $id, '_stock', $qty === '' ? null : (string) $qty, 'product-issue-fixes' );
-		Supplier_Feeds::release( [ $id ] );
-		return [ 'message' => 'Set out of stock. Feed sync keeps it that way while no feed lists it.' ];
 	}
 
 	/** The dashboard notice: how many, at which source, and why; cleared when there are none. */

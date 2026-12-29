@@ -166,12 +166,12 @@ final class Rule_Efficacy {
      * (Supplier_Feeds and MMI_Pipeline_Catalog_Updater::sync_supplier_feed_public()):
      * no override of this rule's kind (which Feed sync respects), not in a
      * canonical group, and a believed feed still lists the product (Force Out,
-     * canonical listings only) or no feed does (Force In, outside the review hold).
+     * canonical listings only) or no feed does (Force In).
      */
     private static function feed_sync_fight( array $ids, string $action ): int {
         global $wpdb;
         if ( $action === 'force_instock' ) {
-            $theirs = array_diff_key( Supplier_Feeds::gone(), array_flip( Supplier_Feeds::held() ) );
+            $theirs = Supplier_Feeds::gone();
         } else {
             $theirs = [];
             foreach ( array_keys( Supplier_Feeds::sources() ) as $source ) {

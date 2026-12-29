@@ -31,13 +31,6 @@ final class Supplier_Feeds {
 	const LINK  = '_mmi_supplier_sku_'; // + source id: the product's key in that source's feed
 	const CACHE = 'mmi_supplier_feeds_'; // + md5 of the file: { sig, keys }; + 'gone': { sig, gone }
 
-	/**
-	 * Products held back from Feed sync until the owner has looked at them (owner, 2026-12-20: review first, then
-	 * automatic). Seeded once with what was gone and in stock when this code first ran: products the old two-feed sync
-	 * never touched. Stored as { ids: int[] }; an empty list means reviewed, so it is never seeded again.
-	 */
-	const HOLD = 'mmi_feed_sync_review_hold';
-
 	/** Every source with a feed: id => { label, file }. Worked out once a request. */
 	public static function sources(): array {
 		static $out = null;
@@ -189,44 +182,6 @@ final class Supplier_Feeds {
 	public static function listed_ids( string $id ): array {
 		$listed = self::listed( $id );
 		return array_keys( array_filter( self::linked()[ $id ] ?? [], static fn( $key ) => isset( $listed[ $key ] ) ) );
-	}
-
-	/**
-	 * The products held back for the owner's review that are still gone. Seeded on first use; a product that came back
-	 * to its feed leaves the hold.
-	 *
-	 * @return int[]
-	 */
-	public static function held(): array {
-		$stored = \MMI_DB::get_setting( self::HOLD, null );
-		if ( ! is_array( $stored ) ) {
-			$ids = self::gone_in_stock();
-			\MMI_DB::set_setting( self::HOLD, [ 'ids' => $ids, 'since' => current_time( 'mysql' ) ] );
-			return $ids;
-		}
-		$ids  = array_map( 'intval', (array) ( $stored['ids'] ?? [] ) );
-		$kept = array_values( array_intersect( $ids, array_keys( self::gone() ) ) );
-		if ( count( $kept ) !== count( $ids ) ) {
-			\MMI_DB::set_setting( self::HOLD, [ 'ids' => $kept ] + $stored );
-		}
-		return $kept;
-	}
-
-	/** Takes products out of the hold (the owner set them out of stock), and says so when the last one goes. @param int[] $ids */
-	public static function release( array $ids ): void {
-		$stored = \MMI_DB::get_setting( self::HOLD, null );
-		if ( ! is_array( $stored ) || empty( $stored['ids'] ) ) {
-			return;
-		}
-		$was  = array_map( 'intval', (array) $stored['ids'] );
-		$left = array_values( array_diff( $was, array_map( 'intval', $ids ) ) );
-		if ( count( $left ) === count( $was ) ) {
-			return;
-		}
-		\MMI_DB::set_setting( self::HOLD, [ 'ids' => $left ] + $stored );
-		if ( ! $left && class_exists( '\MMI_Audit_Log' ) ) {
-			\MMI_Audit_Log::record( 'mmi-data-pipeline', 'feed_sync.review_done', [ 'object_type' => 'setting', 'object_id' => self::HOLD, 'details' => [ 'since' => (string) ( $stored['since'] ?? '' ) ] ] );
-		}
 	}
 
 	/** Gone products that are published and in stock now. @return int[] */

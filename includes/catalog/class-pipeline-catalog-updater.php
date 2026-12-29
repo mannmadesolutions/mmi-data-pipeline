@@ -762,12 +762,13 @@ class MMI_Pipeline_Catalog_Updater
      * same one Needs a decision's "Gone from its source" reports from.
      *
      * Out of stock: products this source supplied that no feed lists any more
-     * and that are in stock, except bundle members (their group decides), a
-     * product with Force In Stock, and the owner's review hold. Back in stock:
-     * products this source lists that aren't, except duplicates (canonical
-     * FALSE or held) and a product with Force Out of Stock.
+     * and that are in stock, except bundle members (their group decides) and a
+     * product with Force In Stock. Nothing waits for a review: not in a feed
+     * means not available (owner, 2026-12-29). Back in stock: products this
+     * source lists that aren't, except duplicates (canonical FALSE or held)
+     * and a product with Force Out of Stock.
      *
-     * @return array{gone:int,back:int,held:int,skipped?:bool,reason?:string}
+     * @return array{gone:int,back:int,skipped?:bool,reason?:string}
      */
     public function sync_supplier_feed_public( string $source ): array
     {
@@ -779,16 +780,14 @@ class MMI_Pipeline_Catalog_Updater
         $state = Supplier_Feeds::state( $source );
         if ( $state['code'] !== 'ok' ) {
             $this->log( "[{$source}] Feed sync skipped: {$state['reason']}." );
-            return [ 'gone' => 0, 'back' => 0, 'held' => 0, 'skipped' => true, 'reason' => $state['reason'] ];
+            return [ 'gone' => 0, 'back' => 0, 'skipped' => true, 'reason' => $state['reason'] ];
         }
         $skip = $this->associated_ids();
 
         // 1. Gone from every feed that supplied it.
-        $gone   = array_keys( array_filter( Supplier_Feeds::gone(), static fn( $sources ) => isset( $sources[ $source ] ) ) );
-        $review = array_flip( Supplier_Feeds::held() );
-        $held   = count( array_intersect_key( array_flip( $gone ), $review ) );
-        $out    = [];
-        foreach ( array_chunk( array_keys( array_diff_key( array_flip( $gone ), $skip, $review ) ), 1000 ) as $chunk ) { // audit-ok: one query per 1,000 products
+        $gone = array_keys( array_filter( Supplier_Feeds::gone(), static fn( $sources ) => isset( $sources[ $source ] ) ) );
+        $out  = [];
+        foreach ( array_chunk( array_keys( array_diff_key( array_flip( $gone ), $skip ) ), 1000 ) as $chunk ) { // audit-ok: one query per 1,000 products
             $in  = implode( ',', array_map( 'intval', $chunk ) );
             $out = array_merge( $out, $wpdb->get_col( "
                 SELECT DISTINCT s.post_id FROM {$wpdb->postmeta} s
@@ -852,9 +851,9 @@ class MMI_Pipeline_Catalog_Updater
                 mmi_reverb_queue_resync( $back );
             }
         }
-        $this->log( "[{$source}] Feed sync: {$out_count} out of stock, " . count( $back ) . " back in stock, {$held} held for review." . ( $back ? ' Back: ' . implode( ', ', $back ) : '' ) );
+        $this->log( "[{$source}] Feed sync: {$out_count} out of stock, " . count( $back ) . ' back in stock.' . ( $back ? ' Back: ' . implode( ', ', $back ) : '' ) );
 
-        return [ 'gone' => $out_count, 'back' => count( $back ), 'held' => $held ];
+        return [ 'gone' => $out_count, 'back' => count( $back ) ];
     }
 
     /**
