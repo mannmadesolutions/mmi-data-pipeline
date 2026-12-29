@@ -796,9 +796,16 @@
 			stopPolling();
 		}
 	};
+	/**
+	 * A picking tool is on the page: the live mapper, the picture picker or the block marker. It takes every click outside its
+	 * own box, so the panel never shows over it, not even its pill (owner 2026-12-28, safariaudio.com: the panel came back over
+	 * the mapper and My pick did nothing). The tool's Back, its close or its Save brings the panel back.
+	 */
+	const TOOLS = '#mmpt-live-mapper, mmi-product-data-picker, mmi-product-data-block';
+	const toolOpen = () => !! document.querySelector( TOOLS );
 	const folded = ( on ) => {
 		box.hidden = on;
-		pill.hidden = ! on;
+		pill.hidden = ! on || toolOpen();
 		peekOff();
 		if ( on ) {
 			hideReview();
@@ -858,6 +865,11 @@
 			host.remove();
 		},
 		toggle() {
+			if ( toolOpen() ) { // the toolbar button, or the service worker putting the panel back: the tool stays in front
+				show( true );
+				folded( true );
+				return;
+			}
 			const hiddenNow = host.style.display === 'none';
 			show( hiddenNow );
 			if ( hiddenNow ) {

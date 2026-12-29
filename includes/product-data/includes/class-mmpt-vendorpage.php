@@ -1741,12 +1741,15 @@ class VendorPage {
 	/** A title-like line: short, no sentence end (a heading, or a paragraph styled as one). */
 	const TITLE_LINE_MAX = 80;
 
-	/** A heading that opens a section a description leaves out (description_html()). */
-	const REQ_SECTION   = '/^(system |minimum )?requirements|^tech(nical)? specs|^compatibility|^downloads?$|^installers?$/i';
+	/** What makers call the requirements: "System Requirements", "Plugin Requirements" (safariaudio.com), "Mac & Windows requirements". */
+	const REQ_NAME      = '(?:(?:system|minimum|recommended|plug-?ins?|software|hardware|technical|computer|product|operating system|os|mac(?:os)?|windows|pc|daw|host)(?:\s*(?:&|\/|,|\band\b)\s*|\s+)){0,3}requirements';
+	/** A heading that opens a section a description and the features leave out (req_blocks()). */
+	const REQ_SECTION   = '/^' . self::REQ_NAME . '|^tech(nical)? specs|^compatibility|^downloads?$|^installers?$/i';
 	/** A paragraph that is only the label of such a section ("SYSTEM REQUIREMENTS", "Compatibility:"). */
-	const REQ_LABEL     = '/^(?:(?:system |minimum )?requirements|compatibility|downloads?|installers?)$/iu';
+	const REQ_LABEL     = '/^(?:' . self::REQ_NAME . '|compatibility|downloads?|installers?)$/iu';
 	/** "Specifications", "Tech specs": left out only when what follows reads as requirements (req_section()); a sample library's format and bit depth stay. */
 	const SPEC_LABEL    = '/^(?:tech(?:nical)? )?spec(?:ification)?s$/iu';
+	const SPEC_SECTION  = '/^\W*(?:tech(?:nical)? )?spec(?:s|ification)/iu'; // a specs heading of either kind: makers put real features under it too (Nightfox's Tech Specs), so for them it proves nothing
 	const SPEC_LOOK     = 12;  // blocks after "Specifications" looked at to tell requirements from a hardware product's specs
 	const LABEL_MAX     = 40;  // characters: a paragraph this short can be a section's label
 	const SPEC_LINE_MAX = 120; // characters: under a requirements label, a line this short is one of its values; a longer one is copy again
@@ -1763,29 +1766,17 @@ class VendorPage {
 	public static function description_html( array $x ): string {
 		$name   = mb_strtolower( self::text( (string) ( $x['name'] ?? '' ) ) );
 		$blocks = self::bullet_runs( array_values( self::opening( (array) ( $x['blocks'] ?? [] ), (string) ( $x['product'] ?? '' ), (string) ( $x['name'] ?? '' ) ) ) ); // "✓ …" lines read as one list
+		$req    = self::req_blocks( $blocks, true );
 		$out    = [];
-		$skip   = false; // under a requirements heading
-		$under  = false; // under a paragraph that only labels a requirements section: its short lines, until copy again
 		foreach ( $blocks as $i => $b ) {
 			$text = (string) ( $b['text'] ?? '' );
+			if ( isset( $req[ $i ] ) ) {
+				continue;
+			}
 			if ( $b['type'] === 'heading' ) {
-				$skip  = self::req_section( $blocks, $i, false );
-				$under = false;
-				if ( $skip || ( $i === 0 && $name !== '' && ( mb_strtolower( $text ) === $name || str_contains( $name, mb_strtolower( $text ) ) ) ) ) {
-					continue;
+				if ( $i !== 0 || $name === '' || ( mb_strtolower( $text ) !== $name && ! str_contains( $name, mb_strtolower( $text ) ) ) ) {
+					$out[] = $b;
 				}
-				$out[] = $b;
-				continue;
-			}
-			if ( $skip ) {
-				continue;
-			}
-			if ( $under && self::spec_line( $text ) ) {
-				continue;
-			}
-			$under = false;
-			if ( mb_strlen( $text ) <= self::LABEL_MAX && self::req_section( $blocks, $i, true ) ) {
-				$under = true; // owner 2026-12-22 (ayaicinc.com, a Wix page): "SPECIFICATIONS" styled as a paragraph heads the requirements, which have their own part
 				continue;
 			}
 			if ( mb_strlen( $text ) < 120 && preg_match( self::DESC_DROP, $text ) ) {
@@ -1805,13 +1796,41 @@ class VendorPage {
 	}
 
 	/**
+	 * The blocks that belong to a requirements, compatibility or downloads section, by index: its heading and all under it
+	 * up to the next heading, or a paragraph that only labels it (owner 2026-12-22, ayaicinc.com, a Wix page: "SPECIFICATIONS"
+	 * styled as a paragraph) and the short lines under that, until copy again. The description and the features both leave
+	 * them out: what a list is, its heading says, not its bullets (owner 2026-12-28, safariaudio.com). $specs: a specs
+	 * heading (SPEC_SECTION) opens one too; the features judge the lists under it by their own lines instead.
+	 * @return array<int,true>
+	 */
+	private static function req_blocks( array $blocks, bool $specs ): array {
+		$out   = [];
+		$skip  = false; // under a heading
+		$under = false; // under a label
+		foreach ( $blocks as $i => $b ) {
+			$text = (string) ( $b['text'] ?? '' );
+			$may  = $specs || ! preg_match( self::SPEC_SECTION, $text );
+			if ( $b['type'] === 'heading' ) {
+				$skip  = $may && self::req_section( $blocks, $i, false );
+				$under = false;
+			} elseif ( ! $skip && ! ( $under && self::spec_line( $text ) ) ) {
+				$under = $may && mb_strlen( $text ) <= self::LABEL_MAX && self::req_section( $blocks, $i, true );
+			}
+			if ( $skip || $under ) {
+				$out[ $i ] = true;
+			}
+		}
+		return $out;
+	}
+
+	/**
 	 * Whether block $i opens a section a description leaves out: system requirements, compatibility or downloads, or
 	 * "Specifications" when what follows it reads as requirements (a hardware product's dimensions and weight have no
 	 * part of their own, so they stay): its spec lines up to the first prose are judged. $label: a paragraph only labels
 	 * it (REQ_LABEL), not a heading (REQ_SECTION).
 	 */
 	private static function req_section( array $blocks, int $i, bool $label ): bool {
-		$text = trim( (string) ( $blocks[ $i ]['text'] ?? '' ), " \t:" );
+		$text = trim( (string) preg_replace( '/^[^\p{L}\p{N}]+/u', '', (string) ( $blocks[ $i ]['text'] ?? '' ) ), " \t:" ); // "⚙ System Requirements:"
 		if ( preg_match( $label ? self::REQ_LABEL : self::REQ_SECTION, $text ) ) {
 			return true;
 		}
@@ -1887,13 +1906,26 @@ class VendorPage {
 		return array_values( array_unique( preg_split( '/[^\p{L}\p{N}]+/u', mb_strtolower( $t ), -1, PREG_SPLIT_NO_EMPTY ) ) );
 	}
 
-	/** Three or more requirement signals: OS names, RAM, plug-in formats, CPU, bitness. */
+	/** Requirement signals: OS names, RAM, plug-in formats, CPU, bitness (map-select.js REQ_SIGNS). */
+	const REQ_SIGNS = [ '/\bmac ?os\b|\bos ?x\b|\bmac\b/i', '/\bwindows\b/i', '/\b\d+ ?GB\b/i', '/\b(AAX|VST ?3?|AU)\b/', '/\b(intel|amd|apple silicon|m1|processor|cpu)\b/i', '/\b(32|64)[- ]?bit\b/i' ];
+
+	/** How many of the requirement signals (REQ_SIGNS) a text shows. */
+	private static function req_signs( string $text ): int {
+		return count( array_filter( self::REQ_SIGNS, static fn( $re ) => (bool) preg_match( $re, $text ) ) );
+	}
+
+	/** Three or more requirement signals. */
 	public static function looks_like_requirements( string $text ): bool {
-		$n = 0;
-		foreach ( [ '/\bmac ?os\b|\bos ?x\b|\bmac\b/i', '/\bwindows\b/i', '/\b\d+ ?GB\b/i', '/\b(AAX|VST ?3?|AU)\b/', '/\b(intel|amd|apple silicon|m1|processor|cpu)\b/i', '/\b(32|64)[- ]?bit\b/i' ] as $re ) {
-			$n += preg_match( $re, $text ) ? 1 : 0;
-		}
-		return $n >= 3;
+		return self::req_signs( $text ) >= 3;
+	}
+
+	/**
+	 * A list of requirements with no heading that says so: three signals between its items, and one in at least half of
+	 * them, so a long feature list that names Windows, AAX and a CPU in passing stays features.
+	 */
+	private static function is_requirements_list( array $items ): bool {
+		return self::looks_like_requirements( implode( ' ', $items ) )
+			&& count( array_filter( $items, static fn( $i ) => self::req_signs( (string) $i ) > 0 ) ) * 2 >= count( $items );
 	}
 
 	/** Entities decoded and whitespace collapsed to single spaces. */
@@ -2009,11 +2041,13 @@ class VendorPage {
 	public static function fields( string $html, string $page_url, array $x ): array {
 		$out = [ 'features' => [], 'videos' => [], 'audio' => [], 'manuals' => [], 'version' => '', 'size' => [ 'weight' => null, 'dims' => null, 'source' => '' ] ];
 
-		// Features: the description's lists of three or more points, typed bullets' lines among them.
-		$seen = [];
-		foreach ( self::bullet_runs( (array) ( $x['blocks'] ?? [] ) ) as $b ) {
+		// Features: the description's lists of three or more points, typed bullets' lines among them; never a requirements section's.
+		$seen   = [];
+		$blocks = self::bullet_runs( (array) ( $x['blocks'] ?? [] ) );
+		$req    = self::req_blocks( $blocks, false );
+		foreach ( $blocks as $i => $b ) {
 			$items = (array) ( $b['items'] ?? [] );
-			if ( ( $b['type'] ?? '' ) !== 'list' || count( $items ) < 3 ) {
+			if ( ( $b['type'] ?? '' ) !== 'list' || count( $items ) < 3 || isset( $req[ $i ] ) || self::is_requirements_list( $items ) ) {
 				continue;
 			}
 			$one_word = count( array_filter( $items, static fn( $i ) => ! preg_match( '/\S\s+\S/u', trim( (string) $i ) ) ) );
