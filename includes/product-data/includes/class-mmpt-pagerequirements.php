@@ -175,7 +175,8 @@ class PageRequirements {
 					$cur = self::opens_os( $rest ) ?: $cur; // the page's own headings swapped: "macOS 10.11 or later" under "Windows Requirements" (plugivery.com)
 				}
 				if ( $rest !== '' ) {
-					$blocks[ $cur ][] = $rest;
+					// Each system's version on one line under one system's heading: shared, so it is cut below.
+					$blocks[ $label === '' && isset( self::OS_RE[ $cur ] ) && count( self::os_parts( $rest ) ) > 1 ? 'all' : $cur ][] = $rest;
 				}
 				if ( isset( self::OS_RE[ $label ] ) ) {
 					$named[ $label ] = true;
@@ -317,8 +318,9 @@ class PageRequirements {
 		}
 		// A row every OS shares ("Processor: 1 GHz Intel Dual Core or AMD equivalent") counts when the OS's own part names none.
 		$cpu_rows = (array) preg_grep( '/^(?:processor|cpu)\s*:/i', explode( "\n", $shared ) );
-		foreach ( array_merge( explode( "\n", $text ), $cpu_rows ) as $n => $l ) {
-			if ( $n > substr_count( $text, "\n" ) && isset( $req['cpu'] ) ) {
+		$own      = explode( "\n", $text );
+		foreach ( array_merge( $own, array_values( $cpu_rows ) ) as $n => $l ) {
+			if ( $n >= count( $own ) && isset( $req['cpu'] ) ) {
 				break;
 			}
 			$cpu_re = '/apple silicon|\bM\d\b|\bintel\b|\bamd\b|ryzen|core i\d|processor|\bcpu\b|arm64|x86/i';
