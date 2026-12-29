@@ -45,6 +45,11 @@ class PartHistory {
 		if ( self::$applying || ! in_array( $kind, self::KINDS, true ) || self::same( $kind, $before, $after ) ) {
 			return;
 		}
+		VendorMaps::alone( static fn() => self::add( $host, $kind, $ref, $part, $before, $after ) );
+	}
+
+	/** record()'s write, with no other change being written. */
+	private static function add( string $host, string $kind, $ref, string $part, $before, $after ): void {
 		$host = VendorMaps::host( $host );
 		$key  = self::key( $kind, $ref, $part );
 		$all  = self::all();
@@ -85,6 +90,11 @@ class PartHistory {
 	 * what was done, in words
 	 */
 	public static function step( string $host, string $part, ?array $sig, int $id, bool $redo ) {
+		return VendorMaps::alone( static fn() => self::step_now( $host, $part, $sig, $id, $redo ) );
+	}
+
+	/** step(), with no other change being written. @return string|\WP_Error */
+	private static function step_now( string $host, string $part, ?array $sig, int $id, bool $redo ) {
 		$host = VendorMaps::host( $host );
 		$e    = self::state( $host, $part, $sig, $id )[ $redo ? 'redo' : 'undo' ];
 		if ( ! $e ) {
@@ -129,6 +139,29 @@ class PartHistory {
 			'productnone' => sprintf( $e['after'] ? '%s marked not on this product’s page' : '%s marked on this product’s page again', $label ),
 		};
 		return sprintf( '%s (%s)', $what, $when );
+	}
+
+	/**
+	 * Who last changed the pick of $part (the site's, or layout $sig's own) to what it is $now, and when: " by Dana at
+	 * 4:20 pm", " in another window at 4:20 pm" when it was the person asking. '' when no kept change made it.
+	 */
+	public static function by_whom( string $host, string $part, ?array $sig, ?array $now ): string {
+		$all  = (array) ( self::all()[ VendorMaps::host( $host ) ] ?? [] );
+		$last = null;
+		foreach ( self::keys( $all, $part, $sig, 0 ) as $k ) {
+			$l = (array) ( $all[ $k ]['done'] ?? [] );
+			$e = $l ? end( $l ) : null;
+			if ( $e && ( $e['kind'] === 'layout' ) === ( $sig !== null ) && in_array( $e['kind'], [ 'site', 'layout' ], true ) && VendorMaps::pick_rev( $e['after'] ) === VendorMaps::pick_rev( $now ) ) {
+				$last = $e;
+			}
+		}
+		if ( ! $last ) {
+			return '';
+		}
+		$local = get_date_from_gmt( (string) $last['at'] );
+		$when  = mysql2date( substr( $local, 0, 10 ) === current_time( 'Y-m-d' ) ? 'g:i a' : 'M j, g:i a', $local );
+		$user  = (int) $last['by'] === get_current_user_id() ? null : get_userdata( (int) $last['by'] );
+		return ( $user ? ' by ' . $user->display_name : ( (int) $last['by'] === get_current_user_id() ? ' in another window' : '' ) ) . ' at ' . $when;
 	}
 
 	/** The layout's index now, from its signature; null once the site's pages were grouped again. */

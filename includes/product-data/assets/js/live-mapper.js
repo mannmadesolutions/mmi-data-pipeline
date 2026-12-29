@@ -95,6 +95,8 @@
 		pickLimit: 'At most %n% picks for one part. Pick a block that holds several of them instead.',
 		title: 'Product Data mapper',
 		connecting: 'Connecting to the mapper window…',
+		moved: 'It is shown here as it is now.',
+		movedPick: 'It is shown here as it is now, and your pick is still here: Save again puts yours in its place.',
 		noAnswer: 'The store didn’t answer. Check the extension’s connection and try again.',
 		onePage: 'No product of ours has this as its own page. System requirements you pick here are read from this page for all of the site’s products.',
 		noMap: 'This site has no vendor map: none of our products has a verified page on it.',
@@ -454,7 +456,7 @@ details.pages a { color: var(--mmi-accent); text-decoration: underline; overflow
 
 	const state = {
 		map: null, products: 0, host: location.hostname.replace( /^www\./, '' ), part: fromRow ? BRIDGE.part : 'pictures', focus: fromRow, greeted: false, ref: 'delivered',
-		picking: fromRow, mode: 'add', proposals: {}, picks: [], stack: [], sel: '', custom: false, matched: [], extras: [], alike: [], layout: null, scope: 'site', dismissed: new Set(), dismissedFor: '', shown: {}, flash: null, shell: null, storedAt: '', testedSel: '',
+		picking: fromRow, mode: 'add', proposals: {}, seen: null, picks: [], stack: [], sel: '', custom: false, matched: [], extras: [], alike: [], layout: null, scope: 'site', dismissed: new Set(), dismissedFor: '', shown: {}, flash: null, shell: null, storedAt: '', testedSel: '',
 		carried: [], carriedHere: [], ownSel: '', draftFor: '', // carried: [ { url, sel, pics } ] picked on this layout's other pages, not saved yet (keepDraft()); ownSel: this page's share of sel
 		hover: null, tipText: '', browse: false, effect: null, loss: null, redraw: false, showSaved: false, saved: [], pageMode: false, away: '',
 		note: { text: MESSAGES.connecting, type: 'info', busy: true }, test: null, busy: false, editTimer: 0,
@@ -1398,6 +1400,28 @@ details.pages a { color: var(--mmi-accent); text-decoration: underline; overflow
 	 * Greets the server through the extension: the site's map, this page's products and layout, Claude's proposals and the
 	 * parts that can be undone. Opened from the extension panel's row for a part, it goes on picking that part.
 	 */
+	/** The saved pick this window shows for part k, as the store's word for it (VendorMaps::pick_rev()): a change says which it means, so one made in another window isn't replaced unseen. '' from a store that gives none. */
+	function seen( k, forLayout ) {
+		return state.seen ? ( state.seen[ forLayout ? 'layout' : 'site' ] || {} )[ k ] || 'none' : '';
+	}
+
+	/** A change refused because the pick was changed elsewhere since: the map as it is now, with this window's own picks kept to save over it, or not. */
+	function movedOn( r ) {
+		const d = r.data && r.data.moved ? r.data.hello || {} : null;
+		if ( ! d ) {
+			return false;
+		}
+		state.map = d.map || state.map;
+		state.undo = d.undo || {};
+		state.seen = d.seen || null;
+		state.proposals = d.proposals || state.proposals;
+		if ( state.layout && d.layout && d.layout.i === state.layout.i ) {
+			state.layout.own = d.layout.own;
+		}
+		state.note = { text: `${ r.message } ${ state.sel ? MESSAGES.movedPick : MESSAGES.moved }`, type: 'warning' };
+		return true;
+	}
+
 	async function hello() {
 		const r = await ask( 'hello' );
 		state.greeted = true;
@@ -1414,6 +1438,7 @@ details.pages a { color: var(--mmi-accent); text-decoration: underline; overflow
 			// A layout's row (BRIDGE.scope 'layout') saves for that layout only: the site is not the question there (owner 2026-12-18).
 			state.scope = BRIDGE.scope !== 'site' && state.layout && ( BRIDGE.scope === 'layout' || state.layout.pages >= 2 ) ? 'layout' : 'site';
 			state.proposals = r.data.proposals || {};
+			state.seen = r.data.seen || null;
 			state.undo = r.data.undo || {}; // parts whose site pick can be put back (VendorMaps::undoable())
 			const waiting = Object.values( state.proposals ).filter( ( p ) => p.status === 'proposed' ).length;
 			state.note = state.away ? { text: fill( MESSAGES.pageAway, { h: state.away } ), type: 'info' } : r.data.map ? { text: thisPage() + ( waiting ? fill( MESSAGES.waiting, { n: waiting } ) : '' ), type: 'info' } : { text: MESSAGES.noMap, type: 'warning' };
@@ -1610,9 +1635,9 @@ details.pages a { color: var(--mmi-accent); text-decoration: underline; overflow
 			return;
 		}
 		b.disabled = true;
-		const r = await ask( 'clear', { field: k, ...( own ? { layout: state.layout.i } : {} ) } );
+		const r = await ask( 'clear', { field: k, seen: seen( k, !! own ), ...( own ? { layout: state.layout.i } : {} ) } );
 		if ( ! r.ok ) {
-			state.note = { text: r.message || MESSAGES.noAnswer, type: 'error' };
+			state.note = movedOn( r ) ? state.note : { text: r.message || MESSAGES.noAnswer, type: 'error' };
 			render();
 			return;
 		}
@@ -1632,9 +1657,9 @@ details.pages a { color: var(--mmi-accent); text-decoration: underline; overflow
 	async function undoPart( b ) {
 		const k = state.part;
 		b.disabled = true;
-		const r = await ask( 'undo', { field: k } );
+		const r = await ask( 'undo', { field: k, seen: seen( k, false ) } );
 		if ( ! r.ok ) {
-			state.note = { text: r.message || MESSAGES.noAnswer, type: 'error' };
+			state.note = movedOn( r ) ? state.note : { text: r.message || MESSAGES.noAnswer, type: 'error' };
 			render();
 			return;
 		}
@@ -1726,9 +1751,10 @@ details.pages a { color: var(--mmi-accent); text-decoration: underline; overflow
 		state.note = { text: MESSAGES.saving, type: 'info', busy: true };
 		render();
 		const forLayout = scoped().layout !== undefined;
-		const r = await ask( 'save', { field: state.part, sel: state.sel, mode: mode(), html: pageHtml(), warn: warn.map( ( x ) => x.text ).join( ' ' ), where: `Picked on the live page ${ location.pathname }`, ...scoped() } );
+		const r = await ask( 'save', { field: state.part, sel: state.sel, mode: mode(), html: pageHtml(), warn: warn.map( ( x ) => x.text ).join( ' ' ), where: `Picked on the live page ${ location.pathname }`, seen: seen( state.part, forLayout ), ...scoped() } );
 		state.busy = false;
 		if ( r.ok ) {
+			state.seen = r.data.seen || state.seen;
 			rereadCopy(); // the save stored this page as shown
 			state.map = state.map || {};
 			state.map.fields = r.data.fields;
@@ -1751,7 +1777,7 @@ details.pages a { color: var(--mmi-accent); text-decoration: underline; overflow
 			if ( state.loss && state.loss.waiting ) {
 				effectSoon( true ); // saved while the server was busy: checked once it isn't
 			}
-		} else {
+		} else if ( ! movedOn( r ) ) {
 			const why = r.data || {};
 			state.test = why.test || state.test; // refused for reading nothing: the pages it was read on, one by one
 			state.rowsOpen = undefined;
@@ -2418,6 +2444,8 @@ details.pages a { color: var(--mmi-accent); text-decoration: underline; overflow
 
 	window.mmptLiveMapper = {
 		close: teardown,
+		/** What it is working on: the part's name, and the layout it saves for (-1 and '' for the whole site). */
+		on: () => ( { part: partName( state.part ), layout: draftScope(), letter: draftScope() < 0 ? '' : state.layout.letter } ),
 		/** Asked again while open: part is the panel row clicked (nothing: Pick a part on this page, the list). */
 		show( part ) {
 			if ( ! host.isConnected ) {

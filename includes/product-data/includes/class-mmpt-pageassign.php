@@ -245,4 +245,10 @@ final class PageAssign {
 			$rows
 		);
 	}
+
+	/** The product's page as the sheet lists it ('' when it has none). */
+	public static function page_of( int $id ): string {
+		$url = (string) get_post_meta( $id, 'vendor_product_url', true );
+		return str_starts_with( $url, 'http' ) ? $url : '';
+	}
 }

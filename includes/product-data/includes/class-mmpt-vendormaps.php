@@ -112,6 +112,7 @@ class VendorMaps {
 	const SUB_RE      = '#^/(?:[A-Za-z0-9._~%-]|\{slug\})+(?:/(?:[A-Za-z0-9._~%-]|\{slug\})+){0,3}$#'; // "/compatibility", or with {slug}: "/manuals/{slug}"
 	const SITEMAP_DIR = 'mmpt-site-pages'; // each site's whole sitemap list (private dir), for the sub-page finder
 	const SUB_SAMPLE  = 3;    // sub-pages read at once when a part is set to them (the runner reads the rest)
+	const SAVE_WAIT_S    = 10;                 // seconds a change to a map waits for another being written (alone())
 	const HISTORY_OPTION = 'mmpt_map_history'; // host → the last changes to its parts, for Undo
 	const HISTORY_MAX    = 30;
 	const MEASURE_EVERY  = 10 * MINUTE_IN_SECONDS; // a stale draft is measured again this often while its gaps are looked at
@@ -2568,8 +2569,7 @@ class VendorMaps {
 			$only = array_flip( MapTypes::layout_pages( $host )[ $layout ]['urls'] ?? [] );
 		}
 		$fields = $type ? (array) $type['fields'] : $row['fields'];
-		$before = $fields[ $field ] ?? null;
-		$own    = $type ? ( $type['fields'][ $field ] ?? null ) : null; // the layout's own pick before (none: it read the site's)
+		$before = $layout >= 0 ? ( $type['fields'][ $field ] ?? null ) : ( $fields[ $field ] ?? null ); // a layout with no pick of its own has none, whatever the site's is
 		$sel    = trim( (string) preg_replace( '/\s+/', ' ', $sel ) );
 		if ( $sel === '' ) {
 			unset( $fields[ $field ] );
@@ -2587,32 +2587,111 @@ class VendorMaps {
 			if ( $t['of'] > 0 && ! $t['found'] ) {
 				return self::nothing_found( $field, $sel, $mode, (string) $src, $t, $layout );
 			}
-			$fields[ $field ] = [ 'sel' => $sel, 'mode' => $mode, 'where' => mb_substr( $where !== '' ? $where : ( ( $fields[ $field ]['mode'] ?? '' ) === $mode ? (string) ( $fields[ $field ]['where'] ?? '' ) : '' ), 0, 200 ), 'source' => 'person', 'found' => $t['found'], 'of' => $t['of'], 'checked_at' => current_time( 'mysql', true ) ] + ( $src !== '' ? [ 'src' => $src ] : [] ) + ( $warn !== '' ? [ 'warn' => mb_substr( $warn, 0, 300 ) ] : [] ) + ( $via !== '' ? [ 'via' => $via ] : [] ) + ( ! empty( $before['live'] ) ? [ 'live' => $before['live'] ] : [] ); // a part in use stays in use with its new picks (as a confirmed map's edit does); a description of where only holds for the same way of reading; warn: what the live mapper flagged and the person saved anyway
+			$fields[ $field ] = [ 'sel' => $sel, 'mode' => $mode, 'where' => mb_substr( $where !== '' ? $where : ( ( $fields[ $field ]['mode'] ?? '' ) === $mode ? (string) ( $fields[ $field ]['where'] ?? '' ) : '' ), 0, 200 ), 'source' => 'person', 'found' => $t['found'], 'of' => $t['of'], 'checked_at' => current_time( 'mysql', true ) ] + ( $src !== '' ? [ 'src' => $src ] : [] ) + ( $warn !== '' ? [ 'warn' => mb_substr( $warn, 0, 300 ) ] : [] ) + ( $via !== '' ? [ 'via' => $via ] : [] ); // a description of where only holds for the same way of reading; warn: what the live mapper flagged and the person saved anyway
 		}
+		return self::alone( static fn() => self::store_pick( $host, $field, $fields[ $field ] ?? null, self::pick_rev( $before ), $layout ) );
+	}
+
+	/**
+	 * set_field()'s write, alone(). The test before it can take many seconds, so the map is read again here: only $field
+	 * is changed in it, and not when its pick is no longer the one the save started from ($was, a pick_rev()).
+	 * @return array|\WP_Error the site's map
+	 */
+	private static function store_pick( string $host, string $field, ?array $pick, string $was, int $layout ) {
+		$moved = self::moved( $host, $field, $layout, $was );
+		if ( $moved ) {
+			return $moved;
+		}
+		$now  = self::pick_now( $host, $field, $layout );
+		$pick = $pick && ! empty( $now['live'] ) ? $pick + [ 'live' => $now['live'] ] : $pick; // a part in use stays in use with its new picks (as a confirmed map's edit does)
 		if ( $layout >= 0 ) {
-			if ( ! $type && isset( $fields[ $field ] ) ) {
-				$type = MapTypes::for_layout( $host, $layout, true );
-				if ( is_wp_error( $type ) ) {
-					return $type;
-				}
+			$type = MapTypes::for_layout( $host, $layout, (bool) $pick );
+			if ( is_wp_error( $type ) ) {
+				return $type;
 			}
 			if ( $type ) {
-				MapTypes::set_part( $host, (string) $type['type_key'], $field, $fields[ $field ] ?? null );
-				PartHistory::record( $host, 'layout', (array) ( MapTypes::layout_pages( $host )[ $layout ]['sig'] ?? [] ), $field, $own, $fields[ $field ] ?? null );
+				MapTypes::set_part( $host, (string) $type['type_key'], $field, $pick );
+				PartHistory::record( $host, 'layout', (array) ( MapTypes::layout_pages( $host )[ $layout ]['sig'] ?? [] ), $field, $now, $pick );
 			}
 			return self::get( $host );
 		}
-		if ( $layout < 0 && $mode === 'page' && self::host( $src ) !== $host && ( $before['mode'] ?? '' ) === 'page' ) { // another page the part is kept on
-			$fields[ $field ] = self::with_kept( (array) $before, (array) $fields[ $field ] );
-			if ( is_wp_error( $fields[ $field ] ) ) {
-				return $fields[ $field ];
+		$row = self::get( $host );
+		if ( ! $row ) {
+			return new \WP_Error( 'mmpt_map', 'This site has no map any more.' );
+		}
+		if ( $pick && $pick['mode'] === 'page' && self::host( (string) ( $pick['src'] ?? '' ) ) !== $host && ( $now['mode'] ?? '' ) === 'page' ) { // another page the part is kept on
+			$pick = self::with_kept( (array) $now, $pick );
+			if ( is_wp_error( $pick ) ) {
+				return $pick;
 			}
 		}
-		if ( wp_json_encode( $before ) !== wp_json_encode( $fields[ $field ] ?? null ) ) {
-			self::remember( $host, $field, $before );
-			PartHistory::record( $host, 'site', null, $field, $before, $fields[ $field ] ?? null );
+		$fields = $row['fields'];
+		if ( $pick ) {
+			$fields[ $field ] = $pick;
+		} else {
+			unset( $fields[ $field ] );
+		}
+		if ( wp_json_encode( $now ) !== wp_json_encode( $pick ) ) {
+			self::remember( $host, $field, $now );
+			PartHistory::record( $host, 'site', null, $field, $now, $pick );
 		}
 		return self::save_fields( $host, $row, $fields, $field );
+	}
+
+	/* ── Two windows, two people (owner 2026-12-29) ────────────────────── */
+
+	/** What a pick reads, as a short word: the same for two picks that read alike, whatever was counted of them since. 'none': no pick. */
+	public static function pick_rev( ?array $pick ): string {
+		if ( empty( $pick['sel'] ) && empty( $pick['generic'] ) ) {
+			return 'none';
+		}
+		return substr( md5( (string) wp_json_encode( [ (string) ( $pick['sel'] ?? '' ), (string) ( $pick['mode'] ?? '' ), (string) ( $pick['src'] ?? '' ), array_values( (array) ( $pick['also'] ?? [] ) ), ! empty( $pick['generic'] ) ] ) ), 0, 12 );
+	}
+
+	/** The saved pick of $field now: the site's, or (from 0) that layout's own. */
+	private static function pick_now( string $host, string $field, int $layout ): ?array {
+		$from = $layout >= 0 ? MapTypes::for_layout( $host, $layout ) : self::get( $host );
+		return is_array( $from ) ? ( $from['fields'][ $field ] ?? null ) : null;
+	}
+
+	/**
+	 * The refusal when $field's pick isn't the one a window was shown ($seen, its pick_rev()), saying who changed it and
+	 * when; null when it is. A save from a window that hasn't seen the change would silently replace it.
+	 */
+	public static function moved( string $host, string $field, int $layout, string $seen ): ?\WP_Error {
+		$now = self::pick_now( $host, $field, $layout );
+		if ( self::pick_rev( $now ) === $seen ) {
+			return null;
+		}
+		$sig  = $layout >= 0 ? (array) ( MapTypes::layout_pages( $host )[ $layout ]['sig'] ?? [] ) : null;
+		$name = ( $sig === null ? 'The site’s pick' : 'Layout ' . LayoutMaps::letter( $layout ) . '’s pick' ) . ' of ' . ( self::FIELDS[ $field ][0] ?? $field );
+		return new \WP_Error( 'mmpt_map_moved', sprintf( '%s was changed%s after this window read it, so nothing was saved.', $name, PartHistory::by_whom( $host, $field, $sig, $now ) ) );
+	}
+
+	/**
+	 * Run $fn while no other change to a map is being written, so each reads what the one before it left: a map's parts are
+	 * one record, and two saves at once each wrote back the parts as they were before the other. One lock for every site: the
+	 * undo lists are shared, and a write takes a moment. @return mixed|\WP_Error what $fn gives
+	 */
+	public static function alone( callable $fn ) {
+		static $held = false;
+		if ( $held ) {
+			return $fn(); // a change made of others
+		}
+		global $wpdb;
+		$lock = Module::lock_name( 'mmpt_map_save' );
+		if ( ! (int) $wpdb->get_var( $wpdb->prepare( 'SELECT GET_LOCK(%s, %d)', $lock, self::SAVE_WAIT_S ) ) ) {
+			return new \WP_Error( 'mmpt_map_busy', 'Another change to a site’s map is being saved, so nothing was changed. Try again in a moment.' );
+		}
+		$held = true;
+		wp_cache_delete( self::HISTORY_OPTION, 'options' ); // read again: another request may have added to them since this one started
+		wp_cache_delete( PartHistory::OPTION, 'options' );
+		try {
+			return $fn();
+		} finally {
+			$held = false;
+			$wpdb->query( $wpdb->prepare( 'SELECT RELEASE_LOCK(%s)', $lock ) );
+		}
 	}
 
 	/**
@@ -2645,7 +2724,7 @@ class VendorMaps {
 	 * Put the site's part back to $part as it was kept (null: no pick), untested: PartHistory's Undo and Redo, which
 	 * restore a pick that was tested when it was made. @return array|\WP_Error the site's map
 	 */
-	public static function put_part( string $host, string $field, ?array $part ) {
+	public static function put_part( string $host, string $field, ?array $part ) { // inside alone(): PartHistory::step()
 		$row = self::get( $host );
 		if ( ! $row ) {
 			return new \WP_Error( 'mmpt_map', 'This site has no map.' );
@@ -2723,7 +2802,7 @@ class VendorMaps {
 	 * Put one part of a draft in use on its own ($on), or back to being only the draft's (PartFill). A confirmed map's
 	 * parts are all in use already. The reader sees it at once, and the site's pages are read again with it (stamp()).
 	 */
-	public static function set_live( string $host, string $field, bool $on ): ?array {
+	public static function set_live( string $host, string $field, bool $on ): ?array { // inside alone(): PartFill
 		$row = self::get( $host );
 		if ( ! $row || empty( $row['fields'][ $field ]['sel'] ) || $row['status'] === 'confirmed' || ! empty( $row['fields'][ $field ]['live'] ) === $on ) {
 			return $row;
@@ -2756,9 +2835,15 @@ class VendorMaps {
 	/**
 	 * Put a part back as it was before its last change (§6 item 7b): the site's pick, not a layout's. The history entry
 	 * is used up, so a second Undo goes one change further back. A part that had no pick before is cleared.
+	 * $seen: the pick the window asking was shown (pick_rev()), '' when it doesn't say.
 	 * @return array|\WP_Error the site's map
 	 */
-	public static function undo_part( string $host, string $field ) {
+	public static function undo_part( string $host, string $field, string $seen = '' ) {
+		return self::alone( static fn() => ( $seen !== '' ? self::moved( $host, $field, -1, $seen ) : null ) ?? self::undo_last( $host, $field ) );
+	}
+
+	/** undo_part()'s change, alone(). @return array|\WP_Error */
+	private static function undo_last( string $host, string $field ) {
 		$h    = self::host( $host );
 		$all  = (array) get_option( self::HISTORY_OPTION, [] );
 		$list = array_values( (array) ( $all[ $h ] ?? [] ) );
@@ -3387,9 +3472,9 @@ class VendorMaps {
 		if ( ! $row || $row['status'] !== 'confirmed' ) {
 			return [ 'host' => self::host( $host ), 'skipped' => 'not confirmed' ];
 		}
-		$fields = $row['fields'];
-		$out    = [ 'host' => $row['host'], 'broke' => [], 'recovered' => [] ];
-		foreach ( array_diff_key( $fields, self::NOT_MAPPED ) as $f => $d ) {
+		$out   = [ 'host' => $row['host'], 'broke' => [], 'recovered' => [] ];
+		$marks = [];
+		foreach ( array_diff_key( $row['fields'], self::NOT_MAPPED ) as $f => $d ) {
 			if ( empty( $d['sel'] ) ) {
 				continue;
 			}
@@ -3397,19 +3482,39 @@ class VendorMaps {
 			$was    = (int) ( $d['of'] ?? 0 ) ? (int) $d['found'] / (int) $d['of'] : 0;
 			$now    = $t['of'] ? $t['found'] / $t['of'] : 0;
 			$broken = $t['of'] >= self::HEALTH_MIN && ( ! $t['found'] || ( $was > 0 && $now < $was * self::HEALTH_DROP ) );
-			if ( $broken && empty( $d['health']['broken'] ) ) {
-				$out['broke'][] = $f;
-			} elseif ( ! $broken && ! empty( $d['health']['broken'] ) ) {
-				$out['recovered'][] = $f;
-			}
-			$fields[ $f ]['health'] = [ 'found' => $t['found'], 'of' => $t['of'], 'broken' => $broken, 'at' => current_time( 'mysql', true ) ];
+			$marks[ $f ] = [ 'found' => $t['found'], 'of' => $t['of'], 'broken' => $broken, 'at' => current_time( 'mysql', true ) ];
 		}
-		$changed = $out['broke'] || $out['recovered']; // a broken part leaves the reader's map, a recovered one rejoins it
-		self::update( $row['host'], [ 'fields' => wp_json_encode( $fields ), 'checked_at' => current_time( 'mysql', true ) ] + ( $changed ? [ 'map_at' => current_time( 'mysql', true ) ] : [] ) );
+		$kept = self::alone( static fn() => self::mark_health( $row, $marks ) );
+		if ( is_wp_error( $kept ) ) {
+			return [ 'host' => $row['host'], 'skipped' => $kept->get_error_message() ];
+		}
+		foreach ( $kept as $f ) {
+			$was = ! empty( $row['fields'][ $f ]['health']['broken'] );
+			if ( $was !== $marks[ $f ]['broken'] ) {
+				$out[ $was ? 'recovered' : 'broke' ][] = $f;
+			}
+		}
 		if ( $out['broke'] ) {
 			Module::warn( 'Vendor map stopped matching', [ 'host' => $row['host'], 'fields' => $out['broke'] ] );
 		}
 		return $out;
+	}
+
+	/**
+	 * health()'s marks on the map as it is now: testing a site takes minutes, so a part picked again meanwhile keeps its new
+	 * pick, unmarked. $row: the map tested. @return string[] the parts marked
+	 */
+	private static function mark_health( array $row, array $marks ): array {
+		$fields  = (array) ( self::get( $row['host'] )['fields'] ?? [] );
+		$kept    = array_keys( array_filter( $marks, static fn( $m, $f ) => self::pick_rev( $fields[ $f ] ?? null ) === self::pick_rev( $row['fields'][ $f ] ), ARRAY_FILTER_USE_BOTH ) );
+		$changed = false; // a broken part leaves the reader's map, a recovered one rejoins it
+		foreach ( $kept as $f ) {
+			$changed                = $changed || ! empty( $fields[ $f ]['health']['broken'] ) !== $marks[ $f ]['broken'];
+			$fields[ $f ]['health'] = $marks[ $f ];
+		}
+		$now = current_time( 'mysql', true );
+		self::update( $row['host'], [ 'checked_at' => $now ] + ( $kept ? [ 'fields' => wp_json_encode( $fields ) ] : [] ) + ( $changed ? [ 'map_at' => $now ] : [] ) );
+		return $kept;
 	}
 
 	/* ── Filling products (Scrape) ─────────────────────────────────────── */
@@ -3943,8 +4048,20 @@ class VendorMaps {
 				$fields[ $k ]['of']    = (int) $f['health']['of'];
 			}
 		}
-		$now = current_time( 'mysql', true );
-		self::update( $row['host'], [ 'status' => 'confirmed', 'map_at' => $now, 'confirmed_at' => $now, 'confirmed_by' => get_current_user_id(), 'fields' => wp_json_encode( $fields ) ] );
+		$revs  = static fn( array $of ) => array_filter( array_map( [ __CLASS__, 'pick_rev' ], $of ), static fn( $rev ) => $rev !== 'none' );
+		$saved = self::alone(
+			static function () use ( $row, $fields, $revs ) {
+				if ( $revs( (array) ( self::get( $row['host'] )['fields'] ?? [] ) ) != $revs( $row['fields'] ) ) { // the same parts with the same picks, in any order
+					return false;
+				}
+				$now = current_time( 'mysql', true );
+				self::update( $row['host'], [ 'status' => 'confirmed', 'map_at' => $now, 'confirmed_at' => $now, 'confirmed_by' => get_current_user_id(), 'fields' => wp_json_encode( $fields ) ] );
+				return true;
+			}
+		);
+		if ( $saved !== true ) {
+			return new \WP_REST_Response( [ 'message' => is_wp_error( $saved ) ? $saved->get_error_message() : 'Not confirmed: a pick was changed in another window meanwhile. Look at the map as it is now, then confirm it.' ], 409 );
+		}
 		self::audit( 'vendor_maps.confirm', $row['host'] );
 		self::queue( 'refresh', $row['host'] ); // the list's numbers follow what the reader now does
 		return null;

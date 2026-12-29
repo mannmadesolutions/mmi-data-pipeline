@@ -86,6 +86,35 @@ site that sits under a product's page offers the same for that product. A page b
 On a site made for one product, where the home page is the page of every product of ours there, the site's other pages count as
 under it (`PictureSources::is_whole_site()`). Its System requirements links open that page with the mapper picking the part.
 
+## Two windows on the same thing
+
+The extension can be open in any number of tabs and windows, and several people can work on one store. Two things keep them
+from undoing each other (owner, 2026-12-29).
+
+**The check, before work starts.** Opening the mapper, the picture picker, the block marker or Products and pages first asks
+the browser's other tabs what they are in the middle of (`others`, `sw-part.js` `whoElse()`; each tab answers with `panel.js`
+`working()`). When one is on the same product, the same layout of a site (a pick for the whole site meets every layout), or
+the same site's product pages, the panel says so and offers **Go to that window**, and **Move it here** for a mapper (its
+unsaved pick comes along) or **Open it here too** for the rest. A panel that is only looked at says when another window is at
+work there. Nothing is kept about it: a closed tab simply doesn't answer. Tabs that only show the panel are never reported, since a
+product's page and its maker's page are often open side by side.
+
+**The guard, when it is saved.** This one is the store's, so it also covers another browser, computer or person. Each change that
+replaces something carries what its window was shown, and is refused (409, nothing written) when that isn't what is there now:
+
+| Change | Carries | Checked by |
+|---|---|---|
+| A pick saved, cleared or undone, for a site or a layout | `seen` | `VendorMaps::moved()` |
+| A product's pictures set as a whole | `had` | `ExtBridge::pictures_moved()` |
+| A disclaimer typed | `was` | `ExtBridge::disclaimer()` |
+| A product's page set in Products and pages | `was`, per product | `ExtBridge::assign_save()` |
+
+The panel then shows what is there now, says who changed a pick and when, and keeps what was picked: saving again is then a
+decision. Adding pictures, videos or demos takes nothing away, so it isn't refused. Writes to a site's map take turns
+(`VendorMaps::alone()`), each reading the map afresh, and a site's commits have a lock of their own (`LayoutMaps`).
+
+After a change, the other tabs on that product or site read it again: at once when they are in sight, otherwise when next looked at.
+
 ## Audio demos
 
 The picker lists the page's SoundCloud tracks and playlists, its audio files, and its video players that aren't muted (a

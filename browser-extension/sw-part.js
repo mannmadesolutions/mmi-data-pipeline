@@ -8,7 +8,8 @@
  * Messages, from the scripts on a maker's page (panel.js, mapper.js, pictures.js, send.js): page / snapshot / map / write
  * / undo / pictures / veto / products / link / next / send / … (each one of ExtBridge's routes); inject, which puts the
  * live mapper, the picture picker or Send this site on that page; carry, a map step's part for the page the panel moves
- * this tab to; focus, which remembers the product Next opened in this tab; hand, the product in hand. From bridge-part.js
+ * this tab to; focus, which remembers the product Next opened in this tab; hand, the product in hand; others and othertab,
+ * what the browser's other tabs are working on and the way to them. From bridge-part.js
  * on the store's admin pages: opensend / sendstop / sendsay, openoverview (Makers' ↗) and openpick (a map step), libstate
  * and liballow (the Reference library section).
  */
@@ -20,6 +21,7 @@
 	const { saved, storeNow, storeTabs, allowed, askAllow, originOf, bareHost, flash, startPanel, TITLE } = self.mmiExt;
 	const MESSAGES = Object.assign( {}, self.mmiExt.MESSAGES, {
 		sendClosed: 'Its tab was closed before it finished. What was sent is kept.',
+		otherGone: 'That window has finished or was closed. Try again here.',
 	} );
 	/** A call to one of Product Data's routes ("ext/page"). */
 	const api = ( route, body ) => self.mmiExt.api( ID, route, body );
@@ -36,6 +38,11 @@
 	const DRAFT = { ms: 12 * 60 * 60 * 1000, pages: 12, sel: 2000, pics: 12 }; // a mapper pick not saved yet (mapDraft): kept 12 hours, this much of it
 	/** A map part a step may open the mapper on (VendorMaps::FIELDS' keys). */
 	const PARTS = /^[a-z_]{2,20}$/;
+
+	const OTHER_MS = 1500; // a tab that doesn't say what it is doing in this time (asleep, or its page is hung) isn't waited for
+
+	/** Messages that change how a maker's site is read, with the ops that do: every panel on that site shows it (tellOthers). */
+	const SITE_CHANGES = { map: [ 'save', 'clear', 'undo', 'proposal', 'skippics' ], layoutmap: [ 'none', 'commit', 'commitsite', 'skippics', 'undo', 'redo', 'reader' ] };
 
 	/** Messages that change a product, with the ops of theirs that only read. */
 	const CHANGES = { write: [], undo: [], snapshot: [], scrape: [], link: [], veto: [], disclaimer: [], layoutmap: [ 'issues' ], block: [], pictures: [ 'check', 'how' ], mapping: [ 'list', 'brands' ], reqpage: [ 'match' ], group: [ 'review' ], backup: [ 'check' ], assign: [ 'list', 'match', 'state' ] };
@@ -61,17 +68,58 @@
 
 	/**
 	 * The panels open in other tabs on product `id` show it again (owner 2026-11-16: our product page's panel follows a
-	 * commit made on the maker's page, and the other way round). Only tabs whose panel is open are asked (panelstate).
+	 * commit made on the maker's page, and the other way round), and those on site `host` ('' for none) when its map changed.
 	 */
-	async function tellOthers( sender, id ) {
-		const from = sender.tab ? sender.tab.id : 0;
-		const open = id > 0 ? await chrome.storage.session.get( null ).catch( () => ( {} ) ) : {};
-		for ( const [ key, v ] of Object.entries( open ) ) {
-			const tabId = Number( ( /^panel(\d+)$/.exec( key ) || [] )[ 1 ] );
-			if ( tabId && tabId !== from && v && v.open ) {
-				chrome.scripting.executeScript( { target: { tabId }, func: ( p ) => window.__mmiExtPanel && window.__mmiExtPanel.changed && window.__mmiExtPanel.changed( p ), args: [ id ] } ).catch( () => {} );
-			}
+	async function tellOthers( sender, id, host ) {
+		for ( const tabId of id > 0 || host ? await otherPanels( sender ) : [] ) {
+			chrome.scripting.executeScript( { target: { tabId }, func: ( p, h ) => window.__mmiExtPanel && window.__mmiExtPanel.changed && window.__mmiExtPanel.changed( p, h ), args: [ id, host ] } ).catch( () => {} );
 		}
+	}
+
+	/** The other tabs, in any window, whose panel is open (panelstate). */
+	async function otherPanels( sender ) {
+		const from = sender.tab ? sender.tab.id : 0;
+		const open = await chrome.storage.session.get( null ).catch( () => ( {} ) );
+		return Object.entries( open ).map( ( [ key, v ] ) => ( v && v.open ? Number( ( /^panel(\d+)$/.exec( key ) || [] )[ 1 ] ) || 0 : 0 ) ).filter( ( id ) => id && id !== from );
+	}
+
+	/**
+	 * What this browser's other tabs are in the middle of (owner 2026-12-29: the extension open in several windows on one
+	 * product, layout or brand): each is asked now (panel.js working()), so nothing is kept that a closed tab leaves behind.
+	 * @return { ok, data: [ working()'s answer with its tab ] }
+	 */
+	async function whoElse( sender ) {
+		const ask = async ( tabId ) => {
+			const tab = await chrome.tabs.get( tabId ).catch( () => null );
+			if ( ! tab || tab.discarded ) {
+				return null; // put to sleep by Chrome: its page, and what was open on it, is gone
+			}
+			const said = await Promise.race( [
+				chrome.scripting.executeScript( { target: { tabId }, func: () => ( window.__mmiExtPanel && window.__mmiExtPanel.working ? window.__mmiExtPanel.working() : null ) } ).catch( () => null ),
+				new Promise( ( go ) => setTimeout( () => go( null ), OTHER_MS ) ),
+			] );
+			const w = said && said[ 0 ] && said[ 0 ].result;
+			return w ? { ...w, tab: tabId } : null;
+		};
+		return { ok: true, data: ( await Promise.all( ( await otherPanels( sender ) ).map( ask ) ) ).filter( Boolean ) };
+	}
+
+	/** Goes to another tab at work, or (release) has it close its mapper: the pick not saved yet is kept (mapDraft) and opens here. */
+	async function otherTab( sender, tabId, op ) {
+		const gone = { ok: false, data: { message: MESSAGES.otherGone } };
+		if ( ! ( await otherPanels( sender ) ).includes( tabId ) ) {
+			return gone;
+		}
+		if ( op === 'release' ) {
+			const r = await chrome.scripting.executeScript( { target: { tabId }, func: () => !! ( window.__mmiExtPanel && window.__mmiExtPanel.release && window.__mmiExtPanel.release() ) } ).catch( () => null );
+			return r && r[ 0 ] && r[ 0 ].result ? { ok: true } : gone;
+		}
+		const tab = await chrome.tabs.update( tabId, { active: true } ).catch( () => null );
+		if ( ! tab ) {
+			return gone;
+		}
+		await chrome.windows.update( tab.windowId, { focused: true } ).catch( () => {} );
+		return { ok: true };
 	}
 
 	/** Next opened this product's page in this tab: remembered (this browser session only) for the panel there. */
@@ -526,18 +574,19 @@
 		onTabLoaded: tabLoaded,
 		onTabClosed: ( tabId ) => chrome.storage.session.remove( [ `focus${ tabId }`, `hand${ tabId }`, `site${ tabId }`, `pick${ tabId }`, `carry${ tabId }` ] ),
 		afterReply: ( msg, sender, res ) => {
-			if ( changes( msg, res ) ) {
-				tellOthers( sender, Number( msg.product ) );
+			const site = ( SITE_CHANGES[ msg.type ] || [] ).includes( String( msg.op || '' ) ) && res && res.ok && ! ( res.data && ( res.data.dry || res.data.more ) ); // more: a whole site's commit still checking
+			if ( site || changes( msg, res ) ) {
+				tellOthers( sender, Number( msg.product ) || 0, site ? bareHost( String( msg.url || '' ) ) : '' );
 			}
 		},
 		messages: {
 			page: async ( msg, sender ) => api( 'ext/page', { url: String( msg.url || '' ), product: Number( msg.product ) || ( await takeFocus( sender, String( msg.url || '' ) ) ), site: msg.site ? 1 : 0, look: msg.look ? 1 : 0, title: String( msg.title || '' ).slice( 0, 300 ), drill: String( msg.drill || '' ).slice( 0, 40 ) } ),
 			scrape: ( msg, sender ) => api( 'ext/scrape', { url: String( msg.url || '' ), product: Number( msg.product ) || 0 } ),
 			snapshot: ( msg, sender ) => api( 'ext/snapshot', { url: String( msg.url || '' ), html: String( msg.html || '' ), product: Number( msg.product ) || 0 } ),
-			map: ( msg, sender ) => api( 'ext/map', { url: String( msg.url || '' ), op: String( msg.op || '' ), field: String( msg.field || '' ), sel: String( msg.sel || '' ), mode: String( msg.mode || '' ), html: String( msg.html || '' ), warn: String( msg.warn || '' ), where: String( msg.where || '' ), layout: Number.isInteger( msg.layout ) ? msg.layout : '', lines: ( msg.lines || [] ).slice( 0, 20 ).map( String ), pictures: marks( msg.pictures ), undo: msg.undo ? 1 : 0, offset: Number( msg.offset ) || 0, proposal: Number( msg.proposal ) || 0, decision: String( msg.decision || '' ) } ),
-			write: ( msg, sender ) => api( 'ext/write', { url: String( msg.url || '' ), product: Number( msg.product ) || 0, expect: ( msg.expect || [] ).map( String ), only: ( msg.only || [] ).map( String ), gallery: setOf( msg.gallery ), how: String( msg.how || '' ), html: String( msg.html || '' ) } ),
+			map: ( msg, sender ) => api( 'ext/map', { url: String( msg.url || '' ), op: String( msg.op || '' ), field: String( msg.field || '' ), sel: String( msg.sel || '' ), mode: String( msg.mode || '' ), html: String( msg.html || '' ), warn: String( msg.warn || '' ), where: String( msg.where || '' ), layout: Number.isInteger( msg.layout ) ? msg.layout : '', seen: String( msg.seen || '' ), lines: ( msg.lines || [] ).slice( 0, 20 ).map( String ), pictures: marks( msg.pictures ), undo: msg.undo ? 1 : 0, offset: Number( msg.offset ) || 0, proposal: Number( msg.proposal ) || 0, decision: String( msg.decision || '' ) } ),
+			write: ( msg, sender ) => api( 'ext/write', { url: String( msg.url || '' ), product: Number( msg.product ) || 0, expect: ( msg.expect || [] ).map( String ), only: ( msg.only || [] ).map( String ), gallery: setOf( msg.gallery ), ...( msg.had ? { had: setOf( msg.had ) } : {} ), how: String( msg.how || '' ), html: String( msg.html || '' ) } ),
 			undo: ( msg, sender ) => api( 'ext/undo', { url: String( msg.url || '' ), product: Number( msg.product ) || 0, what: String( msg.what || '' ) } ),
-			pictures: ( msg, sender ) => api( 'ext/pictures', { op: String( msg.op || '' ), url: String( msg.url || '' ), product: Number( msg.product ) || 0, pictures: ( msg.pictures || [] ).map( String ), also: alsoFor( msg.also ), how: String( msg.how || '' ), drill: String( msg.drill || '' ), videos: ( msg.videos || [] ).map( String ), audio: ( msg.audio || [] ).map( String ), audio_names: namesOf( msg.audio_names ), html: String( msg.html || '' ) } ),
+			pictures: ( msg, sender ) => api( 'ext/pictures', { op: String( msg.op || '' ), url: String( msg.url || '' ), product: Number( msg.product ) || 0, pictures: ( msg.pictures || [] ).map( String ), ...( msg.had ? { had: setOf( msg.had ) } : {} ), also: alsoFor( msg.also ), how: String( msg.how || '' ), drill: String( msg.drill || '' ), videos: ( msg.videos || [] ).map( String ), audio: ( msg.audio || [] ).map( String ), audio_names: namesOf( msg.audio_names ), html: String( msg.html || '' ) } ),
 			block: ( msg, sender ) => api( 'ext/block', { url: String( msg.url || '' ), product: Number( msg.product ) || 0, sel: String( msg.sel || '' ), html: String( msg.html || '' ), ...( msg.kind !== undefined ? { kind: String( msg.kind ) } : {} ) } ), // kind: what the page's products are (one product sold different ways, or '')
 			veto: ( msg, sender ) => api( 'ext/veto', { url: String( msg.url || '' ), product: Number( msg.product ) || 0, picture: String( msg.picture || '' ) } ),
 			backup: ( msg, sender ) => api( 'ext/backup', { url: String( msg.url || '' ), product: Number( msg.product ) || 0, part: String( msg.part || '' ), op: String( msg.op || '' ), html: String( msg.html || '' ) } ),
@@ -548,7 +597,7 @@
 			site: ( msg, sender ) => api( 'ext/site', { url: String( msg.url || '' ), op: String( msg.op || '' ), product: Number( msg.product ) || 0 } ),
 			layout: ( msg, sender ) => api( 'ext/layout', { url: String( msg.url || '' ), op: String( msg.op || '' ), part: String( msg.part || '' ), offset: Number( msg.offset ) || 0, product: Number( msg.product ) || 0, batch: String( msg.batch || '' ), fresh: msg.fresh ? 1 : 0 } ),
 			mapping: ( msg, sender ) => api( 'ext/mapping', { url: String( msg.url || '' ), op: String( msg.op || '' ), product: Number( msg.product ) || 0, was: String( msg.was || '' ), target: String( msg.target || '' ), term: Number( msg.term ) || 0, q: String( msg.q || '' ), html: String( msg.html || '' ), panel: msg.panel ? 1 : 0, ...( msg.pages ? { pages: Object.fromEntries( Object.entries( msg.pages ).slice( 0, 50 ).map( ( [ id, page ] ) => [ Number( id ), String( page ) ] ) ) } : {} ), ...( msg.products ? { products: msg.products.slice( 0, 50 ).map( Number ), drill: String( msg.drill || '' ).slice( 0, 40 ), page_title: String( msg.title || '' ).slice( 0, 300 ) } : {} ) } ),
-			assign: ( msg, sender ) => api( 'ext/assign', { url: String( msg.url || '' ), op: String( msg.op || '' ), links: ( msg.links || [] ).slice( 0, 500 ).map( String ), products: ( msg.products || [] ).slice( 0, 50 ).map( Number ), items: ( msg.items || [] ).slice( 0, 50 ).map( ( x ) => ( { id: Number( x.id ) || 0, url: String( x.url || '' ) } ) ), fresh: msg.fresh ? 1 : 0 } ),
+			assign: ( msg, sender ) => api( 'ext/assign', { url: String( msg.url || '' ), op: String( msg.op || '' ), links: ( msg.links || [] ).slice( 0, 500 ).map( String ), products: ( msg.products || [] ).slice( 0, 50 ).map( Number ), items: ( msg.items || [] ).slice( 0, 50 ).map( ( x ) => ( { id: Number( x.id ) || 0, url: String( x.url || '' ), ...( x.was !== undefined ? { was: String( x.was ) } : {} ) } ) ), fresh: msg.fresh ? 1 : 0 } ),
 			settings: ( msg, sender ) => api( 'ext/settings', { url: String( msg.url || '' ), key: String( msg.key || '' ), on: msg.on ? 1 : 0, product: Number( msg.product ) || 0, drill: String( msg.drill || '' ) } ),
 			layoutmap: ( msg, sender ) => api( 'ext/layoutmap', { url: String( msg.url || '' ), op: String( msg.op || '' ), layout: Number( msg.layout ) || 0, key: String( msg.key || '' ), part: String( msg.part || '' ), undo: msg.undo ? 1 : 0, pictures: marks( msg.pictures ), product: Number( msg.product ) || 0, drill: String( msg.drill || '' ).slice( 0, 40 ), dry: msg.dry ? 1 : 0 } ),
 			sitepart: ( msg, sender ) => api( 'ext/sitepart', { url: String( msg.url || '' ), op: String( msg.op || '' ), part: String( msg.part || '' ), offset: Number( msg.offset ) || 0, product: Number( msg.product ) || 0, batch: String( msg.batch || '' ), fresh: msg.fresh ? 1 : 0 } ),
@@ -556,7 +605,7 @@
 			held: ( msg, sender ) => api( 'ext/held', { url: String( msg.url || '' ), product: Number( msg.product ) || 0 } ),
 			reqpage: ( msg, sender ) => api( 'ext/reqpage', { url: String( msg.url || '' ), op: String( msg.op || '' ), page: String( msg.page || '' ), words: String( msg.words || '' ), product: Number( msg.product ) || 0, html: String( msg.html || '' ) } ),
 			hand: ( msg, sender ) => inHand( sender, String( msg.op || '' ), Number( msg.product ) || 0, String( msg.title || '' ), String( msg.url || '' ), String( msg.for || '' ) ),
-			disclaimer: ( msg, sender ) => api( 'ext/disclaimer', { url: String( msg.url || '' ), product: Number( msg.product ) || 0, text: String( msg.text || '' ) } ),
+			disclaimer: ( msg, sender ) => api( 'ext/disclaimer', { url: String( msg.url || '' ), product: Number( msg.product ) || 0, text: String( msg.text || '' ), ...( msg.was !== undefined ? { was: String( msg.was ) } : {} ) } ),
 			example: ( msg, sender ) => api( 'ext/example', { url: String( msg.url || '' ), product: Number( msg.product ) || 0, parts: ( msg.parts || [] ).map( String ), scope: String( msg.scope || '' ), stays: msg.stays ? 1 : 0 } ),
 			focus: ( msg, sender ) => keepFocus( sender, Number( msg.product ) || 0, String( msg.url || '' ), String( msg.title || '' ) ),
 			inject: ( msg, sender ) => inject( sender, String( msg.set || '' ) ),
@@ -566,6 +615,8 @@
 			carry: ( msg, sender ) => carryPick( sender, String( msg.url || '' ), String( msg.part || '' ), String( msg.scope || '' ), !! msg.fix ),
 			carrypics: ( msg, sender ) => carryPics( sender, msg ),
 			mapdraft: ( msg ) => mapDraft( msg ),
+			others: ( msg, sender ) => whoElse( sender ),
+			othertab: ( msg, sender ) => otherTab( sender, Number( msg.tab ) || 0, String( msg.op || '' ) ),
 			sendstop: ( msg, sender ) => stopSend( String( msg.host || '' ) ),
 			sendsay: ( msg, sender ) => relaySend( sender, msg ),
 			libstate: ( msg, sender ) => libState( sender ),

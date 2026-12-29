@@ -1284,9 +1284,13 @@
 		state.saving = true;
 		state.note = MESSAGES.layoutSaving.replace( '%l', l.letter );
 		render();
-		const res = await chrome.runtime.sendMessage( { type: 'map', op: 'save', url: location.href, field: 'pictures', sel, mode: '', html, where: `Gallery picked on the live page ${ location.pathname }`, layout: l.i } ).catch( () => null );
+		const res = await chrome.runtime.sendMessage( { type: 'map', op: 'save', url: location.href, field: 'pictures', sel, mode: '', html, where: `Gallery picked on the live page ${ location.pathname }`, layout: l.i, seen: l.seen || '' } ).catch( () => null );
 		state.saving = false;
 		const d = ( res && res.data ) || {};
+		const seen = ( d.moved ? ( d.hello || {} ).seen : d.seen ) || null;
+		if ( seen ) { // what is saved now, whoever saved it: said, so pressing it again is a decision
+			l.seen = ( seen.layout || {} ).pictures || 'none';
+		}
 		const f = d.field || d; // a Save answers with the layout's part; the browser check's copy only tests
 		const say = ( m ) => m.replace( /%l/g, l.letter ).replace( '%f', f.found ?? '?' ).replace( '%o', f.of ?? '?' );
 		state.note = res && res.ok ? say( d.field ? MESSAGES.layoutSaved : MESSAGES.layoutTested ) : d.message || MESSAGES.reloaded;
@@ -1569,6 +1573,7 @@
 			pictures: [ ...state.picks.filter( ( p ) => ! shared() || p.for.has( focus ) ).map( ( p ) => p.src ), ...( whole() && state.picks.length && ! shared() ? state.keep : [] ) ],
 			also,
 			how: whole() ? 'replace' : 'add',
+			had: state.had, // the pictures this picker was shown: a set made from them isn't written over others
 			videos: Array.from( state.chosen ).map( ( id ) => `https://www.youtube.com/watch?v=${ id }` ),
 			audio: Array.from( state.heard ),
 			audio_names: Object.fromEntries( state.audio.filter( ( a ) => state.heard.has( a.url ) ).map( ( a ) => [ a.url, a.name ] ) ),
@@ -1584,6 +1589,9 @@
 		}
 		state.note = ( res && res.data && res.data.message ) || MESSAGES.reloaded;
 		render();
+		if ( res && res.data && res.data.moved ) {
+			check(); // the pictures it has now; the picks stay
+		}
 	}
 
 	window.__mmiExtPicker = {
@@ -1622,6 +1630,8 @@
 		const res = await chrome.runtime.sendMessage( { type: 'pictures', op: 'check', url: location.href, product: pickFor.product, pictures: srcs } ).catch( () => null );
 		const kinds = ( res && res.ok && res.data.kinds ) || {};
 		state.layout = ( res && res.ok && res.data.layout ) || null;
+		state.had = res && res.ok && Array.isArray( res.data.now ) ? res.data.now.map( ( x ) => x.t ) : null;
+		state.keep = new Set( [ ...state.keep ].filter( ( t ) => ( state.had || [] ).includes( t ) ) ); // looked at again after a refusal: one gone since can't be kept
 		state.now = ( res && res.ok && Array.isArray( res.data.now ) ? res.data.now : [] ).filter( ( x ) => /^https?:\/\//i.test( x.i ) );
 		Object.entries( kinds ).forEach( ( [ src, kind ] ) => state.kinds.set( src, kind ) );
 		state.products = ( res && res.ok && Array.isArray( res.data.products ) ? res.data.products : [] ).map( ( x ) => ( { id: Number( x.id ), name: String( x.name || '' ), title: String( x.title || x.name || '' ) } ) );

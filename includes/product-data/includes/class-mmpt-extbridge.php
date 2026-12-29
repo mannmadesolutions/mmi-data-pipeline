@@ -52,6 +52,11 @@
  *   POST /ext/send {url, op, …}            token: Send this site (op site / list / page / queue: Capture's routes)
  *   POST /ext/layout {url, op, part, …}    token: the page's layout's own part (plan §13 S2b): op plan (one slice of
  *        PartFill::layout_plan(), kept), write (to the layout's products the plan writes to, Undo), undo, confirm
+ * Two windows, or two people, on the same thing (owner 2026-12-29): each request that replaces something says what its
+ * window was shown (map `seen`, a pick's word from hello; write and pictures `had`, the product's pictures; disclaimer
+ * `was`; assign's items' `was`), and is refused with 409 when that has changed since, instead of replacing it unseen. A
+ * copy from before it sends none and isn't checked. Which other tabs of this browser are at work the extension asks them
+ * itself (sw-part.js whoElse()).
  * dry=1 (the browser check's copy of the extension) on snapshot, write, pictures, veto, link, layout's write and send's
  * list / page / queue runs every check and changes nothing.
  *
@@ -710,6 +715,7 @@ class ExtBridge {
 		}
 		$out = [ 'title' => self::store_name() . ' · ' . $host, 'href' => Module::workbench_url( [ 'site' => $host ] ), 'subtitle' => self::short_url( $url ) . ( $here && (int) $here['pages'] >= 2 ? ' · Layout ' . self::letter( (int) $here['i'] ) : '' ), 'notices' => $notices, 'sections' => $sections, 'actions' => $actions, 'product' => $focus ?: (int) ( $side['product'] ?? 0 ) ];
 		$out['place'] = self::place( $url, self::short_url( $url ), $host, $here && (int) $here['pages'] >= 2 ? 'Layout ' . self::letter( (int) $here['i'] ) : '', $here );
+		$out['on'] = [ 'layout' => $here ? (int) $here['i'] : -1 ]; // for panel.js elsewhere(): which layout this window works on
 		if ( $back ) {
 			$out['back'] = [ 'label' => $home ? 'This site' : 'This page' ];
 		} elseif ( $kin ) {
@@ -3167,7 +3173,7 @@ class ExtBridge {
 			if ( $dry ) {
 				return rest_ensure_response( [ 'dry' => true, 'message' => sprintf( 'Checked, nothing changed: %s pick of %s would be removed.', $whose, $label ) ] );
 			}
-			$res = self::clear_pick( $url, $part, $i, true );
+			$res = VendorMaps::alone( static fn() => self::clear_pick( $url, $part, $i, true ) );
 			if ( is_wp_error( $res ) ) {
 				return new \WP_REST_Response( [ 'message' => $res->get_error_message(), 'panel' => $panel() ], 409 );
 			}
@@ -4350,9 +4356,9 @@ class ExtBridge {
 			if ( ! isset( VendorMaps::FIELDS[ $field ] ) ) {
 				return new \WP_REST_Response( [ 'message' => 'Unknown part.' ], 400 );
 			}
-			$res = VendorMaps::undo_part( VendorMaps::site_of( $url ), $field );
+			$res = VendorMaps::undo_part( VendorMaps::site_of( $url ), $field, sanitize_key( (string) $r->get_param( 'seen' ) ) );
 			if ( is_wp_error( $res ) ) {
-				return new \WP_REST_Response( [ 'message' => $res->get_error_message() ], 409 );
+				return self::map_moved( $res, $url ) ?? new \WP_REST_Response( [ 'message' => $res->get_error_message() ], 409 );
 			}
 			$hello = self::map_hello( $url, '' );
 			return rest_ensure_response( ( $hello->get_status() === 200 ? (array) $hello->get_data() : [] ) + [ 'undone' => $field ] + ( isset( VendorMaps::RELATIONS[ $field ] ) ? [ 'said' => VendorMaps::$said ] : [] ) );
@@ -4382,7 +4388,7 @@ class ExtBridge {
 			return new \WP_REST_Response( [ 'message' => 'That is the site’s bot check, not its page. Nothing was stored or saved.' ], 400 );
 		}
 		$q = new \WP_REST_Request( 'POST', '/' . Rest::NS . '/maps/live' );
-		foreach ( [ 'field', 'sel', 'mode', 'html', 'warn', 'where' ] as $k ) {
+		foreach ( [ 'field', 'sel', 'mode', 'html', 'warn', 'where', 'seen' ] as $k ) {
 			$q->set_param( $k, (string) $r->get_param( $k ) );
 		}
 		$q->set_param( 'url', $url );
@@ -4390,7 +4396,34 @@ class ExtBridge {
 		if ( is_numeric( $r->get_param( 'layout' ) ) && (int) $r->get_param( 'layout' ) >= 0 ) {
 			$q->set_param( 'layout', (int) $r->get_param( 'layout' ) );
 		}
-		return LiveMapper::act( $q );
+		$res = LiveMapper::act( $q );
+		if ( $op !== 'save' ) {
+			return $res;
+		}
+		$data = (array) $res->get_data();
+		if ( ! empty( $data['moved'] ) ) {
+			$res->set_data( $data + [ 'hello' => self::map_hello( $url, '' )->get_data() ] ); // what the window hasn't seen
+		} elseif ( $res->get_status() === 200 ) {
+			$res->set_data( $data + [ 'seen' => self::seen_picks( $url, $q->has_param( 'layout' ) ? (int) $q->get_param( 'layout' ) : null ) ] );
+		}
+		return $res;
+	}
+
+	/** A change refused because another window or person got there first, with the map as it is now for the mapper to show; null for any other refusal. */
+	private static function map_moved( \WP_Error $e, string $url ): ?\WP_REST_Response {
+		return $e->get_error_code() === 'mmpt_map_moved' ? new \WP_REST_Response( [ 'message' => $e->get_error_message(), 'moved' => true, 'hello' => self::map_hello( $url, '' )->get_data() ], 409 ) : null;
+	}
+
+	/**
+	 * The saved picks a window is being shown, each as VendorMaps::pick_rev(): the site's, and layout $i's own. The window
+	 * sends the one it is about to change back as `seen`, so a change it never saw is told, not replaced.
+	 * @return array{site:object,layout:object} part → word; a part left out has no pick ('none')
+	 */
+	private static function seen_picks( string $url, ?int $i ): array {
+		$host = VendorMaps::site_of( $url );
+		$type = $i !== null ? MapTypes::for_layout( $host, $i ) : null;
+		$revs = static fn( $from ) => (object) array_map( [ VendorMaps::class, 'pick_rev' ], array_filter( (array) ( is_array( $from ) ? $from['fields'] : [] ), 'is_array' ) );
+		return [ 'site' => $revs( VendorMaps::get( $host ) ), 'layout' => $revs( $type ) ];
 	}
 
 	/** The mapper's hello: the site's map, this page's layout (its own picks) and Claude's proposals for its parts. */
@@ -4493,8 +4526,13 @@ class ExtBridge {
 		if ( $r->get_param( 'dry' ) ) {
 			return rest_ensure_response( [ 'dry' => true, 'message' => sprintf( 'Checked, nothing changed: %s’s pick would be cleared.', $name ) ] );
 		}
-		$res = self::clear_pick( $url, $field, $i );
+		$seen = sanitize_key( (string) $r->get_param( 'seen' ) );
+		$res  = VendorMaps::alone( static fn() => ( $seen !== '' ? VendorMaps::moved( VendorMaps::site_of( $url ), $field, $i ?? -1, $seen ) : null ) ?? self::clear_pick( $url, $field, $i ) );
 		if ( is_wp_error( $res ) ) {
+			$moved = self::map_moved( $res, $url );
+			if ( $moved ) {
+				return $moved;
+			}
 			return new \WP_REST_Response( [ 'message' => $res->get_error_message() ], $res->get_error_code() === 'mmpt_no_layout_pick' ? 409 : 400 );
 		}
 		$hello = self::map_hello( $url, '' );
@@ -4566,7 +4604,7 @@ class ExtBridge {
 			$lay['letter'] = self::letter( $lay['i'] );
 		}
 		$props = array_map( [ MapProposals::class, 'out' ], MapProposals::for_page( $host, $lay ? (int) $lay['i'] : null ) );
-		return rest_ensure_response( $res->get_data() + [ 'layout' => $lay, 'proposals' => (object) $props, 'undo' => (object) VendorMaps::undoable( $host ) ] );
+		return rest_ensure_response( $res->get_data() + [ 'layout' => $lay, 'proposals' => (object) $props, 'undo' => (object) VendorMaps::undoable( $host ), 'seen' => self::seen_picks( $url, $lay ? (int) $lay['i'] : null ) ] );
 	}
 
 	/**
@@ -4586,7 +4624,7 @@ class ExtBridge {
 		[ $url, $id, $host ] = $ctx;
 		$html = (string) $r->get_param( 'html' );
 		$set  = (array) $r->get_param( 'gallery' );
-		$set  = $set ? PictureSet::asked( $set, Pictures::current( $id ) ) : [];
+		$set  = $set ? ( self::pictures_moved( $r, $id ) ?? PictureSet::asked( $set, Pictures::current( $id ) ) ) : [];
 		if ( is_wp_error( $set ) ) {
 			return new \WP_REST_Response( [ 'message' => $set->get_error_message(), 'panel' => self::panel( $url, $id, self::client( $r ) ) ], 409 );
 		}
@@ -4619,6 +4657,18 @@ class ExtBridge {
 		}
 		Module::info( 'Product write started from the Chrome extension', [ 'product_id' => $id, 'host' => $host, 'pictures_set' => count( $set ) ] );
 		return rest_ensure_response( [ 'state' => $res['state'], 'panel' => self::panel( $url, $id, self::client( $r ) ) ] );
+	}
+
+	/**
+	 * A set replaces every picture the product has, so it is refused when they aren't the ones the window was shown (`had`, in
+	 * order; a copy from before it sends none): one another window added would come off unseen.
+	 */
+	private static function pictures_moved( \WP_REST_Request $r, int $id ): ?\WP_Error {
+		$had = $r->get_param( 'had' );
+		$now = PictureSet::tokens( array_slice( Pictures::current( $id ), 0, Pictures::MAX_PICKED ) );
+		return is_array( $had ) && array_map( 'strval', array_values( $had ) ) !== $now
+			? new \WP_Error( 'mmpt_picture_moved', 'The product’s pictures were changed after this window read them, in another window or by the store, so nothing was written. They are shown as they are now: look again, then commit.' )
+			: null;
 	}
 
 	/** Writes the pictures a person set, whole and in order: now when the store has them all, else at the picture runner's next turn. @return bool written now */
@@ -4772,9 +4822,9 @@ class ExtBridge {
 		$whole = (string) $r->get_param( 'how' ) === 'replace';
 		$pics  = self::picked_urls( (array) $r->get_param( 'pictures' ) );
 		if ( $whole && $pics ) { // kept ones alone change nothing here
-			$pics = PictureSet::asked( (array) $r->get_param( 'pictures' ), Pictures::current( $id ) );
+			$pics = self::pictures_moved( $r, $id ) ?? PictureSet::asked( (array) $r->get_param( 'pictures' ), Pictures::current( $id ) );
 			if ( is_wp_error( $pics ) ) {
-				return new \WP_REST_Response( [ 'message' => $pics->get_error_message() ], 409 );
+				return new \WP_REST_Response( [ 'message' => $pics->get_error_message(), 'moved' => $pics->get_error_code() === 'mmpt_picture_moved' ], 409 );
 			}
 		}
 		$vids = (array) $r->get_param( 'videos' );
@@ -5262,7 +5312,11 @@ class ExtBridge {
 	 */
 	private static function assign_save( \WP_REST_Request $r, string $host, array $terms ): \WP_REST_Response {
 		$want = [];
+		$was  = []; // the page each product had in the sheet; a copy from before it sends none
 		foreach ( array_slice( (array) $r->get_param( 'items' ), 0, PageAssign::MAX_AT_ONCE ) as $it ) {
+			if ( isset( $it['was'] ) ) {
+				$was[ absint( $it['id'] ?? 0 ) ] = (string) $it['was'];
+			}
 			$want[ absint( $it['id'] ?? 0 ) ] = UrlFinder::clean_url( esc_url_raw( trim( (string) ( $it['url'] ?? '' ) ), [ 'http', 'https' ] ) );
 		}
 		$dry    = (bool) $r->get_param( 'dry' );
@@ -5270,7 +5324,14 @@ class ExtBridge {
 		$done   = [];
 		$errors = [];
 		$away   = []; // product => its page elsewhere
+		$now    = []; // product => the page another window gave it since the sheet was read
 		foreach ( PageAssign::of_brands( array_keys( $want ), $terms ) as $id ) {
+			$has = PageAssign::page_of( $id );
+			if ( isset( $was[ $id ] ) && $was[ $id ] !== $has ) {
+				$now[ $id ]    = $has;
+				$errors[ $id ] = $has === '' ? 'Its page was taken away after this sheet was read, so yours wasn’t saved. Save again to set it.' : sprintf( 'It was given another page after this sheet was read (%s), so yours wasn’t saved. Save again to put yours in its place.', self::short_url( $has ) );
+				continue;
+			}
 			$to             = $want[ $id ];
 			$on             = VendorMaps::host( $to );
 			$owners[ $on ] ??= $on !== '' ? self::brand_terms( $on ) : [];
@@ -5313,7 +5374,7 @@ class ExtBridge {
 			$said = trim( $said . ' ' . sprintf( $dry ? 'A page on another site would be kept for %s.' : 'A page on another site is kept for %s: open it from its row to take pictures and facts.', self::counted( count( $away ), 'product', 'products' ) ) );
 		}
 		$kept = array_map( static fn( $id, $url ) => [ 'id' => $id, 'url' => $url ], array_keys( $away ), $away );
-		return new \WP_REST_Response( [ 'dry' => $dry, 'message' => $said, 'done' => $done, 'elsewhere' => $kept, 'errors' => (object) $errors ], $n || $away || ! $errors ? 200 : 400 );
+		return new \WP_REST_Response( [ 'dry' => $dry, 'message' => $said, 'done' => $done, 'elsewhere' => $kept, 'errors' => (object) $errors, 'now' => (object) $now ], $n || $away || ! $errors ? 200 : 400 );
 	}
 
 	/** Put back the product's page from before the panel linked it (link_record()), and read it again. */
@@ -5454,7 +5515,7 @@ class ExtBridge {
 		}
 		$t = MapTypes::for_layout( $host, $lay['i'] );
 		$f = $t && ! is_wp_error( $t ) ? (array) ( $t['fields']['pictures'] ?? [] ) : [];
-		return [ 'i' => $lay['i'], 'letter' => self::letter( $lay['i'] ), 'pages' => $lay['pages'], 'sel' => (string) ( $f['sel'] ?? '' ) ];
+		return [ 'i' => $lay['i'], 'letter' => self::letter( $lay['i'] ), 'pages' => $lay['pages'], 'sel' => (string) ( $f['sel'] ?? '' ), 'seen' => VendorMaps::pick_rev( $f ) ];
 	}
 
 	/**
@@ -5987,6 +6048,9 @@ class ExtBridge {
 		$panel = static fn() => self::panel( $url, $id, self::client( $r ) );
 		if ( $text === $was ) {
 			return rest_ensure_response( [ 'message' => 'The disclaimer already says that.', 'panel' => $panel() ] );
+		}
+		if ( $r->has_param( 'was' ) && trim( (string) preg_replace( '/\s+/u', ' ', sanitize_textarea_field( (string) $r->get_param( 'was' ) ) ) ) !== trim( (string) preg_replace( '/\s+/u', ' ', $was ) ) ) { // was: what the window typed over
+			return new \WP_REST_Response( [ 'message' => 'The disclaimer was changed after this window read it, so yours wasn’t saved. It is shown as it is now: type yours again if it should replace it. You typed: “' . $text . '”', 'panel' => $panel() ], 409 );
 		}
 		if ( $r->get_param( 'dry' ) ) {
 			return rest_ensure_response( [ 'dry' => true, 'message' => 'Checked, nothing written: the disclaimer would be set.', 'panel' => $panel() ] );

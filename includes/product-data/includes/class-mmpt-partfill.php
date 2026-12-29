@@ -182,7 +182,7 @@ class PartFill {
 		}
 		$live = $row['status'] !== 'confirmed';
 		if ( $live ) {
-			VendorMaps::set_live( $row['host'], $part, true ); // before the reads: they read with it
+			VendorMaps::alone( static fn() => VendorMaps::set_live( $row['host'], $part, true ) ); // before the reads: they read with it
 		}
 		return self::run( $row['host'], $part, $ids, [ 'put_in_use' => $live ] ) + [ 'live' => $live ];
 	}
@@ -341,7 +341,7 @@ class PartFill {
 			return [ 'dry' => true, 'products' => count( $ids ), 'live' => $live ];
 		}
 		if ( $live ) {
-			MapTypes::set_live( $row['host'], (string) $t['type_key'], $part, true ); // before the reads: they read with it
+			VendorMaps::alone( static fn() => MapTypes::set_live( $row['host'], (string) $t['type_key'], $part, true ) ); // before the reads: they read with it
 			VendorMaps::forget_confirmed();
 		}
 		return self::run( $row['host'], $part, $ids, [ 'layout' => (string) $t['type_key'], 'put_in_use' => $live ] ) + [ 'live' => $live ];

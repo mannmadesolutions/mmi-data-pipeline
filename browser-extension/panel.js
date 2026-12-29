@@ -284,6 +284,27 @@
 		backupLeave: 'Leave it',
 		backupNow: 'Now',
 		backupAfter: 'With these',
+		// What another window is in the middle of (working()), as its own words for it.
+		at: {
+			map: 'picking %p for %l',
+			pictures: 'choosing pictures for %t',
+			block: 'marking %t on its page',
+			review: 'reviewing what changes on %t',
+			gallery: 'arranging the pictures of %t',
+			layoutmap: 'reviewing the commit of %l',
+			assign: 'setting which page each product has',
+		},
+		atSite: 'the whole site',
+		atLayout: 'Layout %l',
+		atProduct: 'this product',
+		elsewhere: 'Another window is %w (%u).',
+		elsewhereAsk: 'Another window is already %w (%u).',
+		goThere: 'Go to that window',
+		moveHere: 'Move it here',
+		moveHelp: 'Closes the mapper there. What was picked and not saved yet opens here.',
+		openToo: 'Open it here too',
+		openTooHelp: 'Both can work. The one that commits second is told what changed first.',
+		movedAway: 'The mapper was moved to another window, with what was picked here.',
 		handOpened: 'Opened in a new tab. If the panel isn’t there, click MannMade in the toolbar.',
 		openIt: 'Open ↗',
 		changeBrand: 'Change brand',
@@ -583,7 +604,9 @@
 		.th button { position: absolute; top: -6px; right: -6px; width: 18px; height: 18px; padding: 0; border: 0; border-radius: 50%; background: #d63638; color: #fff; font-size: 12px; line-height: 18px; cursor: pointer; }
 		.prog { display: flex; align-items: center; gap: 8px; padding: 8px 14px; border-bottom: 1px solid #dcdcde; background: var(--mmi-accent-soft); font-size: 12.5px; }
 		.prog.ok { background: var(--mmi-accent-soft); } .prog.warn { background: #fcf9e8; } .prog.error { background: #fcf0f1; }
-		.prog[hidden] { display: none; }
+		.prog[hidden], .ard[hidden] { display: none; }
+		.ard { margin: 10px 14px 0; }
+		.ard .row2 { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
 		.prog span.t { flex: 1; }
 		.find { margin: 0 0 12px; padding: 10px 12px; border: 1px solid #c3c4c7; border-radius: 6px; }
 		.find input { width: 100%; min-height: 30px; padding: 4px 8px; border: 1px solid #8c8f94; border-radius: 4px; font: inherit; }
@@ -708,7 +731,10 @@
 	const prog = el( 'div', 'prog' );
 	prog.setAttribute( 'role', 'status' );
 	prog.hidden = true;
-	box.append( head, prog, body, foot );
+	const around = el( 'div', 'n warn ard' ); // what another window is working on here (lookAround()); the panel's own redraws leave it
+	around.setAttribute( 'role', 'status' );
+	around.hidden = true;
+	box.append( head, prog, around, body, foot );
 	const sheet = el( 'aside', 'sh' );
 	sheet.setAttribute( 'aria-label', MESSAGES.sheetLabel );
 	sheet.tabIndex = -1;
@@ -852,12 +878,28 @@
 		}
 	}, 1000 );
 
+	/** Looked at again after changes in other windows: one request for a tab a person looks at, none for those behind it. */
+	const seenAgain = () => {
+		if ( document.hidden || host.style.display === 'none' || ! alive() ) {
+			return;
+		}
+		if ( state.later ) {
+			state.later = false;
+			window.__mmiExtPanel.changed( 0, siteHost() );
+		}
+		lookAround();
+	};
+	document.addEventListener( 'visibilitychange', seenAgain );
+	window.addEventListener( 'focus', seenAgain ); // two windows side by side: neither is ever hidden
+
 	window.__mmiExtPanel = {
 		alive,
 		build: BUILD,
 		/** Replaced by a newer build's copy: stops and takes its box away. */
 		dispose() {
 			window.clearInterval( follow );
+			document.removeEventListener( 'visibilitychange', seenAgain );
+			window.removeEventListener( 'focus', seenAgain );
 			stopPolling();
 			undock();
 			if ( dockMenu ) {
@@ -891,10 +933,16 @@
 		},
 		/**
 		 * A commit or a stored copy in another tab changed product `id` (owner 2026-11-16: our product page follows a
-		 * commit on the maker's page). A review open here is left alone and the panel follows when it's closed.
+		 * commit on the maker's page), or the map of maker's site `site`. A review open here is left alone and the panel follows
+		 * when it's closed; for a site, a tab nobody is looking at follows when it is next looked at.
 		 */
-		changed( id ) {
-			if ( host.style.display === 'none' || ! id || id !== state.product ) {
+		changed( id, site ) {
+			const mine = id > 0 && id === state.product;
+			if ( host.style.display === 'none' || ! ( mine || ( site && site === siteHost() ) ) || toolOpen() ) {
+				return; // a tool: its Back reads the panel again
+			}
+			if ( ! mine && document.hidden ) {
+				state.later = true;
 				return;
 			}
 			if ( state.shown ) {
@@ -902,6 +950,49 @@
 				return;
 			}
 			window.__mmiExtPanel.refresh();
+		},
+		/**
+		 * What this tab is in the middle of, for the other windows (sw-part.js whoElse()): a tool open on the page, or a
+		 * review; null when it only shows the panel. kind: map (a site's map, `layout` -1 for the whole site), pages (which
+		 * page each product has) or product. says: in words.
+		 */
+		working() {
+			const f = window.__mmiExtPickFor || {};
+			const title = f.title || ( state.panel && state.panel.product && state.panel.title ) || MESSAGES.atProduct;
+			const page = siteHost() + ( state.base ? '' : location.pathname );
+			const map = ( layout, letter, say, part ) => ( { kind: 'map', host: siteHost(), layout, page, says: say.replace( '%p', () => part || '' ).replace( '%l', () => ( layout < 0 ? MESSAGES.atSite : MESSAGES.atLayout.replace( '%l', letter ) ) ) } );
+			const product = ( id, say ) => ( { kind: 'product', product: id || 0, page, says: say.replace( '%t', () => title ) } );
+			if ( window.mmptLiveMapper && window.mmptLiveMapper.on ) {
+				const m = window.mmptLiveMapper.on();
+				return { ...map( m.layout, m.letter, MESSAGES.at.map, m.part ), tool: 'map' };
+			}
+			if ( toolOpen() ) {
+				return product( f.product || state.product, document.querySelector( 'mmi-product-data-picker' ) ? MESSAGES.at.pictures : MESSAGES.at.block );
+			}
+			if ( host.style.display === 'none' ) {
+				return null;
+			}
+			if ( state.shown === 'assign' ) {
+				return { kind: 'pages', host: siteHost(), page, says: MESSAGES.at.assign };
+			}
+			if ( state.shown === 'layoutmap' && state.reviews.layoutmap ) {
+				const m = state.reviews.layoutmap.m;
+				return map( m.i, String( m.name || '' ).replace( /^Layout /, '' ), MESSAGES.at.layoutmap );
+			}
+			return state.shown === 'product' ? product( state.product, MESSAGES.at.review ) : state.gal && state.gal.set ? product( state.product, MESSAGES.at.gallery ) : null;
+		},
+		/** Another window takes the mapper over: it closes here, its picks kept (sw-part.js mapDraft). false: it isn't open. */
+		release() {
+			if ( ! window.mmptLiveMapper ) {
+				return false;
+			}
+			window.mmptLiveMapperBridge.closed = () => {
+				show( true );
+				folded( false );
+				load( true ).then( () => body.prepend( notice( 'warn', MESSAGES.movedAway ) ) );
+			};
+			window.mmptLiveMapper.close();
+			return true;
 		},
 		/** The mapper handed a part over for one-off picks, for this product only. */
 		pick( part ) {
@@ -944,6 +1035,98 @@
 
 	/** The page a product's parts come from: this one, or on our own product page, its linked page (panel.base). */
 	const at = () => state.base || location.href;
+	/** The maker's site the panel is about, as the service worker names one (bareHost()). */
+	function siteHost() {
+		return new URL( at() ).hostname.toLowerCase().replace( /^www\./, '' );
+	}
+
+	/* ── Other windows (owner 2026-12-29) ───────────────────────────────── */
+
+	/** Do two windows' work meet: the same product; or the same site's pages; or the same layout of a site, a pick for the whole site meeting all of them. A layout not known (null) may be any. */
+	function meets( a, b ) {
+		if ( a.kind !== b.kind ) {
+			return false;
+		}
+		if ( a.kind === 'product' ) {
+			return a.product > 0 && a.product === b.product;
+		}
+		const any = ( x ) => x.layout === undefined || x.layout === null || x.layout < 0;
+		return a.host === b.host && ( a.kind === 'pages' || any( a ) || any( b ) || a.layout === b.layout );
+	}
+
+	/** The first other window of this browser at work on any of `mine` ({ kind, host, layout, product }), or null. */
+	async function elsewhere( mine ) {
+		const res = await ask( { type: 'others' } );
+		const list = res && res.ok && Array.isArray( res.data ) ? res.data : [];
+		return list.find( ( o ) => mine.some( ( m ) => meets( m, o ) ) ) || null;
+	}
+
+	/** The layout this page is one of; null when the panel doesn't know. */
+	const layoutHere = () => ( state.panel && state.panel.on && state.panel.on.layout >= 0 ? state.panel.on.layout : null );
+
+	/** What a tool about to open works on, or null when nothing another window does meets it. */
+	function targetOf( a ) {
+		if ( a.kind === 'map' ) {
+			return { kind: 'map', host: siteHost(), layout: a.scope === 'site' ? -1 : layoutHere() };
+		}
+		return a.kind === 'assign' ? { kind: 'pages', host: siteHost() } : { kind: 'product', product: a.product || state.product };
+	}
+
+	/** The line about another window at work, above the panel: `text`, the way there, and what else can be done. */
+	function sayAround( other, text, more ) {
+		const line = el( 'div', 'row2' );
+		const go = el( 'button', 'b', MESSAGES.goThere );
+		go.type = 'button';
+		go.addEventListener( 'click', async () => {
+			const res = await ask( { type: 'othertab', op: 'go', tab: other.tab } );
+			if ( ! res || ! res.ok ) {
+				lookAround(); // it finished or closed: the line goes
+			}
+		} );
+		line.append( go, ...( more || [] ) );
+		around.replaceChildren( document.createTextNode( text.replace( '%w', () => other.says ).replace( '%u', () => other.page ) ), line );
+		around.hidden = false;
+	}
+
+	/** Says when another window is in the middle of something on this page's product, layout or site; gone once it isn't. */
+	async function lookAround() {
+		const other = await elsewhere( [ { kind: 'product', product: state.product }, { kind: 'map', host: siteHost(), layout: layoutHere() }, { kind: 'pages', host: siteHost() } ] );
+		if ( other ) {
+			sayAround( other, MESSAGES.elsewhere );
+		} else {
+			around.hidden = true;
+			around.replaceChildren();
+		}
+	}
+
+	/**
+	 * Before tool $a opens: true when another window is at work on the same thing, which is then said with the choice to go
+	 * there or carry on here. A mapper moves (its picks are kept); two of the others can be open, and the store refuses the
+	 * second one's commit when the first changed what it shows.
+	 */
+	async function taken( a, b ) {
+		const other = a.anyway ? null : await elsewhere( [ targetOf( a ) ] );
+		if ( ! other ) {
+			around.hidden = true;
+			return false;
+		}
+		const moves = a.kind === 'map' && other.tool === 'map';
+		const here = el( 'button', 'b', moves ? MESSAGES.moveHere : MESSAGES.openToo );
+		here.type = 'button';
+		here.title = moves ? MESSAGES.moveHelp : MESSAGES.openTooHelp;
+		here.addEventListener( 'click', async () => {
+			here.disabled = true;
+			if ( moves ) {
+				await ask( { type: 'othertab', op: 'release', tab: other.tab } ); // refused: it closed meanwhile, and there is nothing to move
+			}
+			around.hidden = true;
+			act( { ...a, anyway: true }, b );
+		} );
+		show( true );
+		folded( false );
+		sayAround( other, MESSAGES.elsewhereAsk, [ here ] );
+		return true;
+	}
 
 	/** Words for a count: [ one, many ]. */
 	const counted = ( words, n ) => words[ n === 1 ? 0 : 1 ].replace( '%n', Number( n ).toLocaleString() );
@@ -1709,7 +1892,7 @@
 		if ( parts.length && ( html || state.base ) ) {
 			const pics = parts.includes( 'pictures' ) ? r.c.gallery : null; // written as set here; the other parts as the page is read
 			const read = pics ? parts.filter( ( k ) => k !== 'pictures' ) : parts;
-			const res = await working( b, MESSAGES.writing, () => ask( { type: 'write', url: at(), product: r.c.product, expect: read, only: read, gallery: pics ? pics.set : [], how: pics ? pics.how : '', html } ) );
+			const res = await working( b, MESSAGES.writing, () => ask( { type: 'write', url: at(), product: r.c.product, expect: read, only: read, gallery: pics ? pics.set : [], had: pics ? gallery().own( pics.g ) : null, how: pics ? pics.how : '', html } ) );
 			if ( pics && res && res.ok && ! ( res.data && res.data.dry ) ) {
 				state.gal = null;
 			}
@@ -2735,7 +2918,7 @@
 			open.hidden = false;
 		} );
 		save.addEventListener( 'click', async () => {
-			answered( await working( save, MESSAGES.saving, () => ask( { type: 'disclaimer', url: at(), product: r.edit.product, text: area.value } ) ) );
+			answered( await working( save, MESSAGES.saving, () => ask( { type: 'disclaimer', url: at(), product: r.edit.product, text: area.value, was: r.edit.value || '' } ) ) );
 		} );
 		box.append( open, form );
 		return box;
@@ -3681,6 +3864,9 @@
 		if ( res && res.ok ) {
 			state.retryMs = 0;
 			draw( res.data );
+			if ( ! quiet || ! state.timer ) { // not at every look at work under way
+				lookAround();
+			}
 		} else if ( ! quiet ) {
 			failed( res );
 		} else {
@@ -3854,6 +4040,9 @@
 				state.reviews.links.again();
 				break;
 			case 'assign':
+				if ( await taken( a, b ) ) {
+					break;
+				}
 				state.reviews.assign = { scope: 'assign', key: '', c: {}, parts: [], plans: [], busy: ' ', error: '', a: null, ready: false };
 				state.reviews.assign.again = () => assign().start( state.reviews.assign );
 				showReview( 'assign' );
@@ -3998,6 +4187,9 @@
 			case 'pictures':
 			case 'owns': // what the customer must own, pointed at on the page (group.js): its words go to a.take
 			case 'block': {
+				if ( await taken( a, b ) ) {
+					break;
+				}
 				window.__mmiExtPickFor = { product: a.product || state.product, title: a.title || '', part: a.part || '', scope: a.scope || '', fix: !! a.fix, marked: !! a.marked, how: a.how || '', take: a.take || null, carried: a.carried || null }; // carried: picks the picker brought from the page before; scope 'site': a map step saves for the whole site; fix: the saved pick stays and is added to (issues.js); marked: a block the store keeps (block.js)
 				const res = await working( b, MESSAGES.opening, () => ask( { type: 'inject', set: { map: 'mapper', pictures: 'pictures', block: 'block', owns: 'block' }[ a.kind ] } ) );
 				if ( res && res.ok ) {

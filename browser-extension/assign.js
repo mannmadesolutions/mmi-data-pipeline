@@ -1203,8 +1203,9 @@
 			a.errors.clear();
 			await ui.working( b, MESSAGES.saving, async () => {
 				for ( let i = 0; i < go.length && ! bad; i += ASSIGN.page ) {
-					const res = await ui.ask( send( 'save', { items: go.slice( i, i + ASSIGN.page ).map( ( x ) => ( { id: x.id, url: a.pick.get( x.id ) } ) ) } ) );
+					const res = await ui.ask( send( 'save', { items: go.slice( i, i + ASSIGN.page ).map( ( x ) => ( { id: x.id, url: a.pick.get( x.id ), was: x.url || '' } ) ) } ) ); // was: the page this sheet shows, so one set in another window since isn't replaced unseen
 					const d = ( res && res.data ) || {};
+					Object.entries( d.now || {} ).forEach( ( [ id, url ] ) => Object.assign( go.find( ( x ) => x.id === Number( id ) ), { url, ok: url !== '', gone: false, none: false } ) );
 					Object.entries( d.errors || {} ).forEach( ( [ id, why ] ) => a.errors.set( Number( id ), why ) );
 					if ( ! res || ( ! res.ok && ! d.errors ) ) {
 						bad = wrong( res );

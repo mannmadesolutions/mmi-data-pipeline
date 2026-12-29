@@ -103,8 +103,12 @@ class LiveMapper {
 			return rest_ensure_response( self::stocked( $host, $t ) + [ 'stored' => count( $stored['stored'] ), 'kept' => count( $stored['kept'] ), 'layout' => $layout ] );
 		}
 		$warn = mb_substr( sanitize_text_field( (string) $r->get_param( 'warn' ) ), 0, 300 );
-		$res  = VendorMaps::set_field( $host, $field, $sel, $mode, sanitize_text_field( (string) $r->get_param( 'where' ) ), $src, $warn, 'live', $layout );
+		$seen = sanitize_key( (string) $r->get_param( 'seen' ) ); // the pick this window was shown (VendorMaps::pick_rev()); a copy from before it says nothing
+		$res  = ( $seen !== '' ? VendorMaps::moved( $host, $field, $layout, $seen ) : null ) ?? VendorMaps::set_field( $host, $field, $sel, $mode, sanitize_text_field( (string) $r->get_param( 'where' ) ), $src, $warn, 'live', $layout );
 		if ( is_wp_error( $res ) ) {
+			if ( $res->get_error_code() === 'mmpt_map_moved' ) {
+				return new \WP_REST_Response( [ 'message' => $res->get_error_message(), 'moved' => true ], 409 );
+			}
 			$why = is_array( $res->get_error_data() ) ? $res->get_error_data() : []; // a pick that reads nothing: the reason, the page read and the test, page by page
 			if ( isset( $why['test'] ) ) {
 				$why['test'] = self::stocked( $host, (array) $why['test'] );
