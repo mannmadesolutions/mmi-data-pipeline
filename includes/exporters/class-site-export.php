@@ -207,9 +207,6 @@ class MMI_Site_Export {
         }
 
         $target = $targets[ $key ];
-        if ( is_multisite() && $target['path'] === trailingslashit( wp_normalize_path( ABSPATH ) ) ) {
-            wp_send_json_error( [ 'message' => 'This is a network of sites (multisite). A package would hold every site on it, so it can\'t be exported.' ] );
-        }
         $job    = [
             'id'           => gmdate( 'Ymd-His' ) . '-' . substr( sanitize_title( $target['label'] ), 0, 40 ) . '-' . strtolower( wp_generate_password( 6, false, false ) ),
             'target'       => $key,
@@ -371,6 +368,7 @@ class MMI_Site_Export {
         $job['status']  = 'running';
         $job['started'] = time();
         $work           = self::dir() . $id . '.work/';
+        $turn           = null;
         try {
             $turn = self::wait_turn( $job );
             $job  = self::build( $job, $work );
@@ -379,6 +377,7 @@ class MMI_Site_Export {
             $job['finished'] = time();
             self::save_job( $job );
             self::give_turn( $turn );
+            $turn = null;
             self::audit( 'site_export.finish', [ 'details' => [ 'job' => $id, 'bytes' => $job['size'] ] ] );
             \WP_CLI::success( "Packed {$job['label']} ({$job['size']} bytes)." );
         } catch ( \Throwable $e ) {
@@ -392,6 +391,9 @@ class MMI_Site_Export {
             }
             \WP_CLI::warning( $e->getMessage() );
         } finally {
+            if ( $turn !== null ) {
+                self::give_turn( $turn );
+            }
             self::remove_dir( $work );
         }
     }
