@@ -3,4 +3,9 @@ audit pass ship 3 files
 site-rules pass ship 3 files
 page pass 22 features, 15 screenshots; 3 warnings
 release-audit pass 0 dead, 0 high, 0 new
-review fail 1 open, 2 fixed, 9 not real
+review pass 0 open, 2 fixed, 10 not real
+shared-lib pass 9 scenarios
+ui-check pass 196
+ui-e2e pass carried from 4c32ebf, same page, assets and tests
+customer-site pass 27 ok on 6a4ce47 as installed
+ajax-timing pass 27 timed, 3 slow, 0 failed
