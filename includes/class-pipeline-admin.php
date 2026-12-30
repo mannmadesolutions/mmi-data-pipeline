@@ -149,16 +149,29 @@ class MMI_Pipeline_Admin {
         }
 
         self::enqueue_style( 'mmi-pipeline-settings', 'assets/css/import-settings.css', [ 'mmi-suite-common' ] );
-        self::enqueue_style( 'mmi-pipeline-export', 'assets/css/export.css', [ 'mmi-pipeline-settings' ] );
         self::enqueue_restore();
         include MMI_PIPELINE_PATH . 'admin/views/partials/section-site-restore.php';
 
         echo '</div>';
     }
 
+    /** What a section that follows a job needs (MMI_Step_Job). */
+    private static function enqueue_step_job(): void {
+        self::enqueue_style( 'mmi-pipeline-step-job', 'assets/css/step-job.css', [ 'mmi-pipeline-settings' ] );
+        self::enqueue_script( 'mmi-pipeline-step-job-js', 'assets/js/step-job.js', [] );
+    }
+
+    /** Content export (Export tab) or Content import (Import tab): one script, as each tab has one of them. */
+    private static function enqueue_content_transfer( string $object, string $action ): void {
+        self::enqueue_step_job();
+        self::enqueue_script( 'mmi-pipeline-content-transfer-js', 'assets/js/content-transfer.js', [ 'mmi-pipeline-step-job-js' ] );
+        wp_localize_script( 'mmi-pipeline-content-transfer-js', $object, MMI_Content_Transfer_Admin::script_data( $action ) );
+    }
+
     /** The Restore section's script. */
     private static function enqueue_restore(): void {
-        self::enqueue_script( 'mmi-pipeline-site-restore-js', 'assets/js/site-restore.js', [] );
+        self::enqueue_step_job();
+        self::enqueue_script( 'mmi-pipeline-site-restore-js', 'assets/js/site-restore.js', [ 'mmi-pipeline-step-job-js' ] );
         wp_localize_script( 'mmi-pipeline-site-restore-js', 'mmiSiteRestore', MMI_Site_Restore_Admin::script_data() );
     }
 
@@ -238,6 +251,7 @@ class MMI_Pipeline_Admin {
             // file-input path as Add Source and the wizard, so the ~1 MB media
             // library stack doesn't load with this tab.
 
+            self::enqueue_content_transfer( 'mmiContentImport', MMI_Content_Transfer_Admin::IMPORT );
             self::enqueue_style( 'mmi-pipeline-preview',
                 'assets/css/import-preview.css', [ 'mmi-pipeline-settings' ] );
 
@@ -339,6 +353,7 @@ class MMI_Pipeline_Admin {
                 'pollMs'      => 10000,
                 'armMs'       => 4000,
             ] );
+            self::enqueue_content_transfer( 'mmiContentExport', MMI_Content_Transfer_Admin::EXPORT );
             self::enqueue_restore();
         }
     }

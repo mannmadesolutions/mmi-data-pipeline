@@ -35,15 +35,45 @@ class MMI_Zip_Writer {
     private int $offset      = 0;
     private int $entries     = 0;
     private string $central  = '';
+    private int $listed      = 0; // Bytes of $central that pause() has saved.
 
-    /** Opens $path.part; close() renames it to $path, so a half-written archive never has the final name. */
-    public function __construct( string $path ) {
+    /**
+     * Opens $path.part; close() renames it to $path, so a half-written archive never has the final name.
+     *
+     * @param array $from what pause() returned, to go on where another request stopped; what was written after it is cut off
+     */
+    public function __construct( string $path, array $from = [] ) {
         $this->path = $path;
-        $out        = fopen( $path . '.part', 'wb' ); // phpcs:ignore WordPress.WP.AlternativeFunctions -- streams an archive too large for WP_Filesystem
+        $out        = fopen( $path . '.part', $from ? 'r+b' : 'wb' ); // phpcs:ignore WordPress.WP.AlternativeFunctions -- streams an archive too large for WP_Filesystem
         if ( ! $out ) {
             throw new \RuntimeException( 'Could not create the ZIP file.' );
         }
         $this->out = $out;
+        if ( $from ) {
+            $this->offset  = (int) $from['offset'];
+            $this->entries = (int) $from['entries'];
+            $this->central = (string) file_get_contents( $path . '.list', false, null, 0, (int) $from['list'] ); // phpcs:ignore WordPress.WP.AlternativeFunctions -- this class's own file
+            if ( strlen( $this->central ) !== (int) $from['list'] || ! ftruncate( $out, $this->offset ) || fseek( $out, $this->offset ) !== 0 ) {
+                throw new \RuntimeException( 'The half-written ZIP file is damaged. Start the export again.' );
+            }
+        }
+        $this->listed = strlen( $this->central );
+    }
+
+    /**
+     * Where the archive is, between two files, for another request to go on from.
+     *
+     * @return array{offset: int, entries: int, list: int}
+     */
+    public function pause(): array {
+        // The list only grows: what is there up to the last pause is still right.
+        $list = fopen( $this->path . '.list', 'cb' ); // phpcs:ignore WordPress.WP.AlternativeFunctions -- appends to this class's own file
+        $new  = substr( $this->central, $this->listed );
+        if ( ! $list || fseek( $list, $this->listed ) !== 0 || fwrite( $list, $new ) !== strlen( $new ) || ! fclose( $list ) || ! fflush( $this->out ) ) { // phpcs:ignore WordPress.WP.AlternativeFunctions -- as above
+            throw new \RuntimeException( 'Could not write the ZIP file (is the disk full?).' );
+        }
+        $this->listed = strlen( $this->central );
+        return [ 'offset' => $this->offset, 'entries' => $this->entries, 'list' => $this->listed ];
     }
 
     /**
@@ -104,6 +134,9 @@ class MMI_Zip_Writer {
         $this->write( pack( 'VvvvvVVv', 0x06054b50, 0, 0, $count, $count, min( $size, self::LIMIT_32 ), min( $start, self::LIMIT_32 ), 0 ) );
         if ( ! fclose( $this->out ) || ! rename( $this->path . '.part', $this->path ) ) { // phpcs:ignore WordPress.WP.AlternativeFunctions -- opened in the constructor; atomic swap
             throw new \RuntimeException( 'Could not finish the ZIP file (is the disk full?).' );
+        }
+        if ( is_file( $this->path . '.list' ) ) {
+            unlink( $this->path . '.list' ); // phpcs:ignore WordPress.WP.AlternativeFunctions -- this class's own file
         }
         return $this->offset;
     }

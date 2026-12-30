@@ -17,6 +17,12 @@
             "since": "3.10.5"
         },
         {
+            "id": "content-transfer",
+            "text": "Content export and import: move chosen pages, posts, Bricks templates and menus to another site without replacing it. Their images, fonts, categories and Bricks classes come along, links and IDs are rewritten, you see every change before it happens, importing again only updates what changed, and Undo takes it back for 7 days",
+            "anchor": "class:MMI_Content_Import",
+            "since": "3.17.0"
+        },
+        {
             "id": "site-export",
             "text": "Site export: pack a whole WordPress site into one ZIP, with its files, database, checksums and the steps to put it on any other host, with or without the command line. License keys stay behind, and a private link that expires hands it over. Your server needs WP-CLI to make one",
             "anchor": "class:MMI_Site_Package",

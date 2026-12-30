@@ -3,7 +3,7 @@
  * Plugin Name: MMI Data Pipeline
  * Plugin URI:  https://mannmade.us
  * Description: Import and export any WordPress or WooCommerce data (products, orders, customers, coupons, users, comments, posts, pages, custom post types and taxonomies) with guided field mapping, taxonomy mapping, supplier data sources, scheduling and run reports. CSV, JSON and XML.
- * Version:     3.16.0
+ * Version:     3.17.0
  * License:     GPL-2.0-or-later
  * License URI: https://www.gnu.org/licenses/gpl-2.0.html
  * Author:      MannMade Solutions
@@ -18,7 +18,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 /* ── Constants ────────────────────────────────────────────────────────────── */
 
-define( 'MMI_PIPELINE_VERSION', '3.16.0' );
+define( 'MMI_PIPELINE_VERSION', '3.17.0' );
 define( 'MMI_PIPELINE_PATH',    plugin_dir_path( __FILE__ ) );
 define( 'MMI_PIPELINE_URL',     plugin_dir_url( __FILE__ ) );
 define( 'MMI_PIPELINE_SLUG',    'mmi-data-pipeline' );
@@ -155,6 +155,8 @@ add_action( 'plugins_loaded', function () {
 add_action( 'plugins_loaded', function () {
     require_once MMI_PIPELINE_PATH . 'includes/exporters/class-site-tables.php';
     require_once MMI_PIPELINE_PATH . 'includes/exporters/class-site-package.php';
+    require_once MMI_PIPELINE_PATH . 'includes/helpers/class-step-job.php';
+    require_once MMI_PIPELINE_PATH . 'includes/helpers/class-package-reader.php';
     require_once MMI_PIPELINE_PATH . 'includes/restore/class-address-replacer.php';
     require_once MMI_PIPELINE_PATH . 'includes/restore/class-restore-package.php';
     require_once MMI_PIPELINE_PATH . 'includes/restore/class-restore-database.php';
@@ -432,6 +434,16 @@ add_action( 'plugins_loaded', function () {
     require_once MMI_PIPELINE_PATH . 'includes/exporters/class-zip-writer.php';
     require_once MMI_PIPELINE_PATH . 'includes/exporters/class-site-export.php';
     MMI_Site_Export::init();
+
+    // Content export and import: chosen pages, templates and menus, with what they use, from one site into another.
+    foreach ( [ 'references', 'records', 'styles', 'files', 'export', 'import', 'transfer-admin' ] as $mmi_part ) {
+        require_once MMI_PIPELINE_PATH . "includes/content-transfer/class-content-$mmi_part.php";
+    }
+    MMI_Content_Transfer_Admin::init();
+    if ( defined( 'WP_CLI' ) && WP_CLI ) {
+        require_once MMI_PIPELINE_PATH . 'includes/content-transfer/class-content-transfer-cli.php';
+        MMI_Content_Transfer_CLI::init();
+    }
 
     // One-time migration: runs DB migration if needed (mmi_pipeline_* namespace)
     require_once MMI_PIPELINE_PATH . 'includes/class-pipeline-migration.php';

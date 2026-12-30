@@ -32,7 +32,7 @@ class MMI_Site_Package {
     const SKIP_FILES = [ 'object-cache.php', 'advanced-cache.php', 'runcache-config.php' ];
 
     /** Folders of the suite's private directory that hold logs, other packages and exports, not the site's own data. */
-    const SKIP_PRIVATE = [ 'site-exports', 'data-pipeline-exports', 'logs', 'mmpt-logs', 'heavy-jobs', 'check-runner' ];
+    const SKIP_PRIVATE = [ 'content-exports', 'content-imports', 'site-exports', 'data-pipeline-exports', 'logs', 'mmpt-logs', 'heavy-jobs', 'check-runner' ];
 
     /** License settings that belong to whoever bought the license, by name; * at either end matches anything. */
     const PRIVATE_OPTIONS = [ 'bricks_license_key', 'bricks_license_status_key_hash', 'mmi_license_*', '*_license_status' ];

@@ -60,7 +60,7 @@ class MMI_Site_Restore_Admin {
         wp_send_json_success( [
             'html'     => self::render( $do === 'step' ),
             'status'   => $job ? $job->get( 'status' ) : '',
-            'received' => $job ? self::received( $job ) : 0,
+            'received' => $job ? $job->received() : 0,
         ] );
     }
 
@@ -124,28 +124,6 @@ class MMI_Site_Restore_Admin {
 
     /* ── Taking the package in ───────────────────────────────────────────── */
 
-    private static function received( MMI_Site_Restore $job ): int {
-        $part = $job->get( 'file' ) . '.part';
-        clearstatcache( true, $part );
-        return is_file( $part ) ? (int) filesize( $part ) : 0;
-    }
-
-    /** Adds one part to the package at $offset, and checks the package once it is $total bytes long. */
-    private static function add_part( MMI_Site_Restore $job, string $data, int $offset, int $total ): void {
-        $part = $job->get( 'file' ) . '.part';
-        if ( $offset !== self::received( $job ) ) {
-            return; // a part sent twice: the answer says where to go on
-        }
-        if ( file_put_contents( $part, $data, FILE_APPEND ) !== strlen( $data ) ) { // phpcs:ignore WordPress.WP.AlternativeFunctions -- appends to a file too large for WP_Filesystem
-            throw new \RuntimeException( 'Could not save the package (is the disk full?).' );
-        }
-        $job->set( [ 'total' => $total ] );
-        if ( self::received( $job ) >= $total ) {
-            rename( $part, $job->get( 'file' ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions -- it is whole now
-            $job->check();
-        }
-    }
-
     /** The job whose package is arriving $from there, or a new one. */
     private static function receiving( string $from ): MMI_Site_Restore {
         $job = MMI_Site_Restore::current();
@@ -156,16 +134,12 @@ class MMI_Site_Restore_Admin {
     }
 
     private static function take_upload(): void {
-        $file = $_FILES['part']['tmp_name'] ?? ''; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput -- PHP's own path, checked on the next line
-        if ( ! is_uploaded_file( $file ) ) {
-            throw new \RuntimeException( 'That part of the file didn\'t arrive.' );
-        }
-        $total = absint( $_POST['total'] ?? 0 );
-        $job   = self::receiving( 'upload' );
-        if ( $job->get( 'total' ) && (int) $job->get( 'total' ) !== $total ) {
-            throw new \RuntimeException( 'This is another file than the one that was being uploaded. Choose that one, or cancel.' );
-        }
-        $job->alone( fn() => self::add_part( $job, (string) file_get_contents( $file ), absint( $_POST['offset'] ?? 0 ), $total ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions -- one uploaded part
+        $job = self::receiving( 'upload' );
+        $job->alone( function () use ( $job ) {
+            if ( $job->take_part() ) {
+                $job->check();
+            }
+        } );
     }
 
     private static function take_own(): void {
@@ -195,7 +169,7 @@ class MMI_Site_Restore_Admin {
         if ( $job->get( 'status' ) !== 'receiving' || ! $job->get( 'link' ) ) {
             return;
         }
-        $offset   = self::received( $job );
+        $offset   = $job->received();
         $response = wp_safe_remote_get( $job->get( 'link' ), [
             'timeout'             => 60,
             'redirection'         => 3,
@@ -212,7 +186,9 @@ class MMI_Site_Restore_Admin {
         if ( $code !== 206 || ! preg_match( '#^bytes (\d+)-\d+/(\d+)$#', (string) wp_remote_retrieve_header( $response, 'content-range' ), $m ) || (int) $m[1] !== $offset ) {
             throw new \RuntimeException( $code === 403 ? 'The link has expired or isn\'t whole. Ask for a new one.' : "The old site answered $code instead of sending the package." );
         }
-        self::add_part( $job, wp_remote_retrieve_body( $response ), $offset, (int) $m[2] );
+        if ( $job->add_part( wp_remote_retrieve_body( $response ), $offset, (int) $m[2] ) ) {
+            $job->check();
+        }
     }
 
     /* ── The section ─────────────────────────────────────────────────────── */
@@ -221,7 +197,7 @@ class MMI_Site_Restore_Admin {
     public static function render( bool $just = false ): string {
         $restore = MMI_Site_Restore::current();
         $status  = $restore ? $restore->get( 'status' ) : 'none';
-        $data    = [ 'just' => $just, 'site' => self::site_name(), 'received' => $restore ? self::received( $restore ) : 0, 'packages' => class_exists( 'MMI_Site_Export' ) ? MMI_Site_Export::packages() : [] ];
+        $data    = [ 'just' => $just, 'site' => self::site_name(), 'received' => $restore ? $restore->received() : 0, 'packages' => class_exists( 'MMI_Site_Export' ) ? MMI_Site_Export::packages() : [] ];
         ob_start();
         ( static function () use ( $restore, $status, $data ) {
             include MMI_PIPELINE_PATH . 'admin/views/partials/site-restore-state.php';

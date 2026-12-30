@@ -22,7 +22,7 @@ if ( ! defined( 'ABSPATH' ) ) {
     exit;
 }
 
-class MMI_Site_Restore {
+class MMI_Site_Restore extends MMI_Step_Job {
 
     const FOLDER       = 'mmi-restore-'; // In wp-content, so the swap is a rename; the random rest keeps it private.
     const KEEP_DAYS    = 7;
@@ -32,14 +32,6 @@ class MMI_Site_Restore {
 
     /** Plugins that charge cards or write to people, by a word in their name: worth a look on a copy. */
     const OUTGOING = '/pay|stripe|square|braintree|gateway|subscription|mail|smtp|newsletter|sms|crm|klaviyo|woocommerce/i';
-
-    private string $dir;
-    private array $job;
-
-    private function __construct( string $dir, array $job ) {
-        $this->dir = $dir;
-        $this->job = $job;
-    }
 
     public static function init(): void {
         add_action( self::CLEANUP_HOOK, [ self::class, 'cleanup' ] );
@@ -53,13 +45,7 @@ class MMI_Site_Restore {
 
     /** The site's restore, whatever state it is in, or null. There is one at a time. */
     public static function current(): ?self {
-        foreach ( glob( WP_CONTENT_DIR . '/' . self::FOLDER . '*', GLOB_ONLYDIR ) ?: [] as $dir ) {
-            $job = is_file( "$dir/job.json" ) ? json_decode( (string) file_get_contents( "$dir/job.json" ), true ) : null; // phpcs:ignore WordPress.WP.AlternativeFunctions -- a small local file
-            if ( is_array( $job ) ) {
-                return new self( $dir . '/', $job );
-            }
-        }
-        return null;
+        return self::find( WP_CONTENT_DIR . '/' . self::FOLDER . '*' );
     }
 
     /** Starts a new job, waiting for its package. Throws when another one is still here. */
@@ -75,42 +61,10 @@ class MMI_Site_Restore {
             mmi_shared_lib_guard_dir( $dir );
         }
         $tag = strtolower( wp_generate_password( 4, false, false ) );
-        $job = new self( $dir, [ 'status' => 'receiving', 'from' => $from, 'file' => $dir . 'package.zip', 'new' => "n{$tag}_", 'old' => "o{$tag}_", 'step' => '', 'share' => 0, 'error' => '', 'notes' => [], 'created' => time() ] );
-        $job->save();
+        $job = new self( $dir, [] );
+        $job->set( [ 'status' => 'receiving', 'from' => $from, 'file' => $dir . 'package.zip', 'new' => "n{$tag}_", 'old' => "o{$tag}_", 'step' => '', 'share' => 0, 'error' => '', 'notes' => [], 'created' => time() ] );
         self::audit( 'site_restore.begin', [ 'details' => [ 'from' => $from ] ] );
         return $job;
-    }
-
-    /** @return mixed */
-    public function get( string $key ) {
-        return $this->job[ $key ] ?? null;
-    }
-
-    public function set( array $values ): void {
-        $this->job = $values + $this->job;
-        $this->save();
-    }
-
-    private function save(): void {
-        $file = $this->dir . 'job.json';
-        if ( file_put_contents( "$file.new", wp_json_encode( $this->job ) ) === false || ! rename( "$file.new", $file ) ) { // phpcs:ignore WordPress.WP.AlternativeFunctions -- atomic swap of a small local file
-            throw new \RuntimeException( 'Could not write to the wp-content folder (is the disk full?).' );
-        }
-    }
-
-    /** Runs $work with the job to itself; false when another request has it. */
-    public function alone( callable $work ): bool {
-        $lock = fopen( $this->dir . 'lock', 'c' ); // phpcs:ignore WordPress.WP.AlternativeFunctions -- a lock file; WP_Filesystem has no flock
-        if ( ! $lock || ! flock( $lock, LOCK_EX | LOCK_NB ) ) {
-            return false;
-        }
-        $this->job = (array) json_decode( (string) file_get_contents( $this->dir . 'job.json' ), true ); // phpcs:ignore WordPress.WP.AlternativeFunctions -- what the last holder left
-        try {
-            $work();
-        } finally {
-            fclose( $lock ); // phpcs:ignore WordPress.WP.AlternativeFunctions -- lets go of the lock
-        }
-        return true;
     }
 
     private function database(): MMI_Restore_Database {
@@ -204,30 +158,8 @@ class MMI_Site_Restore {
         self::audit( 'site_restore.start', [ 'details' => [ 'site' => $this->job['manifest']['site']['url'] ?? '' ] ] );
     }
 
-    /** Goes on until $deadline. A step that throws ends the restore and clears what it made; the site is as it was. */
-    public function run( float $deadline ): void {
-        if ( function_exists( 'set_time_limit' ) ) {
-            set_time_limit( 0 );
-        }
-        ignore_user_abort( true );
-        try {
-            $names = array_keys( self::STEPS );
-            $after = array_combine( $names, array_merge( array_slice( $names, 1 ), [ '' ] ) );
-            while ( $this->job['status'] === 'running' && microtime( true ) < $deadline ) {
-                $share = $this->{ 'step_' . $this->job['step'] }( $deadline );
-                if ( $share < 1 ) {
-                    $this->set( [ 'share' => $share ] );
-                    continue;
-                }
-                $next = $after[ $this->job['step'] ];
-                $this->set( $next === '' ? [ 'status' => 'done', 'share' => 1 ] : [ 'step' => $next, 'share' => 0 ] );
-            }
-        } catch ( \Throwable $e ) {
-            $this->fail( $e->getMessage() );
-        }
-    }
-
-    private function fail( string $why ): void {
+    /** Clears what the restore made; the site is as it was. */
+    protected function fail( string $why ): void {
         if ( $this->database()->holds_site() ) {
             // Putting the site back failed too: everything stays where it is, so Undo can be tried again.
             $this->set( [ 'status' => 'done', 'error' => $why, 'finished' => time() ] );
@@ -248,7 +180,7 @@ class MMI_Site_Restore {
         self::audit( 'site_restore.finish', [ 'outcome' => 'failure', 'details' => [ 'step' => $this->job['step'], 'error' => $why ] ] );
     }
 
-    private function step_unpack( float $deadline ): float {
+    protected function step_unpack( float $deadline ): float {
         $package = new MMI_Restore_Package( $this->job['file'] );
         while ( $this->job['entry'] < $package->count() && microtime( true ) < $deadline ) {
             // Saved every second or so: what is unpacked again after a cut-off is written over.
@@ -257,13 +189,13 @@ class MMI_Site_Restore {
         return $this->job['entry'] / max( 1, $package->count() );
     }
 
-    private function step_load( float $deadline ): float {
+    protected function step_load( float $deadline ): float {
         $files = glob( $this->dir . 'db/*.sql' ) ?: [];
         sort( $files );
         return $this->database()->load( $files, $deadline );
     }
 
-    private function step_addresses( float $deadline ): float {
+    protected function step_addresses( float $deadline ): float {
         $database = $this->database();
         $site     = $this->job['manifest']['site'];
         if ( ! isset( $this->job['was'] ) ) { // read once: this step changes it
@@ -308,7 +240,7 @@ class MMI_Site_Restore {
         return wp_parse_url( $this->job['was']['home'], PHP_URL_HOST ) !== wp_parse_url( home_url(), PHP_URL_HOST );
     }
 
-    private function step_prepare(): float {
+    protected function step_prepare(): float {
         $new = $this->dir . 'new/';
         $this->bring_plugin( $new );
         $this->keep_host_files( $new );
@@ -384,7 +316,7 @@ class MMI_Site_Restore {
 
     /* ── Switching over, and back ────────────────────────────────────────── */
 
-    private function step_swap(): float {
+    protected function step_swap(): float {
         // The rest of this request belongs to the old site: nothing it saves on its way out may land in the new one.
         remove_all_actions( 'shutdown' );
         $this->database()->swap();
@@ -542,22 +474,6 @@ class MMI_Site_Restore {
         } );
     }
 
-    /** Deletes a file, or a folder and everything in it, until $deadline. True when it is gone. */
-    private static function remove( string $path, float $deadline ): bool {
-        if ( is_link( $path ) || is_file( $path ) ) {
-            return unlink( $path ); // phpcs:ignore WordPress.WP.AlternativeFunctions -- a restore's own files
-        }
-        if ( ! is_dir( $path ) ) {
-            return true;
-        }
-        foreach ( array_diff( scandir( $path ) ?: [], [ '.', '..' ] ) as $name ) {
-            if ( microtime( true ) >= $deadline || ! self::remove( "$path/$name", $deadline ) ) {
-                return false;
-            }
-        }
-        return rmdir( $path ); // phpcs:ignore WordPress.WP.AlternativeFunctions -- a restore's own folders
-    }
-
     /** Copies a file or folder, less what only a developer's copy of a plugin has. */
     private static function copy( string $from, string $to ): void {
         if ( is_dir( $from ) ) {
@@ -570,13 +486,6 @@ class MMI_Site_Restore {
         wp_mkdir_p( dirname( $to ) );
         if ( ! copy( $from, $to ) ) {
             throw new \RuntimeException( 'Could not copy ' . basename( $from ) . ' (is the disk full?).' );
-        }
-    }
-
-    /** Records an action in the suite audit log when MMI_Audit_Log is there. */
-    private static function audit( string $action, array $args ): void {
-        if ( class_exists( 'MMI_Audit_Log' ) ) {
-            MMI_Audit_Log::record( 'mmi-data-pipeline', $action, $args );
         }
     }
 

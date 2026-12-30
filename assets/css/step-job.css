@@ -1,0 +1,88 @@
+/* Sections that follow a job (assets/js/step-job.js): Restore a site, Content export, Content import. */
+.mmi-job-ways {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+    gap: 24px;
+}
+.mmi-job-ways h4 {
+    margin: 0 0 4px;
+}
+.mmi-job-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+}
+.mmi-job-row[hidden],
+.mmi-job-resume[hidden],
+.mmi-job-notice[hidden] {
+    display: none;
+}
+.mmi-job-row input[type="url"] {
+    flex: 1 1 180px;
+    min-width: 0;
+}
+.mmi-job-bar {
+    display: block;
+    width: 100%;
+    height: 100%;
+    border: 0;
+    background: transparent;
+    appearance: none;
+}
+.mmi-job-bar::-webkit-progress-bar {
+    background: transparent;
+}
+.mmi-job-bar::-webkit-progress-value {
+    background: var(--mmi-primary);
+}
+.mmi-job-bar::-moz-progress-bar {
+    background: var(--mmi-primary);
+}
+.mmi-job-state input,
+.mmi-job-state select {
+    max-width: 100%;
+}
+.mmi-job-size {
+    color: var(--mmi-text-muted);
+}
+.mmi-job-notice {
+    color: var(--mmi-error-text);
+}
+.mmi-job-notes {
+    list-style: disc;
+    padding-left: 20px;
+}
+
+/* What to pack */
+.mmi-content-pick {
+    margin: 8px 0 0;
+}
+.mmi-content-pick[hidden] {
+    display: none;
+}
+.mmi-content-pick input[type="search"] {
+    width: 100%;
+    max-width: 320px;
+}
+.mmi-content-pick ul,
+.mmi-content-boxes {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+    gap: 4px 16px;
+    max-height: 220px;
+    margin: 8px 0 0;
+    overflow-y: auto;
+}
+.mmi-content-options h4 {
+    margin: 20px 0 4px;
+}
+.mmi-content-options label {
+    display: block;
+}
+.mmi-content-path {
+    color: var(--mmi-text-muted);
+}
+#mmi-content-export .mmi-job-state {
+    margin-top: 24px;
+}

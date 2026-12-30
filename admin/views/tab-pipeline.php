@@ -826,6 +826,8 @@ $p_mode_labels = [
         </div>
     </div>
 
+    <?php include __DIR__ . '/partials/section-content-import.php'; ?>
+
     <!-- ── Process Logs (merged fetch + import, collapsible) ─────────────── -->
     <div data-section="logs">
         <?php include __DIR__ . '/partials/section-process-logs.php'; ?>

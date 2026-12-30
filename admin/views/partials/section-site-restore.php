@@ -21,8 +21,8 @@ if ( ! defined( 'ABSPATH' ) ) {
         </div>
     </div>
     <div class="mmi-section-content">
-        <p class="mmi-site-restore-notice" role="status" hidden></p>
-        <div class="mmi-site-restore-state">
+        <p class="mmi-job-notice" role="status" hidden></p>
+        <div class="mmi-job-state">
             <?php echo MMI_Site_Restore_Admin::render(); // phpcs:ignore WordPress.Security.EscapeOutput -- escaped in site-restore-state.php ?>
         </div>
     </div>

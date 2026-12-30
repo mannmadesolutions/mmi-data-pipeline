@@ -533,29 +533,34 @@ class MMI_Site_Export {
             wp_die( esc_html__( 'This download link has expired or is not valid. Ask us for a new one.', 'mmi-data-pipeline' ), '', [ 'response' => 403 ] );
         }
 
-        [ $from, $to ] = self::asked_range( (int) filesize( $real ) );
-        if ( $from === 0 ) { // a restore elsewhere fetches it in parts: that is one download
+        if ( self::asked_range( (int) filesize( $real ) )[0] === 0 ) { // a restore elsewhere fetches it in parts: that is one download
             $job['downloads'] = (int) $job['downloads'] + 1;
             self::save_job( $job );
             self::audit( 'site_export.download', [ 'details' => [ 'job' => $id ] ] );
         }
 
+        self::send( $real, sanitize_title( $job['label'] ) . '-' . gmdate( 'Y-m-d', (int) $job['finished'] ) . '.zip' );
+    }
+
+    /** Sends $file as a download named $name, or the part of it a Range header asks for, and ends the request. */
+    public static function send( string $file, string $name ): void {
+        [ $from, $to ] = self::asked_range( (int) filesize( $file ) );
         while ( ob_get_level() ) {
             ob_end_clean();
         }
         set_time_limit( 0 );
         nocache_headers();
         header( 'Content-Type: application/zip' );
-        header( 'Content-Disposition: attachment; filename="' . sanitize_file_name( sanitize_title( $job['label'] ) . '-' . gmdate( 'Y-m-d', (int) $job['finished'] ) ) . '.zip"' );
+        header( 'Content-Disposition: attachment; filename="' . sanitize_file_name( $name ) . '"' );
         header( 'Accept-Ranges: bytes' );
         header( 'Content-Length: ' . ( $to - $from + 1 ) );
         if ( isset( $_SERVER['HTTP_RANGE'] ) ) {
             status_header( 206 );
-            header( "Content-Range: bytes $from-$to/" . filesize( $real ) );
+            header( "Content-Range: bytes $from-$to/" . filesize( $file ) );
         }
         header( 'X-Robots-Tag: noindex' );
         // Chunked: hosts often disable fpassthru()/readfile(), and a package can be large.
-        $fh = fopen( $real, 'rb' ); // phpcs:ignore WordPress.WP.AlternativeFunctions -- WP_Filesystem cannot stream a large file in chunks
+        $fh = fopen( $file, 'rb' ); // phpcs:ignore WordPress.WP.AlternativeFunctions -- WP_Filesystem cannot stream a large file in chunks
         if ( $fh ) {
             fseek( $fh, $from );
         }
