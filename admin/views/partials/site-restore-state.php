@@ -109,7 +109,7 @@ $mmi_notes = static function ( array $notes ): void {
     <?php if ( $restore->get( 'error' ) ) : ?>
         <p><strong>The restore didn't finish, and your old site could not be put back by itself.</strong> <?php echo esc_html( $restore->get( 'error' ) ); ?> Try Undo.</p>
     <?php else : ?>
-        <p><strong><?php echo esc_html( $mmi_from ?: 'The package' ); ?> is restored on <?php echo esc_html( $data['site'] ); ?>.</strong> Sign in as <strong><?php echo esc_html( $restore->get( 'login' ) ); ?></strong> with the password you used before. The accounts from the package work too, with their own passwords.</p>
+        <p><strong><?php echo esc_html( $mmi_from ?: 'The package' ); ?> is restored on <?php echo esc_html( $data['site'] ); ?>.</strong> Sign in as <strong><?php echo esc_html( $restore->get( 'login' ) ); ?></strong> with the password you used before. The other accounts from the package work too, with their own passwords.</p>
     <?php endif; ?>
     <ul class="mmi-site-restore-notes">
         <?php $mmi_notes( (array) $restore->get( 'notes' ) ); ?>

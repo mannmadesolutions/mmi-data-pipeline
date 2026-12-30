@@ -402,7 +402,7 @@ class MMI_Site_Restore {
         $notes = $this->job['notes'];
         foreach ( $this->answers() as $url => $code ) {
             $before = $this->job['answers'][ $url ] ?? 0;
-            if ( $code >= 500 && $before > 0 && $before < 500 ) {
+            if ( $code >= 500 && $before < 500 ) { // 0, no answer before, doesn't excuse an error now
                 $this->back();
                 throw new \RuntimeException( "The restored site answered with an error ($code), so your site was put back as it was. The usual cause is a plugin or theme that doesn't run on this host's PHP version (" . PHP_VERSION . ').' );
             }

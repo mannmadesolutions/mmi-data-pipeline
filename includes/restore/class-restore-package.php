@@ -55,7 +55,12 @@ class MMI_Restore_Package {
         if ( $database === 0 || $files === 0 ) {
             throw new \RuntimeException( 'This isn\'t a package Site export made: it has no ' . ( $database === 0 ? 'database' : 'wp-content folder' ) . '.' );
         }
-        return [ 'manifest' => $this->manifest(), 'files' => $files, 'bytes' => $bytes, 'database' => $database ];
+        $manifest = $this->manifest();
+        $prefix   = $manifest['database']['prefix'];
+        if ( ! is_string( $prefix ) || ! preg_match( '/^[A-Za-z0-9_]{1,50}$/D', $prefix ) ) { // what WordPress itself allows
+            throw new \RuntimeException( 'The package gives a database table prefix no WordPress site can have, so it was refused.' );
+        }
+        return [ 'manifest' => $manifest, 'files' => $files, 'bytes' => $bytes, 'database' => $database ];
     }
 
     /** manifest.json, or what a package older than 3.15.0 says in its README. */
