@@ -40,6 +40,9 @@ class MMI_Site_Package {
     /** Settings that mean nothing in a copy: caches, locks, and this plugin's own export jobs. */
     const STALE_OPTIONS = [ '_transient_*', '_site_transient_*', '*.lock', 'mmi_pipeline_site_export*' ];
 
+    /** Sign-in keys WordPress keeps in the database when wp-config.php has none. They stay with the site they belong to; a copy makes new ones. */
+    const SIGN_IN_KEYS = [ 'secret_key', 'auth_key', 'auth_salt', 'secure_auth_key', 'secure_auth_salt', 'logged_in_key', 'logged_in_salt', 'nonce_key', 'nonce_salt' ];
+
     /** Tables copied without their rows (name after the prefix): sessions, logs and queues' leftovers. */
     const EMPTY_TABLES = [ 'woocommerce_sessions', 'woocommerce_log', 'actionscheduler_logs', 'actionscheduler_claims', 'wc_rate_limits' ];
 
@@ -150,7 +153,15 @@ class MMI_Site_Package {
      * @return string[]
      */
     private function private_options(): array {
-        return array_values( array_filter( (array) apply_filters( 'mmi_data_pipeline_site_export_private_options', self::PRIVATE_OPTIONS, $this->site ), 'is_string' ) );
+        return self::private_patterns( $this->site );
+    }
+
+    /**
+     * @param string $site folder of the site being copied or restored
+     * @return string[]
+     */
+    public static function private_patterns( string $site ): array {
+        return array_values( array_filter( (array) apply_filters( 'mmi_data_pipeline_site_export_private_options', self::PRIVATE_OPTIONS, $site ), 'is_string' ) );
     }
 
     /* ── Database ────────────────────────────────────────────────────────── */
@@ -174,7 +185,7 @@ class MMI_Site_Package {
      */
     private function dump_database( string $file ): array {
         $prefix  = $this->info['prefix'];
-        $options = array_merge( $this->private_options(), self::STALE_OPTIONS );
+        $options = array_merge( $this->private_options(), self::STALE_OPTIONS, self::SIGN_IN_KEYS );
         $where   = array_fill_keys( array_map( fn( $name ) => $prefix . $name, self::EMPTY_TABLES ), '1=0' );
         $where  += [
             $prefix . 'options'  => self::without( 'option_name', $options ),
@@ -227,7 +238,7 @@ class MMI_Site_Package {
                 $schema = true;
             }
             if ( $schema ) {
-                $line   = preg_replace_callback( '/\butf8(mb[34])?_(?:uca1400|0900)_\w+/', [ self::class, 'common_collation' ], $line );
+                $line   = self::portable_schema( $line );
                 $schema = substr( rtrim( $line ), -1 ) !== ';';
             }
             if ( fwrite( $out, $line ) !== strlen( $line ) ) { // phpcs:ignore WordPress.WP.AlternativeFunctions -- streams the dump
@@ -237,10 +248,12 @@ class MMI_Site_Package {
         fclose( $in ); // phpcs:ignore WordPress.WP.AlternativeFunctions -- opened above
     }
 
-    /** The nearest collation every supported MySQL and MariaDB has. */
-    private static function common_collation( array $m ): string {
-        $charset = ( $m[1] ?? '' ) === 'mb4' ? 'utf8mb4' : 'utf8';
-        return $charset . ( preg_match( '/_(as_cs|bin)$/', $m[0] ) ? '_bin' : '_unicode_520_ci' );
+    /** A table's definition with the nearest collations every supported MySQL and MariaDB has. */
+    public static function portable_schema( string $sql ): string {
+        return (string) preg_replace_callback( '/\butf8(mb[34])?_(?:uca1400|0900)_\w+/', static function ( array $m ): string {
+            $charset = ( $m[1] ?? '' ) === 'mb4' ? 'utf8mb4' : 'utf8';
+            return $charset . ( preg_match( '/_(as_cs|bin)$/', $m[0] ) ? '_bin' : '_unicode_520_ci' );
+        }, $sql );
     }
 
     /**
@@ -330,7 +343,7 @@ class MMI_Site_Package {
             if ( ! $file->isDir() ) {
                 return ! ( $top && in_array( $name, self::SKIP_FILES, true ) ) && ! preg_match( '/\.(log|tmp)$/i', $name );
             }
-            if ( in_array( $name, [ 'node_modules', '.git' ], true ) || ( $top && in_array( strtolower( $name ), self::SKIP_DIRS, true ) ) || $file->getRealPath() === $own ) {
+            if ( in_array( $name, [ 'node_modules', '.git' ], true ) || ( $top && ( in_array( strtolower( $name ), self::SKIP_DIRS, true ) || strpos( $name, 'mmi-restore-' ) === 0 ) ) || $file->getRealPath() === $own ) {
                 return false;
             }
             if ( preg_match( '#^uploads/mmi-private-[^/]+/([^/]+)$#', $inner, $m ) && in_array( $m[1], self::SKIP_PRIVATE, true ) ) {
@@ -411,7 +424,12 @@ class MMI_Site_Package {
             'Left out on purpose: wp-config.php (the old server\'s passwords), caches, logs, sign-in sessions',
             'and other backups.',
             '',
-            'PUTTING THE SITE ON A NEW HOST',
+            'PUTTING THE SITE ON A NEW HOST, THE SHORT WAY',
+            '  Install WordPress on the new host, then the plugin MMI Data Pipeline ' . MMI_PIPELINE_VERSION . ' or newer (mannmade.us/plugins). Open', // site-rules-ok: the publisher's download page
+            '  MannMade > Data Pipeline, go to Restore a site and upload this ZIP. It needs no license for this, changes', // site-rules-ok: the menu's name
+            '  the addresses, and can undo it for 7 days. Remove the plugin afterwards if you like.',
+            '',
+            'PUTTING THE SITE ON A NEW HOST BY HAND',
             '  Whoever runs the new hosting can do this. Nothing here changes the old site.',
             '',
             "  1. Install WordPress {$info['wordpress']} or newer on the new host, with PHP $php or the closest it has. Most hosts have a button for it.",

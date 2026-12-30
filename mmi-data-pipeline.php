@@ -3,7 +3,7 @@
  * Plugin Name: MMI Data Pipeline
  * Plugin URI:  https://mannmade.us
  * Description: Import and export any WordPress or WooCommerce data (products, orders, customers, coupons, users, comments, posts, pages, custom post types and taxonomies) with guided field mapping, taxonomy mapping, supplier data sources, scheduling and run reports. CSV, JSON and XML.
- * Version:     3.15.0
+ * Version:     3.16.0
  * License:     GPL-2.0-or-later
  * License URI: https://www.gnu.org/licenses/gpl-2.0.html
  * Author:      MannMade Solutions
@@ -18,7 +18,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 /* ── Constants ────────────────────────────────────────────────────────────── */
 
-define( 'MMI_PIPELINE_VERSION', '3.15.0' );
+define( 'MMI_PIPELINE_VERSION', '3.16.0' );
 define( 'MMI_PIPELINE_PATH',    plugin_dir_path( __FILE__ ) );
 define( 'MMI_PIPELINE_URL',     plugin_dir_url( __FILE__ ) );
 define( 'MMI_PIPELINE_SLUG',    'mmi-data-pipeline' );
@@ -147,6 +147,21 @@ add_action( 'plugins_loaded', function () {
 add_action( 'plugins_loaded', function () {
     require_once MMI_PIPELINE_PATH . 'includes/suppliers/class-pipeline-private-uploads.php';
     MMI_Pipeline_Private_Uploads::register_hooks();
+} );
+
+// Restore: puts a Site export package in this site's place. Outside the
+// license gate: whoever was handed a package must be able to open it (owner,
+// 2026-12-30), and Undo has to work on a site restored without a license.
+add_action( 'plugins_loaded', function () {
+    require_once MMI_PIPELINE_PATH . 'includes/exporters/class-site-tables.php';
+    require_once MMI_PIPELINE_PATH . 'includes/exporters/class-site-package.php';
+    require_once MMI_PIPELINE_PATH . 'includes/restore/class-address-replacer.php';
+    require_once MMI_PIPELINE_PATH . 'includes/restore/class-restore-package.php';
+    require_once MMI_PIPELINE_PATH . 'includes/restore/class-restore-database.php';
+    require_once MMI_PIPELINE_PATH . 'includes/restore/class-site-restore.php';
+    require_once MMI_PIPELINE_PATH . 'includes/restore/class-site-restore-admin.php';
+    MMI_Site_Restore::init();
+    MMI_Site_Restore_Admin::init();
 } );
 
 // Product Content Registry + its Bricks integration are read-only display of
@@ -415,7 +430,6 @@ add_action( 'plugins_loaded', function () {
 
     // Site Export: a whole WordPress install as one ZIP with a signed download link.
     require_once MMI_PIPELINE_PATH . 'includes/exporters/class-zip-writer.php';
-    require_once MMI_PIPELINE_PATH . 'includes/exporters/class-site-package.php';
     require_once MMI_PIPELINE_PATH . 'includes/exporters/class-site-export.php';
     MMI_Site_Export::init();
 

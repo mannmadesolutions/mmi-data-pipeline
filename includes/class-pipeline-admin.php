@@ -136,7 +136,7 @@ class MMI_Pipeline_Admin {
     /**
      * Minimal fallback shown once a trial has expired and no license has
      * been activated — deliberately touches nothing from the gated feature
-     * set below, only the shared license panel.
+     * set below, only the shared license panel and Restore, which needs no license.
      */
     private static function render_unlicensed_page(): void {
         echo '<div class="wrap mmi-page">';
@@ -148,7 +148,18 @@ class MMI_Pipeline_Admin {
             MMI_License_UI::render_panel( 'mmi-data-pipeline', 'Data Pipeline' );
         }
 
+        self::enqueue_style( 'mmi-pipeline-settings', 'assets/css/import-settings.css', [ 'mmi-suite-common' ] );
+        self::enqueue_style( 'mmi-pipeline-export', 'assets/css/export.css', [ 'mmi-pipeline-settings' ] );
+        self::enqueue_restore();
+        include MMI_PIPELINE_PATH . 'admin/views/partials/section-site-restore.php';
+
         echo '</div>';
+    }
+
+    /** The Restore section's script. */
+    private static function enqueue_restore(): void {
+        self::enqueue_script( 'mmi-pipeline-site-restore-js', 'assets/js/site-restore.js', [] );
+        wp_localize_script( 'mmi-pipeline-site-restore-js', 'mmiSiteRestore', MMI_Site_Restore_Admin::script_data() );
     }
 
     /* ── Asset loading ────────────────────────────────────────────────────── */
@@ -328,6 +339,7 @@ class MMI_Pipeline_Admin {
                 'pollMs'      => 10000,
                 'armMs'       => 4000,
             ] );
+            self::enqueue_restore();
         }
     }
 

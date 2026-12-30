@@ -17,32 +17,8 @@ if ( ! defined( 'ABSPATH' ) ) {
 ( static function ( array $ask ): void {
     global $wpdb, $wp_version;
 
-    $tables = [];
-    $views  = [];
-    $others = 0;
-    foreach ( $wpdb->get_results( 'SHOW FULL TABLES', ARRAY_N ) as [ $name, $kind ] ) {
-        if ( strpos( $name, $wpdb->base_prefix ) !== 0 ) {
-            $others++;
-        } elseif ( $kind === 'VIEW' ) {
-            $views[] = $name;
-        } else {
-            $tables[ $name ] = true;
-        }
-    }
-
-    // Another WordPress whose prefix starts with this one's ("wp_" and "wp_shop_") in the same database is not this site.
-    foreach ( array_keys( $tables ) as $name ) {
-        $inner = substr( $name, -7 ) === 'options' ? substr( $name, 0, -7 ) : $wpdb->base_prefix;
-        if ( $inner === $wpdb->base_prefix || ! isset( $tables[ $inner . 'posts' ], $tables[ $inner . 'postmeta' ], $tables[ $inner . 'users' ] ) ) {
-            continue;
-        }
-        foreach ( array_keys( $tables ) as $theirs ) {
-            if ( strpos( $theirs, $inner ) === 0 ) {
-                unset( $tables[ $theirs ] );
-                $others++;
-            }
-        }
-    }
+    require_once __DIR__ . '/class-site-tables.php';
+    [ 'tables' => $tables, 'views' => $views, 'others' => $others ] = MMI_Site_Tables::of( $wpdb );
 
     $matches = static function ( string $name, array $patterns ): bool {
         foreach ( $patterns as $pattern ) {
@@ -53,7 +29,7 @@ if ( ! defined( 'ABSPATH' ) ) {
         return false;
     };
     $names = $wpdb->get_col( "SELECT option_name FROM {$wpdb->options} WHERE option_value <> '' AND LEFT( option_name, 11 ) <> '_transient_' AND LEFT( option_name, 16 ) <> '_site_transient_'" );
-    if ( isset( $tables[ $wpdb->base_prefix . 'mmi' ] ) ) {
+    if ( in_array( $wpdb->base_prefix . 'mmi', $tables, true ) ) {
         $names = array_merge( $names, $wpdb->get_col( "SELECT field_name FROM {$wpdb->base_prefix}mmi WHERE field_value <> ''" ) ); // audit-ok: the prefix is the site's own
     }
     $private = [];
@@ -93,7 +69,7 @@ if ( ! defined( 'ABSPATH' ) ) {
         'plugins'     => $plugins,
         'theme'       => [ 'name' => $theme->get( 'Name' ), 'version' => $theme->get( 'Version' ), 'folder' => get_stylesheet(), 'parent' => get_template() ],
         'admins'      => wp_list_pluck( get_users( [ 'role' => 'administrator', 'number' => 10, 'fields' => [ 'user_login' ] ] ), 'user_login' ),
-        'tables'      => array_keys( $tables ),
+        'tables'      => $tables,
         'views'       => $views,
         'triggers'    => count( $wpdb->get_results( 'SHOW TRIGGERS' ) ),
         'others'      => $others,

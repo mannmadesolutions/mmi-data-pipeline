@@ -533,9 +533,12 @@ class MMI_Site_Export {
             wp_die( esc_html__( 'This download link has expired or is not valid. Ask us for a new one.', 'mmi-data-pipeline' ), '', [ 'response' => 403 ] );
         }
 
-        $job['downloads'] = (int) $job['downloads'] + 1;
-        self::save_job( $job );
-        self::audit( 'site_export.download', [ 'details' => [ 'job' => $id ] ] );
+        [ $from, $to ] = self::asked_range( (int) filesize( $real ) );
+        if ( $from === 0 ) { // a restore elsewhere fetches it in parts: that is one download
+            $job['downloads'] = (int) $job['downloads'] + 1;
+            self::save_job( $job );
+            self::audit( 'site_export.download', [ 'details' => [ 'job' => $id ] ] );
+        }
 
         while ( ob_get_level() ) {
             ob_end_clean();
@@ -544,18 +547,50 @@ class MMI_Site_Export {
         nocache_headers();
         header( 'Content-Type: application/zip' );
         header( 'Content-Disposition: attachment; filename="' . sanitize_file_name( sanitize_title( $job['label'] ) . '-' . gmdate( 'Y-m-d', (int) $job['finished'] ) ) . '.zip"' );
-        header( 'Content-Length: ' . filesize( $real ) );
+        header( 'Accept-Ranges: bytes' );
+        header( 'Content-Length: ' . ( $to - $from + 1 ) );
+        if ( isset( $_SERVER['HTTP_RANGE'] ) ) {
+            status_header( 206 );
+            header( "Content-Range: bytes $from-$to/" . filesize( $real ) );
+        }
         header( 'X-Robots-Tag: noindex' );
         // Chunked: hosts often disable fpassthru()/readfile(), and a package can be large.
         $fh = fopen( $real, 'rb' ); // phpcs:ignore WordPress.WP.AlternativeFunctions -- WP_Filesystem cannot stream a large file in chunks
-        while ( $fh && ! feof( $fh ) ) {
-            echo fread( $fh, MB_IN_BYTES ); // phpcs:ignore WordPress.Security.EscapeOutput, WordPress.WP.AlternativeFunctions -- raw ZIP bytes sent as a download, not HTML; WP_Filesystem cannot read in chunks
+        if ( $fh ) {
+            fseek( $fh, $from );
+        }
+        for ( $left = $to - $from + 1; $fh && $left > 0 && ! feof( $fh ); $left -= MB_IN_BYTES ) {
+            echo fread( $fh, min( MB_IN_BYTES, $left ) ); // phpcs:ignore WordPress.Security.EscapeOutput, WordPress.WP.AlternativeFunctions -- raw ZIP bytes sent as a download, not HTML; WP_Filesystem cannot read in chunks
             flush();
         }
         if ( $fh ) {
             fclose( $fh ); // phpcs:ignore WordPress.WP.AlternativeFunctions -- closes the handle opened above for chunked streaming
         }
         exit;
+    }
+
+    /** First and last byte of the part a Range header asks for, or of the whole file. A part that isn't in it gets 416. */
+    private static function asked_range( int $size ): array {
+        $range = sanitize_text_field( wp_unslash( $_SERVER['HTTP_RANGE'] ?? '' ) );
+        if ( $range === '' ) {
+            return [ 0, $size - 1 ];
+        }
+        if ( ! preg_match( '/^bytes=(\d+)-(\d*)$/', $range, $m ) || (int) $m[1] >= $size || ( $m[2] !== '' && (int) $m[2] < (int) $m[1] ) ) {
+            status_header( 416 );
+            exit;
+        }
+        return [ (int) $m[1], $m[2] === '' ? $size - 1 : min( $size - 1, (int) $m[2] ) ];
+    }
+
+    /** Packages that are ready on this site: job ID => [ label, file ]. */
+    public static function packages(): array {
+        $ready = [];
+        foreach ( self::jobs() as $id => $job ) {
+            if ( $job['status'] === 'done' ) {
+                $ready[ $id ] = [ 'label' => $job['label'] . ', ' . wp_date( 'M j, Y g:i a', (int) $job['created'] ), 'file' => self::package_path( $job ) ];
+            }
+        }
+        return $ready;
     }
 
     /* ── Cleanup ─────────────────────────────────────────────────────────── */
