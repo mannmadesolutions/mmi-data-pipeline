@@ -35,7 +35,10 @@ class MMI_Content_Files {
 
     /** Why this file can't be taken; '' when it can. */
     public function refusal(): string {
-        if ( ! preg_match( '#^([A-Za-z0-9_-][A-Za-z0-9._-]*/)*$#D', $this->folder ) || ( $this->names[0] ?? '' ) !== basename( (string) $this->record['file']['path'] ) ) {
+        if ( ! $this->names ) {
+            return 'the package names no file for it';
+        }
+        if ( ! preg_match( '#^([A-Za-z0-9_-][A-Za-z0-9._-]*/)*$#D', $this->folder ) || $this->names[0] !== basename( (string) $this->record['file']['path'] ) ) {
             return 'its folder can\'t be used here';
         }
         foreach ( $this->names as $name ) {

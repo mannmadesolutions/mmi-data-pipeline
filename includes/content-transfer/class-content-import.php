@@ -85,7 +85,7 @@ class MMI_Content_Import extends MMI_Step_Job {
                 throw new \RuntimeException( isset( $manifest['database'] ) ? 'This package holds a whole site. Put it in place under Export, Restore a site.' : 'This isn\'t a package Content export made.' );
             }
             $manifest = $this->package()->json( 'manifest.json' );
-            $needs    = array_sum( $files );
+            $needs    = (int) ( 1.2 * array_sum( $files ) ); // the files, and room for the records and what Undo keeps
             $free     = function_exists( 'disk_free_space' ) ? @disk_free_space( WP_CONTENT_DIR ) : false; // phpcs:ignore WordPress.PHP.NoSilencedErrors -- some hosts forbid the question
             if ( $free !== false && $free < $needs ) {
                 throw new \RuntimeException( sprintf( 'This needs %s of free space and there is %s.', size_format( $needs ), size_format( $free ) ) );

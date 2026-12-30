@@ -128,8 +128,11 @@ class MMI_Content_Transfer_CLI {
      * : Don't ask first.
      */
     public static function import( array $args, array $flags ): void {
-        if ( ! current_user_can( 'manage_options' ) || ! current_user_can( 'unfiltered_html' ) ) {
+        if ( ! current_user_can( 'manage_options' ) ) {
             \WP_CLI::error( 'Add --user=<an administrator>: WordPress and Bricks change what nobody in particular saves.' );
+        }
+        if ( ! current_user_can( 'unfiltered_html' ) ) {
+            \WP_CLI::error( 'This account may not save any HTML (unfiltered_html), so parts of the pages would be lost. DISALLOW_UNFILTERED_HTML in wp-config.php, a network of sites, or a security plugin can be the reason.' );
         }
         $job = MMI_Content_Import::current();
         try {
