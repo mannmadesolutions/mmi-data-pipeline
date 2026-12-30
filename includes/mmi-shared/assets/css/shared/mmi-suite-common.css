@@ -7,6 +7,10 @@
  * 
  * DO NOT EDIT PLUGIN-SPECIFIC STYLES HERE
  * This file contains only shared components used across all plugins
+ *
+ * The free WordPress.org plugins can't load this file. What sits between the @free and @end-free comments is
+ * copied into each of them, under its own class names, by sync-to-plugins.sh (mmi-admin's MMI_Free_Plugin_Styles).
+ * A rule outside a pair never reaches them.
  */
 
 /* ===================================
@@ -314,6 +318,7 @@ body.mmi-page .wrap {
    Styles (which uses !important) still wins inside its containers.
    Checked by mmi-admin/scripts/admin-color-check.sh.
    =================================== */
+/* @free */
 body.mmi-page #wpbody-content,
 .mmi-scope {
   --wp-admin-theme-color: var(--mmi-primary);
@@ -370,6 +375,7 @@ body.mmi-page #wpbody-content,
 .wp-core-ui :where(body.mmi-page #wpbody-content, .mmi-scope) .button-link:where(:not(.button-link-delete)):is(:hover, :focus, :active) {
   color: var(--mmi-link-hover);
 }
+/* @end-free */
 
 /* ===================================
    SCROLLBAR-GUTTER RESERVATION - MMI admin pages only
@@ -405,6 +411,7 @@ html:has(body.mmi-page) {
    specificity fight against core's bare `.wp-core-ui select` (1 class)
    regardless of stylesheet load order, so no !important is needed.
    =================================== */
+/* @free */
 body.mmi-page.wp-core-ui select {
   min-height: 30px;
   font-size: 12px;
@@ -417,6 +424,7 @@ body.mmi-page.wp-core-ui select {
     font-size: 12px;
   }
 }
+/* @end-free */
 
 /* ===================================
    COMPACT INPUTS - Unified across all MMI admin pages
@@ -425,6 +433,7 @@ body.mmi-page.wp-core-ui select {
    compact controls. Input-type list matches the existing focus-state rule
    further down this file so both stay in sync.
    =================================== */
+/* @free */
 body.mmi-page input[type="text"],
 body.mmi-page input[type="search"],
 body.mmi-page input[type="email"],
@@ -452,11 +461,13 @@ body.mmi-page input[type="password"] {
     font-size: 11px;
   }
 }
+/* @end-free */
 
 /* ===================================
    PAGE HEADER - Unified Structure
    =================================== */
 
+/* @free */
 .wrap .mmi-header,
 div.wrap div.mmi-header,
 .mmi-header {
@@ -501,6 +512,7 @@ div.wrap div.mmi-header h1 .dashicons,
   width: 28px !important;
   height: 28px !important;
 }
+/* @end-free */
 
 /* The MannMade "Two Halves" mark, in the logo's own colours, as a stand-in
    for a dashicon glyph (sized by the .dashicons rules it sits beside). */
@@ -513,6 +525,7 @@ div.wrap div.mmi-header h1 .dashicons,
   content: none;
 }
 
+/* @free */
 .wrap .mmi-header .mmi-header-description,
 div.wrap div.mmi-header .mmi-header-description,
 .mmi-header .mmi-header-description,
@@ -563,6 +576,7 @@ div.wrap div.mmi-header p,
   width: 16px;
   height: 16px;
 }
+/* @end-free */
 
 /* Header alert/status row — connection-test badges and similar dynamic
    status indicators live here, never inside .mmi-header-actions, so a
@@ -713,42 +727,74 @@ div.wrap div.mmi-header p,
    TAB NAVIGATION
    =================================== */
 
+/* @free */
+/* --mmi-tab-* are Style Manager's Tabs group (class-ui-styles.php). An empty color follows the Brand colors. Icon and
+   label share one centered line, so the active tab's highlight sits evenly around both. */
 .mmi-page .wrap .nav-tab-wrapper {
-  padding-left: 0;
-  background: white;
-  padding: 10px 20px 0;
-  border-radius: 8px 8px 0 0;
+  padding: var(--mmi-tab-bar-padding, 10px 20px 0);
+  background: var(--mmi-tab-bar-bg, #ffffff);
+  border-radius: var(--mmi-tab-bar-radius, 8px 8px 0 0);
   box-shadow: 0 1px 3px rgba(0,0,0,0.06);
 }
 
 .mmi-page .wrap .nav-tab {
   border: none;
-  border-bottom: 3px solid transparent;
+  border-bottom: var(--mmi-tab-underline-width, 3px) solid transparent;
   background: transparent;
-  color: var(--mmi-text-secondary);
-  font-size: 14px;
-  font-weight: 500;
-  padding: 12px 18px;
-  margin: 0 8px 0 0;
+  color: var(--mmi-tab-text, var(--mmi-text-secondary));
+  font-size: var(--mmi-tab-font-size, 14px);
+  font-weight: var(--mmi-tab-font-weight, 500);
+  padding: var(--mmi-tab-padding, 12px 18px);
+  margin: 0 var(--mmi-tab-gap, 8px) 0 0;
   transition: all 0.2s ease;
   line-height: 1.5;
-  border-radius: 6px 6px 0 0;
+  border-radius: var(--mmi-tab-radius, 6px 6px 0 0);
   text-decoration: none;
 }
 
+.mmi-page .wrap .nav-tab:not([hidden]) {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
 .mmi-page .wrap .nav-tab:hover {
-  background: rgba(69, 133, 44, 0.05);
-  color: var(--mmi-primary);
-  border-bottom-color: var(--mmi-primary);
+  background: var(--mmi-tab-hover-bg, rgba(var(--mmi-primary-rgb), 0.05));
+  color: var(--mmi-tab-active-text, var(--mmi-primary));
+  border-bottom-color: var(--mmi-tab-active-border, var(--mmi-primary));
 }
 
 .mmi-page .wrap .nav-tab-active,
 .mmi-page .wrap .nav-tab-active:hover {
-  background: rgba(69, 133, 44, 0.1);
-  color: var(--mmi-primary);
-  border-bottom-color: var(--mmi-primary);
-  font-weight: 600;
+  background: var(--mmi-tab-active-bg, rgba(var(--mmi-primary-rgb), 0.1));
+  color: var(--mmi-tab-active-text, var(--mmi-primary));
+  border-bottom-color: var(--mmi-tab-active-border, var(--mmi-primary));
+  font-weight: var(--mmi-tab-active-font-weight, 600);
 }
+
+.mmi-page .wrap .nav-tab .dashicons {
+  margin: 0;
+  line-height: 1;
+  vertical-align: middle;
+}
+
+/* The size alone is weak, so a plugin's own `.nav-tab .dashicons` size wins. */
+:where(.mmi-page .wrap) .nav-tab .dashicons {
+  width: 18px;
+  height: 18px;
+  font-size: 18px;
+}
+
+@media (max-width: 768px) {
+  .mmi-page .wrap .nav-tab-wrapper {
+    padding: 4px 8px 0;
+  }
+
+  .mmi-page .wrap .nav-tab {
+    padding: 10px 12px;
+  }
+}
+/* @end-free */
 
 /* Tab Content Container */
 .mmi-tab-content {
@@ -1219,6 +1265,7 @@ div.wrap div.mmi-header p,
  * base rule — see class-ui-styles.php's Stat Tiles doc comment. A plugin with a
  * genuinely different fixed layout (e.g. an exact 4-column dashboard row)
  * should keep its own local override rather than force-fit this default. */
+/* @free */
 .mmi-stats-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(var(--mmi-stats-grid-min-col-width, 200px), 1fr));
@@ -1320,6 +1367,7 @@ div.wrap div.mmi-header p,
 .mmi-stat-box > :is(.mmi-stat-label, .mmi-stat-value, .mmi-stat-meta) {
   display: block;
 }
+/* @end-free */
 
 /* VIP Tool Cards - Sleek Modern Design */
 .mmi-vip-tools-grid {
@@ -1539,6 +1587,7 @@ div.wrap div.mmi-header p,
    intentionally aren't part of this component-scoped group; changing "what
    error looks like" suite-wide is a different edit than changing "what a
    badge looks like". */
+/* @free */
 .mmi-badge {
   display: inline-block;
   padding: var(--mmi-badge-padding, 3px 8px);
@@ -1571,6 +1620,7 @@ div.wrap div.mmi-header p,
   background: var(--mmi-info-bg);
   color: var(--mmi-info-text);
 }
+/* @end-free */
 
 /* Larger badge variant */
 .mmi-badge-lg {
@@ -2351,9 +2401,11 @@ div.wrap div.mmi-header p,
 }
 
 /* WordPress notice compatibility */
+/* @free */
 .mmi-page .notice {
   margin: 20px 0;
 }
+/* @end-free */
 
 /* WordPress button spacing in MMI context */
 .mmi-page .button + .button {
@@ -2628,6 +2680,7 @@ div.wrap div.mmi-header p,
    RESPONSIVE UTILITIES
    =================================== */
 
+/* @free */
 @media (max-width: 1400px) {
     .mmi-stats-grid {
         grid-template-columns: repeat(2, 1fr);
@@ -2645,6 +2698,7 @@ div.wrap div.mmi-header p,
         align-items: flex-start;
     }
 }
+/* @end-free */
 
 @media (max-width: 768px) {
     :root {
@@ -2653,12 +2707,10 @@ div.wrap div.mmi-header p,
         --mmi-space-2xl: 25px;
     }
 
-    .mmi-page .wrap .nav-tab-wrapper,
     .mmi-tabs .nav-tab-wrapper {
         padding: var(--mmi-space-xs) var(--mmi-space-sm) 0;
     }
 
-    .mmi-page .wrap .nav-tab,
     .mmi-tabs .nav-tab {
         padding: 10px 12px;
         font-size: var(--mmi-font-base);
@@ -2952,6 +3004,7 @@ div.wrap div.mmi-header p,
  * The max-height is intentionally generous. Tighter overrides can be
  * applied in plugin-specific CSS files when needed.
  */
+/* @free */
 .mmi-table-scroll-wrapper {
     overflow-x: auto;
     max-height: 70vh;
@@ -2984,6 +3037,7 @@ div.wrap div.mmi-header p,
     bottom: 0;
     right: 0;
 }
+/* @end-free */
 
 /* ── Column customize button + modal panel ───────────────────────────────
  * Moved here from mmi-reverb-integration/assets/css/admin.css (2.2.2) once
@@ -3483,6 +3537,7 @@ div.wrap div.mmi-header p,
  * import-settings.js for the checked > 0 && checked < total JS pattern that
  * sets it via .prop('indeterminate', ...) (no HTML attribute equivalent).
  */
+/* @free */
 .mmi-toggle-switch {
     position: relative;
     display: inline-block;
@@ -3574,6 +3629,7 @@ div.wrap div.mmi-header p,
     background-color: var(--mmi-toggle-knob-bg, #fff);
     transform: translateX(8px);
 }
+/* @end-free */
 
 /* ── Toolbar (promoted 2026-09-20) ────────────────────────────────────────
  * A horizontal row of controls above a table or content area — a run/scan
@@ -3589,6 +3645,7 @@ div.wrap div.mmi-header p,
  * First real adopter: mmi-data-health's Overview tab (`.mmi-dh-toolbar`,
  * this exact same values), migrated the same session this was promoted.
  */
+/* @free */
 .mmi-toolbar {
     display: flex;
     align-items: center;
@@ -3597,6 +3654,7 @@ div.wrap div.mmi-header p,
     margin: var(--mmi-toolbar-margin, 16px 0);
     flex-wrap: wrap;
 }
+/* @end-free */
 
 /* ── Multi-select dropdown (promoted 2026-09-28 from mmi-reverb-integration) ──
  * A trigger button that opens a menu of options. Markup: .mmi-multiselect >
@@ -4141,6 +4199,7 @@ body.mmi-page .mmi-filters-section .mmi-ms-trigger {
  * narrow-screen "Menu" toggle (a .button with a dashicon, hidden by core with
  * display:none) would otherwise show over the modal title.
  */
+/* @free */
 body.mmi-page .button:not([hidden]):not(.hidden):not(.media-modal *):has(> .dashicons, > .mmi-loading) {
     display: inline-flex;
     align-items: center;
@@ -4166,27 +4225,14 @@ body.wp-core-ui.mmi-page .button > .mmi-loading {
     width: 14px;
     height: 14px;
 }
-
-/* ── Tab navigation with icons (.mmi-page .wrap .nav-tab) ───────────────────
- * Same fix for tabs: icon and label share one centered line, so the active
- * tab's highlight sits evenly around both.
- */
-.mmi-page .wrap .nav-tab:not([hidden]) {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-}
-.mmi-page .wrap .nav-tab .dashicons {
-    line-height: 1;
-    vertical-align: middle;
-    margin: 0;
-}
+/* @end-free */
 
 /* ── Toolbar controls: one height for everything in a .mmi-toolbar ──────────
  * Inputs, selects and buttons in a toolbar all take --mmi-control-height, so a
  * search box, a filter <select> and a Filter button line up instead of mixing
  * WP core's 40px buttons with shorter inputs and compact buttons.
  */
+/* @free */
 .mmi-toolbar {
     --mmi-control-height: 34px;
 }
@@ -4220,6 +4266,7 @@ body.mmi-page .mmi-toolbar label:not([hidden]) {
     gap: 6px;
     margin: 0;
 }
+/* @end-free */
 
 /* ── Widget Grid (promoted 2026-09-20) ────────────────────────────────────
  * A responsive row of equal-ish card panels below a table — an extension
@@ -4283,6 +4330,7 @@ body.mmi-page .mmi-toolbar label:not([hidden]) {
     box-shadow: 0 2px 8px rgba(0,0,0,0.1);
 }
 
+/* @free */
 .mmi-section-header {
     display: flex;
     justify-content: space-between;
@@ -4325,6 +4373,7 @@ body.mmi-page .mmi-toolbar label:not([hidden]) {
     gap: 8px;
     flex-shrink: 0;
 }
+/* @end-free */
 
 /* Nothing to show yet: one line, optionally a button after it, inside a
    section or a table cell (added 2026-10-30, mmi-distributors; replaces
@@ -4406,6 +4455,7 @@ td.mmi-empty-state {
  *     <div class="mmi-section-content">…</div>
  *   </div>
  */
+/* @free */
 .mmi-process-section {
     background: #fff;
     border-radius: 8px;
@@ -4447,6 +4497,7 @@ td.mmi-empty-state {
     cursor: default;
     user-select: auto;
 }
+/* @end-free */
 
 /* ── Profile Buttons (promoted 2026-09-28) ─────────────────────────────────
  * mmi-data-pipeline's compact outlined button family (Supplier Data Sources and
@@ -5015,6 +5066,7 @@ body.mmi-page .mmi-toolbar .mmi-btn-profile:not([hidden]):not(.hidden) {
  * `mmi-uniform-row--selectable` to a <tr> for a click-to-select +
  * left-border-accent row.
  */
+/* @free */
 .mmi-uniform-table {
     width: 100%;
     border-collapse: collapse;
@@ -5182,6 +5234,7 @@ body.mmi-page .mmi-toolbar .mmi-btn-profile:not([hidden]):not(.hidden) {
 :where(body.mmi-page:not(.mmi-own-look) table).striped > tbody > :nth-child(odd) {
     background-color: var(--mmi-row-tint, transparent);
 }
+/* @end-free */
 
 .mmi-uniform-row--selectable {
     cursor: pointer;
@@ -5269,6 +5322,7 @@ tr.mmi-row-leaving {
 /* Display rules sit in :where() (zero specificity) so any plugin's own
    hide rule — .hidden, [hidden], .mmi-hidden, or a local one like Data
    Pipeline's .mmi-supplier-not-in-profile — still wins over them. */
+/* @free */
 :where(.mmi-label-grid) {
     display: grid;
     grid-template-columns: max-content minmax(0, 1fr);
@@ -5324,6 +5378,7 @@ tr.mmi-row-leaving {
         grid-column: 1 / -1;
     }
 }
+/* @end-free */
 
 /* ── Condition builder ("cb") ─────────────────────────────────────────────────
    The suite-wide condition builder — MMI_Condition_Builder (markup) +

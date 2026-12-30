@@ -64,7 +64,7 @@ class MMI_UI_Styles {
 	 * Editable-token schema, grouped for the Style Manager editor UI. Group
 	 * labels are chosen so sanitize_title() produces exactly the slugs
 	 * class-style-usage-scanner.php's MARKER_CLASSES and tab-style-manager.php's
-	 * preview markup already hard-code: header, cards-footers, tables-rows,
+	 * preview markup already hard-code: header, tabs, cards-footers, tables-rows,
 	 * buttons, logs, stat-tiles, pagination, modals, badges,
 	 * collapsible-sections, section-headers, toggles, toolbar, widget-grid, animations,
 	 * tooltips. "Brand colors" (brand-colors) has no marker class: it is
@@ -93,6 +93,25 @@ class MMI_UI_Styles {
 				'header_margin'       => array( 'type' => 'spacing', 'label' => 'Margin',             'css_var' => '--mmi-header-margin',       'default' => '20px 0' ),
 				'header_display'      => array( 'type' => 'select',  'label' => 'Layout',             'css_var' => '--mmi-header-display',      'default' => 'flex', 'options' => array( 'flex' => 'Flex', 'block' => 'Block' ) ),
 				'header_flex_wrap'    => array( 'type' => 'select',  'label' => 'Wrap',               'css_var' => '--mmi-header-flex-wrap',    'default' => 'wrap', 'options' => array( 'wrap' => 'Wrap', 'nowrap' => 'No Wrap' ) ),
+			),
+			// The row of tabs under a page's header (shared lib 1.63.0, 2026-12-30): WordPress's own .nav-tab markup.
+			// An empty color follows the Brand colors, as the tabs did before they had settings.
+			'Tabs'          => array(
+				'tab_bar_bg'          => array( 'type' => 'color',   'label' => 'Bar background',     'css_var' => '--mmi-tab-bar-bg',          'default' => '#ffffff' ),
+				'tab_bar_padding'     => array( 'type' => 'spacing', 'label' => 'Bar padding',        'css_var' => '--mmi-tab-bar-padding',     'default' => '10px 20px 0' ),
+				'tab_bar_radius'      => array( 'type' => 'spacing', 'label' => 'Bar corner radius',  'css_var' => '--mmi-tab-bar-radius',      'default' => '8px 8px 0 0' ),
+				'tab_text'            => array( 'type' => 'color',   'label' => 'Text',               'css_var' => '--mmi-tab-text',            'default' => '#646970' ),
+				'tab_font_size'       => array( 'type' => 'spacing', 'label' => 'Text size',          'css_var' => '--mmi-tab-font-size',       'default' => '14px' ),
+				'tab_font_weight'     => array( 'type' => 'select',  'label' => 'Text weight',        'css_var' => '--mmi-tab-font-weight',     'default' => '500', 'options' => array( '400' => 'Regular', '500' => 'Medium', '600' => 'Semibold', '700' => 'Bold' ) ),
+				'tab_padding'         => array( 'type' => 'spacing', 'label' => 'Tab padding',        'css_var' => '--mmi-tab-padding',         'default' => '12px 18px' ),
+				'tab_gap'             => array( 'type' => 'spacing', 'label' => 'Gap between tabs',   'css_var' => '--mmi-tab-gap',             'default' => '8px' ),
+				'tab_radius'          => array( 'type' => 'spacing', 'label' => 'Tab corner radius',  'css_var' => '--mmi-tab-radius',          'default' => '6px 6px 0 0' ),
+				'tab_underline_width' => array( 'type' => 'spacing', 'label' => 'Underline height',   'css_var' => '--mmi-tab-underline-width', 'default' => '3px' ),
+				'tab_hover_bg'        => array( 'type' => 'color',   'label' => 'Hover background',   'css_var' => '--mmi-tab-hover-bg',        'default' => '', 'optional' => true, 'follows' => '--mmi-primary-lightest', 'note' => 'Empty: a faint tint of the Primary' ),
+				'tab_active_bg'       => array( 'type' => 'color',   'label' => 'Open tab background', 'css_var' => '--mmi-tab-active-bg',      'default' => '', 'optional' => true, 'follows' => '--mmi-primary-lightest', 'note' => 'Empty: a light tint of the Primary' ),
+				'tab_active_text'     => array( 'type' => 'color',   'label' => 'Open tab text',      'css_var' => '--mmi-tab-active-text',     'default' => '', 'optional' => true, 'follows' => '--mmi-primary', 'note' => 'Also a tab under the pointer. Empty: Brand Primary' ),
+				'tab_active_border'   => array( 'type' => 'color',   'label' => 'Open tab underline', 'css_var' => '--mmi-tab-active-border',   'default' => '', 'optional' => true, 'follows' => '--mmi-primary', 'note' => 'Also a tab under the pointer. Empty: Brand Primary' ),
+				'tab_active_font_weight' => array( 'type' => 'select', 'label' => 'Open tab text weight', 'css_var' => '--mmi-tab-active-font-weight', 'default' => '600', 'options' => array( '400' => 'Regular', '500' => 'Medium', '600' => 'Semibold', '700' => 'Bold' ) ),
 			),
 			'Cards & Footers' => array(
 				'card_bg_start'            => array( 'type' => 'color',   'label' => 'Background Start',       'css_var' => '--mmi-card-bg-start',            'default' => '#ffffff' ),
