@@ -3,8 +3,7 @@
  * Site Export
  *
  * Packages a whole WordPress install as one ZIP its owner can take to any
- * host: wp-content, a full database dump, a WordPress content export (WXR),
- * restore steps and SHA-256 checksums. The default target is this site; the
+ * host (MMI_Site_Package builds it). The default target is this site; the
  * `mmi_data_pipeline_site_export_targets` filter adds others on the same
  * server (a host exporting the sites it looks after).
  *
@@ -35,12 +34,10 @@ class MMI_Site_Export {
     const DEFAULT_LINK_DAYS = 30;
     const MAX_LINK_DAYS     = 90;
     const RETENTION_DAYS    = 7;    // A package nobody made a link for.
-    const WORKER_TIMEOUT    = 3600; // Seconds; the worker is killed after this.
-    const STALE_AFTER       = 3900; // A running job older than this died with its worker.
-    const PROGRESS_EVERY    = 500;  // Files packed between status saves.
-
-    /** wp-content folders that are rebuilt by the site itself or are other backups. */
-    const SKIP_DIRS = [ 'cache', 'upgrade', 'upgrade-temp-backup', 'backups', 'backup', 'updraft', 'ai1wm-backups', 'node_modules', '.git' ];
+    const TURN_WAIT         = 7200; // Seconds a worker waits for another export or heavy job to finish.
+    const TURN_POLL         = 30;   // Seconds between looks, each saved on the job.
+    const WORKER_TIMEOUT    = 14400; // Seconds; the worker is killed after this: its wait, a quiet server, then the build.
+    const STALE_AFTER       = 3900; // A job not heard from for this long died with its worker: a build's longest silent step, and some.
 
     /** Hooks the admin AJAX actions, the signed download, cleanup and worker cron events, and the WP-CLI command. */
     public static function init(): void {
@@ -210,6 +207,9 @@ class MMI_Site_Export {
         }
 
         $target = $targets[ $key ];
+        if ( is_multisite() && $target['path'] === trailingslashit( wp_normalize_path( ABSPATH ) ) ) {
+            wp_send_json_error( [ 'message' => 'This is a network of sites (multisite). A package would hold every site on it, so it can\'t be exported.' ] );
+        }
         $job    = [
             'id'           => gmdate( 'Ymd-His' ) . '-' . substr( sanitize_title( $target['label'] ), 0, 40 ) . '-' . strtolower( wp_generate_password( 6, false, false ) ),
             'target'       => $key,
@@ -220,10 +220,11 @@ class MMI_Site_Export {
             'created'      => time(),
             'started'      => 0,
             'finished'     => 0,
+            'seen'         => 0,
             'size'         => 0,
-            'sha256'       => '',
             'error'        => '',
             'warnings'     => [],
+            'keys'         => [],
             'secret'       => wp_generate_password( 40, false, false ),
             'link_expires' => 0,
             'downloads'    => 0,
@@ -347,6 +348,7 @@ class MMI_Site_Export {
             return 'WP-CLI was not found on this server; site exports run through it.';
         }
         $detach = is_executable( '/usr/bin/setsid' ) ? '/usr/bin/setsid ' : '';
+        $detach .= is_executable( '/usr/bin/nice' ) ? '/usr/bin/nice -n 19 ' : '';
         $limit  = is_executable( '/usr/bin/timeout' ) ? '/usr/bin/timeout ' . self::WORKER_TIMEOUT . ' ' : '';
         $cmd    = 'cd ' . escapeshellarg( ABSPATH ) . ' && ' . $detach . $limit . escapeshellarg( $bin )
             . ' mmi pipeline-site-export ' . escapeshellarg( $job['id'] )
@@ -368,16 +370,15 @@ class MMI_Site_Export {
         }
         $job['status']  = 'running';
         $job['started'] = time();
-        self::save_job( $job );
-
-        $work = self::dir() . $id . '.work/';
+        $work           = self::dir() . $id . '.work/';
         try {
-            wp_mkdir_p( $work );
-            $job = self::build( $job, $work );
+            $turn = self::wait_turn( $job );
+            $job  = self::build( $job, $work );
             $job['status']   = 'done';
             $job['step']     = '';
             $job['finished'] = time();
             self::save_job( $job );
+            self::give_turn( $turn );
             self::audit( 'site_export.finish', [ 'details' => [ 'job' => $id, 'bytes' => $job['size'] ] ] );
             \WP_CLI::success( "Packed {$job['label']} ({$job['size']} bytes)." );
         } catch ( \Throwable $e ) {
@@ -385,8 +386,10 @@ class MMI_Site_Export {
             $job['error']    = $e->getMessage();
             $job['finished'] = time();
             self::save_job( $job );
-            @unlink( self::package_path( $job ) ); // phpcs:ignore WordPress.PHP.NoSilencedErrors -- a failed build may not have made the ZIP; a missing file needs no warning
             self::audit( 'site_export.finish', [ 'outcome' => 'failure', 'details' => [ 'job' => $id, 'error' => $e->getMessage() ] ] );
+            if ( class_exists( 'MMI_Logger' ) ) {
+                MMI_Logger::error( 'Site export failed', [ 'job' => $id, 'error' => $e->getMessage() ], 'general', 'MMI_Site_Export' );
+            }
             \WP_CLI::warning( $e->getMessage() );
         } finally {
             self::remove_dir( $work );
@@ -394,156 +397,78 @@ class MMI_Site_Export {
     }
 
     /**
-     * Builds the ZIP for a job: database dump, WXR content export, wp-content (less SKIP_DIRS, links, logs and this plugin's own exports), SHA256SUMS.txt and README.txt.
-     * Throws RuntimeException when WP-CLI, the install, the database dump or the ZIP fails. A failed WXR export only adds a warning.
+     * Holds this worker until no other export runs, then until the server is free: exports read every file of a site,
+     * so two together, or one beside another heavy job, slow the live site. Says on the job what it waits for. Both
+     * locks are the kernel's, let go when the process ends, however it ends.
      *
-     * @return array The job with size, sha256 and files filled in.
+     * @return array{0: resource, 1: resource|true|null} what give_turn() takes
      */
+    private static function wait_turn( array $job ): array {
+        $until = time() + self::TURN_WAIT;
+        $own   = fopen( self::dir() . 'worker.lock', 'c' ); // phpcs:ignore WordPress.WP.AlternativeFunctions -- a lock file; WP_Filesystem has no flock
+        if ( ! $own ) {
+            throw new \RuntimeException( 'The export folder is not writable.' );
+        }
+        while ( ! flock( $own, LOCK_EX | LOCK_NB ) ) {
+            self::keep_waiting( $job, 'Waiting for another site export to finish', $until );
+        }
+        if ( class_exists( 'MMI_Heavy_Slot' ) ) {
+            // The server's own queue for heavy jobs, where the site has one.
+            $said = fn( string $what, string $kind ) => self::step( $job, $kind === 'load' ? "Waiting for a quieter server (load $what)" : "Waiting for $what to finish" );
+            while ( is_string( $slot = MMI_Heavy_Slot::take( 'site export of ' . $job['label'], 0, $said ) ) ) {
+                self::keep_waiting( $job, "Not started yet: $slot", $until );
+            }
+            return [ $own, $slot ];
+        }
+        while ( class_exists( 'MMI_Resource_Guard' ) && ! MMI_Resource_Guard::can_proceed( [ 'name' => 'site export' ] ) ) {
+            self::keep_waiting( $job, 'Waiting for a quieter server', $until );
+        }
+        return [ $own, null ];
+    }
+
+    /** Saves what the worker waits for and sleeps a little, or gives up after TURN_WAIT. */
+    private static function keep_waiting( array $job, string $why, int $until ): void {
+        if ( time() >= $until ) {
+            throw new \RuntimeException( sprintf( 'The server was busy for %d hours, so the export was not started. Try again later.', self::TURN_WAIT / HOUR_IN_SECONDS ) );
+        }
+        self::step( $job, $why );
+        sleep( self::TURN_POLL ); // audit-ok: a detached WP-CLI worker waiting for a lock, not a cron callback or an API
+    }
+
+    /** Lets the next export or heavy job start. */
+    private static function give_turn( array $turn ): void {
+        [ $own, $slot ] = $turn;
+        if ( $slot !== null ) {
+            MMI_Heavy_Slot::give( $slot );
+        }
+        fclose( $own ); // phpcs:ignore WordPress.WP.AlternativeFunctions -- lets go of the lock wait_turn() took
+    }
+
+    /** Builds a job's package and returns the job with its size, file count and notes. */
     private static function build( array $job, string $work ): array {
-        $bin  = self::wp_bin();
-        $path = $job['path'];
+        $bin = self::wp_bin();
         if ( $bin === '' ) {
             throw new \RuntimeException( 'WP-CLI is no longer available on this server.' );
         }
-        if ( ! self::is_install( $path ) ) {
+        if ( ! self::is_install( $job['path'] ) ) {
             throw new \RuntimeException( 'No WordPress install was found at that site\'s folder.' );
         }
-        // The content export loads the site's plugins so their post types
-        // (WooCommerce products and the like) are exported; the rest don't need them.
-        $wp = function ( string $command, bool $with_plugins = false ) use ( $bin, $path ): array {
-            $out  = [];
-            $code = 0;
-            $skip = $with_plugins ? ' --skip-themes ' : ' --skip-plugins --skip-themes ';
-            exec( escapeshellarg( $bin ) . ' --path=' . escapeshellarg( $path ) . $skip . $command . ' 2>&1', $out, $code ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions -- escaped args.
-            return [ $code, trim( implode( "\n", $out ) ) ];
-        };
+        wp_mkdir_p( $work );
+        $package = new MMI_Site_Package( $job['path'], $job['label'], $bin, $work, fn( string $step ) => self::step( $job, $step ) );
+        $built   = $package->build( self::package_path( $job ) );
 
-        $job = self::step( $job, 'Exporting the database' );
-        [ $code, $out ] = $wp( 'db export ' . escapeshellarg( $work . 'database.sql' ) );
-        if ( $code !== 0 || ! is_file( $work . 'database.sql' ) ) {
-            throw new \RuntimeException( 'Database export failed: ' . substr( $out, 0, 300 ) );
-        }
-        [ , $prefix ]  = $wp( 'config get table_prefix' );
-        [ , $site_url ] = $wp( 'option get siteurl' );
-        [ , $wp_ver ]   = $wp( 'core version' );
-
-        $job = self::step( $job, 'Exporting the content (WXR)' );
-        [ $code, $out ] = $wp( 'export --dir=' . escapeshellarg( $work ) . ' --filename_format=content.xml', true );
-        if ( $code !== 0 || ! is_file( $work . 'content.xml' ) ) {
-            $job['warnings'][] = 'The WordPress content export (content.xml) could not be made; everything is still in database.sql.';
-        }
-
-        $job  = self::step( $job, 'Packing files' );
-        $zip  = new \ZipArchive();
-        $file = self::package_path( $job );
-        if ( true !== $zip->open( $file, \ZipArchive::CREATE | \ZipArchive::OVERWRITE ) ) {
-            throw new \RuntimeException( 'Could not create the ZIP file.' );
-        }
-        $sums = [];
-        foreach ( [ 'database.sql', 'content.xml' ] as $name ) {
-            if ( is_file( $work . $name ) ) {
-                $zip->addFile( $work . $name, $name );
-                $sums[ $name ] = hash_file( 'sha256', $work . $name );
-            }
-        }
-
-        $content = $path . 'wp-content';
-        $skip    = realpath( self::dir() ) ?: '';
-        $count   = 0;
-        $iter    = new \RecursiveIteratorIterator(
-            new \RecursiveCallbackFilterIterator(
-                new \RecursiveDirectoryIterator( $content, \FilesystemIterator::SKIP_DOTS ),
-                function ( \SplFileInfo $f ) use ( $content, $skip ) {
-                    if ( $f->isLink() ) {
-                        return false;
-                    }
-                    if ( $f->isDir() ) {
-                        $real = $f->getRealPath();
-                        if ( $skip !== '' && $real === $skip ) {
-                            return false;
-                        }
-                        // Only wp-content's own top-level folders are matched against SKIP_DIRS.
-                        return ! ( dirname( $f->getPathname() ) === $content && in_array( strtolower( $f->getFilename() ), self::SKIP_DIRS, true ) )
-                            && ! in_array( $f->getFilename(), [ 'node_modules', '.git' ], true );
-                    }
-                    return ! preg_match( '/\.(log|tmp)$/i', $f->getFilename() );
-                }
-            )
-        );
-        foreach ( $iter as $f ) {
-            if ( ! $f->isFile() || ! $f->isReadable() ) {
-                continue;
-            }
-            $relative = 'wp-content/' . ltrim( substr( $f->getPathname(), strlen( $content ) ), '/' );
-            $zip->addFile( $f->getPathname(), $relative );
-            $sums[ $relative ] = hash_file( 'sha256', $f->getPathname() );
-            if ( ++$count % self::PROGRESS_EVERY === 0 ) {
-                $job = self::step( $job, sprintf( 'Packing files (%s so far)', number_format( $count ) ) );
-            }
-        }
-
-        $manifest = '';
-        foreach ( $sums as $name => $sum ) {
-            $manifest .= $sum . '  ' . $name . "\n";
-        }
-        $zip->addFromString( 'SHA256SUMS.txt', $manifest );
-        $zip->addFromString( 'README.txt', self::readme( $job, (string) $prefix, (string) $site_url, (string) $wp_ver, $count, $job['warnings'] ) );
-
-        $job = self::step( $job, sprintf( 'Writing the ZIP (%s files)', number_format( $count ) ) );
-        if ( ! $zip->close() || ! is_file( $file ) ) {
-            throw new \RuntimeException( 'Could not finish the ZIP file (is the disk full?).' );
-        }
-        clearstatcache( true, $file );
-        $job['size']   = (int) filesize( $file );
-        $job['sha256'] = hash_file( 'sha256', $file );
-        $job['files']  = $count;
+        $job['size']     = $built['size'];
+        $job['files']    = $built['files'];
+        $job['warnings'] = $built['notes'];
+        $job['keys']     = $built['keys'];
         return $job;
     }
 
-    /** Saves a new progress step on the job, so the admin page can show it. */
-    private static function step( array $job, string $step ): array {
+    /** Saves a new progress step on the job, so the admin page can show it and knows the worker is alive. */
+    private static function step( array $job, string $step ): void {
         $job['step'] = $step;
+        $job['seen'] = time();
         self::save_job( $job );
-        return $job;
-    }
-
-    /** README.txt for the package: what is inside, and the steps to move the site to a new host. */
-    private static function readme( array $job, string $prefix, string $site_url, string $wp_version, int $files, array $warnings ): string {
-        $lines = [
-            'Website export: ' . $job['label'],
-            'Made: ' . gmdate( 'Y-m-d H:i' ) . ' UTC',
-            'Site address: ' . ( $site_url ?: 'unknown' ),
-            'WordPress version: ' . ( $wp_version ?: 'unknown' ),
-            'Database table prefix: ' . ( $prefix ?: 'wp_' ),
-            '',
-            'WHAT IS INSIDE',
-            '  database.sql     The complete database: pages, posts, settings, users, orders and everything else.',
-            '  content.xml      The pages, posts and media list in WordPress\'s own export format (Tools > Import).',
-            '  wp-content/      Your theme, plugins and uploaded files (' . number_format( $files ) . ' files).',
-            '  SHA256SUMS.txt   A checksum for every file, to confirm nothing changed in transit.',
-            '',
-            'Not included: wp-config.php (it holds this server\'s passwords), caches and other backups.',
-            '',
-            'MOVING THE SITE TO A NEW HOST',
-            '  1. Install the same WordPress version on the new host.',
-            '  2. Replace its wp-content folder with the one in this ZIP.',
-            '  3. Import database.sql into the new database (phpMyAdmin, or: wp db import database.sql).',
-            '  4. In the new wp-config.php set $table_prefix = \'' . ( $prefix ?: 'wp_' ) . '\'; and generate new security keys',
-            '     at https://api.wordpress.org/secret-key/1.1/salt/',
-            '  5. If the address changes, replace it everywhere: wp search-replace \'' . ( $site_url ?: 'https://old-address' ) . '\' \'https://new-address\'',
-            '  6. Point your domain\'s DNS at the new host.',
-            '',
-            'Premium plugins and themes need their own license keys on the new host; keys that came with',
-            'your old plan are not transferred.',
-        ];
-        if ( $warnings ) {
-            $lines[] = '';
-            $lines[] = 'NOTES';
-            foreach ( $warnings as $w ) {
-                $lines[] = '  - ' . $w;
-            }
-        }
-        return implode( "\n", $lines ) . "\n";
     }
 
     /** Deletes a folder and everything in it, quietly. */
@@ -558,9 +483,9 @@ class MMI_Site_Export {
         @rmdir( $dir ); // phpcs:ignore WordPress.PHP.NoSilencedErrors -- the temp folder may already be gone; that needs no warning
     }
 
-    /** Whether a queued or running job is older than STALE_AFTER, so its worker must have died. */
+    /** Whether a queued or running job hasn't been heard from for STALE_AFTER, so its worker must have died. */
     private static function is_stale( array $job ): bool {
-        return in_array( $job['status'], [ 'queued', 'running' ], true ) && time() - (int) $job['created'] > self::STALE_AFTER;
+        return in_array( $job['status'], [ 'queued', 'running' ], true ) && time() - max( (int) $job['created'], (int) ( $job['seen'] ?? 0 ) ) > self::STALE_AFTER;
     }
 
     /** Whether any job is queued or running and not stale. */
@@ -650,6 +575,8 @@ class MMI_Site_Export {
                 $job['status'] = 'failed';
                 $job['error']  = 'The worker stopped before finishing.';
                 self::save_job( $job );
+                self::remove_dir( self::dir() . $job['id'] . '.work' );
+                @unlink( self::package_path( $job ) . '.part' ); // phpcs:ignore WordPress.PHP.NoSilencedErrors -- half a package its worker left; it may have made none
                 continue;
             }
             if ( $job['status'] !== 'done' ) {
@@ -664,6 +591,21 @@ class MMI_Site_Export {
     }
 
     /* ── View ────────────────────────────────────────────────────────────── */
+
+    /** What a row says under its status: why it failed, what it is doing, or what to know before handing the package over. */
+    private static function notes( array $job, string $status ): array {
+        if ( $status === 'failed' ) {
+            return [ $job['error'] ?: 'The worker stopped before finishing.' ];
+        }
+        if ( in_array( $status, [ 'queued', 'running' ], true ) ) {
+            return array_filter( [ $job['step'] ] );
+        }
+        $notes = $status === 'done' ? (array) $job['warnings'] : [];
+        if ( $status === 'done' && ! empty( $job['keys'] ) ) {
+            $notes[] = 'These settings look like keys and are in the package. Before you share it, check they are the site owner\'s own: ' . MMI_Site_Package::list_of( $job['keys'] ) . '.';
+        }
+        return $notes;
+    }
 
     /** Table rows for every job, newest first, with status badge, size, link expiry and actions. Used by the admin page and every AJAX reply. */
     public static function render_rows(): string {
@@ -683,7 +625,7 @@ class MMI_Site_Export {
         foreach ( $jobs as $job ) {
             $status = self::is_stale( $job ) ? 'failed' : $job['status'];
             [ $badge, $label ] = $badges[ $status ] ?? [ 'unknown', ucfirst( $status ) ];
-            $note = $status === 'failed' ? ( $job['error'] ?: 'The worker stopped before finishing.' ) : ( in_array( $status, [ 'queued', 'running' ], true ) ? $job['step'] : implode( ' ', (array) $job['warnings'] ) );
+            $notes = self::notes( $job, $status );
             ?>
             <tr data-job="<?php echo esc_attr( $job['id'] ); ?>" data-status="<?php echo esc_attr( $status ); ?>">
                 <td class="mmi-site-export-id"><code><?php echo esc_html( $job['id'] ); ?></code></td>
@@ -691,7 +633,7 @@ class MMI_Site_Export {
                 <td data-sort="<?php echo (int) $job['created']; ?>"><?php echo esc_html( wp_date( 'M j, Y g:i a', (int) $job['created'] ) ); ?></td>
                 <td>
                     <span class="mmi-badge <?php echo esc_attr( $badge ); ?>"><?php echo esc_html( $label ); ?></span>
-                    <?php if ( $note !== '' ) : ?><span class="mmi-site-export-note"><?php echo esc_html( $note ); ?></span><?php endif; ?>
+                    <?php foreach ( $notes as $note ) : ?><span class="mmi-site-export-note"><?php echo esc_html( $note ); ?></span><?php endforeach; ?>
                 </td>
                 <td data-sort="<?php echo (int) $job['size']; ?>"><?php echo $job['size'] ? esc_html( size_format( (int) $job['size'], 1 ) ) : '—'; ?></td>
                 <td data-sort="<?php echo (int) $job['link_expires']; ?>">

@@ -3,7 +3,7 @@
  * Plugin Name: MMI Data Pipeline
  * Plugin URI:  https://mannmade.us
  * Description: Import and export any WordPress or WooCommerce data (products, orders, customers, coupons, users, comments, posts, pages, custom post types and taxonomies) with guided field mapping, taxonomy mapping, supplier data sources, scheduling and run reports. CSV, JSON and XML.
- * Version:     3.14.23
+ * Version:     3.15.0
  * License:     GPL-2.0-or-later
  * License URI: https://www.gnu.org/licenses/gpl-2.0.html
  * Author:      MannMade Solutions
@@ -18,7 +18,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 /* ── Constants ────────────────────────────────────────────────────────────── */
 
-define( 'MMI_PIPELINE_VERSION', '3.14.23' );
+define( 'MMI_PIPELINE_VERSION', '3.15.0' );
 define( 'MMI_PIPELINE_PATH',    plugin_dir_path( __FILE__ ) );
 define( 'MMI_PIPELINE_URL',     plugin_dir_url( __FILE__ ) );
 define( 'MMI_PIPELINE_SLUG',    'mmi-data-pipeline' );
@@ -414,6 +414,8 @@ add_action( 'plugins_loaded', function () {
     MMI_Export_File_Manager::init();
 
     // Site Export: a whole WordPress install as one ZIP with a signed download link.
+    require_once MMI_PIPELINE_PATH . 'includes/exporters/class-zip-writer.php';
+    require_once MMI_PIPELINE_PATH . 'includes/exporters/class-site-package.php';
     require_once MMI_PIPELINE_PATH . 'includes/exporters/class-site-export.php';
     MMI_Site_Export::init();
 

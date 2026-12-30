@@ -325,7 +325,7 @@ class MMI_Pipeline_Admin {
             wp_localize_script( 'mmi-pipeline-site-export-js', 'mmiSiteExport', [
                 'ajaxUrl'     => admin_url( 'admin-ajax.php' ),
                 'nonce'       => wp_create_nonce( 'mmi_pipeline_site_export' ),
-                'pollMs'      => 5000,
+                'pollMs'      => 10000,
                 'armMs'       => 4000,
             ] );
         }

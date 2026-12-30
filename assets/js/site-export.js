@@ -1,6 +1,6 @@
 /**
  * Export tab — Site export section (MMI_Site_Export).
- * Starts packages, polls while one is building, copies signed links and
+ * Starts packages, polls while one is building and the page is seen, copies signed links and
  * deletes packages (a second click within ARM_MS confirms).
  */
 ( function () {
@@ -17,7 +17,7 @@
 		link: '.mmi-site-export-link',
 		remove: '.mmi-site-export-delete',
 	};
-	const POLL_MS = CONFIG.pollMs || 5000;
+	const POLL_MS = CONFIG.pollMs || 10000;
 	const ARM_MS = CONFIG.armMs || 4000;
 
 	const section = document.querySelector( SELECTORS.section );
@@ -53,7 +53,7 @@
 
 	const schedulePoll = () => {
 		clearTimeout( pollTimer );
-		if ( isBusy() ) {
+		if ( isBusy() && ! document.hidden ) {
 			pollTimer = setTimeout( poll, POLL_MS );
 		}
 	};
@@ -64,6 +64,7 @@
 			render( data.html );
 		} catch ( e ) {
 			say( e.message, true );
+			clearTimeout( pollTimer );
 			pollTimer = setTimeout( poll, POLL_MS * 2 );
 		}
 	};
@@ -137,5 +138,6 @@
 		}
 	} );
 
+	document.addEventListener( 'visibilitychange', schedulePoll );
 	schedulePoll();
 }() );

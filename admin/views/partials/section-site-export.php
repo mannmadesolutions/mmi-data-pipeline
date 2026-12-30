@@ -19,7 +19,7 @@ $mmi_site_export_targets = MMI_Site_Export::targets();
                 <span class="dashicons dashicons-archive"></span>
                 Site export
             </h3>
-            <p class="mmi-process-section-description">A complete copy of a WordPress site in one ZIP: its files, full database, a content export and steps for moving it to another host. Copy link gives its owner a private download link; the package is deleted when the link expires.</p>
+            <p class="mmi-process-section-description">A complete copy of a WordPress site in one ZIP: its files, database, a content export and steps for moving it to another host. License keys stay behind, and the site itself isn't changed. Copy link gives its owner a private download link; the package is deleted when the link expires.</p>
         </div>
         <div class="mmi-site-export-controls">
             <label class="screen-reader-text" for="mmi-site-export-target">Site</label>
