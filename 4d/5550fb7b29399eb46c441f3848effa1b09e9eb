@@ -4,3 +4,8 @@ site-rules pass ship 13 files
 page pass 24 features, 15 screenshots
 release-audit pass 0 dead, 0 high, 0 new
 review fail 2 open, 0 fixed, 4 not real
+shared-lib pass 10 scenarios
+ui-check pass 196
+ui-e2e pass 356
+customer-site pass 27 ok on 4d5550f as installed
+ajax-timing pass 27 timed, 1 slow, 0 failed
