@@ -323,7 +323,8 @@ class BrandSites {
 	 * links (read_links()): the same browser identity, per-site pacing and robots.txt answer. Nothing is stored here.
 	 *
 	 * A refused home page answers `store: true`: storing it from the browser with the MannMade Chrome extension fixes
-	 * it (the copy is read instead), so MMI SEO can offer that page in the extension.
+	 * it (the copy is read instead), so MMI SEO can offer that page in the extension. A home page robots.txt keeps
+	 * programs from is never fetched, but a copy a person stored from their own browser is read.
 	 *
 	 * @param array|null $page Another plugin's answer, kept if given.
 	 * @return array{status:string, html:string, store?:bool}|null
@@ -338,30 +339,39 @@ class BrandSites {
 			return $page;
 		}
 		if ( ! VendorFetcher::robots_allows( $url, $host ) ) {
-			return [ 'status' => 'robots', 'html' => '' ];
+			return self::seo_stored( $url, true ) ?? [ 'status' => 'robots', 'html' => '', 'store' => true, 'note' => __( 'the site\'s robots.txt asks programs not to read it. Open its home page in your browser and use Store this page in the MannMade Chrome extension; it is read from that copy.', 'mmi-data-pipeline' ) ];
 		}
 		$html = VendorCatalog::text( $url, $host, 20, 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.8' );
 		if ( $html !== null && ! PageStore::is_wall( $html ) ) {
 			return [ 'status' => 'ok', 'html' => $html ];
 		}
-		// Refused (most often a firewall's 403): a good copy of the home page already in the page store, read by
-		// the server or sent from the owner's browser with the extension, is read instead. Looked up only. With and
-		// without www: the browser lands where the site sends it (a www. website is stored without it).
+		// Refused (most often a firewall's 403): a good copy already in the page store is read instead.
+		return self::seo_stored( $url, false ) ?? [ 'status' => 'error', 'html' => '', 'store' => true, 'note' => __( 'the site refused this server. Open its home page in your browser and use Store this page in the MannMade Chrome extension; it is read from that copy.', 'mmi-data-pipeline' ) ];
+	}
+
+	/**
+	 * A good copy of a brand's home page in the page store, read by the server or sent from a browser ($sent: only the
+	 * latter). Looked up only. With and without www, and for a site's home page also the language or country the site
+	 * sends a browser to (audio-technica.com opens as /en-us/): the copy is stored where the browser landed.
+	 *
+	 * @return array{status:string, html:string, final_url:string}|null
+	 */
+	private static function seo_stored( string $url, bool $sent ): ?array {
 		$other = preg_match( '#^(https?://)www\.#i', $url ) ? preg_replace( '#^(https?://)www\.#i', '$1', $url ) : preg_replace( '#^(https?://)#i', '$1www.', $url );
 		$tries = [];
 		foreach ( [ $url, (string) $other ] as $base ) {
 			array_push( $tries, $base, trailingslashit( $base ), untrailingslashit( $base ) );
 		}
-		foreach ( array_unique( $tries ) as $u ) {
-			$row = PageStore::row( $u );
-			if ( $row && ( $row['status'] ?? '' ) === 'ok' && (string) ( $row['html_file'] ?? '' ) !== '' ) {
+		$rows = array_merge( array_map( [ PageStore::class, 'row' ], array_unique( $tries ) ), PageEvents::is_home( $url ) ? PageStore::homes( self::host( $url ) ) : [] );
+		foreach ( $rows as $row ) {
+			if ( $row && ( $row['status'] ?? '' ) === 'ok' && (string) ( $row['html_file'] ?? '' ) !== '' && ( ! $sent || $row['method'] === 'capture' ) ) {
 				$stored = PageStore::read( (string) $row['html_file'] );
 				if ( $stored !== '' && ! PageStore::is_wall( $stored ) ) {
 					return [ 'status' => 'ok', 'html' => $stored, 'final_url' => (string) ( $row['final_url'] ?? '' ) ];
 				}
 			}
 		}
-		return [ 'status' => 'error', 'html' => '', 'store' => true, 'note' => __( 'the site refused this server. Open its home page in your browser and use Store this page in the MannMade Chrome extension; it is read from that copy.', 'mmi-data-pipeline' ) ];
+		return null;
 	}
 
 	/** Does any of the product's brands say this site is not theirs? (Then it is never proposed for it.) */

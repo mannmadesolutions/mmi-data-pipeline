@@ -305,6 +305,17 @@ class PageStore {
 		return $r ?: null;
 	}
 
+	/**
+	 * The stored copies of a site's home page (PageEvents::is_home(): "/" or "/en-us/"), newest first. $host without www.
+	 * @return array<int,array<string,mixed>>
+	 */
+	public static function homes( string $host ): array {
+		self::maybe_install();
+		global $wpdb;
+		$rows = $wpdb->get_results( $wpdb->prepare( 'SELECT * FROM ' . self::table() . " WHERE host IN (%s, %s) AND status = 'ok' AND url REGEXP %s ORDER BY fetched_at DESC LIMIT 10", $host, 'www.' . $host, '^https?://[^/?]+/?([a-z]{2}([-_][a-z]{2})?/?)?([?].*)?$' ), ARRAY_A );
+		return array_values( array_filter( (array) $rows, static fn( $r ) => PageEvents::is_home( (string) $r['url'] ) ) );
+	}
+
 	/** Where a redirect points, as an absolute address ('' when it names none). */
 	private static function location( $res, string $base ): string {
 		$loc = wp_remote_retrieve_header( $res, 'location' );

@@ -460,7 +460,35 @@ class ExtBridge {
 				array_unshift( $out['sections'], $whose ); // nothing can be linked here until a person says whose site it is
 			}
 		}
-		return $out + $set;
+		return self::seo_home( $out, $url ) + $set;
+	}
+
+	/**
+	 * A brand's home page that refused the server, whose copy MMI SEO waits for to write the brand's page from (seam
+	 * `mmi_seo_brand_page_wanted`; owner 2026-12-31: it was one of More's actions): Store this page is the panel's
+	 * button, and once it is stored, the next such brand's home page, which opens in a tab beside this one.
+	 */
+	private static function seo_home( array $out, string $url ): array {
+		$want = empty( $out['back'] ) ? apply_filters( 'mmi_seo_brand_page_wanted', null, $url ) : null;
+		if ( ! is_array( $want ) ) {
+			return $out;
+		}
+		if ( ! $want['stored'] ) {
+			$text = sprintf( '%s’s SEO is written from this home page, and the site refuses the server. Close any pop-up here, then press Store this page.', $want['brand'] );
+			$main = [ 'id' => 'store', 'label' => 'Store this page', 'help' => 'Keeps a copy of the page as you see it now, for the store to read.', 'kind' => 'snapshot' ];
+		} elseif ( $want['next'] ) {
+			$text = sprintf( '%s’s home page is stored. Its SEO source is read from this copy within minutes.', $want['brand'] );
+			$main = [ 'id' => 'seonext', 'label' => sprintf( 'Next: %s (%d left)', $want['next']['brand'], $want['left'] ), 'help' => 'Opens the next brand’s home page the server couldn’t read.', 'kind' => 'hand', 'op' => 'visit', 'url' => $want['next']['url'], 'product' => 0, 'title' => '' ];
+		} else {
+			$text = sprintf( '%s’s home page is stored, and it was the last one MMI SEO waited for.', $want['brand'] );
+			$main = null;
+		}
+		$out['notices'][] = [ 'kind' => $want['stored'] ? 'ok' : 'info', 'text' => $text ];
+		if ( $main ) {
+			$rest           = array_column( array_filter( $out['actions'], static fn( $a ) => ( $a['id'] ?? '' ) !== $main['id'] ), null, 'label' ); // the button it takes over from is often one of More's as well
+			$out['actions'] = array_merge( [ $main + [ 'primary' => true ] ], array_map( static fn( $a ) => ( $a['id'] ?? '' ) === 'update' ? $a : array_merge( $a, [ 'primary' => false ] ), array_values( $rest ) ) );
+		}
+		return $out;
 	}
 
 	/** What the panel's Settings shows (owner 2026-12-26): the store's switches, and the Workbench's screen that has them too. */
