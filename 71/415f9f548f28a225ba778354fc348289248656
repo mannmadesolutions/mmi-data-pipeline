@@ -4,3 +4,8 @@ site-rules pass ship 4 files
 page pass 24 features, 15 screenshots
 release-audit pass 0 dead, 0 high, 0 new
 review fail 4 open, 0 fixed, 0 not real
+shared-lib pass 9 scenarios
+ui-check pass 196
+ui-e2e pass 356
+customer-site pass 27 ok on 71415f9 as installed
+ajax-timing pass 27 timed, 4 slow, 0 failed
