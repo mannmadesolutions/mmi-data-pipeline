@@ -126,11 +126,14 @@ class MMI_Order_Item_Data_Type implements MMI_Data_Type_Handler, MMI_Export_Only
 
         $orders  = [];
         $records = [];
+        $ids     = array_values( array_unique( array_map( 'intval', array_column( $rows, 'order_id' ) ) ) );
+        foreach ( $ids ? wc_get_orders( [ 'type' => 'shop_order', 'status' => $statuses, 'post__in' => $ids, 'limit' => count( $ids ) ] ) : [] as $order ) {
+            $orders[ $order->get_id() ] = $order;
+        }
         foreach ( $rows as $row ) {
             $order_id = (int) $row->order_id;
-            $orders  += [ $order_id => wc_get_order( $order_id ) ];
             $this->order_of[ (int) $row->order_item_id ] = $order_id;
-            $records[] = [ 'order' => $orders[ $order_id ], 'item_id' => (int) $row->order_item_id ];
+            $records[] = [ 'order' => $orders[ $order_id ] ?? false, 'item_id' => (int) $row->order_item_id ];
         }
         return [ 'records' => $records, 'total' => $total ];
     }

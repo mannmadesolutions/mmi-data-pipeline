@@ -60,9 +60,35 @@ class MMI_CSV_Reader {
         if ( strpos( $text, '\\"' ) === false ) {
             return '\\';
         }
-        $d     = preg_quote( $delimiter, '/' );
-        $cell  = '(?:"(?:[^"]++|"")*+"|[^"' . $d . '\r\n]*+)';
-        $books = preg_match( '/\A(?:\xEF\xBB\xBF)?' . $cell . '(?:(?:' . $d . '|\r\n|\n|\r)' . $cell . ')*+\z/', $text );
-        return $books === 1 ? '' : '\\';
+        return self::doubles_quotes( $text, $delimiter ) ? '' : '\\';
+    }
+
+    /**
+     * Whether every cell in quotes ends where a cell can end, with the quotes inside it doubled. Goes from quote to
+     * quote rather than by one pattern for the whole file, which PHP gives up on when the file is large.
+     */
+    private static function doubles_quotes( string $text, string $delimiter ): bool {
+        $ends = [ $delimiter => true, "\n" => true, "\r" => true, '' => true ]; // What can stand beside a cell; '' is the end of the file.
+        $at   = strncmp( $text, "\xEF\xBB\xBF", 3 ) === 0 ? 3 : 0;
+        $from = $at;
+        while ( ( $open = strpos( $text, '"', $at ) ) !== false ) {
+            if ( $open !== $from && ! isset( $ends[ $text[ $open - 1 ] ] ) ) {
+                return false;
+            }
+            $close = $open;
+            do {
+                $close = strpos( $text, '"', $close + 1 );
+                if ( $close === false ) {
+                    return false;
+                }
+                $next = $text[ $close + 1 ] ?? '';
+                $close += $next === '"' ? 1 : 0;
+            } while ( $next === '"' );
+            if ( ! isset( $ends[ $next ] ) ) {
+                return false;
+            }
+            $at = $close + 1;
+        }
+        return true;
     }
 }
