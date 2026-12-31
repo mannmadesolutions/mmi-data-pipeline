@@ -16,14 +16,13 @@ if ( ! defined( 'ABSPATH' ) ) {
     exit;
 }
 
-class MMI_Restore_Database {
+class MMI_Restore_Database extends MMI_Database_Link {
 
     const BATCH_BYTES = 4194304; // SQL run between commits.
     const BATCH_ROWS  = 2000;    // Rows looked at between commits while addresses are changed.
     const WHOLE_ROWS  = 25;      // Rows held in memory at once.
     const LOCK_WAIT   = 20;      // Seconds the swap waits for other visitors' queries.
 
-    private \wpdb $db;
     private string $live;
     private string $theirs;
     private string $new;
@@ -40,33 +39,8 @@ class MMI_Restore_Database {
         $this->theirs = $theirs;
         $this->new    = $new;
         $this->old    = $old;
-        // A connection of its own: the settings a dump needs would change how the rest of this request writes.
-        $this->db = new \wpdb( DB_USER, DB_PASSWORD, DB_NAME, DB_HOST );
-        $this->db->suppress_errors();
-        $this->run( 'SET NAMES utf8mb4' );
+        $this->connect();
         $this->run( "SET SESSION sql_mode = 'NO_AUTO_VALUE_ON_ZERO', time_zone = '+00:00', foreign_key_checks = 0, unique_checks = 0, lock_wait_timeout = " . self::LOCK_WAIT );
-    }
-
-    /**
-     * Runs one statement as it is. $wpdb->query() would check and strip the text of a package's rows.
-     *
-     * @return \mysqli_result|bool
-     */
-    private function run( string $sql ) {
-        $result = mysqli_query( $this->db->dbh, $sql ); // phpcs:ignore WordPress.DB.RestrictedFunctions -- see above
-        if ( $result === false ) {
-            throw new \RuntimeException( 'The database refused a step: ' . mysqli_error( $this->db->dbh ), mysqli_errno( $this->db->dbh ) ); // phpcs:ignore WordPress.DB.RestrictedFunctions -- same connection
-        }
-        return $result;
-    }
-
-    /** @return array<int, array> */
-    private function rows( string $sql ): array {
-        return mysqli_fetch_all( $this->run( $sql ), MYSQLI_ASSOC ); // phpcs:ignore WordPress.DB.RestrictedFunctions -- same connection
-    }
-
-    private function quote( string $value ): string {
-        return "'" . mysqli_real_escape_string( $this->db->dbh, $value ) . "'"; // phpcs:ignore WordPress.DB.RestrictedFunctions -- same connection
     }
 
     /** @return string[] tables that start with $prefix */
@@ -254,7 +228,7 @@ class MMI_Restore_Database {
             if ( $column['Key'] === 'PRI' ) {
                 $keys[] = $column['Field'];
             }
-            if ( preg_match( '/^(var)?char|text|^json/i', $column['Type'] ) && stripos( $column['Extra'], 'GENERATED' ) === false ) {
+            if ( preg_match( '/^(var)?char|text|^json/i', $column['Type'] ) && ! preg_match( self::WORKED_OUT, $column['Extra'] ) ) {
                 $texts[] = $column['Field'];
             }
         }

@@ -45,7 +45,11 @@ class MMI_Site_Restore extends MMI_Step_Job {
 
     /** The site's restore, whatever state it is in, or null. There is one at a time. */
     public static function current(): ?self {
-        return self::find( WP_CONTENT_DIR . '/' . self::FOLDER . '*' );
+        $job = self::find( WP_CONTENT_DIR . '/' . self::FOLDER . '*' );
+        if ( $job && ! isset( $job->job['zips'] ) ) { // begun before 3.19.0, when a package was one ZIP
+            $job->set( [ 'zips' => $job->job['status'] === 'receiving' ? [] : [ 1 => $job->job['file'] ], 'zip' => 1, 'package' => '', 'of' => 0, 'marks' => [], 'password' => '' ] );
+        }
+        return $job;
     }
 
     /** Starts a new job, waiting for its package. Throws when another one is still here. */
@@ -62,7 +66,7 @@ class MMI_Site_Restore extends MMI_Step_Job {
         }
         $tag = strtolower( wp_generate_password( 4, false, false ) );
         $job = new self( $dir, [] );
-        $job->set( [ 'status' => 'receiving', 'from' => $from, 'file' => $dir . 'package.zip', 'new' => "n{$tag}_", 'old' => "o{$tag}_", 'step' => '', 'share' => 0, 'error' => '', 'notes' => [], 'created' => time() ] );
+        $job->set( [ 'status' => 'receiving', 'from' => $from, 'file' => $dir . 'package.zip', 'zips' => [], 'package' => '', 'of' => 0, 'marks' => [], 'password' => '', 'new' => "n{$tag}_", 'old' => "o{$tag}_", 'step' => '', 'share' => 0, 'error' => '', 'notes' => [], 'created' => time() ] );
         self::audit( 'site_restore.begin', [ 'details' => [ 'from' => $from ] ] );
         return $job;
     }
@@ -71,24 +75,103 @@ class MMI_Site_Restore extends MMI_Step_Job {
         return new MMI_Restore_Database( (string) ( $this->job['prefix'] ?? '' ), $this->job['new'], $this->job['old'] );
     }
 
+    /* ── The package's ZIPs ──────────────────────────────────────────────── */
+
+    /**
+     * Puts the ZIP that just arrived with the others of its package.
+     *
+     * @param string $mark what the page knows the file by, so it isn't sent twice
+     * @return bool true when the whole package is here
+     */
+    public function take_in( string $mark = '' ): bool {
+        $file = $this->job['file'];
+        try {
+            $part = ( new MMI_Package_Reader( $file ) )->part();
+            if ( $this->job['zips'] && $part['id'] !== $this->job['package'] ) {
+                throw new \RuntimeException( 'This ZIP is not from the same package as the others. Choose the files of one package.' );
+            }
+        } catch ( \RuntimeException $e ) {
+            if ( ! $this->job['zips'] ) {
+                $this->set( [ 'zips' => [ 1 => $file ] ] ); // check() says what is wrong with it
+                return true;
+            }
+            wp_delete_file( $file );
+            $this->set( [ 'total' => 0 ] );
+            throw $e;
+        }
+        $to = $this->dir . "zip-{$part['number']}.zip";
+        self::move( $file, $to );
+        $this->set( [
+            'zips'    => [ $part['number'] => $to ] + $this->job['zips'],
+            'package' => $part['id'],
+            'of'      => max( $this->job['of'], $part['of'] ),
+            'marks'   => array_merge( $this->job['marks'], [ $mark ] ),
+            'total'   => 0,
+        ] );
+        return $this->missing() === '';
+    }
+
+    /** Which ZIPs of the package haven't arrived, in words. */
+    public function missing(): string {
+        return MMI_Restore_Package::missing( array_keys( $this->job['zips'] ), $this->job['of'] );
+    }
+
+    /** Uses ZIPs that are on this server. They stay where they are. */
+    public function use_files( array $files ): void {
+        try {
+            $this->set( [ 'zips' => MMI_Restore_Package::in_order( $files ) ] );
+        } catch ( \RuntimeException $e ) {
+            $this->refuse( $e->getMessage() );
+            return;
+        }
+        $this->check();
+    }
+
+    private function refuse( string $why ): void {
+        $this->set( [ 'status' => 'refused', 'checks' => [ [ 'stop', $why ] ] ] );
+        self::audit( 'site_restore.refuse', [ 'outcome' => 'denied', 'details' => [ 'why' => $why ] ] );
+    }
+
+    /** Opens a locked package that has arrived, or throws when $password isn't the one. */
+    public function unlock( string $password ): void {
+        if ( $this->job['status'] !== 'locked' ) {
+            throw new \RuntimeException( 'This package has been opened.' );
+        }
+        if ( $password === '' || ! ( new MMI_Package_Reader( $this->job['zips'][1], $password ) )->opens() ) {
+            throw new \RuntimeException( 'That password doesn\'t open this package.' );
+        }
+        $this->set( [ 'password' => MMI_Credentials::seal( $password ) ] ); // until everything is unpacked
+        $this->check();
+    }
+
+    private function password(): string {
+        return (string) MMI_Credentials::reveal( $this->job['password'] );
+    }
+
     /* ── Checks ──────────────────────────────────────────────────────────── */
 
-    /** Reads the package that arrived and checks this site can take it. Leaves the job 'checked', or 'refused' with why. */
+    /** Reads the package that arrived and checks this site can take it. Leaves the job 'checked', 'locked' until its password is given, or 'refused' with why. */
     public function check(): void {
-        if ( ! in_array( $this->job['status'], [ 'receiving', 'failed' ], true ) ) {
+        if ( ! in_array( $this->job['status'], [ 'receiving', 'failed', 'locked' ], true ) ) {
             throw new \RuntimeException( 'This package has been checked.' );
         }
         try {
-            $found = ( new MMI_Restore_Package( $this->job['file'] ) )->inspect();
+            if ( $this->job['password'] === '' && ( new MMI_Package_Reader( $this->job['zips'][1] ) )->is_locked() ) {
+                if ( ! defined( 'ZipArchive::EM_AES_256' ) || ( method_exists( 'ZipArchive', 'isEncryptionMethodSupported' ) && ! \ZipArchive::isEncryptionMethodSupported( \ZipArchive::EM_AES_256, false ) ) ) {
+                    throw new \RuntimeException( 'This package is locked with a password, and PHP on this host can\'t open such ZIPs. Ask for one without a password.' );
+                }
+                $this->set( [ 'status' => 'locked' ] );
+                return;
+            }
+            $found = MMI_Restore_Package::inspect( $this->job['zips'], $this->password() );
         } catch ( \RuntimeException $e ) {
-            $this->set( [ 'status' => 'refused', 'checks' => [ [ 'stop', $e->getMessage() ] ] ] );
-            self::audit( 'site_restore.refuse', [ 'outcome' => 'denied', 'details' => [ 'why' => $e->getMessage() ] ] );
+            $this->refuse( $e->getMessage() );
             return;
         }
         $manifest = $found['manifest'];
         $this->set( [
             'prefix'   => (string) $manifest['database']['prefix'],
-            'manifest' => array_intersect_key( $manifest, array_flip( [ 'made', 'site', 'versions', 'plugins', 'theme' ] ) ),
+            'manifest' => array_intersect_key( $manifest, array_flip( [ 'made', 'site', 'versions', 'plugins', 'theme', 'left_out' ] ) ),
             'files'    => $found['files'],
         ] );
         $checks  = $this->checks( $found );
@@ -141,8 +224,30 @@ class MMI_Site_Restore extends MMI_Step_Job {
         if ( ! $wpdb->has_cap( 'utf8mb4' ) ) {
             $checks[] = [ 'stop', 'This database is too old to store every character (utf8mb4).' ];
         }
+        array_push( $checks, ...$this->left_out_checks( $found['manifest'] ) );
         if ( ( $found['manifest']['theme']['parent'] ?? '' ) === 'bricks' ) {
             $checks[] = [ 'warn', 'The theme is Bricks, without a license key. The pages display. To edit them in Bricks you need your own license.' ];
+        }
+        return $checks;
+    }
+
+    /** What a package without uploads, plugins or themes means here: this site's own stay, and have to be enough. */
+    private function left_out_checks( array $manifest ): array {
+        $out    = array_flip( (array) ( $manifest['left_out']['parts'] ?? [] ) );
+        $checks = [];
+        if ( isset( $out['uploads'] ) ) {
+            $checks[] = [ 'warn', 'The package has no uploaded files. The ones on this site stay, and pictures it doesn\'t have will be missing.' ];
+        }
+        if ( isset( $out['plugins'] ) ) {
+            $missing  = array_filter( (array) ( $manifest['plugins'] ?? [] ), fn( $file ) => ! is_file( WP_PLUGIN_DIR . '/' . $file ), ARRAY_FILTER_USE_KEY );
+            $checks[] = [ 'warn', 'The package has no plugins. The ones on this site stay.' . ( $missing ? ' These aren\'t here, so they will be switched off: ' . MMI_Site_Package::list_of( array_column( $missing, 'name' ) ) . '.' : '' ) ];
+        }
+        if ( isset( $out['themes'] ) ) {
+            foreach ( array_unique( array_filter( [ $manifest['theme']['parent'] ?? '', $manifest['theme']['folder'] ?? '' ] ) ) as $folder ) {
+                if ( ! wp_get_theme( $folder )->exists() ) {
+                    $checks[] = [ 'stop', sprintf( 'The package has no themes, and this site doesn\'t have the one it needs. Install it here first: %s (folder %s).', $manifest['theme']['name'] ?? $folder, $folder ) ];
+                }
+            }
         }
         return $checks;
     }
@@ -154,7 +259,7 @@ class MMI_Site_Restore extends MMI_Step_Job {
         if ( $this->job['status'] !== 'checked' ) {
             throw new \RuntimeException( 'This restore can\'t be started.' );
         }
-        $this->set( [ 'status' => 'running', 'step' => 'unpack', 'share' => 0, 'error' => '', 'entry' => 0, 'was' => null, 'unreadable' => 0, 'notes' => [], 'login' => $login, 'started' => time() ] );
+        $this->set( [ 'status' => 'running', 'step' => 'unpack', 'share' => 0, 'error' => '', 'zip' => 1, 'entry' => 0, 'was' => null, 'unreadable' => 0, 'notes' => [], 'login' => $login, 'started' => time() ] );
         self::audit( 'site_restore.start', [ 'details' => [ 'site' => $this->job['manifest']['site']['url'] ?? '' ] ] );
     }
 
@@ -181,12 +286,25 @@ class MMI_Site_Restore extends MMI_Step_Job {
     }
 
     protected function step_unpack( float $deadline ): float {
-        $package = new MMI_Restore_Package( $this->job['file'] );
-        while ( $this->job['entry'] < $package->count() && microtime( true ) < $deadline ) {
-            // Saved every second or so: what is unpacked again after a cut-off is written over.
-            $this->set( [ 'entry' => $package->unpack( $this->job['entry'], $this->dir, min( $deadline, microtime( true ) + 1 ) ) ] );
+        $all = count( $this->job['zips'] );
+        while ( $this->job['zip'] <= $all && microtime( true ) < $deadline ) {
+            $package = new MMI_Restore_Package( $this->job['zips'][ $this->job['zip'] ], $this->password() ); // audit-ok: opens each ZIP of the package once a request
+            $entries = $package->count();
+            while ( $this->job['entry'] < $entries && microtime( true ) < $deadline ) {
+                // Saved every second or so: what is unpacked again after a cut-off is written over.
+                $this->set( [ 'entry' => $package->unpack( $this->job['entry'], $this->dir, min( $deadline, microtime( true ) + 1 ) ) ] );
+            }
+            if ( $this->job['entry'] < $entries ) {
+                return ( $this->job['zip'] - 1 + $this->job['entry'] / $entries ) / $all;
+            }
+            $this->set( [ 'zip' => $this->job['zip'] + 1, 'entry' => 0 ] );
         }
-        return $this->job['entry'] / max( 1, $package->count() );
+        if ( $this->job['zip'] <= $all ) {
+            return ( $this->job['zip'] - 1 ) / $all;
+        }
+        wp_mkdir_p( $this->dir . 'new' ); // a package may have left out all of wp-content
+        $this->set( [ 'password' => '' ] );
+        return 1.0;
     }
 
     protected function step_load( float $deadline ): float {
@@ -248,9 +366,10 @@ class MMI_Site_Restore extends MMI_Step_Job {
             self::move( $new . 'uploads/' . $theirs, $new . 'uploads/' . $ours );
         }
 
+        $plugins   = is_dir( $new . 'plugins' ) ? $new . 'plugins/' : WP_PLUGIN_DIR . '/';
         $installed = [];
-        foreach ( array_merge( glob( $new . 'plugins/*.php' ) ?: [], glob( $new . 'plugins/*/*.php' ) ?: [] ) as $file ) {
-            $installed[] = substr( $file, strlen( $new . 'plugins/' ) );
+        foreach ( array_merge( glob( $plugins . '*.php' ) ?: [], glob( $plugins . '*/*.php' ) ?: [] ) as $file ) {
+            $installed[] = substr( $file, strlen( $plugins ) );
         }
         $this->database()->make_ours( [
             'url'       => untrailingslashit( site_url() ),
@@ -283,8 +402,11 @@ class MMI_Site_Restore extends MMI_Step_Job {
         return basename( untrailingslashit( MMI_PIPELINE_PATH ) );
     }
 
-    /** Puts this plugin in the package when it has none, or an older one: without it there would be no Undo. */
+    /** Puts this plugin in the package when it has none, or an older one: without it there would be no Undo. A package without plugins leaves this site's. */
     private function bring_plugin( string $new ): void {
+        if ( ! is_dir( $new . 'plugins' ) ) {
+            return;
+        }
         $to   = $new . 'plugins/' . self::plugin_folder();
         $main = $to . '/mmi-data-pipeline.php';
         if ( is_file( $main ) && version_compare( get_file_data( $main, [ 'v' => 'Version' ] )['v'], MMI_PIPELINE_VERSION, '>=' ) ) {
@@ -343,8 +465,8 @@ class MMI_Site_Restore extends MMI_Step_Job {
             }
         }
         self::remove( $this->dir . 'db', INF );
-        if ( $this->job['file'] === $this->dir . 'package.zip' ) {
-            wp_delete_file( $this->job['file'] );
+        foreach ( glob( $this->dir . '*.zip' ) ?: [] as $zip ) { // those that arrived; ones used where they are stay there
+            wp_delete_file( $zip );
         }
         $this->set( [ 'notes' => array_values( $notes ), 'finished' => time() ] );
         self::audit( 'site_restore.finish', [ 'details' => [ 'site' => $this->job['manifest']['site']['url'] ?? '' ] ] );
@@ -496,8 +618,11 @@ class MMI_Site_Restore extends MMI_Step_Job {
      *
      * ## OPTIONS
      *
-     * [<file>]
-     * : The package (a ZIP).
+     * [<file>...]
+     * : The package: a ZIP, or all of its ZIPs.
+     *
+     * [--password=<password>]
+     * : The password of a locked package. Asked for when it is left out.
      *
      * [--dry-run]
      * : Only check whether this site can take it.
@@ -535,17 +660,27 @@ class MMI_Site_Restore extends MMI_Step_Job {
             self::cli_run( $job );
             return;
         }
-        $file = realpath( (string) ( $args[0] ?? '' ) );
-        if ( ! $file || isset( $flags['continue'] ) ) {
-            \WP_CLI::error( $file ? 'There is no restore to go on with.' : 'Which package? wp mmi pipeline-site-restore <file>' );
+        $files = array_filter( array_map( 'realpath', $args ) );
+        if ( isset( $flags['continue'] ) || ! $args || count( $files ) < count( $args ) ) {
+            \WP_CLI::error( isset( $flags['continue'] ) ? 'There is no restore to go on with.' : ( $args ? 'A file isn\'t there.' : 'Which package? wp mmi pipeline-site-restore <file>...' ) );
         }
         try {
             $job = self::begin( 'command line' );
-            $job->set( [ 'file' => $file ] );
         } catch ( \RuntimeException $e ) {
             \WP_CLI::error( $e->getMessage() . ( $job ? ' (--clear, or --undo)' : '' ) );
         }
-        $job->check();
+        try {
+            $job->use_files( $files );
+            if ( $job->get( 'status' ) === 'locked' ) {
+                if ( ! isset( $flags['password'] ) ) {
+                    \WP_CLI::log( 'This package is locked. Its password:' );
+                }
+                $job->unlock( (string) ( $flags['password'] ?? rtrim( (string) fgets( STDIN ), "\r\n" ) ) );
+            }
+        } catch ( \RuntimeException $e ) {
+            $job->clear( INF );
+            \WP_CLI::error( $e->getMessage() );
+        }
         foreach ( $job->get( 'checks' ) as [ $level, $text ] ) {
             \WP_CLI::log( str_pad( $level, 6 ) . $text );
         }

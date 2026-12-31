@@ -9,7 +9,8 @@
  * read once: its SHA-256, CRC and compressed bytes come out of the same pass.
  *
  * The archive is an ordinary ZIP any tool opens. ZIP64 records are written
- * only when a size or the number of files needs them.
+ * only when a size or the number of files needs them. With a password every
+ * file is encrypted (MMI_Zip_Cipher); their names are not.
  *
  * @package MannMade\DataPipeline\Exporters
  */
@@ -25,6 +26,9 @@ class MMI_Zip_Writer {
     const LIMIT_16  = 0xFFFF;
     const BIG_FILE  = 4000000000; // Bytes. Room below 4 GB for data that grows when compressed.
     const UTF8_FLAG = 0x0800;
+    const LOCKED    = 0x0001; // Flag of an encrypted file.
+    const TINY      = 20;     // Bytes.
+    const AES       = 99;     // Method of an encrypted file; its real one is in the extra field.
 
     /** Already compressed: storing them saves the CPU and loses nothing. */
     const STORED = [ 'jpg', 'jpeg', 'png', 'gif', 'webp', 'avif', 'mp3', 'm4a', 'ogg', 'mp4', 'm4v', 'mov', 'webm', 'zip', 'gz', 'br', 'zst', '7z', 'rar', 'woff', 'woff2', 'docx', 'xlsx', 'pptx' ];
@@ -36,15 +40,17 @@ class MMI_Zip_Writer {
     private int $entries     = 0;
     private string $central  = '';
     private int $listed      = 0; // Bytes of $central that pause() has saved.
+    private string $password;
 
     /**
      * Opens $path.part; close() renames it to $path, so a half-written archive never has the final name.
      *
      * @param array $from what pause() returned, to go on where another request stopped; what was written after it is cut off
      */
-    public function __construct( string $path, array $from = [] ) {
-        $this->path = $path;
-        $out        = fopen( $path . '.part', $from ? 'r+b' : 'wb' ); // phpcs:ignore WordPress.WP.AlternativeFunctions -- streams an archive too large for WP_Filesystem
+    public function __construct( string $path, array $from = [], string $password = '' ) {
+        $this->path     = $path;
+        $this->password = $password;
+        $out            = fopen( $path . '.part', $from ? 'r+b' : 'wb' ); // phpcs:ignore WordPress.WP.AlternativeFunctions -- streams an archive too large for WP_Filesystem
         if ( ! $out ) {
             throw new \RuntimeException( 'Could not create the ZIP file.' );
         }
@@ -76,12 +82,18 @@ class MMI_Zip_Writer {
         return [ 'offset' => $this->offset, 'entries' => $this->entries, 'list' => $this->listed ];
     }
 
+    /** Bytes written so far. */
+    public function size(): int {
+        return $this->offset;
+    }
+
     /**
      * Adds a file from disk. Reads no further than its size at the start, so a file still being written to can't hold it up.
      *
+     * @param bool $as_is don't spend time compressing it
      * @return array{sha256: string, whole: bool}|null null when it can't be opened; whole is false when it shrank while it was read
      */
-    public function add_file( string $file, string $name ): ?array {
+    public function add_file( string $file, string $name, bool $as_is = false ): ?array {
         $in = @fopen( $file, 'rb' ); // phpcs:ignore WordPress.PHP.NoSilencedErrors, WordPress.WP.AlternativeFunctions -- a file deleted or closed to us since it was listed: the caller reports it
         if ( ! $in ) {
             return null;
@@ -93,7 +105,7 @@ class MMI_Zip_Writer {
             $name,
             $left,
             (int) $stat['mtime'],
-            $left > 0 && ! in_array( $ext, self::STORED, true ),
+            $left > 0 && ! $as_is && ! in_array( $ext, self::STORED, true ),
             function () use ( $in, &$left ): string {
                 $data  = $left > 0 ? (string) fread( $in, min( self::CHUNK, $left ) ) : ''; // phpcs:ignore WordPress.WP.AlternativeFunctions -- chunked read
                 $left -= strlen( $data );
@@ -120,18 +132,18 @@ class MMI_Zip_Writer {
         );
     }
 
-    /** Writes the file list, gives the archive its name and returns its size in bytes. */
-    public function close(): int {
+    /** Writes the file list, gives the archive its name and returns its size in bytes. $comment: text that ZIP tools show with the archive. */
+    public function close( string $comment = '' ): int {
         $start = $this->offset;
         $size  = strlen( $this->central );
         $this->write( $this->central );
         if ( $this->entries >= self::LIMIT_16 || $start >= self::LIMIT_32 || $size >= self::LIMIT_32 ) {
             $end = $this->offset;
-            $this->write( pack( 'VPvvVVPPPP', 0x06064b50, 44, 0x032D, 45, 0, 0, $this->entries, $this->entries, $size, $start ) );
+            $this->write( pack( 'VPvvVVPPPP', 0x06064b50, 44, 0x0333, 45, 0, 0, $this->entries, $this->entries, $size, $start ) );
             $this->write( pack( 'VVPV', 0x07064b50, 0, $end, 1 ) );
         }
         $count = min( $this->entries, self::LIMIT_16 );
-        $this->write( pack( 'VvvvvVVv', 0x06054b50, 0, 0, $count, $count, min( $size, self::LIMIT_32 ), min( $start, self::LIMIT_32 ), 0 ) );
+        $this->write( pack( 'VvvvvVVv', 0x06054b50, 0, 0, $count, $count, min( $size, self::LIMIT_32 ), min( $start, self::LIMIT_32 ), strlen( $comment ) ) . $comment );
         if ( ! fclose( $this->out ) || ! rename( $this->path . '.part', $this->path ) ) { // phpcs:ignore WordPress.WP.AlternativeFunctions -- opened in the constructor; atomic swap
             throw new \RuntimeException( 'Could not finish the ZIP file (is the disk full?).' );
         }
@@ -152,26 +164,36 @@ class MMI_Zip_Writer {
         $when   = getdate( $mtime );
         $year   = min( 127, max( 0, $when['year'] - 1980 ) );
         $dos    = [ ( $when['hours'] << 11 ) | ( $when['minutes'] << 5 ) | ( $when['seconds'] >> 1 ), ( $year << 9 ) | ( $when['mon'] << 5 ) | $when['mday'] ];
-        $needs  = $big ? 45 : 20;
+        $lock   = $this->password === '' ? null : new MMI_Zip_Cipher( $this->password );
+        $flags  = self::UTF8_FLAG | ( $lock ? self::LOCKED : 0 );
+        // As WinZip does, and PHP's ZIP library expects: a checksum, except where the file is so small that it would give the text away.
+        $tiny   = $lock && $size < self::TINY;
+        $locked = $lock ? pack( 'vvva2Cv', 0x9901, 7, $tiny ? 2 : 1, 'AE', 3, $method ) : '';
+        $method = $lock ? self::AES : $method;
+        $needs  = $lock ? 51 : ( $big ? 45 : 20 );
         $header = $this->offset;
-        $this->write( pack( 'VvvvvvVVVvv', 0x04034b50, $needs, self::UTF8_FLAG, $method, $dos[0], $dos[1], 0, 0, 0, strlen( $name ), $big ? 20 : 0 ) . $name . ( $big ? pack( 'vvPP', 1, 16, 0, 0 ) : '' ) );
+        $this->write( pack( 'VvvvvvVVVvv', 0x04034b50, $needs, $flags, $method, $dos[0], $dos[1], 0, 0, 0, strlen( $name ), ( $big ? 20 : 0 ) + strlen( $locked ) ) . $name . ( $big ? pack( 'vvPP', 1, 16, 0, 0 ) : '' ) . $locked );
 
         $sha    = hash_init( 'sha256' );
         $crc    = hash_init( 'crc32b' );
         $zip    = $deflate ? deflate_init( ZLIB_ENCODING_RAW, [ 'level' => 6 ] ) : null;
         $data   = $this->offset;
         $length = 0;
+        $this->write( $lock ? $lock->head() : '' );
         while ( ( $chunk = $read() ) !== '' ) {
             $length += strlen( $chunk );
             hash_update( $sha, $chunk );
             hash_update( $crc, $chunk );
-            $this->write( $zip ? deflate_add( $zip, $chunk, ZLIB_NO_FLUSH ) : $chunk );
+            $chunk = $zip ? deflate_add( $zip, $chunk, ZLIB_NO_FLUSH ) : $chunk;
+            $this->write( $lock ? $lock->add( $chunk ) : $chunk );
         }
         if ( $zip ) {
-            $this->write( deflate_add( $zip, '', ZLIB_FINISH ) );
+            $chunk = deflate_add( $zip, '', ZLIB_FINISH );
+            $this->write( $lock ? $lock->add( $chunk ) : $chunk );
         }
+        $this->write( $lock ? $lock->tail() : '' );
         $packed = $this->offset - $data;
-        $crc    = hexdec( hash_final( $crc ) );
+        $crc    = $tiny ? 0 : hexdec( hash_final( $crc ) );
 
         fseek( $this->out, $header + 14 );
         $this->put( pack( 'VVV', $crc, $big ? self::LIMIT_32 : $packed, $big ? self::LIMIT_32 : $length ) );
@@ -182,9 +204,10 @@ class MMI_Zip_Writer {
         fseek( $this->out, $this->offset );
 
         $extra = ( $big ? pack( 'PP', $length, $packed ) : '' ) . ( $header >= self::LIMIT_32 ? pack( 'P', $header ) : '' );
-        $extra = $extra === '' ? '' : pack( 'vv', 1, strlen( $extra ) ) . $extra;
+        $needs = $extra === '' ? $needs : max( $needs, 45 );
+        $extra = ( $extra === '' ? '' : pack( 'vv', 1, strlen( $extra ) ) . $extra ) . $locked;
         // Made on Unix, a regular file with mode 0644.
-        $this->central .= pack( 'VvvvvvvVVVvvvvvVV', 0x02014b50, 0x032D, $extra === '' ? 20 : 45, self::UTF8_FLAG, $method, $dos[0], $dos[1], $crc, $big ? self::LIMIT_32 : $packed, $big ? self::LIMIT_32 : $length, strlen( $name ), strlen( $extra ), 0, 0, 0, 0100644 << 16, min( $header, self::LIMIT_32 ) ) . $name . $extra;
+        $this->central .= pack( 'VvvvvvvVVVvvvvvVV', 0x02014b50, 0x0333, $needs, $flags, $method, $dos[0], $dos[1], $crc, $big ? self::LIMIT_32 : $packed, $big ? self::LIMIT_32 : $length, strlen( $name ), strlen( $extra ), 0, 0, 0, 0100644 << 16, min( $header, self::LIMIT_32 ) ) . $name . $extra;
         $this->entries++;
         return hash_final( $sha );
     }

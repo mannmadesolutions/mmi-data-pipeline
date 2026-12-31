@@ -22,11 +22,50 @@ class MMI_Package_Reader {
     /** @var array<string, string>|null name => SHA-256 */
     private ?array $sums = null;
 
-    public function __construct( string $file ) {
+    public function __construct( string $file, string $password = '' ) {
         $this->zip = new \ZipArchive();
         if ( ! is_file( $file ) || true !== $this->zip->open( $file, \ZipArchive::RDONLY ) ) {
             throw new \RuntimeException( 'This file can\'t be opened as a ZIP. It may be incomplete: upload it again.' );
         }
+        if ( $password !== '' ) {
+            $this->zip->setPassword( $password );
+        }
+    }
+
+    /* ── One of several ZIPs, and a password ─────────────────────────────── */
+
+    /** The comment that says which ZIP of package $id this is. $of: how many there are, known only to the first. */
+    public static function stamp( string $id, int $number, int $of = 0 ): string {
+        return "MMI site package $id, file $number" . ( $of ? " of $of" : '' );
+    }
+
+    /**
+     * What stamp() said.
+     *
+     * @return array{id: string, number: int, of: int} a ZIP without a stamp is a whole package
+     */
+    public function part(): array {
+        return preg_match( '/^MMI site package ([0-9a-f]{12}), file (\d{1,4})(?: of (\d{1,4}))?$/', (string) $this->zip->comment, $m )
+            ? [ 'id' => $m[1], 'number' => (int) $m[2], 'of' => (int) ( $m[3] ?? 0 ) ]
+            : [ 'id' => '', 'number' => 1, 'of' => 1 ];
+    }
+
+    /** Whether it takes a password to read. */
+    public function is_locked(): bool {
+        $first = $this->zip->statIndex( 0 );
+        return $first && ! empty( $first['encryption_method'] );
+    }
+
+    /** Whether the password it was opened with is the right one. Reads its smallest file. */
+    public function opens(): bool {
+        $small = null;
+        for ( $i = 0; $i < $this->zip->numFiles; $i++ ) {
+            $entry = $this->zip->statIndex( $i );
+            if ( $entry['size'] > 0 && ( ! $small || $entry['size'] < $small['size'] ) ) {
+                $small = $entry;
+            }
+        }
+        return $small && @$this->zip->getFromIndex( $small['index'] ) !== false; // phpcs:ignore WordPress.PHP.NoSilencedErrors -- a wrong password is a warning
     }
 
     /**
@@ -67,7 +106,7 @@ class MMI_Package_Reader {
     }
 
     /** Relative, going nowhere up, and with nothing in it that a server reads as something else. */
-    protected static function is_safe( string $name ): bool {
+    public static function is_safe( string $name ): bool {
         return $name !== '' && $name[0] !== '/' && ! preg_match( '#(^|/)\.\.?(/|$)|\\\\|[\x00-\x1f]|^[A-Za-z]:#', $name );
     }
 
@@ -126,7 +165,8 @@ class MMI_Package_Reader {
     /** The checksum the package gives for $name; "none", which no file has, when it gives none. */
     public function sum( string $name ): string {
         if ( $this->sums === null ) {
-            preg_match_all( '/^([0-9a-f]{64})  (.+)$/m', (string) $this->zip->getFromName( 'SHA256SUMS.txt' ), $m );
+            $number = $this->part()['number'];
+            preg_match_all( '/^([0-9a-f]{64})  (.+)$/m', (string) $this->zip->getFromName( $number > 1 ? "SHA256SUMS-$number.txt" : 'SHA256SUMS.txt' ), $m );
             $this->sums = array_combine( $m[2], $m[1] );
         }
         return $this->sums[ $name ] ?? 'none';

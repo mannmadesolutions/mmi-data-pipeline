@@ -3,7 +3,7 @@
  * What the Restore section shows for the state a restore is in. Rendered by MMI_Site_Restore_Admin::render().
  *
  * @var MMI_Site_Restore|null $restore
- * @var string                $status none|receiving|refused|checked|running|done|undone|failed
+ * @var string                $status none|receiving|locked|refused|checked|running|done|undone|failed
  * @var array                 $data   just, site, received, packages
  *
  * @package MannMade\DataPipeline
@@ -26,13 +26,13 @@ $mmi_notes = static function ( array $notes ): void {
     }
 };
 ?>
-<div data-status="<?php echo esc_attr( $status ); ?>" data-from="<?php echo esc_attr( $restore ? $restore->get( 'from' ) : '' ); ?>" data-received="<?php echo (int) $data['received']; ?>" data-total="<?php echo (int) ( $restore ? $restore->get( 'total' ) : 0 ); ?>">
+<div data-status="<?php echo esc_attr( $status ); ?>" data-from="<?php echo esc_attr( $restore ? $restore->get( 'from' ) : '' ); ?>" data-received="<?php echo (int) $data['received']; ?>" data-total="<?php echo (int) ( $restore ? $restore->get( 'total' ) : 0 ); ?>" data-marks="<?php echo esc_attr( implode( ' ', $restore ? (array) $restore->get( 'marks' ) : [] ) ); ?>">
 <?php if ( $status === 'none' ) : ?>
     <div class="mmi-job-ways">
         <div>
             <h4><label for="mmi-site-restore-file">Upload a package</label></h4>
-            <p>The ZIP file you were given. It is sent in small parts, so your host's upload limit doesn't matter.</p>
-            <input type="file" id="mmi-site-restore-file" accept=".zip,application/zip">
+            <p>The ZIP file you were given. If there are several, choose them all together. They are sent in small parts, so your host's upload limit doesn't matter.</p>
+            <input type="file" id="mmi-site-restore-file" accept=".zip,application/zip" multiple>
         </div>
         <div>
             <h4><label for="mmi-site-restore-link">Paste a download link</label></h4>
@@ -59,18 +59,32 @@ $mmi_notes = static function ( array $notes ): void {
     </div>
 
 <?php elseif ( $status === 'receiving' ) : ?>
-    <p><strong><?php echo $restore->get( 'from' ) === 'link' ? 'Fetching the package from the old site' : 'Uploading the package'; ?></strong>
-        <span class="mmi-job-size"><?php echo esc_html( size_format( $data['received'], 1 ) ?: '0 B' ); ?><?php echo $restore->get( 'total' ) ? esc_html( ' of ' . size_format( (int) $restore->get( 'total' ), 1 ) ) : ''; ?></span></p>
-    <?php $mmi_bar( $restore->get( 'total' ) ? $data['received'] / $restore->get( 'total' ) : 0 ); ?>
+    <?php if ( $data['received'] || ! $restore->get( 'zips' ) ) : ?>
+        <p><strong><?php echo $restore->get( 'from' ) === 'link' ? 'Fetching the package from the old site' : 'Uploading the package'; ?></strong>
+            <span class="mmi-job-size"><?php echo esc_html( size_format( $data['received'], 1 ) ?: '0 B' ); ?><?php echo $restore->get( 'total' ) ? esc_html( ' of ' . size_format( (int) $restore->get( 'total' ), 1 ) ) : ''; ?></span></p>
+        <?php $mmi_bar( $restore->get( 'total' ) ? $data['received'] / $restore->get( 'total' ) : 0 ); ?>
+    <?php endif; ?>
+    <?php if ( $restore->get( 'zips' ) ) : ?>
+        <p><?php echo esc_html( sprintf( 'File %d is here already. %s', max( array_keys( $restore->get( 'zips' ) ) ), $restore->missing() ) ); ?></p>
+    <?php endif; ?>
     <p class="mmi-job-row mmi-job-resume" hidden>
         <?php if ( $restore->get( 'from' ) === 'link' ) : ?>
             <button type="button" class="button button-primary" data-do="fetch">Go on</button>
         <?php else : ?>
-            <label for="mmi-site-restore-file">It stopped part-way. Choose the same file to go on:</label>
-            <input type="file" id="mmi-site-restore-file" accept=".zip,application/zip">
+            <label for="mmi-site-restore-file"><?php echo $restore->get( 'zips' ) ? 'Choose the files again to go on. Those that are here aren\'t sent twice:' : 'It stopped part-way. Choose the same file to go on:'; ?></label>
+            <input type="file" id="mmi-site-restore-file" accept=".zip,application/zip" multiple>
         <?php endif; ?>
     </p>
     <p><button type="button" class="button" data-do="clear">Cancel</button></p>
+
+<?php elseif ( $status === 'locked' ) : ?>
+    <p><strong>This package is locked with a password.</strong> Whoever made it has it; it isn't in the package or on the old site.</p>
+    <p class="mmi-job-row">
+        <label for="mmi-site-restore-password">Password</label>
+        <input type="password" id="mmi-site-restore-password" autocomplete="off">
+        <button type="button" class="button button-primary" data-do="unlock">Open it</button>
+        <button type="button" class="button" data-do="clear">Cancel</button>
+    </p>
 
 <?php elseif ( in_array( $status, [ 'refused', 'checked' ], true ) ) : ?>
     <?php if ( $mmi_from !== '' ) : ?>
@@ -82,7 +96,8 @@ $mmi_notes = static function ( array $notes ): void {
         <?php endforeach; ?>
     </ul>
     <?php if ( $status === 'checked' ) : ?>
-        <p><strong>Everything on <?php echo esc_html( $data['site'] ); ?> will be replaced:</strong> its pages, settings, users, orders, plugins, theme and files. For <?php echo (int) MMI_Site_Restore::KEEP_DAYS; ?> days you can undo it. You stay signed in, as <?php echo esc_html( wp_get_current_user()->user_login ); ?> with the password you use now.</p>
+        <?php $mmi_stays = array_intersect_key( [ 'plugins' => 'plugins', 'themes' => 'themes', 'uploads' => 'uploaded files' ], array_flip( (array) ( $restore->get( 'manifest' )['left_out']['parts'] ?? [] ) ) ); ?>
+        <p><strong>Everything on <?php echo esc_html( $data['site'] ); ?> will be replaced:</strong> its <?php echo esc_html( wp_sprintf( '%l', array_diff_key( [ 'pages', 'settings', 'users', 'orders', 'plugins' => 'plugins', 'themes' => 'theme', 'uploads' => 'files' ], $mmi_stays ) ) ); ?>.<?php echo $mmi_stays ? esc_html( ' Its ' . wp_sprintf( '%l', $mmi_stays ) . ' stay.' ) : ''; ?> For <?php echo (int) MMI_Site_Restore::KEEP_DAYS; ?> days you can undo it. You stay signed in, as <?php echo esc_html( wp_get_current_user()->user_login ); ?> with the password you use now.</p>
         <p class="mmi-job-row">
             <label for="mmi-site-restore-confirm">Type <code><?php echo esc_html( $data['site'] ); ?></code> to confirm</label>
             <input type="text" id="mmi-site-restore-confirm" autocomplete="off" spellcheck="false">

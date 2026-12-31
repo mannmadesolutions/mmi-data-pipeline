@@ -83,16 +83,25 @@ abstract class MMI_Step_Job {
         return true;
     }
 
-    /** Goes on until $deadline. A step that throws ends the job, and one may change the status itself to stop there. */
-    public function run( float $deadline ): void {
+    /**
+     * Goes on until $deadline. A step that throws ends the job, and one may change the status itself to stop there.
+     *
+     * @param callable|null $before called each time a step is about to go on
+     */
+    public function run( float $deadline, ?callable $before = null ): void {
         if ( function_exists( 'set_time_limit' ) ) {
             set_time_limit( 0 ); // audit-ok: run() stops itself at $deadline; the host's clock would cut a file in half
         }
-        ignore_user_abort( true );
+        if ( function_exists( 'ignore_user_abort' ) ) {
+            ignore_user_abort( true );
+        }
         try {
             $names = array_keys( static::STEPS );
             $after = array_combine( $names, array_merge( array_slice( $names, 1 ), [ '' ] ) );
             while ( $this->job['status'] === 'running' && microtime( true ) < $deadline ) {
+                if ( $before ) {
+                    $before();
+                }
                 $share = $this->{ 'step_' . $this->job['step'] }( $deadline );
                 if ( $this->job['status'] !== 'running' ) {
                     return;

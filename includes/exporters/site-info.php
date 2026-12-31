@@ -1,11 +1,11 @@
 <?php
 /**
- * What a site package needs to know about the site it copies. MMI_Site_Package
- * runs it inside that site with `wp eval-file`, which may be another install
- * without this plugin, so it uses WordPress alone and only reads. Prints one
- * line: MMI_SITE_INFO and JSON. Names of settings leave here, never values.
+ * What a site package needs to know about the site it copies: a function
+ * ( array $ask ): array. MMI_Site_Source runs it inside that site, which may be
+ * another install without this plugin, so it uses WordPress alone and only
+ * reads. Names of settings leave here, never values.
  *
- * $args[0]: JSON { private: [patterns], keys: regex } from MMI_Site_Package::info().
+ * $ask: { private: [patterns], keys: regex } from MMI_Site_Package::step_read().
  *
  * @package MannMade\DataPipeline\Exporters
  */
@@ -14,7 +14,7 @@ if ( ! defined( 'ABSPATH' ) ) {
     exit;
 }
 
-( static function ( array $ask ): void {
+return static function ( array $ask ): array {
     global $wpdb, $wp_version;
 
     require_once __DIR__ . '/class-site-tables.php';
@@ -55,13 +55,14 @@ if ( ! defined( 'ABSPATH' ) ) {
     }
     $theme = wp_get_theme();
 
-    echo "\nMMI_SITE_INFO" . wp_json_encode( [
+    return [
         'multisite'   => is_multisite(),
         'prefix'      => $wpdb->base_prefix,
         'url'         => (string) get_option( 'siteurl' ),
         'home'        => (string) get_option( 'home' ),
         'path'        => ABSPATH,
         'content_dir' => WP_CONTENT_DIR,
+        'elsewhere'   => array_values( array_filter( [ WP_PLUGIN_DIR, get_theme_root(), (string) wp_get_upload_dir()['basedir'] ], static fn( $folder ) => strpos( wp_normalize_path( $folder ), trailingslashit( wp_normalize_path( WP_CONTENT_DIR ) ) ) !== 0 ) ),
         'charset'     => (string) $wpdb->charset,
         'wordpress'   => $wp_version,
         'php'         => PHP_VERSION,
@@ -75,5 +76,5 @@ if ( ! defined( 'ABSPATH' ) ) {
         'others'      => $others,
         'private'     => $private,
         'keys'        => $keys,
-    ] ) . "\n";
-} )( json_decode( (string) ( $args[0] ?? '' ), true ) );
+    ];
+};

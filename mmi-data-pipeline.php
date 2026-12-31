@@ -3,7 +3,7 @@
  * Plugin Name: MMI Data Pipeline
  * Plugin URI:  https://mannmade.us
  * Description: Import and export any WordPress or WooCommerce data (products, orders, customers, coupons, users, comments, posts, pages, custom post types and taxonomies) with guided field mapping, taxonomy mapping, supplier data sources, scheduling and run reports. Excel, CSV, TSV, JSON and XML.
- * Version:     3.18.0
+ * Version:     3.19.0
  * License:     GPL-2.0-or-later
  * License URI: https://www.gnu.org/licenses/gpl-2.0.html
  * Author:      MannMade Solutions
@@ -18,7 +18,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 /* ── Constants ────────────────────────────────────────────────────────────── */
 
-define( 'MMI_PIPELINE_VERSION', '3.18.0' );
+define( 'MMI_PIPELINE_VERSION', '3.19.0' );
 define( 'MMI_PIPELINE_PATH',    plugin_dir_path( __FILE__ ) );
 define( 'MMI_PIPELINE_URL',     plugin_dir_url( __FILE__ ) );
 define( 'MMI_PIPELINE_SLUG',    'mmi-data-pipeline' );
@@ -154,9 +154,10 @@ add_action( 'plugins_loaded', function () {
 // 2026-12-30), and Undo has to work on a site restored without a license.
 add_action( 'plugins_loaded', function () {
     require_once MMI_PIPELINE_PATH . 'includes/exporters/class-site-tables.php';
-    require_once MMI_PIPELINE_PATH . 'includes/exporters/class-site-package.php';
     require_once MMI_PIPELINE_PATH . 'includes/helpers/class-step-job.php';
     require_once MMI_PIPELINE_PATH . 'includes/helpers/class-package-reader.php';
+    require_once MMI_PIPELINE_PATH . 'includes/helpers/class-database-link.php';
+    require_once MMI_PIPELINE_PATH . 'includes/exporters/class-site-package.php';
     require_once MMI_PIPELINE_PATH . 'includes/restore/class-address-replacer.php';
     require_once MMI_PIPELINE_PATH . 'includes/restore/class-restore-package.php';
     require_once MMI_PIPELINE_PATH . 'includes/restore/class-restore-database.php';
@@ -438,8 +439,15 @@ add_action( 'plugins_loaded', function () {
     require_once MMI_PIPELINE_PATH . 'includes/exporters/class-dynamic-data-exporter.php';
     MMI_Export_File_Manager::init();
 
-    // Site Export: a whole WordPress install as one ZIP with a signed download link.
+    // Site Export: a whole WordPress install as ZIPs with a signed download link.
+    require_once MMI_PIPELINE_PATH . 'includes/helpers/class-zip-cipher.php';
     require_once MMI_PIPELINE_PATH . 'includes/exporters/class-zip-writer.php';
+    require_once MMI_PIPELINE_PATH . 'includes/exporters/interface-site-source.php';
+    require_once MMI_PIPELINE_PATH . 'includes/exporters/class-cli-site-source.php';
+    require_once MMI_PIPELINE_PATH . 'includes/exporters/class-own-site-source.php';
+    require_once MMI_PIPELINE_PATH . 'includes/exporters/class-database-dump.php';
+    require_once MMI_PIPELINE_PATH . 'includes/exporters/class-file-list.php';
+    require_once MMI_PIPELINE_PATH . 'includes/exporters/class-site-readme.php';
     require_once MMI_PIPELINE_PATH . 'includes/exporters/class-site-export.php';
     MMI_Site_Export::init();
 

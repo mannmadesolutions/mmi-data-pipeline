@@ -72,15 +72,26 @@ window.mmiStepJob = ( { section, config, actions: makeActions, late } ) => {
 		}
 	};
 
-	/** Sends $file in parts the host accepts, from where an earlier try stopped. */
-	const send = async ( file ) => {
-		let offset = now().status === 'receiving' ? Number( now().received ) : 0;
-		while ( offset < file.size && ! cancelled ) {
-			const data = await ask( 'upload', { part: file.slice( offset, offset + PART ), offset, total: file.size } );
-			if ( data.status !== 'receiving' ) {
-				return;
+	/** What the server knows a file by, so one that arrived isn't sent again. */
+	const markOf = ( file ) => `${ file.size }-${ file.name.toLowerCase().replace( /[^a-z0-9]/g, '' ) }`;
+
+	/** Sends $files one after another, in parts the host accepts, from where an earlier try stopped. */
+	const send = async ( files ) => {
+		const here = new Set( ( now().marks || '' ).split( ' ' ) );
+		const begun = Number( now().received ) > 0 ? Number( now().total ) : -1;
+		const left = files.filter( ( file ) => ! here.has( markOf( file ) ) ).sort( ( a, b ) => ( b.size === begun ) - ( a.size === begun ) );
+		for ( const file of left ) {
+			let offset = now().status === 'receiving' ? Number( now().received ) : 0;
+			while ( offset < file.size && ! cancelled ) {
+				const data = await ask( 'upload', { part: file.slice( offset, offset + PART ), offset, total: file.size, mark: markOf( file ) } );
+				if ( data.status !== 'receiving' ) {
+					return;
+				}
+				if ( data.received === 0 ) {
+					break; // it is whole, and was put with the others
+				}
+				offset = data.received;
 			}
-			offset = data.received;
 		}
 	};
 
@@ -136,8 +147,8 @@ window.mmiStepJob = ( { section, config, actions: makeActions, late } ) => {
 
 	state.addEventListener( 'change', ( event ) => {
 		if ( event.target.type === 'file' && event.target.files[ 0 ] ) {
-			const file = event.target.files[ 0 ];
-			work( () => actions.upload( file ) );
+			const files = [ ...event.target.files ];
+			work( () => actions.upload( files ) );
 		}
 	} );
 

@@ -79,6 +79,9 @@ class MMI_Site_Restore_Admin {
                 case 'again':
                     $job->check();
                     break;
+                case 'unlock':
+                    $job->unlock( (string) wp_unslash( $_POST['password'] ?? '' ) ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput -- a password is taken as it was typed, and only ever opens a ZIP
+                    break;
                 case 'start':
                     self::confirmed();
                     $job->start( wp_get_current_user()->user_login );
@@ -136,7 +139,7 @@ class MMI_Site_Restore_Admin {
     private static function take_upload(): void {
         $job = self::receiving( 'upload' );
         $job->alone( function () use ( $job ) {
-            if ( $job->take_part() ) {
+            if ( $job->take_part() && $job->take_in( sanitize_key( wp_unslash( $_POST['mark'] ?? '' ) ) ) ) {
                 $job->check();
             }
         } );
@@ -148,9 +151,7 @@ class MMI_Site_Restore_Admin {
         if ( ! isset( $ready[ $id ] ) ) {
             throw new \RuntimeException( 'Choose a package.' );
         }
-        $job = MMI_Site_Restore::begin( 'this site' );
-        $job->set( [ 'file' => $ready[ $id ]['file'] ] );
-        $job->check();
+        MMI_Site_Restore::begin( 'this site' )->use_files( $ready[ $id ]['files'] );
     }
 
     /** Only an address Site export hands out is ever fetched. */
@@ -170,7 +171,8 @@ class MMI_Site_Restore_Admin {
             return;
         }
         $offset   = $job->received();
-        $response = wp_safe_remote_get( $job->get( 'link' ), [
+        $number   = count( $job->get( 'zips' ) ) + 1; // one after another; an older plugin there has one, and passes over the number
+        $response = wp_safe_remote_get( add_query_arg( 'part', $number, $job->get( 'link' ) ), [
             'timeout'             => 60,
             'redirection'         => 3,
             'limit_response_size' => self::PART,
@@ -186,7 +188,7 @@ class MMI_Site_Restore_Admin {
         if ( $code !== 206 || ! preg_match( '#^bytes (\d+)-\d+/(\d+)$#', (string) wp_remote_retrieve_header( $response, 'content-range' ), $m ) || (int) $m[1] !== $offset ) {
             throw new \RuntimeException( $code === 403 ? 'The link has expired or isn\'t whole. Ask for a new one.' : "The old site answered $code instead of sending the package." );
         }
-        if ( $job->add_part( wp_remote_retrieve_body( $response ), $offset, (int) $m[2] ) ) {
+        if ( $job->add_part( wp_remote_retrieve_body( $response ), $offset, (int) $m[2] ) && $job->take_in() ) {
             $job->check();
         }
     }

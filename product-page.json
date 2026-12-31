@@ -30,13 +30,13 @@
         },
         {
             "id": "site-export",
-            "text": "Site export: pack a whole WordPress site into one ZIP, with its files, database, checksums and the steps to put it on any other host, with or without the command line. License keys stay behind, and a private link that expires hands it over. Your server needs WP-CLI to make one",
+            "text": "Site export: pack a whole WordPress site of any size, on any host, with its files, database, checksums and the steps to put it on another one. It works in short steps that go on after an interruption, large sites become several ordinary ZIP files, you can leave parts out or lock it with a password, license keys stay behind, and a private link that expires hands it over",
             "anchor": "class:MMI_Site_Package",
             "since": "3.15.0"
         },
         {
             "id": "site-restore",
-            "text": "Restore a site: put a Site export package in place of any WordPress site, from the admin page, without a license or a command line. Large packages arrive in small parts or straight from the old site by link, every file is checked before anything changes, addresses are rewritten, and Undo brings the replaced site back for 7 days",
+            "text": "Restore a site: put a Site export package, one file or several, in place of any WordPress site, from the admin page, without a license or a command line. Large packages arrive in small parts or straight from the old site by link, every file is checked before anything changes, addresses are rewritten, and Undo brings the replaced site back for 7 days",
             "anchor": "class:MMI_Site_Restore",
             "since": "3.16.0"
         },

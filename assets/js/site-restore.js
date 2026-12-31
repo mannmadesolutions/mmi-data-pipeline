@@ -18,6 +18,7 @@
 				await ask( 'link', { link: state.querySelector( '#mmi-site-restore-link' ).value } );
 				await goOn( 'fetch', 'receiving' );
 			},
+			unlock: () => ask( 'unlock', { password: state.querySelector( '#mmi-site-restore-password' ).value } ),
 			own: () => ask( 'own', { package: state.querySelector( '#mmi-site-restore-own' ).value } ),
 			again: () => ask( 'again' ),
 			fetch: () => goOn( 'fetch', 'receiving' ),

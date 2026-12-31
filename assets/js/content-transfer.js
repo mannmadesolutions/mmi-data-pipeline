@@ -79,8 +79,8 @@
 			config: window.mmiContentImport,
 			late: 'The import had already finished. Undo takes it back.',
 			actions: ( { ask, goOn, send, state } ) => ( {
-				upload: async ( file ) => {
-					await send( file );
+				upload: async ( files ) => {
+					await send( files );
 					await goOn( 'step', 'running' );
 				},
 				start: async () => {

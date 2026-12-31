@@ -425,13 +425,13 @@ class MMI_Content_Import extends MMI_Step_Job {
     }
 
     /** Not while an import is under way: WP_IMPORTING tells other plugins not to announce each page as news. */
-    public function run( float $deadline ): void {
+    public function run( float $deadline, ?callable $before = null ): void {
         if ( ! defined( 'WP_IMPORTING' ) ) {
             define( 'WP_IMPORTING', true );
         }
         wp_defer_term_counting( true );
         try {
-            parent::run( $deadline );
+            parent::run( $deadline, $before );
         } finally {
             wp_defer_term_counting( false );
         }

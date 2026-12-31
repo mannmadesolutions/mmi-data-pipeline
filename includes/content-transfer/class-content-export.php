@@ -75,7 +75,7 @@ class MMI_Content_Export extends MMI_Step_Job {
     }
 
     protected function fail( string $why ): void {
-        foreach ( glob( $this->dir . '{package.zip*,state.json*}', GLOB_BRACE ) ?: [] as $file ) {
+        foreach ( array_merge( glob( $this->dir . 'package.zip*' ) ?: [], glob( $this->dir . 'state.json*' ) ?: [] ) as $file ) {
             self::remove( $file, INF );
         }
         $this->set( [ 'status' => 'failed', 'error' => $why ] );

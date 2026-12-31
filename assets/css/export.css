@@ -783,6 +783,33 @@
 .mmi-site-export-days input {
     width: 64px;
 }
+@media (max-width: 600px) {
+    #mmi-site-export .mmi-process-section-header-row {
+        flex-direction: column;
+    }
+}
+.mmi-site-export-options {
+    margin-bottom: 16px;
+}
+.mmi-site-export-options summary {
+    cursor: pointer;
+}
+.mmi-site-export-options h4 {
+    margin: 16px 0 4px;
+}
+.mmi-site-export-options h4 + .description {
+    margin-top: 0;
+}
+#mmi-site-export-tables label {
+    overflow-wrap: anywhere;
+}
+#mmi-site-export-tables[hidden] {
+    display: none;
+}
+#mmi-site-export-password {
+    width: 100%;
+    max-width: 320px;
+}
 .mmi-site-export-note {
     display: block;
     margin-top: 4px;
