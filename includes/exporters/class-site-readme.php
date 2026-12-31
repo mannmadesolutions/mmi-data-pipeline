@@ -116,9 +116,10 @@ class MMI_Site_Readme {
         if ( $this->info['theme']['parent'] === 'bricks' ) {
             array_push(
                 $lines,
-                '  Bricks (the theme) is in this package without a license key. Every page displays without one. To',
-                '  edit pages in the Bricks editor and to get its updates, buy a license at bricksbuilder.io and',
-                '  enter it under Bricks > License.'
+                '  Bricks (the theme) is in this package without a license key. Every page displays without one,',
+                '  but to finish the move you need a paid Bricks account of your own: the Bricks editor opens only',
+                '  with a license, and its updates need one too. Get the account at bricksbuilder.io, then enter',
+                '  its license key under Bricks > License.'
             );
         }
         if ( $this->info['private'] ) {

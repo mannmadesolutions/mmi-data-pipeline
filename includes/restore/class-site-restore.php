@@ -226,7 +226,7 @@ class MMI_Site_Restore extends MMI_Step_Job {
         }
         array_push( $checks, ...$this->left_out_checks( $found['manifest'] ) );
         if ( ( $found['manifest']['theme']['parent'] ?? '' ) === 'bricks' ) {
-            $checks[] = [ 'warn', 'The theme is Bricks, without a license key. The pages display. To edit them in Bricks you need your own license.' ];
+            $checks[] = [ 'warn', 'The theme is Bricks, without a license key. The pages display, but to finish the move you need a paid Bricks account of your own: the Bricks editor and its updates work only with a license.' ];
         }
         return $checks;
     }
