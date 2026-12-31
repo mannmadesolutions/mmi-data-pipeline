@@ -170,7 +170,7 @@ class SiteGaps {
 		}
 		self::reread_start( $host );
 		return PageStore::server_busy()
-			? sprintf( 'Started. The server is busy now (load over %.1f), so its pages are read when the load drops.', PageStore::MAX_LOAD )
+			? sprintf( 'Started. The server is busy now%s, so its pages are read when it’s quieter.', PageStore::busy_words() )
 			: 'Started: its pages are read again in the background. Stop stops it within a second.';
 	}
 

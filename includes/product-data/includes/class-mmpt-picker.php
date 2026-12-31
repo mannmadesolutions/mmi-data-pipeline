@@ -35,7 +35,6 @@ class Picker {
 	const STATE      = 'mmi_admin_product_titles_picker_state';
 	const BLOCK_CAP  = 1500;
 	const BLOCKS_MAX = 4;
-	const MAX_LOAD   = 2.5;
 	const RETRY_NOTE = 'cli: no answer, retry';
 
 	/** Retired Message Batches poll hook; unscheduled on sight. */
@@ -104,9 +103,9 @@ class Picker {
 		if ( ! $pre['ok'] ) {
 			return [ 'skipped' => $pre['reason'] ];
 		}
-		$load = function_exists( 'sys_getloadavg' ) ? (float) ( sys_getloadavg()[0] ?? 0 ) : 0.0;
-		if ( $load > self::MAX_LOAD ) {
-			return [ 'skipped' => 'server load ' . $load ];
+		$busy = \MMI_Resource_Guard::busy_reason();
+		if ( $busy !== '' ) {
+			return [ 'skipped' => 'server busy: ' . $busy ];
 		}
 		$lock = fopen( trailingslashit( sys_get_temp_dir() ) . 'mmpt-picker.lock', 'c' );
 		if ( ! $lock || ! flock( $lock, LOCK_EX | LOCK_NB ) ) {

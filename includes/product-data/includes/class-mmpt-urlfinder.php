@@ -302,10 +302,8 @@ class UrlFinder {
 				$totals['no_host']++;
 				continue;
 			}
-			$load = function_exists( 'sys_getloadavg' ) ? (float) ( sys_getloadavg()[0] ?? 0 ) : 0.0;
-			while ( $load > VendorFetcher::LOAD_LIMIT ) {
+			while ( PageStore::server_busy() ) {
 				sleep( 20 );
-				$load = (float) ( sys_getloadavg()[0] ?? 0 );
 			}
 			// Each of the brand's sites in turn, for the products still without a match: a maker with a sitemap of its own may
 			// keep its product pages on another site (moforte.com lists none; ilio.com, also its official site, has one for each).
@@ -828,8 +826,7 @@ class UrlFinder {
 		);
 		$totals = [ 'checked' => 0, 'confirmed' => 0, 'dead' => 0, 'no_match' => 0, 'not_fetched' => 0, 'dry_run' => $dry ];
 		foreach ( $rows as $r ) {
-			$load = function_exists( 'sys_getloadavg' ) ? (float) ( sys_getloadavg()[0] ?? 0 ) : 0.0;
-			if ( $load > VendorFetcher::LOAD_LIMIT ) {
+			if ( PageStore::server_busy() ) {
 				sleep( 20 );
 			}
 			$totals['checked']++;

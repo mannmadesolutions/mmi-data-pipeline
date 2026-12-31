@@ -3268,7 +3268,7 @@ class VendorMaps {
 	 * A refresh or re-read that left pages unread (a busy server, or its budget) goes on by itself: only the unread pages,
 	 * queued behind what's waiting, and the runner's busy wait holds it until the server is less busy. Before 2026-12-13
 	 * it stopped there and only an open panel started it again, every two minutes and with the whole refresh each time:
-	 * overloud.com's 345 pages read about 40 every three and a half minutes while the load sat over 2.5.
+	 * overloud.com's 345 pages read about 40 every three and a half minutes while the load sat over the limit.
 	 * @param array $r SiteGaps::read()'s answer, or refresh()'s (its `left` and `busy`)
 	 * Passes in a row that read nothing are counted per host in STATE `idle` (across runs: a rest ends one); after
 	 * GAPS_IDLE the runner leaves the site until a person presses Read pages again (gave_up(), clear_idle()).

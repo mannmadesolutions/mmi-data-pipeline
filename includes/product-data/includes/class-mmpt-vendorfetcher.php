@@ -35,7 +35,6 @@ class VendorFetcher {
 	const HOST_GAP_MS   = 4000;
 	const TIMEOUT_S     = 15;
 	const MAX_BYTES     = 1500000;
-	const LOAD_LIMIT    = 2.5;
 	const REFETCH_DAYS  = 30;
 
 	/**
@@ -161,7 +160,7 @@ class VendorFetcher {
 
 	/**
 	 * Fetches one product's page and stores its copy. Skips manual copy, products marked as having no page,
-	 * products with no address, and (as deferred_load) any item while the server is over LOAD_LIMIT.
+	 * products with no address, and (as deferred_load) any item while the server is busy (PageStore::server_busy()).
 	 *
 	 * @return array<string,int> the counter to add one to
 	 */
@@ -174,8 +173,7 @@ class VendorFetcher {
 		if ( $url === '' ) {
 			return [ 'skipped' => 1 ];
 		}
-		$load = function_exists( 'sys_getloadavg' ) ? (float) ( sys_getloadavg()[0] ?? 0 ) : 0.0;
-		if ( $load > self::LOAD_LIMIT ) {
+		if ( PageStore::server_busy() ) {
 			Descriptions::upsert( $id, [ 'vendor_url' => $url, 'fetch_status' => 'deferred_load' ] );
 			return [ 'skipped' => 1 ];
 		}

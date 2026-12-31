@@ -248,6 +248,11 @@ class MMI_Settings {
 		return $sealed;
 	}
 
+	/** Drops one key from the request cache, so a long-running process reads what is saved now. */
+	public static function forget( string $key ): void {
+		unset( self::$cache[ $key ] );
+	}
+
 	/** Removes the key's row; true when a row was deleted. */
 	public static function delete( string $key ): bool {
 		global $wpdb;

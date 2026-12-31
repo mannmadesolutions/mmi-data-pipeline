@@ -350,7 +350,7 @@ class MMI_Dynamic_Product_Importer {
             $this->throttle->register_process($process_id, [
                 'name' => ucfirst($this->supplier_name) . ' Product Import',
                 'type' => 'php',
-                'max_load' => 2.5,
+                'max_load' => \MMI_Resource_Guard::max_load(),
                 'max_cpu' => 80,
                 'max_memory' => 85,
                 'poll_interval' => 3,

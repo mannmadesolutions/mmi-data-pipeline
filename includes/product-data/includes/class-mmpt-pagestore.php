@@ -64,8 +64,6 @@ class PageStore {
 	const WALL_NOTE = 'Bot check from the site\'s firewall instead of the page: send it from your browser with the MannMade Chrome extension';
 	const READS_SLACK    = 0.98; // a new copy "reads as much" with 98% of the stored one's text: pages carry dates and counters
 	const RENDER_TIMEOUT = 100; // seconds; the script stops itself at 75
-	const MAX_LOAD       = 2.5;  // AGENTS.md bail-out thresholds
-	const MAX_RAM_PCT    = 90;
 
 
 	/** The stored-pages table: one row per URL. */
@@ -526,17 +524,15 @@ class PageStore {
 		return self::good_copy( $row ) ?? self::save( $url, strtolower( (string) wp_parse_url( $url, PHP_URL_HOST ) ), $code, 'http_' . $code, '', 'capture', '', sprintf( 'Gone in your browser (HTTP %d)', $code ) );
 	}
 
-	/** Over the AGENTS.md load-average or RAM bail-out threshold. */
+	/** Is the server over the owner's load limit (Server load on the plugins' own Dashboard) or short of memory? */
 	public static function server_busy(): bool {
-		$load = function_exists( 'sys_getloadavg' ) ? (array) sys_getloadavg() : [];
-		if ( (float) ( $load[0] ?? 0 ) > self::MAX_LOAD ) {
-			return true;
-		}
-		$mem = @is_readable( '/proc/meminfo' ) ? (string) @file_get_contents( '/proc/meminfo' ) : ''; // phpcs:ignore WordPress.WP.AlternativeFunctions, WordPress.PHP.NoSilencedErrors -- open_basedir hides /proc from PHP-FPM: the load check alone then (as MMI_Resource_Guard)
-		if ( preg_match( '/MemTotal:\s+(\d+)/', $mem, $t ) && preg_match( '/MemAvailable:\s+(\d+)/', $mem, $a ) && (int) $t[1] > 0 ) {
-			return ( 1 - (int) $a[1] / (int) $t[1] ) * 100 > self::MAX_RAM_PCT;
-		}
-		return false;
+		return \MMI_Resource_Guard::busy_reason() !== '';
+	}
+
+	/** Why pages wait, for a sentence: " (load 3.1, over the limit of 2.5)"; '' when it is quiet again by now. */
+	public static function busy_words(): string {
+		$why = \MMI_Resource_Guard::busy_reason();
+		return $why === '' ? '' : ' (' . $why . ')';
 	}
 
 	/** Record a fetch (and its HTML) and return it in get()'s shape. */

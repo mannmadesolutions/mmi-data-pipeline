@@ -1338,12 +1338,11 @@ class ExtBridge {
 			VendorMaps::queue( 'gaps', $host ); // the unread pages only: the refresh before it already measured the site
 		}
 		$note  = (string) $rs['note'];
-		$load  = function_exists( 'sys_getloadavg' ) ? (float) ( sys_getloadavg()[0] ?? 0 ) : 0.0;
 		$ahead = count( array_diff( $rs['tasks'], [ 'gaps:' . $host, 'refresh:' . $host ] ) ); // its own pass isn't ahead of it
 		$now   = match ( true ) {
 			$gave                               => sprintf( 'Stopped: its last %d passes read no page. Read pages again tries once more.', VendorMaps::GAPS_IDLE ),
 			$again                              => 'It had stopped part-way, so it was started again just now.',
-			str_starts_with( $note, 'waiting' ) => sprintf( 'Paused: the server is busy (load %.1f; pages are read while it’s under %.1f). It carries on by itself when the load drops.', $load, PageStore::MAX_LOAD ),
+			str_starts_with( $note, 'waiting' ) => sprintf( 'Paused: the server is busy%s. It carries on by itself when it’s quieter.', PageStore::busy_words() ),
 			$rs['running'] && $note !== ''      => 'Reading now.',
 			$ahead > 0                          => sprintf( 'Queued: %d %s ahead of it.', $ahead, $ahead === 1 ? 'job' : 'jobs' ),
 			$rs['waiting'] > 0                  => 'Starting.',
@@ -1376,7 +1375,10 @@ class ExtBridge {
 			'pace'    => $pace,
 			'stalled' => $stalled || $gave,
 			'held'    => false,
-			'actions' => $gave ? [ self::reread_action( 'start', $left ) ] : ( $on ? [ self::reread_action( 'stop', $left ) ] : [] ), // pages that changed copy are read by themselves: nothing to stop
+			'actions' => array_merge(
+				$gave ? [ self::reread_action( 'start', $left ) ] : ( $on ? [ self::reread_action( 'stop', $left ) ] : [] ), // pages that changed copy are read by themselves: nothing to stop
+				str_starts_with( $note, 'waiting' ) && current_user_can( \MMI_Server_Load::CAP ) ? [ [ 'id' => 'load-limit', 'kind' => 'open', 'href' => \MMI_Server_Load::url(), 'label' => 'Change the limit', 'help' => 'Opens your store’s Server load setting, in a new tab: how busy the server may be before background work waits.' ] ] : []
+			),
 		];
 	}
 
@@ -3474,7 +3476,7 @@ class ExtBridge {
 		$now   = VendorMaps::runner_alive() ? $note : '';
 		$wait  = static function () use ( $now ) {
 			if ( $now === 'waiting: server busy' || PageStore::server_busy() ) { // the runner reads no page while the load is high
-				return ' The server is busy (load above 2.5): its pages are read when the load drops.';
+				return sprintf( ' The server is busy%s: its pages are read when it’s quieter. The limit is under MannMade → Dashboard → Server load.', PageStore::busy_words() ); // site-rules-ok: the plugins' menu is called MannMade on every site
 			}
 			return $now !== '' ? ' Waiting for the map runner (' . $now . ').' : ' Waiting for the map runner to start.';
 		};

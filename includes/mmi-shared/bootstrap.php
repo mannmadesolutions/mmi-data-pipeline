@@ -83,7 +83,7 @@ if ( ! defined( 'ABSPATH' ) && ! defined( 'MMI_SHARED_LIB_STANDALONE_TEST' ) ) {
  * plugin's registration would silently report the FIRST plugin's version
  * instead of its own, breaking negotiation entirely.
  */
-$mmi_shared_lib_this_copy_version = '1.63.0';
+$mmi_shared_lib_this_copy_version = '1.64.0';
 
 /**
  * This copy's own class-name-to-file map. Registered alongside version/dir
@@ -97,6 +97,7 @@ $mmi_shared_lib_this_copy_class_map = array(
 	'MMI_Logger'         => 'class-logger.php',
 	'MMI_API_Throttler'  => 'class-api-throttler.php',
 	'MMI_Resource_Guard' => 'class-resource-guard.php',
+	'MMI_Server_Load'    => 'class-server-load.php',
 	'MMI_Model'          => 'class-model.php',
 	'MMI_Product'        => 'class-product-model.php',
 	'MMI_Media_Helper'   => 'class-media-helper.php',
@@ -1454,6 +1455,8 @@ if ( ! function_exists( 'mmi_shared_menu_render_dashboard' ) ) {
 		}
 		echo '</div></div>';
 
+		MMI_Server_Load::render_section();
+
 		echo '</div>'; // .wrap
 	}
 }
@@ -1477,6 +1480,11 @@ if ( ! defined( 'MMI_SHARED_NOTIFICATIONS_HOOKS_REGISTERED' ) && defined( 'ABSPA
 			}
 		}
 	);
+}
+
+if ( ! defined( 'MMI_SHARED_SERVER_LOAD_HOOK_REGISTERED' ) && defined( 'ABSPATH' ) ) {
+	define( 'MMI_SHARED_SERVER_LOAD_HOOK_REGISTERED', true );
+	add_action( 'admin_post_mmi_server_load_save', array( 'MMI_Server_Load', 'handle_save' ) );
 }
 
 if ( ! function_exists( 'mmi_shared_menu_icon' ) ) {
