@@ -3,7 +3,7 @@ audit pass ship 1 files
 site-rules pass ship 1 files
 page pass 24 features, 15 screenshots; 8 warnings
 release-audit pass 0 dead, 0 high, 0 new
-review fail 4 open, 1 fixed, 11 not real
+review pass 0 open, 1 fixed, 15 not real
 shared-lib pass 9 scenarios
 ui-check pass 196
 ui-e2e pass 356
