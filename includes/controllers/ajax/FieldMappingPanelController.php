@@ -52,7 +52,7 @@ add_action( 'wp_ajax_mmi_render_field_mapping_panel', function () {
         // selection explicitly for exactly this case — see
         // wizardMaybeLoadFieldMappingPanel() in import-settings.js.
         $requested_data_type = isset( $_POST['data_type'] ) ? sanitize_text_field( wp_unslash( $_POST['data_type'] ) ) : 'product';
-        $data_type            = array_key_exists( $requested_data_type, MMI_Data_Type_Registry::get_choices_for_ui() )
+        $data_type            = array_key_exists( $requested_data_type, MMI_Data_Type_Registry::get_choices_for_ui( 'import' ) )
             ? $requested_data_type
             : 'product';
         $current_profile_meta = [];

@@ -154,14 +154,13 @@ add_action('wp_ajax_mmi_analyze_uploaded_file', function () {
         case 'csv':
         case 'tsv':
             $delimiter = ($format === 'tsv') ? "\t" : ',';
-            $handle    = fopen($file_path, 'r');
-            if ($handle) {
-                $headers = fgetcsv($handle, 0, $delimiter);
-                if (is_array($headers)) {
-                    $trimmed_headers = array_map('trim', $headers);
-                    $columns         = array_filter($trimmed_headers);
-                    $row_count       = 0;
-                    while (($row = fgetcsv($handle, 0, $delimiter)) !== false) {
+            if (is_readable($file_path)) {
+                $csv             = new \MMI_CSV_Reader($file_path, $delimiter);
+                $trimmed_headers = $csv->headers();
+                if (is_array($trimmed_headers)) {
+                    $columns   = array_filter($trimmed_headers);
+                    $row_count = 0;
+                    while (($row = $csv->row()) !== null) {
                         if ($row_count < $sample_limit) {
                             $padded = array_pad(array_slice($row, 0, count($trimmed_headers)), count($trimmed_headers), '');
                             $sample_rows[] = array_slice(array_combine($trimmed_headers, $padded), 0, 10, true);
@@ -169,7 +168,7 @@ add_action('wp_ajax_mmi_analyze_uploaded_file', function () {
                         $row_count++;
                     }
                 }
-                fclose($handle);
+                $csv->close();
             }
             break;
 

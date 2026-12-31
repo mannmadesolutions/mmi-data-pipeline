@@ -86,16 +86,12 @@ class MMI_Coupon_Data_Type implements MMI_Data_Type_Handler {
             $args['s'] = $scope['search'];
         }
 
-        $posts   = get_posts( $args );
-        $coupons = array_map( static fn( $p ) => new \WC_Coupon( $p->ID ), $posts );
+        $query = new \WP_Query( $args );
 
-        $count_args = $args;
-        unset( $count_args['posts_per_page'], $count_args['offset'] );
-        $count_args['posts_per_page'] = -1;
-        $count_args['fields']         = 'ids';
-        $total = count( get_posts( $count_args ) );
-
-        return [ 'records' => $coupons, 'total' => $total ];
+        return [
+            'records' => array_map( static fn( $p ) => new \WC_Coupon( $p->ID ), $query->posts ),
+            'total'   => (int) $query->found_posts,
+        ];
     }
 
     /**

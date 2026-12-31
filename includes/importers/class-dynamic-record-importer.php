@@ -290,6 +290,10 @@ class MMI_Dynamic_Record_Importer {
             return;
         }
 
+        foreach ( $result['notes'] ?? [] as $note ) {
+            $this->log( "Record {$result['id']}: $note.", 'warning' );
+        }
+
         if ( $result['action'] === 'create' ) {
             $this->stats['created']++;
         } elseif ( $result['action'] === 'unchanged' ) {

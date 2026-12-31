@@ -73,16 +73,8 @@ class MMI_User_Data_Type implements MMI_Data_Type_Handler {
         }
 
         $query = new \WP_User_Query( $args );
-        $users = $query->get_results();
 
-        $count_args = $args;
-        unset( $count_args['number'], $count_args['offset'], $count_args['fields'] );
-        $count_args['count_total'] = true;
-        $count_args['fields']      = 'ID';
-        $count_query = new \WP_User_Query( $count_args );
-        $total = (int) $count_query->get_total();
-
-        return [ 'records' => $users, 'total' => $total ];
+        return [ 'records' => $query->get_results(), 'total' => (int) $query->get_total() ];
     }
 
     /**

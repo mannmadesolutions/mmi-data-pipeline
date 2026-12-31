@@ -57,7 +57,7 @@ if (!isset($configured_suppliers)) {
     $configured_suppliers = [];
 }
 
-$_mmi_import_data_type_choices = class_exists( 'MMI_Data_Type_Registry' ) ? MMI_Data_Type_Registry::get_choices_for_ui() : [ 'product' => 'Product' ];
+$_mmi_import_data_type_choices = class_exists( 'MMI_Data_Type_Registry' ) ? MMI_Data_Type_Registry::get_choices_for_ui( 'import' ) : [ 'product' => 'Product' ];
 
 /** Same icon-by-key-prefix helper as the Export wizard's picker — kept as an
  * independent copy rather than a shared function, since it's small,

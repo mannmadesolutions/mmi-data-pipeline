@@ -856,7 +856,7 @@ add_action('wp_ajax_mmi_save_import_profile', function () {
     // else (a stale client, a tampered request) silently falls back to the
     // schema default rather than persisting an unrecognized data type no
     // handler exists for.
-    if ( ! class_exists( 'MMI_Data_Type_Registry' ) || ! array_key_exists( $data_type, MMI_Data_Type_Registry::get_choices_for_ui() ) ) {
+    if ( ! class_exists( 'MMI_Data_Type_Registry' ) || ! array_key_exists( $data_type, MMI_Data_Type_Registry::get_choices_for_ui( 'import' ) ) ) {
         $data_type = 'product';
     }
 
@@ -1974,7 +1974,7 @@ add_action('wp_ajax_mmi_save_field_mapping_preset', function () {
     // — an unrecognized/tampered value falls back to 'product' rather than
     // persisting a data_type nothing downstream can filter against.
     $data_type = sanitize_text_field($_POST['data_type'] ?? 'product');
-    if (!class_exists('MMI_Data_Type_Registry') || !array_key_exists($data_type, MMI_Data_Type_Registry::get_choices_for_ui())) {
+    if (!class_exists('MMI_Data_Type_Registry') || !array_key_exists($data_type, MMI_Data_Type_Registry::get_choices_for_ui( 'import' ))) {
         $data_type = 'product';
     }
     $sources = array_values(array_filter(array_map(

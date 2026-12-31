@@ -583,19 +583,17 @@ class MMI_Import_Preview {
         $has_header = array_key_exists('has_header', $file_config) ? (bool) $file_config['has_header'] : true;
         $primary_key_source = MMI_DB::get_primary_key($supplier, 'source', 'id');
 
-        $handle = fopen($file_path, 'r');
-        if (!$handle) {
+        try {
+            $csv = new MMI_CSV_Reader($file_path, $delimiter);
+        } catch (\RuntimeException $e) {
             return null;
         }
 
-        $headers = $has_header ? fgetcsv($handle, 0, $delimiter) : null;
-        if (is_array($headers)) {
-            $headers = array_map('trim', $headers);
-        }
+        $headers = $has_header ? $csv->headers() : null;
 
         $matched_row = null;
         $row_number  = $has_header ? 1 : 0;
-        while (($raw_row = fgetcsv($handle, 0, $delimiter)) !== false) {
+        while (($raw_row = $csv->row()) !== null) {
             $row_number++;
             if (is_array($headers)) {
                 $padded = array_pad(array_slice($raw_row, 0, count($headers)), count($headers), '');
@@ -613,7 +611,7 @@ class MMI_Import_Preview {
                 break;
             }
         }
-        fclose($handle);
+        $csv->close();
 
         if ($matched_row === null) {
             return null;

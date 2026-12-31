@@ -151,15 +151,9 @@ class MMI_Product_Data_Type implements MMI_Data_Type_Handler {
             }
         }
 
-        $products = wc_get_products( $args );
+        $found = wc_get_products( $args + [ 'paginate' => true ] );
 
-        $count_args = $args;
-        unset( $count_args['limit'], $count_args['offset'], $count_args['return'] );
-        $count_args['limit']  = -1;
-        $count_args['return'] = 'ids';
-        $total = count( wc_get_products( $count_args ) );
-
-        return [ 'records' => $products, 'total' => $total ];
+        return [ 'records' => $found->products, 'total' => (int) $found->total ];
     }
 
     /**

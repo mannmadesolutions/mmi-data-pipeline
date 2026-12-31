@@ -10,9 +10,10 @@
  * goal from the architecture plan.
  *
  * Field schema is built dynamically per instance: core post fields common to
- * every post type, plus that post type's registered taxonomies, plus any
- * scalar (non-array/non-serialized) meta keys discovered by sampling a
- * handful of existing posts of this type. The meta-key discovery is
+ * every post type, plus that post type's registered taxonomies, plus the
+ * meta keys discovered by sampling a handful of existing posts of this type:
+ * plain values as meta:{key}, arrays as meta:{key}:json (off until asked for).
+ *  The meta-key discovery is
  * sample-based — a meta key that exists on zero of the sampled posts (e.g.
  * a rarely-used custom field) won't appear in the schema. This mirrors the
  * existing technique in class-pipeline-admin.php's build_import_settings_data(),
@@ -25,9 +26,12 @@ if ( ! defined( 'ABSPATH' ) ) {
     exit;
 }
 
-class MMI_WP_Post_Type_Data_Type implements MMI_Data_Type_Handler {
+class MMI_WP_Post_Type_Data_Type implements MMI_Data_Type_Handler, MMI_Selective_Data_Type {
 
     private string $post_type;
+
+    /** @var string[]|null The columns asked for, or null for all of them. */
+    private ?array $wanted = null;
 
     /** Set up for one post type: post, page or any registered CPT slug. */
     public function __construct( string $post_type ) {
@@ -64,18 +68,36 @@ class MMI_WP_Post_Type_Data_Type implements MMI_Data_Type_Handler {
             'post_author'  => [ 'label' => 'Author (user login)', 'type' => 'string', 'group' => 'core', 'required' => false ],
         ];
 
+        // Added later: off in profiles that were there before.
+        $added = [ 'group' => 'core', 'required' => false, 'enabled' => false, 'on_new' => true ];
+        if ( is_post_type_hierarchical( $this->post_type ) ) {
+            $schema['post_parent'] = [ 'label' => 'Parent (ID)', 'type' => 'integer' ] + $added;
+        }
+        if ( is_post_type_hierarchical( $this->post_type ) || post_type_supports( $this->post_type, 'page-attributes' ) ) {
+            $schema['menu_order'] = [ 'label' => 'Order', 'type' => 'integer' ] + $added;
+        }
+        if ( post_type_supports( $this->post_type, 'thumbnail' ) ) {
+            $schema['featured_image'] = [ 'label' => 'Featured Image (address)', 'type' => 'url' ] + $added;
+        }
+
         $schema += MMI_Taxonomy_Field_Helper::schema_fields( $this->post_type );
 
-        foreach ( $this->discover_meta_keys() as $meta_key ) {
-            $schema[ 'meta:' . $meta_key ] = [
-                'label'    => $meta_key,
+        foreach ( MMI_Meta_Key_Discovery::discover( $this->post_type ) as $meta_key => $is_list ) {
+            $schema[ 'meta:' . $meta_key . ( $is_list ? ':json' : '' ) ] = [
+                'label'    => $is_list ? $meta_key . ' (JSON)' : $meta_key,
                 'type'     => 'string',
                 'group'    => 'meta',
                 'required' => false,
+                'enabled'  => ! $is_list,
             ];
         }
 
         return $schema;
+    }
+
+    /** Only these columns are resolved from now on. */
+    public function want( array $fields ): void {
+        $this->wanted = $fields;
     }
 
     /** 'ID' — the post ID. */
@@ -89,19 +111,7 @@ class MMI_WP_Post_Type_Data_Type implements MMI_Data_Type_Handler {
     }
 
     /**
-     * Sample-based discovery of scalar custom-field meta keys used by this
-     * post type — delegates to the shared helper so the Export Step 1
-     * "Custom Field Filters" datalist (export-scope-fields.php) uses the
-     * exact same discovery logic as the field schema built here.
-     *
-     * @return string[]
-     */
-    private function discover_meta_keys(): array {
-        return MMI_Meta_Key_Discovery::discover_for_post_type( $this->post_type );
-    }
-
-    /**
-     * @param array $scope Supports: status, search, one tax_query clause per
+     * @param array $scope Supports: status ('any' is every status but the trash), search, one tax_query clause per
      *                      'tax_{taxonomy}' key (array of term slugs — see
      *                      export-scope-fields.php's per-taxonomy tree), and
      *                      'meta_conditions' (array of key/operator/value
@@ -156,13 +166,7 @@ class MMI_WP_Post_Type_Data_Type implements MMI_Data_Type_Handler {
 
         $query = new \WP_Query( $args );
 
-        $count_args = $args;
-        unset( $count_args['posts_per_page'], $count_args['offset'] );
-        $count_args['posts_per_page'] = -1;
-        $count_args['fields']         = 'ids';
-        $count_query = new \WP_Query( $count_args );
-
-        return [ 'records' => $query->posts, 'total' => count( $count_query->posts ) ];
+        return [ 'records' => $query->posts, 'total' => (int) $query->found_posts ];
     }
 
     /**
@@ -184,18 +188,35 @@ class MMI_WP_Post_Type_Data_Type implements MMI_Data_Type_Handler {
             'post_date'    => $record->post_date,
             'post_name'    => $record->post_name,
             'post_author'  => $author ? $author->user_login : '',
+            'post_parent'  => $record->post_parent,
+            'menu_order'   => $record->menu_order,
         ];
 
-        $flat += MMI_Taxonomy_Field_Helper::resolve_fields( $record->ID, $this->post_type );
+        $wanted = $this->wanted ?? array_keys( $this->get_field_schema() );
+        $of     = static fn( string $prefix ): array => array_filter( $wanted, static fn( $f ) => strpos( $f, $prefix ) === 0 );
 
-        foreach ( $this->discover_meta_keys() as $meta_key ) {
-            $flat[ 'meta:' . $meta_key ] = get_post_meta( $record->ID, $meta_key, true );
+        if ( $of( 'featured_image' ) ) {
+            $flat['featured_image'] = (string) get_the_post_thumbnail_url( $record, 'full' );
+        }
+        if ( $of( 'tax:' ) ) {
+            $flat += MMI_Taxonomy_Field_Helper::resolve_fields( $record->ID, $this->post_type );
+        }
+        foreach ( $of( 'meta:' ) as $field ) {
+            if ( substr( $field, -5 ) === ':json' ) {
+                $value          = get_post_meta( $record->ID, substr( $field, 5, -5 ), true );
+                $flat[ $field ] = $value === '' ? '' : MMI_Export_Text::json( $value );
+            } else {
+                $flat[ $field ] = get_post_meta( $record->ID, substr( $field, 5 ), true );
+            }
         }
 
         return $flat;
     }
 
-    /** Create or update a post of this type from mapped core fields, taxonomy terms and meta:{key} values (post_author is export-only). */
+    /**
+     * Create or update a post of this type from mapped core fields, taxonomy terms, a featured image and custom fields.
+     * What can't be followed here (an unknown author, parent or image) is left as it was and told in 'notes'.
+     */
     public function upsert_record( array $data, ?int $existing_id ): array {
         $post_args = [ 'post_type' => $this->post_type ];
 
@@ -206,21 +227,39 @@ class MMI_WP_Post_Type_Data_Type implements MMI_Data_Type_Handler {
             'post_status'  => 'post_status',
             'post_name'    => 'post_name',
             'post_date'    => 'post_date',
+            'menu_order'   => 'menu_order',
         ];
         foreach ( $core_map as $field => $wp_key ) {
             if ( array_key_exists( $field, $data ) ) {
                 $post_args[ $wp_key ] = $data[ $field ];
             }
         }
-        if ( ! isset( $post_args['post_status'] ) ) {
-            $post_args['post_status'] = 'publish';
+        $notes = [];
+        $told  = static fn( string $field ): string => trim( (string) ( $data[ $field ] ?? '' ) );
+        if ( $told( 'post_author' ) !== '' ) {
+            $author = get_user_by( 'login', $told( 'post_author' ) );
+            if ( $author ) {
+                $post_args['post_author'] = $author->ID;
+            } else {
+                $notes[] = sprintf( 'there is no user "%s" here', $told( 'post_author' ) );
+            }
+        }
+        if ( $told( 'post_parent' ) !== '' ) {
+            $parent = (int) $told( 'post_parent' );
+            if ( $parent === 0 || ( $parent !== $existing_id && get_post_type( $parent ) === $this->post_type ) ) {
+                $post_args['post_parent'] = $parent;
+            } else {
+                $notes[] = sprintf( 'there is no parent with ID %s here', $told( 'post_parent' ) );
+            }
         }
 
+        // WordPress takes slashes off what it is given, so they are put on first.
         if ( $existing_id ) {
             $post_args['ID'] = $existing_id;
-            $post_id = wp_update_post( $post_args, true );
+            $post_id = wp_update_post( wp_slash( $post_args ), true );
         } else {
-            $post_id = wp_insert_post( $post_args, true );
+            $post_args += [ 'post_status' => 'publish' ];
+            $post_id = wp_insert_post( wp_slash( $post_args ), true );
         }
 
         if ( is_wp_error( $post_id ) ) {
@@ -258,8 +297,27 @@ class MMI_WP_Post_Type_Data_Type implements MMI_Data_Type_Handler {
                 // as an ID without checking it exists.
                 $term_ids = MMI_Pipeline_Field_Resolver::resolve_term_ids_smart( $taxonomy, $value );
                 wp_set_object_terms( $post_id, $term_ids, $taxonomy );
+            } elseif ( preg_match( '/^meta:(.+):json$/', $field, $m ) ) {
+                $list = is_array( $value ) ? $value : json_decode( (string) $value, true );
+                if ( is_array( $list ) ) {
+                    update_post_meta( $post_id, $m[1], wp_slash( $list ) );
+                } elseif ( trim( (string) $value ) !== '' ) {
+                    $notes[] = sprintf( 'the custom field "%s" isn\'t valid JSON', $m[1] );
+                }
             } elseif ( strpos( $field, 'meta:' ) === 0 ) {
-                update_post_meta( $post_id, substr( $field, 5 ), $value );
+                update_post_meta( $post_id, substr( $field, 5 ), wp_slash( $value ) );
+            }
+        }
+
+        if ( $told( 'featured_image' ) !== '' ) {
+            $image = MMI_Media_Data_Type::find( $told( 'featured_image' ) );
+            if ( ! $image && ! ctype_digit( $told( 'featured_image' ) ) ) {
+                $image = MMI_Media_Helper::sideload( $told( 'featured_image' ), (int) $post_id );
+            }
+            if ( $image && ! is_wp_error( $image ) ) {
+                set_post_thumbnail( (int) $post_id, (int) $image );
+            } else {
+                $notes[] = sprintf( 'the featured image %s could not be added%s', $told( 'featured_image' ), is_wp_error( $image ) ? ': ' . $image->get_error_message() : '' );
             }
         }
 
@@ -268,6 +326,7 @@ class MMI_WP_Post_Type_Data_Type implements MMI_Data_Type_Handler {
             'id'      => (int) $post_id,
             'message' => $existing_id ? 'updated' : 'created',
             'action'  => $existing_id ? 'update' : 'create',
+            'notes'   => $notes,
         ];
     }
 

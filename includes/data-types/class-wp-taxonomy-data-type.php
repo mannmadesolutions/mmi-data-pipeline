@@ -136,6 +136,7 @@ class MMI_WP_Taxonomy_Data_Type implements MMI_Data_Type_Handler {
 
         $count_args = $args;
         unset( $count_args['number'], $count_args['offset'] );
+        $count_args['fields'] = 'ids';
         $count_terms = get_terms( $count_args );
         $total = is_wp_error( $count_terms ) ? 0 : count( $count_terms );
 

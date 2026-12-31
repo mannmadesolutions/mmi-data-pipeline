@@ -187,9 +187,7 @@ $export_history = MMI_DB::get_export_history( 100 );
                     <label class="mmi-topbar-format-label" for="mmi-export-format">
                         Format
                         <select id="mmi-export-format" class="mmi-topbar-format-select">
-                            <option value="csv" <?php selected( $export_format, 'csv' ); ?>>CSV</option>
-                            <option value="json" <?php selected( $export_format, 'json' ); ?>>JSON</option>
-                            <option value="xml" <?php selected( $export_format, 'xml' ); ?>>XML</option>
+                            <?php MMI_Export_File_Manager::render_format_options( (string) $export_format ); ?>
                         </select>
                     </label>
                     <button type="button" class="button button-primary mmi-action-btn" id="run-manual-export">
@@ -233,9 +231,7 @@ $export_history = MMI_DB::get_export_history( 100 );
                             </td>
                             <td>
                                 <select id="mmi-export-schedule-format" class="mmi-schedule-select mmi-autosave-schedule">
-                                    <option value="csv" <?php selected( $export_format, 'csv' ); ?>>CSV</option>
-                                    <option value="json" <?php selected( $export_format, 'json' ); ?>>JSON</option>
-                                    <option value="xml" <?php selected( $export_format, 'xml' ); ?>>XML</option>
+                                    <?php MMI_Export_File_Manager::render_format_options( (string) $export_format ); ?>
                                 </select>
                             </td>
                             <td class="mmi-tsched-next">
@@ -283,7 +279,7 @@ $export_history = MMI_DB::get_export_history( 100 );
                         <div class="mmi-modal-field">
                             <label for="mmi-export-data-type"><strong>Data Type</strong></label>
                             <select id="mmi-export-data-type" class="widefat" data-current-value="<?php echo esc_attr( $current_data_type ); ?>">
-                                <?php foreach ( $data_type_choices as $key => $label ) : ?>
+                                <?php foreach ( MMI_Data_Type_Registry::get_choices_for_ui( 'export' ) + [ $current_data_type => $data_type_choices[ $current_data_type ] ?? $current_data_type ] as $key => $label ) : ?>
                                     <option value="<?php echo esc_attr( $key ); ?>" <?php selected( $key, $current_data_type ); ?>>
                                         <?php echo esc_html( $label ); ?>
                                     </option>

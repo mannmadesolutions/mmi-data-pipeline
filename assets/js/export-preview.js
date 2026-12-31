@@ -28,7 +28,8 @@
  * — not a client-only display preference the way column width/order are.
  * Each row also carries an output-column rename input and a transform
  * <select>, appended via MMIColumnCustomizer's renderExtra hook. See
- * saveFieldConfig() below.
+ * saveFieldConfig() below. Dragging a row sets the column's place in the
+ * exported file, saved with the profile (saveColumnOrder()).
  *
  * There is no pagination. The table infinite-scrolls: as the user nears the
  * bottom of #mmi-export-preview-table-scroll, the next "Rows per page"
@@ -74,6 +75,8 @@
         COLUMN_PANEL_CLOSE:'#mmi-export-preview-ccp-close',
         COLUMN_SELECT_ALL: '#mmi-export-preview-ccp-select-all',
         COLUMN_CLEAR_ALL:  '#mmi-export-preview-ccp-clear-all',
+        COLUMN_GROUPS:     '#mmi-export-preview-ccp-groups',
+        COLUMN_STATUS:     '#mmi-export-preview-ccp-status',
         OUTPUT_COLUMN_INPUT: '.mmi-export-output-column',
         TRANSFORM_SELECT:  '.mmi-export-transform',
         CELL_CONTENT:      '#mmi-export-preview-table .mmi-preview-cell-content',
@@ -88,12 +91,10 @@
     const MIN_COLUMN_WIDTH = 60;
     const SCROLL_NEAR_BOTTOM_PX = 150;
     const COLUMN_WIDTH_STORAGE_KEY = 'mmi_export_preview_column_widths';
-    // v2: the column toggle is the field's real export-enabled flag
-    // (server-authoritative — see saveFieldConfig()), so only column
-    // *order* is stored under this key. The v1 key held a client-only
-    // "hide from preview" preference; a separate key keeps those stale
-    // overrides from shadowing the server's state.
-    const COLUMN_VISIBILITY_STORAGE_KEY = 'mmi_export_preview_column_prefs_v2';
+    // The widget keeps the order it shows in localStorage. The profile's own
+    // order is on the server, so this is emptied before every load and only
+    // holds a drag until the next one.
+    const COLUMN_ORDER_STORAGE_KEY = 'mmi_export_preview_column_order';
     const TITLE_LINK_COLUMN = 'post_title';
     const TRANSFORM_CHOICES = [
         { value: 'none', label: 'None' },
@@ -176,31 +177,79 @@
     function saveFieldConfig(key, overrides) {
         fieldConfig[key] = Object.assign({}, fieldConfig[key], overrides);
         const cfg = fieldConfig[key];
-        const settings = getSettings();
-        $.post(settings.ajaxUrl, {
-            action: 'mmi_pipeline_save_export_field_mapping',
-            nonce: settings.nonce,
-            profile: settings.currentProfile,
+        const saving = saveColumns('mmi_pipeline_save_export_field_mapping', {
             field: key,
             enabled: cfg.enabled ? 1 : 0,
             output_column: cfg.output_column,
             transform: cfg.transform,
-        }).done(function () {
+        });
+        if (Object.keys(overrides).join() === 'output_column') {
+            renderHead(); // The rows are the same: only a heading changed.
+            return;
+        }
+        saving.done(function () {
             $(document).trigger('mmi:pipeline-export-preview-stale');
         });
     }
 
-    /** Enables or disables every field for export in one request (ExportController::toggle_all_export_fields()), then marks the preview stale. */
-    function toggleAllFields(enabled) {
+    /**
+     * Posts one change to the profile's columns, and says so in the Columns panel when it wasn't saved.
+     *
+     * @return {jqXHR|Promise} Resolved when the server saved it.
+     */
+    function saveColumns(action, data) {
         const settings = getSettings();
-        $.post(settings.ajaxUrl, {
-            action: 'mmi_pipeline_toggle_all_export_fields',
+        const $status = $(SELECTORS.COLUMN_STATUS);
+        return $.post(settings.ajaxUrl, Object.assign({
+            action: action,
             nonce: settings.nonce,
             profile: settings.currentProfile,
-            enabled: enabled ? 1 : 0,
-        }).done(function () {
+        }, data)).then(function (resp) {
+            if (resp && resp.success) {
+                $status.text('');
+                return resp;
+            }
+            return $.Deferred().reject((resp && resp.data && resp.data.message) || '');
+        }).fail(function (why) {
+            $status.text('Not saved. ' + (typeof why === 'string' && why ? why : 'Reload the page and try again.'));
+        });
+    }
+
+    /** Enables or disables every field, or every field of one group, in one request (ExportController::toggle_all_export_fields()), then marks the preview stale. */
+    function toggleAllFields(enabled, group) {
+        saveColumns('mmi_pipeline_toggle_all_export_fields', { enabled: enabled ? 1 : 0, group: group || '' }).done(function () {
             $(document).trigger('mmi:pipeline-export-preview-stale');
         });
+    }
+
+    /** Saves the order the Columns panel shows as the order of the columns in the file. */
+    function saveColumnOrder() {
+        saveColumns('mmi_pipeline_save_export_column_order', { order: JSON.stringify(columnCustomizer.getOrderedKeys()) });
+    }
+
+    /** One checkbox per group of fields, to turn all of Billing or Shipping on or off; half-checked when only some are on. */
+    function renderGroups() {
+        const groups = {};
+        Object.keys(fieldConfig).forEach(function (key) {
+            if (key !== idField) {
+                const group = fieldConfig[key].group || 'meta';
+                (groups[group] = groups[group] || []).push(!!fieldConfig[key].enabled);
+            }
+        });
+        const $groups = $(SELECTORS.COLUMN_GROUPS).empty();
+        Object.keys(groups).forEach(function (group) {
+            const on = groups[group].filter(Boolean).length;
+            const $label = $('<label>').addClass('mmi-export-column-group').appendTo($groups);
+            const $box = $('<input>').attr({ type: 'checkbox', 'data-group': group }).prop('checked', on === groups[group].length).appendTo($label);
+            $box.prop('indeterminate', on > 0 && on < groups[group].length);
+            $('<span>').text(group.replace(/_/g, ' ').replace(/^\w/, function (c) { return c.toUpperCase(); })).appendTo($label);
+        });
+    }
+
+    /** Whether the Data Type select shows another type than the profile's, whose columns can't be saved to this profile. */
+    function isOtherType() {
+        const $select = $(SELECTORS.DATA_TYPE_SELECT);
+        return $select.length > 0 && $select.val() !== $select.attr('data-current-value');
     }
 
     /* ── Columns popover (order + visibility + field mapping) ───────────────
@@ -212,9 +261,10 @@
      * successful load rather than passed once at init, sourced from the
      * FULL field_config map (every schema field, not just currently-enabled
      * ones) so a disabled field can still be found and re-enabled here.
-     * Order is still a client-only convenience (COLUMN_VISIBILITY_STORAGE_KEY,
-     * scoped per data type) — only visibility is server-authoritative,
-     * via onToggle below.
+     * Order and visibility both belong to the profile: they are what the file
+     * gets. The rows carry no group headings, as the widget keeps a group
+     * together then and a column could never leave it; the checkboxes above
+     * the list (renderGroups()) switch a whole group instead.
      *
      * `idField` is deliberately excluded from the customizer's column list —
      * same treatment as reverb's structural checkbox/actions columns — so it
@@ -229,14 +279,8 @@
             panelSelector: SELECTORS.COLUMN_PANEL,
             panelBodySelector: SELECTORS.COLUMN_PANEL_BODY,
             closeSelector: SELECTORS.COLUMN_PANEL_CLOSE,
-            storageKey: COLUMN_VISIBILITY_STORAGE_KEY,
-            /** Column order is stored per data type. */
-            scopeKey: function () { return dataType; },
+            storageKey: COLUMN_ORDER_STORAGE_KEY,
             columns: [],
-            /** Title-cases a field group key for its heading (meta when empty). */
-            groupLabel: function (group) {
-                return (group || 'meta').replace(/_/g, ' ').replace(/^\w/, function (c) { return c.toUpperCase(); });
-            },
             /** A field starts visible when it's enabled for export. */
             defaultVisible: function (key) {
                 return !!(fieldConfig[key] && fieldConfig[key].enabled);
@@ -251,7 +295,7 @@
                 $('<input>')
                     .attr('type', 'text')
                     .addClass('mmi-export-output-column')
-                    .attr('data-field', key)
+                    .attr({ 'data-field': key, 'aria-label': 'Column name in the file: ' + (cfg.label || key), title: 'Column name in the file' })
                     .val(cfg.output_column || key)
                     .appendTo($row);
 
@@ -265,7 +309,11 @@
                 });
                 $select.appendTo($row);
             },
-            onChange: renderAll,
+            /** After a drag. */
+            onChange: function () {
+                renderAll();
+                saveColumnOrder();
+            },
         });
     }
 
@@ -282,17 +330,20 @@
     function initFieldConfigEditing() {
         $(document).on('click', SELECTORS.COLUMN_SELECT_ALL, function () { toggleAllFields(true); });
         $(document).on('click', SELECTORS.COLUMN_CLEAR_ALL, function () { toggleAllFields(false); });
+        $(document).on('change', SELECTORS.COLUMN_GROUPS + ' input', function () {
+            toggleAllFields(this.checked, $(this).attr('data-group'));
+        });
 
         $(document).on('change', SELECTORS.TRANSFORM_SELECT, function () {
             saveFieldConfig($(this).data('field'), { transform: $(this).val() });
         });
 
-        let debounceTimer = null;
+        const timers = {}; // One per field: going on to the next must not lose this one's name.
         $(document).on('input', SELECTORS.OUTPUT_COLUMN_INPUT, function () {
             const key = $(this).data('field');
             const value = $(this).val();
-            clearTimeout(debounceTimer);
-            debounceTimer = setTimeout(function () {
+            clearTimeout(timers[key]);
+            timers[key] = setTimeout(function () {
                 saveFieldConfig(key, { output_column: value });
             }, OUTPUT_COLUMN_DEBOUNCE_MS);
         });
@@ -344,6 +395,8 @@
 
         $btn.prop('disabled', true).addClass('mmi-is-loading');
         $(SELECTORS.STALE_NOTE).removeClass('mmi-hidden').show();
+        $(SELECTORS.COLUMN_BTN).prop('disabled', isOtherType())
+            .attr('title', isOtherType() ? 'This preview is of another data type than the profile exports' : 'Choose, reorder, and rename the fields this profile exports');
         showEmptyState(LOADING_HTML);
 
         fetchBatch(0).done(function (resp) {
@@ -359,11 +412,15 @@
                 // enabled or not) rather than `columns` (enabled-only) so a
                 // currently-disabled field still shows up here and can be
                 // re-enabled — see the Columns popover's docblock above.
+                try {
+                    localStorage.removeItem(COLUMN_ORDER_STORAGE_KEY);
+                } catch (e) { /* unavailable, so nothing is stored either */ }
                 const hideableFields = Object.keys(fieldConfig).filter(function (key) { return key !== idField; });
                 columnCustomizer.setColumns(hideableFields.map(function (key) {
                     const cfg = fieldConfig[key] || {};
                     return { key: key, label: cfg.label || key, group: cfg.group || 'meta' };
                 }));
+                renderGroups();
                 renderAll();
                 updateSummary();
             } else {

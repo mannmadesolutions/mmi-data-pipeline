@@ -538,8 +538,12 @@
                 '<div class="mmi-export-complete">' +
                 '<span class="dashicons dashicons-yes-alt"></span> Export complete — ' + (progress.exported || 0) + ' record(s).' +
                 (progress.download_url ? ' <a class="button button-primary mmi-action-btn" href="' + escHtml(progress.download_url) + '">Download</a>' : '') +
+                (progress.errors ? '<p>' + escHtml(progress.errors) + ' record(s) could not be read and are not in the file.</p>' : '') +
+                (progress.message ? '<p>' + escHtml(progress.message) + '</p>' : '') +
                 '</div>'
             );
+        } else if (progress.status === 'failed') {
+            $panel.html('<div class="mmi-export-error">' + escHtml(progress.message || 'Export failed while processing.') + '</div>');
         } else if (progress.status === 'aborted') {
             $panel.html('<div class="mmi-export-aborted">Export aborted.</div>');
         }
@@ -555,7 +559,7 @@
             if (!resp || !resp.success) {
                 stopPolling();
                 setRunningState($(SELECTORS.RUN_EXPORT_BTN), false);
-                $(SELECTORS.STATUS_PANEL).html('<div class="mmi-export-error">' + (resp && resp.data && resp.data.message ? resp.data.message : 'Export failed while processing.') + '</div>');
+                $(SELECTORS.STATUS_PANEL).html('<div class="mmi-export-error">' + escHtml(resp && resp.data && resp.data.message ? resp.data.message : 'Export failed while processing.') + '</div>');
                 return;
             }
             batchTransportRetries = 0;
@@ -608,7 +612,7 @@
         ajaxPost('mmi_pipeline_run_manual_export', { profile: settings.currentProfile, format: format }).done(function (resp) {
             if (!resp || !resp.success) {
                 setRunningState($btn, false);
-                $(SELECTORS.STATUS_PANEL).html('<div class="mmi-export-error">' + (resp && resp.data && resp.data.message ? resp.data.message : 'Export failed to start.') + '</div>');
+                $(SELECTORS.STATUS_PANEL).html('<div class="mmi-export-error">' + escHtml(resp && resp.data && resp.data.message ? resp.data.message : 'Export failed to start.') + '</div>');
                 return;
             }
             runTransportRetries = 0;

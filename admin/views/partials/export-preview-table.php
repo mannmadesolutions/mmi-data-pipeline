@@ -73,10 +73,13 @@ if ( ! defined( 'ABSPATH' ) ) {
                     <span class="mmi-fcp-title">Export Columns</span>
                     <button type="button" id="mmi-export-preview-ccp-close" class="mmi-fcp-close" title="Close">×</button>
                 </div>
+                <p class="mmi-export-columns-hint">Drag a column to move it. The name you type is its heading in the file.</p>
+                <div class="mmi-export-column-groups" id="mmi-export-preview-ccp-groups"></div>
                 <div class="mmi-fcp-body" id="mmi-export-preview-ccp-body"></div>
                 <div class="mmi-fcp-footer">
                     <button type="button" id="mmi-export-preview-ccp-select-all" class="button button-small">Select All</button>
                     <button type="button" id="mmi-export-preview-ccp-clear-all" class="button button-small">Clear All</button>
+                    <span class="mmi-export-columns-status" id="mmi-export-preview-ccp-status" role="status"></span>
                 </div>
             </div>
         </div>

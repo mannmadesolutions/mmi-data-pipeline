@@ -74,11 +74,6 @@ class MMI_Pipeline_Export_Cron {
             MMI_Logger::info( "Scheduled export skipped [{$profile_id}] — another run is in progress", [], 'sync', 'MMI_Pipeline_Export_Cron' );
             return;
         }
-        if ( ! function_exists( 'as_schedule_single_action' ) ) {
-            MMI_Logger::error( "Scheduled export [{$profile_id}] cannot start — Action Scheduler is not available", [], 'sync', 'MMI_Pipeline_Export_Cron' );
-            return;
-        }
-
         $profiles = MMI_DB::get_profiles();
         if ( ! isset( $profiles[ $profile_id ] ) || ( $profiles[ $profile_id ]['direction'] ?? 'import' ) !== 'export' ) {
             MMI_Logger::error( "Scheduled export [{$profile_id}] aborted — profile not found or not an export profile", [], 'sync', 'MMI_Pipeline_Export_Cron' );
@@ -105,7 +100,7 @@ class MMI_Pipeline_Export_Cron {
         ] );
 
         try {
-            as_schedule_single_action( time(), 'mmi_pipeline_export_profile_batch', [ $profile_id, $run_id, 0 ], self::AS_GROUP, false, MMI_PIPELINE_AS_PRIORITY_BATCH );
+            self::queue_batch( $profile_id, $run_id, 0 );
             MMI_Logger::info( "Scheduled export dispatched [{$profile_id}] run_id={$run_id}", [], 'sync', 'MMI_Pipeline_Export_Cron' );
         } catch ( \Throwable $e ) {
             MMI_DB::set_setting( $state_key, array_merge(
@@ -118,7 +113,24 @@ class MMI_Pipeline_Export_Cron {
     }
 
     /**
-     * Action Scheduler batch worker — processes one time/memory-bounded
+     * Queues one batch: with Action Scheduler where WooCommerce or another plugin brings it, else as a WP-Cron event
+     * of its own. A batch stays inside BATCH_TIME_BUDGET either way.
+     */
+    private static function queue_batch( string $profile_id, string $run_id, int $offset ): void {
+        $hook = 'mmi_pipeline_export_profile_batch';
+        $args = [ $profile_id, $run_id, $offset ];
+        if ( function_exists( 'as_schedule_single_action' ) ) {
+            as_schedule_single_action( time(), $hook, $args, self::AS_GROUP, false, MMI_PIPELINE_AS_PRIORITY_BATCH );
+            return;
+        }
+        $queued = wp_schedule_single_event( time(), $hook, $args, true );
+        if ( is_wp_error( $queued ) ) {
+            throw new \RuntimeException( 'The next part could not be scheduled: ' . $queued->get_error_message() ); // phpcs:ignore WordPress.Security.EscapeOutput -- logged, and escaped where it is shown
+        }
+    }
+
+    /**
+     * Batch worker — processes one time/memory-bounded
      * slice via MMI_Dynamic_Data_Exporter and re-queues itself if more
      * remains. No silent failures (per CLAUDE.md): any exception updates the
      * state record to status=failed with last_error populated before
@@ -148,7 +160,7 @@ class MMI_Pipeline_Export_Cron {
 
             if ( $result['has_more'] ) {
                 MMI_DB::set_setting( $state_key, $state );
-                as_schedule_single_action( time(), 'mmi_pipeline_export_profile_batch', [ $profile_id, $run_id, $result['next_offset'] ], self::AS_GROUP, false, MMI_PIPELINE_AS_PRIORITY_BATCH );
+                self::queue_batch( $profile_id, $run_id, (int) $result['next_offset'] );
                 return;
             }
 
@@ -169,6 +181,7 @@ class MMI_Pipeline_Export_Cron {
                 'status'           => $state['records_failed'] > 0 ? 'Partial' : 'Success',
                 'run_id'           => $run_id,
                 'trigger'          => 'scheduled',
+                'error'            => $result['note'],
             ] );
 
             // Once per finished run (not per batch).

@@ -4,17 +4,23 @@
     "title": "Data Pipeline - Import & Export for WordPress and WooCommerce",
     "seo": {
         "title": "WordPress Import Export Plugin: Review, Then Import",
-        "description": "A WordPress import export plugin that shows every product change before it writes. Schedule CSV, JSON or XML, WooCommerce included.",
+        "description": "A WordPress import export plugin that shows every product change before it writes. Schedule Excel, CSV, JSON or XML, WooCommerce too.",
         "keyword": "WordPress import export plugin"
     },
     "excerpt": "Import and export any WordPress or WooCommerce data on a schedule. Product imports show every change for review first.",
-    "intro": "MMI Data Pipeline moves data into and out of WordPress in three steps: fetch it, review it, then import. For products you see exactly what would change, row by row, before anything is written. It also handles orders, customers, coupons, users, comments, posts, pages, custom post types and taxonomies. The same engine exports in CSV, JSON or XML.",
+    "intro": "MMI Data Pipeline moves data into and out of WordPress in three steps: fetch it, review it, then import. For products you see exactly what would change, row by row, before anything is written. It also handles orders, customers, coupons, users, comments, posts, pages, custom post types and taxonomies. The same engine exports to Excel, CSV, TSV, JSON or XML.",
     "features": [
         {
             "id": "left-source",
             "text": "Reports products you still sell that no supplier feed lists any more and that Feed sync could not set out of stock, with the reason: an alert on each product and one notice on the dashboard.",
             "anchor": "class:LeftSource",
             "since": "3.10.5"
+        },
+        {
+            "id": "spreadsheet-exports",
+            "text": "Export products, orders, customers, pages, media and more as Excel, CSV, TSV, JSON or XML: orders with a row for every item, customers who checked out as guests, and your own column names and order. Numbers and dates add up and sort in Excel, and text that a spreadsheet would run as a formula is made harmless",
+            "anchor": "class:MMI_XLSX_Export_Writer",
+            "since": "3.18.0"
         },
         {
             "id": "content-transfer",

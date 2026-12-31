@@ -23,14 +23,31 @@ class MMI_Export_File_Manager {
     const CLEANUP_HOOK = 'mmi_pipeline_cleanup_exports';
 
     /**
-     * The only extensions any export writer produces. Validated against
-     * directly rather than run through sanitize_file_name() — that function
-     * is built for full filenames, and its "no dot + string matches a known
-     * MIME extension" branch rewrites a bare extension like "csv" to
-     * "unnamed-file.csv", which then leaked into every export's actual
-     * filename (both the file written to disk and the downloaded copy).
+     * Every format an export can have: its file extension, its name on screen and its MIME type.
+     * An extension is checked against this list, never run through sanitize_file_name(): that
+     * function is built for full filenames, and rewrites a bare extension like "csv" to
+     * "unnamed-file.csv", which would leak into the export's actual filename.
      */
-    const ALLOWED_EXTENSIONS = [ 'csv', 'json', 'xml' ];
+    const FORMATS = [
+        'csv'  => [ 'CSV', 'text/csv' ],
+        'xlsx' => [ 'Excel (XLSX)', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' ],
+        'tsv'  => [ 'TSV (tab-separated)', 'text/tab-separated-values' ],
+        'json' => [ 'JSON', 'application/json' ],
+        'xml'  => [ 'XML', 'application/xml' ],
+    ];
+
+    /** A format that exists: $format itself, or csv. */
+    public static function format( string $format ): string {
+        $format = strtolower( $format );
+        return isset( self::FORMATS[ $format ] ) ? $format : 'csv';
+    }
+
+    /** Prints the <option>s of a format picker. */
+    public static function render_format_options( string $selected ): void {
+        foreach ( self::FORMATS as $format => $about ) {
+            printf( '<option value="%s" %s>%s</option>', esc_attr( $format ), selected( $selected, $format, false ), esc_html( $about[0] ) );
+        }
+    }
 
     /**
      * Returns the absolute path to the exports directory (no trailing
@@ -69,9 +86,7 @@ class MMI_Export_File_Manager {
      * Deterministic path for a given export run.
      */
     public static function file_path( string $run_id, string $extension ): string {
-        $safe_id  = sanitize_file_name( $run_id );
-        $safe_ext = in_array( strtolower( $extension ), self::ALLOWED_EXTENSIONS, true ) ? strtolower( $extension ) : 'csv';
-        return self::get_exports_dir() . '/' . $safe_id . '.' . $safe_ext;
+        return self::get_exports_dir() . '/' . sanitize_file_name( $run_id ) . '.' . self::format( $extension );
     }
 
     /**
@@ -154,8 +169,7 @@ class MMI_Export_File_Manager {
         check_admin_referer( 'mmi_pipeline_download_export' );
 
         $run_id        = isset( $_GET['run_id'] ) ? sanitize_text_field( wp_unslash( $_GET['run_id'] ) ) : '';
-        $raw_extension = isset( $_GET['ext'] ) ? strtolower( sanitize_key( wp_unslash( $_GET['ext'] ) ) ) : 'csv';
-        $extension     = in_array( $raw_extension, self::ALLOWED_EXTENSIONS, true ) ? $raw_extension : 'csv';
+        $extension     = self::format( isset( $_GET['ext'] ) ? sanitize_key( wp_unslash( $_GET['ext'] ) ) : 'csv' );
 
         if ( $run_id === '' ) {
             wp_die( esc_html__( 'Missing export run ID.', 'mmi-data-pipeline' ) );
@@ -167,12 +181,7 @@ class MMI_Export_File_Manager {
             wp_die( esc_html__( 'Export file not found — it may have expired.', 'mmi-data-pipeline' ), '', [ 'response' => 404 ] );
         }
 
-        $mime_map = [
-            'csv'  => 'text/csv',
-            'json' => 'application/json',
-            'xml'  => 'application/xml',
-        ];
-        $mime = $mime_map[ $extension ] ?? 'application/octet-stream';
+        $mime = self::FORMATS[ $extension ][1];
 
         // Send both the plain filename="..." (ASCII fallback) and the RFC
         // 6266 filename*=UTF-8''... form — some browsers, Safari included,

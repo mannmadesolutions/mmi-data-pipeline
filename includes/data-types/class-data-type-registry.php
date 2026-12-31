@@ -40,6 +40,9 @@ class MMI_Data_Type_Registry {
         if ( class_exists( 'MMI_Order_Data_Type' ) ) {
             self::register( new MMI_Order_Data_Type() );
         }
+        if ( class_exists( 'MMI_Order_Item_Data_Type' ) ) {
+            self::register( new MMI_Order_Item_Data_Type() );
+        }
         if ( class_exists( 'MMI_Customer_Data_Type' ) ) {
             self::register( new MMI_Customer_Data_Type() );
         }
@@ -51,6 +54,9 @@ class MMI_Data_Type_Registry {
         }
         if ( class_exists( 'MMI_User_Data_Type' ) ) {
             self::register( new MMI_User_Data_Type() );
+        }
+        if ( class_exists( 'MMI_Media_Data_Type' ) ) {
+            self::register( new MMI_Media_Data_Type() );
         }
 
         self::register_post_types_and_taxonomies();
@@ -115,14 +121,27 @@ class MMI_Data_Type_Registry {
         return self::$handlers;
     }
 
+    /** What only WooCommerce has. */
+    private const STORE_TYPES = [ 'product', 'order', 'order_item', 'customer', 'coupon' ];
+
     /**
      * Flat [type_key => label] list for the data-type picker dropdown.
      *
+     * @param string $direction 'import' leaves out what can only be exported; 'export' leaves out
+     *                          a store's records on a site without WooCommerce; '' is every type.
      * @return array<string, string>
      */
-    public static function get_choices_for_ui(): array {
+    public static function get_choices_for_ui( string $direction = '' ): array {
         $choices = [];
+        $store   = function_exists( 'WC' );
         foreach ( self::all() as $key => $handler ) {
+            if ( $direction === 'import' && $handler instanceof MMI_Export_Only_Data_Type ) {
+                continue;
+            }
+            // audit-ok: haystack is the 5 fixed store type keys
+            if ( $direction === 'export' && ! $store && in_array( $key, self::STORE_TYPES, true ) ) {
+                continue;
+            }
             $choices[ $key ] = $handler->get_label();
         }
         return $choices;

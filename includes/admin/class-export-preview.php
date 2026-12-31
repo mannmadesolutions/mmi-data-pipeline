@@ -75,7 +75,7 @@ class MMI_Export_Preview {
         $preview_data_type_raw = isset( $_POST['preview_data_type'] ) ? sanitize_text_field( wp_unslash( $_POST['preview_data_type'] ) ) : '';
         $is_type_override      = $preview_data_type_raw !== ''
             && $preview_data_type_raw !== $data_type
-            && array_key_exists( $preview_data_type_raw, MMI_Data_Type_Registry::get_choices_for_ui() );
+            && array_key_exists( $preview_data_type_raw, MMI_Data_Type_Registry::get_choices_for_ui( 'export' ) );
 
         if ( $is_type_override ) {
             $data_type = $preview_data_type_raw;
@@ -117,6 +117,9 @@ class MMI_Export_Preview {
         $field_mappings = MMI_Pipeline_Field_Schema_Resolver::get_effective( $profile_id, $data_type, 'export' );
         $columns        = array_keys( array_filter( $field_mappings, fn( $c ) => ! empty( $c['enabled'] ) ) );
         $id_field       = $handler->get_id_field();
+        if ( $handler instanceof MMI_Selective_Data_Type ) {
+            $handler->want( array_map( 'strval', $columns ) );
+        }
 
         // Every schema field (enabled or not), for the preview's "Columns"
         // popover, which is also the export field-mapping editor (see
@@ -141,6 +144,7 @@ class MMI_Export_Preview {
 
         $rows = [];
         foreach ( $records as $record ) {
+            // A record that can't be read stays a row, or the page would ask for it again: the next batch starts after the rows it has.
             $flat = $handler->resolve_record( $record );
             $row  = [];
             foreach ( $columns as $field ) {
@@ -148,7 +152,8 @@ class MMI_Export_Preview {
                 $transform = $config['transform'] ?? 'none';
                 $params    = is_array( $config['transform_params'] ?? null ) ? $config['transform_params'] : [];
                 $value     = $flat[ $field ] ?? '';
-                $row[ $field ] = MMI_Pipeline_Field_Resolver::apply_transform( $value, $transform, $params, $flat );
+                $value         = MMI_Pipeline_Field_Resolver::apply_transform( $value, $transform, $params, $flat );
+                $row[ $field ] = is_array( $value ) || is_object( $value ) ? MMI_Export_Text::of( $value ) : $value;
             }
             // The ID column is always shown in the preview regardless of
             // whether it's marked "enabled" for export (see export-preview.js

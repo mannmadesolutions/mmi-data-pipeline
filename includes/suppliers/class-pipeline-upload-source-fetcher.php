@@ -255,18 +255,11 @@ class MMI_Pipeline_Upload_Source_Fetcher {
      * to its length), or by col0, col1… when there is no header.
      */
     private static function parse_csv( string $file_path, string $delimiter, bool $has_header ): array {
-        $handle = fopen( $file_path, 'r' );
-        if ( ! $handle ) {
-            throw new \RuntimeException( 'Could not open file.' );
-        }
-
+        $csv     = new MMI_CSV_Reader( $file_path, $delimiter );
         $records = [];
-        $headers = $has_header ? fgetcsv( $handle, 0, $delimiter ) : null;
-        if ( is_array( $headers ) ) {
-            $headers = array_map( 'trim', $headers );
-        }
+        $headers = $has_header ? $csv->headers() : null;
 
-        while ( ( $row = fgetcsv( $handle, 0, $delimiter ) ) !== false ) {
+        while ( ( $row = $csv->row() ) !== null ) {
             if ( is_array( $headers ) ) {
                 $padded    = array_pad( array_slice( $row, 0, count( $headers ) ), count( $headers ), '' );
                 $records[] = array_combine( $headers, $padded );
@@ -277,7 +270,7 @@ class MMI_Pipeline_Upload_Source_Fetcher {
                 );
             }
         }
-        fclose( $handle );
+        $csv->close();
 
         return $records;
     }

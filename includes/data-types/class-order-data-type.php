@@ -16,6 +16,9 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 class MMI_Order_Data_Type implements MMI_Data_Type_Handler {
 
+    /** Fields added later: on in new profiles, off in the ones that were there before (see MMI_Data_Type_Handler::get_field_schema()). */
+    private const ADDED = [ 'enabled' => false, 'on_new' => true ];
+
     /** Registry key: 'order'. */
     public function get_type_key(): string {
         return 'order';
@@ -62,6 +65,16 @@ class MMI_Order_Data_Type implements MMI_Data_Type_Handler {
             'item_count'            => [ 'label' => 'Item Count',      'type' => 'integer',  'group' => 'items',    'required' => false ],
             'item_summary'          => [ 'label' => 'Items (name x qty)', 'type' => 'string', 'group' => 'items',   'required' => false ],
             'customer_note'         => [ 'label' => 'Customer Note',   'type' => 'longtext', 'group' => 'core',     'required' => false ],
+            'billing_company'       => [ 'label' => 'Billing Company', 'type' => 'string', 'group' => 'billing', 'required' => false ] + self::ADDED,
+            'billing_address_2'     => [ 'label' => 'Billing Address 2', 'type' => 'string', 'group' => 'billing', 'required' => false ] + self::ADDED,
+            'shipping_company'      => [ 'label' => 'Shipping Company', 'type' => 'string', 'group' => 'shipping', 'required' => false ] + self::ADDED,
+            'shipping_address_2'    => [ 'label' => 'Shipping Address 2', 'type' => 'string', 'group' => 'shipping', 'required' => false ] + self::ADDED,
+            'date_paid'             => [ 'label' => 'Date Paid', 'type' => 'datetime', 'group' => 'payment', 'required' => false ] + self::ADDED,
+            'date_completed'        => [ 'label' => 'Date Completed', 'type' => 'datetime', 'group' => 'core', 'required' => false ] + self::ADDED,
+            'transaction_id'        => [ 'label' => 'Transaction ID', 'type' => 'string', 'group' => 'payment', 'required' => false ] + self::ADDED,
+            'fee_total'             => [ 'label' => 'Fee Total', 'type' => 'decimal', 'group' => 'totals', 'required' => false ] + self::ADDED,
+            'total_refunded'        => [ 'label' => 'Refunded Total', 'type' => 'decimal', 'group' => 'totals', 'required' => false ] + self::ADDED,
+            'coupon_codes'          => [ 'label' => 'Coupon Codes', 'type' => 'string', 'group' => 'totals', 'required' => false ] + self::ADDED,
         ];
     }
 
@@ -96,21 +109,16 @@ class MMI_Order_Data_Type implements MMI_Data_Type_Handler {
         if ( ! empty( $scope['status'] ) ) {
             $args['status'] = $scope['status'];
         }
-        if ( ! empty( $scope['date_after'] ) || ! empty( $scope['date_before'] ) ) {
-            $after  = ! empty( $scope['date_after'] ) ? $scope['date_after'] : '';
-            $before = ! empty( $scope['date_before'] ) ? $scope['date_before'] : '';
-            $args['date_created'] = $after . '...' . $before;
+        $after  = (string) ( $scope['date_after'] ?? '' );
+        $before = (string) ( $scope['date_before'] ?? '' );
+        if ( $after !== '' || $before !== '' ) {
+            // WooCommerce's "from...to" needs both ends.
+            $args['date_created'] = $after !== '' && $before !== '' ? "$after...$before" : ( $after !== '' ? ">=$after" : "<=$before" );
         }
 
-        $orders = wc_get_orders( $args );
+        $found = wc_get_orders( $args + [ 'paginate' => true ] );
 
-        $count_args = $args;
-        unset( $count_args['limit'], $count_args['offset'], $count_args['return'] );
-        $count_args['limit']  = -1;
-        $count_args['return'] = 'ids';
-        $total = count( wc_get_orders( $count_args ) );
-
-        return [ 'records' => $orders, 'total' => $total ];
+        return [ 'records' => $found->orders, 'total' => (int) $found->total ];
     }
 
     /**
@@ -128,6 +136,8 @@ class MMI_Order_Data_Type implements MMI_Data_Type_Handler {
 
         $date_created  = $record->get_date_created();
         $date_modified = $record->get_date_modified();
+        $date_paid      = $record->get_date_paid();
+        $date_completed = $record->get_date_completed();
 
         return [
             'ID'                   => $record->get_id(),
@@ -163,6 +173,16 @@ class MMI_Order_Data_Type implements MMI_Data_Type_Handler {
             'item_count'            => count( $items ),
             'item_summary'          => implode( '; ', $items ),
             'customer_note'         => $record->get_customer_note(),
+            'billing_company'       => $record->get_billing_company(),
+            'billing_address_2'     => $record->get_billing_address_2(),
+            'shipping_company'      => $record->get_shipping_company(),
+            'shipping_address_2'    => $record->get_shipping_address_2(),
+            'date_paid'             => $date_paid ? $date_paid->date( 'Y-m-d H:i:s' ) : '',
+            'date_completed'        => $date_completed ? $date_completed->date( 'Y-m-d H:i:s' ) : '',
+            'transaction_id'        => $record->get_transaction_id(),
+            'fee_total'             => wc_format_decimal( $record->get_total_fees(), wc_get_price_decimals() ),
+            'total_refunded'        => wc_format_decimal( $record->get_total_refunded(), wc_get_price_decimals() ),
+            'coupon_codes'          => implode( ', ', $record->get_coupon_codes() ),
         ];
     }
 
@@ -198,6 +218,11 @@ class MMI_Order_Data_Type implements MMI_Data_Type_Handler {
             'shipping_postcode'    => 'set_shipping_postcode',
             'shipping_country'     => 'set_shipping_country',
             'customer_note'        => 'set_customer_note',
+            'billing_company'      => 'set_billing_company',
+            'billing_address_2'    => 'set_billing_address_2',
+            'shipping_company'     => 'set_shipping_company',
+            'shipping_address_2'   => 'set_shipping_address_2',
+            'transaction_id'       => 'set_transaction_id',
         ];
 
         foreach ( $setter_map as $field => $setter ) {

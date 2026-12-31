@@ -34,6 +34,7 @@ class ExportController {
         add_action( 'wp_ajax_mmi_pipeline_delete_export_profile',     [ $this, 'delete_export_profile' ] );
         add_action( 'wp_ajax_mmi_pipeline_save_export_field_mapping', [ $this, 'save_export_field_mapping' ] );
         add_action( 'wp_ajax_mmi_pipeline_toggle_all_export_fields', [ $this, 'toggle_all_export_fields' ] );
+        add_action( 'wp_ajax_mmi_pipeline_save_export_column_order',  [ $this, 'save_export_column_order' ] );
         add_action( 'wp_ajax_mmi_pipeline_save_export_scope',         [ $this, 'save_export_scope' ] );
         add_action( 'wp_ajax_mmi_pipeline_save_export_schedule',      [ $this, 'save_export_schedule' ] );
 
@@ -56,7 +57,7 @@ class ExportController {
 
         $profile_id = isset( $_POST['profile'] ) ? sanitize_text_field( wp_unslash( $_POST['profile'] ) ) : '';
         $frequency  = isset( $_POST['frequency'] ) ? sanitize_text_field( wp_unslash( $_POST['frequency'] ) ) : 'disabled';
-        $format     = isset( $_POST['format'] ) ? sanitize_text_field( wp_unslash( $_POST['format'] ) ) : 'csv';
+        $format     = MMI_Export_File_Manager::format( isset( $_POST['format'] ) ? sanitize_key( wp_unslash( $_POST['format'] ) ) : 'csv' );
 
         $profiles = MMI_DB::get_profiles();
         if ( ! isset( $profiles[ $profile_id ] ) || ( $profiles[ $profile_id ]['direction'] ?? 'import' ) !== 'export' ) {
@@ -67,10 +68,6 @@ class ExportController {
         $allowed_frequencies = [ 'disabled', 'hourly', 'twicedaily', 'daily', 'weekly', 'fourhourly', 'sixhourly' ];
         if ( ! in_array( $frequency, $allowed_frequencies, true ) ) {
             $frequency = 'disabled';
-        }
-        $allowed_formats = [ 'csv', 'json', 'xml' ];
-        if ( ! in_array( $format, $allowed_formats, true ) ) {
-            $format = 'csv';
         }
 
         $hook = 'mmi_pipeline_export_profile_' . $profile_id;
@@ -228,6 +225,7 @@ class ExportController {
             $data_type,
             'export'
         );
+        MMI_Pipeline_Field_Schema_Resolver::start_profile( $profile_id, $data_type );
 
         mmi_data_pipeline_audit( 'export_profile.create', [
             'object_type' => 'export_profile',
@@ -287,6 +285,7 @@ class ExportController {
 
         if ( $data_type_changed ) {
             MMI_DB::delete_field_mappings( $profile_id );
+            MMI_Pipeline_Field_Schema_Resolver::start_profile( $profile_id, $data_type );
         }
 
         mmi_data_pipeline_audit( 'export_profile.update', [
@@ -397,19 +396,61 @@ class ExportController {
             return;
         }
 
-        $mappings = MMI_DB::get_field_mappings( $profile_id );
-        if ( ! is_array( $mappings ) ) {
-            $mappings = [];
+        if ( ! isset( self::fields_of( $profile_id )[ $field ] ) ) {
+            wp_send_json_error( [ 'message' => 'This profile has no such field.' ] );
+            return;
         }
-
-        $mappings[ $field ] = [
+        $config = [
             'enabled'       => ! empty( $_POST['enabled'] ),
             'output_column' => isset( $_POST['output_column'] ) ? sanitize_text_field( wp_unslash( $_POST['output_column'] ) ) : $field,
             'transform'     => isset( $_POST['transform'] ) ? sanitize_text_field( wp_unslash( $_POST['transform'] ) ) : 'none',
         ];
 
-        MMI_DB::set_field_mappings( $profile_id, $mappings );
-        wp_send_json_success();
+        self::save_mappings( $profile_id, static function ( array $mappings ) use ( $field, $config ): array {
+            $mappings[ $field ] = $config + ( $mappings[ $field ] ?? [] ); // Keeps its place among the columns.
+            return $mappings;
+        } );
+    }
+
+    /** AJAX: saves the order of the columns, posted as a JSON list of field keys. */
+    public function save_export_column_order(): void {
+        check_ajax_referer( 'mmi_pipeline_nonce', 'nonce' );
+        if ( ! mmi_data_pipeline_user_can( 'manage_options' ) ) {
+            wp_send_json_error( [ 'message' => 'Insufficient permissions' ] );
+            return;
+        }
+
+        $profile_id = isset( $_POST['profile'] ) ? sanitize_text_field( wp_unslash( $_POST['profile'] ) ) : '';
+        $order      = isset( $_POST['order'] ) ? json_decode( wp_unslash( $_POST['order'] ), true ) : null; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput -- only keys the profile has are used
+        $fields     = self::fields_of( $profile_id );
+        $order      = is_array( $order ) ? array_values( array_filter( $order, static fn( $f ) => is_string( $f ) && isset( $fields[ $f ] ) ) ) : [];
+        if ( ! $order ) {
+            wp_send_json_error( [ 'message' => 'Missing profile or columns.' ] );
+            return;
+        }
+
+        self::save_mappings( $profile_id, static function ( array $mappings ) use ( $order ): array {
+            foreach ( $order as $position => $field ) {
+                $mappings[ $field ] = [ 'position' => $position ] + ( $mappings[ $field ] ?? [] );
+            }
+            return $mappings;
+        } );
+    }
+
+    /** The fields an export profile has, with what it saved about them; [] when it isn't an export profile. */
+    private static function fields_of( string $profile_id ): array {
+        $profile = MMI_DB::get_profiles()[ $profile_id ] ?? [];
+        return ( $profile['direction'] ?? '' ) === 'export'
+            ? MMI_Pipeline_Field_Schema_Resolver::get_effective( $profile_id, $profile['data_type'] ?? 'product', 'export' )
+            : [];
+    }
+
+    /** Changes a profile's saved columns, one request at a time, and answers. */
+    private static function save_mappings( string $profile_id, callable $change ): void {
+        if ( MMI_DB::update_field_mappings( $profile_id, $change ) ) {
+            wp_send_json_success();
+        }
+        wp_send_json_error( [ 'message' => 'The change could not be saved. Please try again.' ] );
     }
 
     /**
@@ -418,7 +459,7 @@ class ExportController {
      * per row (a real product/CPT export can have 20-30+ fields; firing
      * that many concurrent autosave requests is exactly the fan-out
      * pattern CLAUDE.md's Server Load rules prohibit on this RAM-constrained
-     * server). Reads the full effective field list from the schema
+     * server). With 'group' posted, only that group's fields. Reads the full effective field list from the schema
      * resolver, not just MMI_DB::get_field_mappings()'s already-saved rows —
      * a field the user never touched is still "enabled" via the resolver's
      * implicit default, so turning "all" off must explicitly persist
@@ -433,30 +474,21 @@ class ExportController {
 
         $profile_id = isset( $_POST['profile'] ) ? sanitize_text_field( wp_unslash( $_POST['profile'] ) ) : '';
         $enabled    = ! empty( $_POST['enabled'] );
-        if ( $profile_id === '' ) {
-            wp_send_json_error( [ 'message' => 'Missing profile.' ] );
+        $group      = isset( $_POST['group'] ) ? sanitize_text_field( wp_unslash( $_POST['group'] ) ) : '';
+        $fields     = self::fields_of( $profile_id );
+        if ( ! $fields ) {
+            wp_send_json_error( [ 'message' => 'Unknown export profile.' ] );
             return;
         }
 
-        $profiles  = MMI_DB::get_profiles();
-        $data_type = $profiles[ $profile_id ]['data_type'] ?? 'product';
-
-        $effective = MMI_Pipeline_Field_Schema_Resolver::get_effective( $profile_id, $data_type, 'export' );
-        $mappings  = MMI_DB::get_field_mappings( $profile_id );
-        if ( ! is_array( $mappings ) ) {
-            $mappings = [];
-        }
-
-        foreach ( $effective as $field => $config ) {
-            $mappings[ $field ] = [
-                'enabled'       => $enabled,
-                'output_column' => $mappings[ $field ]['output_column'] ?? $config['output_column'] ?? $field,
-                'transform'     => $mappings[ $field ]['transform']     ?? $config['transform']     ?? 'none',
-            ];
-        }
-
-        MMI_DB::set_field_mappings( $profile_id, $mappings );
-        wp_send_json_success( [ 'enabled' => $enabled ] );
+        self::save_mappings( $profile_id, static function ( array $mappings ) use ( $fields, $enabled, $group ): array {
+            foreach ( $fields as $field => $config ) {
+                if ( $group === '' || $group === ( $config['group'] ?? 'meta' ) ) {
+                    $mappings[ $field ] = [ 'enabled' => $enabled ] + ( $mappings[ $field ] ?? [] );
+                }
+            }
+            return $mappings;
+        } );
     }
 
     /** AJAX: starts a batched export of a profile's records. Checks the data type's own capability, refuses when an export is running or nothing matches the scope, then takes the lock and queues the run. */
@@ -504,15 +536,19 @@ class ExportController {
         }
 
         $scope   = is_array( $profiles[ $profile_id ]['product_identifier'] ?? null ) ? $profiles[ $profile_id ]['product_identifier'] : [];
-        $precount = $handler->query_records( $scope, 1, 0 );
-        $total    = (int) $precount['total'];
+        try {
+            $total = (int) $handler->query_records( $scope, 1, 0 )['total'];
+        } catch ( \Throwable $e ) {
+            wp_send_json_error( [ 'message' => $e->getMessage() ] );
+            return;
+        }
 
         if ( $total === 0 ) {
             wp_send_json_error( [ 'no_records' => true, 'message' => 'No records match this export profile\'s scope.' ] );
             return;
         }
 
-        $format = isset( $_POST['format'] ) ? sanitize_text_field( wp_unslash( $_POST['format'] ) ) : 'csv';
+        $format = MMI_Export_File_Manager::format( isset( $_POST['format'] ) ? sanitize_key( wp_unslash( $_POST['format'] ) ) : 'csv' );
         $run_id = MMI_Export_File_Manager::build_run_id( $profiles[ $profile_id ]['name'] ?? $profile_id );
 
         Batch_Export_State::acquire_lock();

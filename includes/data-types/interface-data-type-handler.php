@@ -31,6 +31,11 @@ interface MMI_Data_Type_Handler {
     /**
      * Field schema for the mapping UI + preview columns.
      *
+     * Two optional keys decide what an export profile that never saved a choice does with a field:
+     * 'enabled' => false leaves it out, and 'on_new' => true turns it on in profiles made from now on
+     * (MMI_Pipeline_Field_Schema_Resolver::start_profile()). A field added to an existing type needs both,
+     * or the files of a customer's scheduled export change shape with an update.
+     *
      * @return array<string, array{label:string,type:string,group:string,required:bool}>
      */
     public function get_field_schema(): array;
@@ -77,7 +82,8 @@ interface MMI_Data_Type_Handler {
      *
      * @param array    $data        Flat field values keyed by this handler's field schema keys.
      * @param int|null $existing_id Null for pure-create; set when a prior lookup matched.
-     * @return array{success:bool, id:int, message:string, action:string}
+     * @return array{success:bool, id:int, message:string, action:string, notes?:string[]} 'notes': what of the
+     *         record could not be followed, though it was saved.
      */
     public function upsert_record( array $data, ?int $existing_id ): array;
 
@@ -94,4 +100,21 @@ interface MMI_Data_Type_Handler {
      * Capability required to read/write this data type (for the AJAX gate).
      */
     public function required_capability(): string;
+}
+
+/**
+ * A data type that can be exported but has nothing an import could write, such as the lines of an order. It isn't
+ * offered for import profiles.
+ */
+interface MMI_Export_Only_Data_Type {
+}
+
+/**
+ * A data type that is told which columns are wanted before its records are resolved, so it can leave out what costs a
+ * query and nobody asked for, and fetch a field that get_field_schema() didn't come across.
+ */
+interface MMI_Selective_Data_Type {
+
+    /** @param string[] $fields Field keys, as in get_field_schema(). */
+    public function want( array $fields ): void;
 }

@@ -22,7 +22,7 @@ if ( ! defined( 'ABSPATH' ) ) {
     exit;
 }
 
-$_mmi_eep_data_type_choices = class_exists( 'MMI_Data_Type_Registry' ) ? MMI_Data_Type_Registry::get_choices_for_ui() : [];
+$_mmi_eep_data_type_choices = class_exists( 'MMI_Data_Type_Registry' ) ? MMI_Data_Type_Registry::get_choices_for_ui( 'export' ) : [];
 ?>
 
 <div class="mmi-modal-backdrop" id="edit-export-profile-modal" hidden role="dialog" aria-modal="true" aria-hidden="true" aria-labelledby="eep-modal-title">

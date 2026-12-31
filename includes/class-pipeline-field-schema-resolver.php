@@ -34,8 +34,59 @@ class MMI_Pipeline_Field_Schema_Resolver {
             return [];
         }
 
-        $saved = MMI_DB::get_field_mappings( $profile_id );
-        return self::merge( $handler->get_field_schema(), is_array( $saved ) ? $saved : [] );
+        $saved     = MMI_DB::get_field_mappings( $profile_id );
+        $effective = self::merge( $handler->get_field_schema(), is_array( $saved ) ? $saved : [] );
+        return $direction === 'export' ? self::in_order( $effective, $handler->get_id_field() ) : $effective;
+    }
+
+    /**
+     * The columns in the order the profile saved: the record's ID first, then by position, then what came later.
+     */
+    private static function in_order( array $fields, string $id_field ): array {
+        if ( ! $fields ) {
+            return [];
+        }
+        $place = static fn( string $field ): int => $field === $id_field ? -1 : (int) ( $fields[ $field ]['position'] ?? PHP_INT_MAX );
+        $keys  = array_map( 'strval', array_keys( $fields ) );
+        $order = array_combine( $keys, range( 0, max( 0, count( $keys ) - 1 ) ) ); // PHP 7.4's sort doesn't keep equal ones in order.
+        usort( $keys, static fn( $a, $b ) => [ $place( $a ), $order[ $a ] ] <=> [ $place( $b ), $order[ $b ] ] );
+        return array_replace( array_flip( $keys ), $fields );
+    }
+
+    /**
+     * The name each enabled column has in the file: the one the profile gave it, or the field's own key.
+     * Two columns can't share a name: the second gets a number, or a JSON file would keep only one of them.
+     *
+     * @return array<string, string> Field => column name, in order.
+     */
+    public static function output_names( array $effective ): array {
+        $names = [];
+        $taken = [];
+        foreach ( $effective as $field => $config ) {
+            if ( empty( $config['enabled'] ) ) {
+                continue;
+            }
+            $name = trim( (string) ( $config['output_column'] ?? '' ) );
+            $name = $name === '' ? (string) $field : $name;
+            for ( $free = $name, $n = 2; isset( $taken[ $free ] ); $n++ ) {
+                $free = "$name $n";
+            }
+            $taken[ $free ]  = true;
+            $names[ $field ] = $free;
+        }
+        return $names;
+    }
+
+    /**
+     * Turns on, in an export profile that is made now (or changed to another data type), the fields that were added
+     * to a type after its first release. Profiles from before keep the columns their files have always had.
+     */
+    public static function start_profile( string $profile_id, string $data_type ): void {
+        $handler = MMI_Data_Type_Registry::get( $data_type );
+        $on      = array_filter( $handler ? $handler->get_field_schema() : [], static fn( $f ) => ! empty( $f['on_new'] ) );
+        if ( $on ) {
+            MMI_DB::set_field_mappings( $profile_id, array_fill_keys( array_keys( $on ), [ 'enabled' => true ] ) );
+        }
     }
 
     /**

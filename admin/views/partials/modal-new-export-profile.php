@@ -24,7 +24,7 @@ if ( ! defined( 'ABSPATH' ) ) {
     exit;
 }
 
-$_mmi_export_data_type_choices = class_exists( 'MMI_Data_Type_Registry' ) ? MMI_Data_Type_Registry::get_choices_for_ui() : [];
+$_mmi_export_data_type_choices = class_exists( 'MMI_Data_Type_Registry' ) ? MMI_Data_Type_Registry::get_choices_for_ui( 'export' ) : [];
 
 /**
  * Small icon per data type, grouped by key prefix — purely decorative, to
@@ -37,6 +37,8 @@ $_mmi_export_type_icon = static function ( string $key ): string {
     switch ( $key ) {
         case 'product':  return '📦';
         case 'order':    return '🧾';
+        case 'order_item': return '🧾';
+        case 'media':    return '🖼️';
         case 'customer': return '🧑‍💼';
         case 'coupon':   return '🎟️';
         case 'post':     return '📝';
@@ -81,7 +83,7 @@ $_mmi_export_type_icon = static function ( string $key ): string {
             <div class="mmi-scope-choices mmi-scope-choices--scroll" id="mmi-export-data-type-cards">
                 <?php foreach ( $_mmi_export_data_type_choices as $key => $label ) : ?>
                     <label class="mmi-scope-card mmi-scope-card--compact" data-data-type="<?php echo esc_attr( $key ); ?>">
-                        <input type="radio" name="new_export_data_type" value="<?php echo esc_attr( $key ); ?>" <?php checked( $key, 'product' ); ?>>
+                        <input type="radio" name="new_export_data_type" value="<?php echo esc_attr( $key ); ?>" <?php checked( $key, array_key_first( $_mmi_export_data_type_choices ) ); ?>>
                         <div class="mmi-scope-card-inner">
                             <span class="mmi-scope-card-icon"><?php echo esc_html( $_mmi_export_type_icon( $key ) ); ?></span>
                             <div><strong><?php echo esc_html( $label ); ?></strong></div>
