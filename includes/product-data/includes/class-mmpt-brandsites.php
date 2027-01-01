@@ -373,15 +373,23 @@ class BrandSites {
 		if ( $html !== '' && strtotime( $row['fetched_at'] . ' UTC' ) > time() - VendorFetcher::REFETCH_DAYS * DAY_IN_SECONDS ) {
 			return [ 'status' => 'ok', 'html' => $html ];
 		}
+		global $wpdb;
 		$key   = self::DRAWING . md5( $url );
-		$state = (string) get_transient( $key );
-		if ( $state === '' && Background::can_spawn() ) {
-			$state = 'pending';
-			set_transient( $key, $state, self::DRAWING_S );
-			if ( ! Scraper::spawn( 'mmpt runner draw-page ' . $url, 'draw-runner.log' ) ) {
-				$state = 'failed';
-				set_transient( $key, $state, DAY_IN_SECONDS );
+		$claim = Module::lock_name( 'mmpt_draw_claim' );
+		if ( ! $wpdb->get_var( $wpdb->prepare( 'SELECT GET_LOCK(%s, 0)', $claim ) ) ) {
+			$state = 'pending'; // another request is starting a draw this moment
+		} else {
+			// Checked and marked under the lock, so two asks at once start one browser, not two.
+			$state = (string) get_transient( $key );
+			if ( $state === '' && Background::can_spawn() ) {
+				$state = 'pending';
+				set_transient( $key, $state, self::DRAWING_S );
+				if ( ! Scraper::spawn( 'mmpt runner draw-page ' . $url, 'draw-runner.log' ) ) {
+					$state = 'failed';
+					set_transient( $key, $state, DAY_IN_SECONDS );
+				}
 			}
+			$wpdb->query( $wpdb->prepare( 'SELECT RELEASE_LOCK(%s)', $claim ) );
 		}
 		if ( $html !== '' ) {
 			return [ 'status' => 'ok', 'html' => $html ]; // an old copy serves while a new one is drawn
@@ -400,6 +408,7 @@ class BrandSites {
 		if ( ! $wpdb->get_var( $wpdb->prepare( 'SELECT GET_LOCK(%s, %d)', $lock, self::DRAWING_S ) ) ) {
 			return 'busy'; // the pending mark runs out with this wait, so it is asked for again
 		}
+		set_transient( self::DRAWING . md5( $url ), 'pending', self::DRAWING_S ); // renewed after the wait: the drawing below may take this long again
 		do {
 			$status = PageStore::render( $url, 0 )['status'];
 		} while ( $status === 'busy' && time() < $until && sleep( 10 ) === 0 );
