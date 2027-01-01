@@ -62,6 +62,9 @@ class BrandSites {
 
 	/** Shops that sell many brands, for the suggestion only (UrlFinder::RESELLER_HOSTS and more). */
 	const RESELLERS = [ 'bestservice.com', 'bestservice.de', 'ilio.com', 'pluginfox.com', 'pluginboutique.com', 'kvraudio.com', 'sweetwater.com', 'thempcstore.com', 'plugivery.com', 'audiodeluxe.com', 'vstbuzz.com', 'adsrsounds.com', 'jrrshop.com', 'audioplugin.deals' ];
+	/** Transient, by address: a page the server's browser is asked to draw ('pending', for as long as it may wait) or couldn't ('failed', a day). */
+	const DRAWING   = 'mmpt_draw_';
+	const DRAWING_S = 10 * MINUTE_IN_SECONDS;
 
 	/** @var array<int,array<string,string>>|null term id → host → role */
 	private static $roles = null;
@@ -109,6 +112,7 @@ class BrandSites {
 	public static function register_hooks(): void {
 		add_action( 'rest_api_init', [ __CLASS__, 'routes' ] );
 		add_filter( 'mmi_seo_fetch_page', [ __CLASS__, 'seo_fetch' ], 10, 2 );
+		add_filter( 'mmi_seo_render_page', [ __CLASS__, 'seo_render' ], 10, 2 );
 		// A brand with no Brand website: the site Product Data already knows for it, for a person to accept (MMI SEO's drawer).
 		add_filter( 'mmi_brand_website_suggestion', [ __CLASS__, 'website_suggestion' ], 10, 2 );
 		// A product's vendor URL changed (set, approved, cleared, adopted by the finder): the picture is stale.
@@ -347,6 +351,65 @@ class BrandSites {
 		}
 		// Refused (most often a firewall's 403): a good copy already in the page store is read instead.
 		return self::seo_stored( $url, false ) ?? [ 'status' => 'error', 'html' => '', 'store' => true, 'note' => __( 'the site refused this server. Open its home page in your browser and use Store this page in the MannMade Chrome extension; it is read from that copy.', 'mmi-data-pipeline' ) ];
+	}
+
+	/**
+	 * MMI SEO asks for a page of a maker's site whose text its scripts draw (`mmi_seo_render_page`): a plain read of
+	 * vsl.co.at or acestudio.ai holds no words at all. Answers with the copy the server's browser drew or a person's
+	 * browser stored. Without one it starts the server's browser (draw()) and says `pending`; MMI SEO asks again.
+	 *
+	 * @param array|null $page Another plugin's answer, kept if given.
+	 * @return array{status:string, html?:string}|null null on a server that can't start a browser
+	 */
+	public static function seo_render( $page, $url ) {
+		$url  = (string) $url;
+		$host = self::host( $url );
+		if ( is_array( $page ) || $host === '' || ! VendorFetcher::robots_allows( $url, $host ) ) {
+			return $page;
+		}
+		$row  = PageStore::row( $url );
+		$good = $row && $row['status'] === 'ok' && in_array( $row['method'], [ 'chromium', 'capture' ], true ) && (string) $row['html_file'] !== '';
+		$html = $good ? PageStore::read( (string) $row['html_file'] ) : '';
+		if ( $html !== '' && strtotime( $row['fetched_at'] . ' UTC' ) > time() - VendorFetcher::REFETCH_DAYS * DAY_IN_SECONDS ) {
+			return [ 'status' => 'ok', 'html' => $html ];
+		}
+		$key   = self::DRAWING . md5( $url );
+		$state = (string) get_transient( $key );
+		if ( $state === '' && Background::can_spawn() ) {
+			$state = 'pending';
+			set_transient( $key, $state, self::DRAWING_S );
+			if ( ! Scraper::spawn( 'mmpt runner draw-page ' . $url, 'draw-runner.log' ) ) {
+				$state = 'failed';
+				set_transient( $key, $state, DAY_IN_SECONDS );
+			}
+		}
+		if ( $html !== '' ) {
+			return [ 'status' => 'ok', 'html' => $html ]; // an old copy serves while a new one is drawn
+		}
+		return $state === '' ? $page : [ 'status' => $state ];
+	}
+
+	/**
+	 * Draw one page in the server's browser and store it, for seo_render() (WP-CLI, `wp mmpt runner draw-page`). One
+	 * browser at a time: a second start waits its turn on the lock, then for the server to be quiet.
+	 */
+	public static function draw( string $url ): string {
+		global $wpdb;
+		$until = time() + self::DRAWING_S;
+		$lock  = Module::lock_name( 'mmpt_draw_page' );
+		if ( ! $wpdb->get_var( $wpdb->prepare( 'SELECT GET_LOCK(%s, %d)', $lock, self::DRAWING_S ) ) ) {
+			return 'busy'; // the pending mark runs out with this wait, so it is asked for again
+		}
+		do {
+			$status = PageStore::render( $url, 0 )['status'];
+		} while ( $status === 'busy' && time() < $until && sleep( 10 ) === 0 );
+		$wpdb->query( $wpdb->prepare( 'SELECT RELEASE_LOCK(%s)', $lock ) );
+		if ( $status === 'ok' || $status === 'busy' ) {
+			delete_transient( self::DRAWING . md5( $url ) );
+		} else {
+			set_transient( self::DRAWING . md5( $url ), 'failed', DAY_IN_SECONDS );
+		}
+		return $status;
 	}
 
 	/**

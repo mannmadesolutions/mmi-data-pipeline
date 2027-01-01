@@ -56,6 +56,21 @@ final class RunnerCli {
 	}
 
 	/**
+	 * Draw one page of a maker's site in the server's browser and store it (BrandSites::draw()). Started in the background
+	 * when MMI SEO meets a page its scripts draw.
+	 *
+	 * ## OPTIONS
+	 * <address>
+	 * : The page's address.
+	 *
+	 * @subcommand draw-page
+	 */
+	public function draw_page( $args ): void {
+		$url = esc_url_raw( (string) $args[0], [ 'http', 'https' ] );
+		\WP_CLI::log( $url . ' ' . ( $url === '' ? 'bad address' : BrandSites::draw( $url ) ) );
+	}
+
+	/**
 	 * Look for a brand's product pages on its maker site. Matches become proposed URLs waiting for a person.
 	 *
 	 * ## OPTIONS
